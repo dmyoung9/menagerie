@@ -2,9 +2,10 @@
 
 ## Pools
 
-Every model is a member of a serving pool; there are no standalone deployments. The
-Deployments page lists pools as per-pool cards with their member models, and a model is
-always created into a pool.
+Deployments lists configured models, with **Set up model** as the primary task.
+Every model has a serving pool internally; you do not need to create an empty pool
+before setting up your first model. Pool-wide controls live under
+**Advanced: runtime pools**.
 
 A pool delegates model routing and residency to one installed, compatible runtime and
 owns the settings shared by all its members: runtime, device visibility, serving port,
@@ -26,20 +27,20 @@ native llama.cpp-compatible builds, not containers or other runtime protocols. S
 
 ## Creation and management
 
-The Deployments page head offers two page-level actions. There is no **Add model**
-button and no inline pool creation in the model wizard.
+**Set up model** reuses a sole eligible unloaded pool or proposes a separate runtime.
+Multiple eligible owners require a choice. See [model setup](forms.md) for the
+normal workflow and engine-installation detours. For explicit shared ownership:
 
-- **New pool** (Deployments page head, or **Create a pool** in the zero-pool empty
-  state) opens the pool wizard to create an *empty* pool: name it, pick a shared
+- **New pool** under **Advanced: runtime pools** opens a wizard to create an
+  *empty* pool: name it, pick a shared
   installed engine, a shared device, and a serving port. **Create pool** saves it. No
-  members are created; they are added separately through **New deployment**. It works
+  members are created; they are added separately through **Set up model**. It works
   even when there are no existing deployments.
-- **New deployment** (Deployments page head) opens the setup wizard that *joins an
-  existing pool*. Choose a model, review the member's settings (inheriting the pool's
-  runtime, device, and policy), pick the pool from the **Pool** selector, then make it
+- **Set up model** opens the setup wizard. To join a specific unloaded pool, open
+  **Runtime settings** in Review setup and select it from **Pool**, then make it
   available with **Make available and load**, **Make available without loading**, or
-  **Save disabled**. The wizard offers no **Pool name** or **Serving port** fields and
-  cannot create a pool inline; a pool must exist first.
+  **More options → Save disabled**. A separate runtime can instead be created inline;
+  the wizard shows its suggested port and engine-default device visibility.
 - A pool's card shows the pool's status, shared metadata, and a member table. The
   pool's **Actions** menu offers **Edit pool** (reopens the pool editor for its shared
   settings) and **Delete pool** (removes the pool and its members' deployment records).

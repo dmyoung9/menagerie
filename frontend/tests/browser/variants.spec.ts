@@ -284,7 +284,7 @@ test('new deployment members get common defaults and a nested Drawer without sub
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .getByRole('button', { name: 'Set up model', exact: true })
     .click();
   const wizard = page.getByRole('dialog');
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();

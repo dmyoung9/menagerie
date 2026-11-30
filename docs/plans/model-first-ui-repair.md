@@ -9,13 +9,20 @@ that hardware or installed-client acceptance has been completed.
 
 ## Product decisions
 
+The model-first task hierarchy in `docs/forms.md` supersedes the pool-first entry
+presentation below: setup may create an inline pool or reuse an unambiguous eligible
+unloaded pool. Explicit lifecycle ownership, unloaded-only membership, and reviewed
+launch/application consent remain unchanged. Manual pool management is advanced;
+it is not a prerequisite task for setting up a model.
+
 - A deployment is a model member of an explicitly selected native router pool.
   Standalone deployments and Menagerie-supervised groups are retired workflows.
 - A pool owns its runtime installation, device visibility, serving port,
   membership, and shared policy. Members own their model configuration and API
   identifiers. Installed weights remain reusable independently of deployments.
 - Adding or removing members requires the pool to be unloaded. There are no
-  staged additions, ownerless placeholders, or automatic pool assignments.
+  staged additions or ownerless placeholders. Setup can suggest a sole compatible
+  unloaded owner; saving sends explicit ownership to the existing API.
 - Settings remain visible and editable while the pool is loaded or serving
   requests. Runtime activity changes the available application actions; it does
   not hide the settings.

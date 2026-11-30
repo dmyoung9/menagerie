@@ -29,10 +29,14 @@ export function PoolWizard({
   data,
   close,
   saved,
+  installEngine,
+  suspended = false,
 }: {
   data: Registry;
   close: () => void;
-  saved: (id: string) => void;
+  saved: (id: string) => void | Promise<void>;
+  installEngine: () => void;
+  suspended?: boolean;
 }) {
   const [name, setName] = useState('');
   const [runtimeId, setRuntimeId] = useState('');
@@ -84,7 +88,7 @@ export function PoolWizard({
         members: [],
       });
       const id = (result as { id: string }).id;
-      if (id) saved(id);
+      if (id) await saved(id);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -92,6 +96,7 @@ export function PoolWizard({
     }
   };
 
+  if (suspended) return null;
   return (
     <Dialog
       title="New pool"
@@ -144,10 +149,19 @@ export function PoolWizard({
                 <h3>No pool-ready engines</h3>
                 <p className="muted">
                   A pool needs a native runtime that advertises model routing.
-                  Add one in Engines first.
+                  Install one on Engines. You'll return here when installation
+                  finishes, with your pool settings preserved.
                 </p>
               </div>
             )}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={installEngine}
+            >
+              Install engine
+            </Button>
           </Field>
           <Field label="Shared device">
             <Placement
@@ -225,7 +239,7 @@ export function PoolWizard({
             Enabled for clients
           </label>
         </SettingsSection>
-        {poolRuntimes.length && (
+        {poolRuntimes.length > 0 && (
           <Button
             type="submit"
             disabled={busy || incomplete}

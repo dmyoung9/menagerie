@@ -1,27 +1,30 @@
 import { test, expect } from './fixtures';
 
 for (const width of [1440, 320]) {
-  test(`Enabled/Disabled pool tabs list members and preserve detail/back/reload at ${width}px`, async ({
+  test(`Enabled/Disabled model tabs preserve detail/back/reload at ${width}px`, async ({
     page,
     fixture,
   }) => {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/#/deployments');
     const pool = fixture.sets[0];
-    // The pool is enabled; members live under "Enabled" even when an
-    // individual member is disabled.
+    // Tabs follow each model's client availability.
     await expect(
-      page.getByRole('button', { name: 'Enabled (1)', exact: true }),
+      page.getByRole('button', { name: 'Enabled (2)', exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole('button', { name: 'Disabled (0)', exact: true }),
+      page.getByRole('button', { name: 'Disabled (1)', exact: true }),
     ).toBeVisible();
-    // A disabled *member* stays in its enabled pool; it is flagged in the
-    // member-table Availability column.
+    await page
+      .getByRole('button', { name: 'Disabled (1)', exact: true })
+      .click();
     const inactiveRow = page.getByRole('row').filter({
       has: page.getByRole('link', { name: 'Example inactive', exact: true }),
     });
-    await expect(inactiveRow.getByRole('cell').nth(2)).toHaveText('Disabled');
+    await expect(inactiveRow.getByRole('cell').nth(1)).toHaveText('Disabled');
+    await page
+      .getByRole('button', { name: 'Enabled (2)', exact: true })
+      .click();
     await expect(
       page
         .getByRole('row')
@@ -29,7 +32,7 @@ for (const width of [1440, 320]) {
           has: page.getByRole('link', { name: 'Example ready', exact: true }),
         })
         .getByRole('cell')
-        .nth(2),
+        .nth(1),
     ).toHaveText('Loaded');
 
     // Detail, back and reload keep the member's row.
@@ -42,14 +45,14 @@ for (const width of [1440, 320]) {
     ).toBeVisible();
     await page.goBack();
     await expect(
-      page.getByRole('link', { name: 'Example inactive', exact: true }),
+      page.getByRole('link', { name: 'Example ready', exact: true }),
     ).toBeVisible();
     await page.reload();
     await expect(
-      page.getByRole('link', { name: 'Example inactive', exact: true }),
+      page.getByRole('link', { name: 'Example ready', exact: true }),
     ).toBeVisible();
 
-    // Disabling the *pool* moves every member under "Disabled".
+    // Pool availability does not silently change members' own enablement.
     pool.enabled = false;
     await page.reload();
     await page.goto('/#/deployments');
@@ -57,7 +60,7 @@ for (const width of [1440, 320]) {
       page.getByRole('link', { name: 'Example inactive', exact: true }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole('button', { name: 'Enabled (0)', exact: true }),
+      page.getByRole('button', { name: 'Enabled (2)', exact: true }),
     ).toBeVisible();
     await expect(
       page.getByRole('button', { name: 'Disabled (1)', exact: true }),

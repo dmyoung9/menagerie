@@ -30,7 +30,7 @@ test('resource preview pairs stacked capacity and allocation selection without p
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .getByRole('button', { name: 'Set up model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();

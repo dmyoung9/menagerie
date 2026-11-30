@@ -1,6 +1,8 @@
 # Model-first UI: design and implementation plan
 
-Status: **Under repair; not accepted for release.** The
+Status: **Under repair; not accepted for release.** Model setup and the configured
+model list again lead the UI; manual pool management is advanced. See
+[`forms.md`](../forms.md) for the current task hierarchy. The
 [repair contract](model-first-ui-repair.md) supersedes this plan wherever they
 conflict. In particular, automatic assignment, standalone/supervised creation,
 staged membership additions, and migration of old registries are no longer

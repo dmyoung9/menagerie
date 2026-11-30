@@ -10,14 +10,11 @@ test('new deployments leave tuning and device placement to the engine', async ({
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .getByRole('button', { name: 'Set up model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
   // Step 0 pre-fills the only model; the runtime is the joined pool's.
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await dialog
-    .getByLabel('Pool', { exact: true })
-    .selectOption({ label: 'Join pool: Example pool' });
   await dialog.getByLabel('Name', { exact: true }).fill('Automatic');
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog
@@ -41,12 +38,10 @@ test('a native pool remains a pool even with one model and round-trips its polic
   page,
   fixture,
 }) => {
-  // Step 1: create the pool through the page-head "New pool" wizard.
+  // Explicit pool management remains available in the advanced disclosure.
   await page.goto('/#/deployments');
-  await page
-    .locator('.page-head')
-    .getByRole('button', { name: 'New pool', exact: true })
-    .click();
+  await page.getByText('Advanced: runtime pools', { exact: true }).click();
+  await page.getByRole('button', { name: 'New pool', exact: true }).click();
   const wizard = page.getByRole('dialog');
   await wizard.getByLabel('Name', { exact: true }).fill('Native pool');
   await wizard
@@ -65,7 +60,7 @@ test('a native pool remains a pool even with one model and round-trips its polic
   await navigate(page, 'Deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .getByRole('button', { name: 'Set up model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();

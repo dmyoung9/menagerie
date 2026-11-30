@@ -444,7 +444,7 @@ test('resource tooltips use allocation names and loaded configuration offers rel
   ).toBeEnabled();
 });
 
-test('deployment rows separate request counts, move failure links and remove duplicate actions', async ({
+test('model rows show availability and keep settings and failure logs accessible', async ({
   page,
   fixture,
 }) => {
@@ -452,18 +452,13 @@ test('deployment rows separate request counts, move failure links and remove dup
   idle.state = 'FAILED';
   idle.inflight = 2;
   await page.goto('/#/deployments');
-  // The row table is now the per-pool member table: Status, Model, Availability,
-  // VRAM (GiB), Active requests, (sr-only) Actions.
   await expect(
-    page.getByRole('columnheader', { name: 'Status', exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole('columnheader', { name: 'Active requests', exact: true }),
+    page.getByRole('columnheader', { name: 'Availability', exact: true }),
   ).toBeVisible();
   const row = page.getByRole('row').filter({
     has: page.getByRole('link', { name: 'Example idle', exact: true }),
   });
-  await expect(row.getByRole('cell').nth(4)).toHaveText('2');
+  await expect(row.getByRole('cell').nth(1)).toHaveText('Load failed');
   // The failure log link now lives inside the member's Actions menu.
   await row.getByRole('button', { name: 'Actions for Example idle' }).click();
   const menu = page.getByRole('menu');
@@ -476,15 +471,15 @@ test('deployment rows separate request counts, move failure links and remove dup
       name: 'Remove Example idle from pool',
       exact: true,
     }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   // Members can't be duplicated; that action was removed from the row.
   await expect(
     menu.getByRole('menuitem', { name: 'Duplicate', exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press('Escape');
-  // Pool-level enabled state drives the tabs, not member state.
+  // Tabs follow member enablement, independently of pool state.
   await expect(
-    page.getByRole('button', { name: 'Disabled (0)', exact: true }),
+    page.getByRole('button', { name: 'Disabled (1)', exact: true }),
   ).toBeVisible();
   await row.getByRole('link', { name: 'Example idle', exact: true }).click();
   await expect(page).toHaveURL(/\/deployments\/idle$/);

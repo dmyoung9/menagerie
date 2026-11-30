@@ -25,6 +25,7 @@ from . import (
     deployment_sets,
     host,
     lifecycle,
+    manifests,
     model_setup,
     pool_edit,
     runtime_protocol,
@@ -116,6 +117,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         metadata = getattr(app.state, "instance_metadata", None)
         instance_file = store.root / "instance.json"
         try:
+            await jobs.recover_downloaded_models()
             if metadata:
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
@@ -435,13 +437,37 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         The dashboard reads models from the registry, while API clients use
         /api/models; both must carry the templates the pickers select from."""
+        acquired = store.list("downloaded_file")
         return [
             row
             | {
+                "companion_files": [
+                    {
+                        "name": file["name"],
+                        "size_bytes": file.get("size_bytes"),
+                        "status": (
+                            "missing"
+                            if file.get("status") == "downloaded"
+                            and not (
+                                file.get("local_path")
+                                and Path(file["local_path"]).is_file()
+                            )
+                            else file.get("status", "not_downloaded")
+                        ),
+                    }
+                    for file in acquired
+                    if row.get("source") == "huggingface"
+                    and row.get("repo")
+                    and row.get("source_revision")
+                    and file.get("repo") == row["repo"]
+                    and file.get("source_revision") == row["source_revision"]
+                    and manifests.COMPANION.search(file["name"])
+                    and file["name"].lower().endswith((".gguf", ".mmproj"))
+                ],
                 "templates": [
                     _template_public(asset)
                     for asset in templates.list_template_assets(store, row.get("id"))
-                ]
+                ],
             }
             for row in store.list("artifact")
         ]
@@ -453,8 +479,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         "jobs": "job",
         "deployment_sets": "deployment_set",
         # Per-file repository acquisition (Stage 3). Distinct from "models"
-        # (deployable artifacts): acquiring bytes registers inventory, not a
-        # deployable model.
+        # (deployable artifacts): partial files and companions remain inventory;
+        # complete models are also registered as artifacts.
         "downloaded_files": "downloaded_file",
     }
 

@@ -29,12 +29,11 @@ import {
   CardDescription,
   CardContent,
 } from '@/components/ui/card';
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import {
   active,
   Dialog,
-  Empty,
   Field,
   gib,
   Menu,
@@ -81,7 +80,6 @@ import type {
   DeploymentSetDraft,
   HostSnapshot,
   OperationEvent,
-  Runtime,
   ServingDeployment,
 } from './types';
 
@@ -339,6 +337,111 @@ export function PoolSection({
   );
 }
 
+/** Model tasks first; process-wide controls live in the runtime-pool disclosure. */
+export function ConfiguredModels({
+  rows,
+  actions,
+}: {
+  rows: Deployment[];
+  actions: DeploymentActions;
+}) {
+  return (
+    <div className="table-wrap">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Model</TableHead>
+            <TableHead>Availability</TableHead>
+            <TableHead>
+              <span className="sr-only">Actions</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((model) => {
+            const residency = model.runtime_observation?.residency;
+            const loaded = residency
+              ? residency === 'resident'
+              : model.state === 'READY';
+            const transitioning =
+              ['QUEUED', 'STARTING', 'LOADING', 'STOPPING'].includes(
+                model.state,
+              ) || residency === 'loading';
+            const unavailable = model.member_availability === false;
+            return (
+              <TableRow key={model.id}>
+                <TableCell>
+                  <a href={`#/deployments/${model.id}`}>{model.name}</a>
+                  <small className="muted">
+                    <code>{model.alias}</code>
+                  </small>
+                  {model.changes_pending && (
+                    <p className="muted">Changes pending</p>
+                  )}
+                </TableCell>
+                <TableCell>
+                  {!model.enabled
+                    ? 'Disabled'
+                    : unavailable
+                      ? 'Runtime disabled'
+                      : model.state === 'FAILED'
+                        ? 'Load failed'
+                        : loaded
+                          ? 'Loaded'
+                          : transitioning
+                            ? state(model)
+                            : 'Loads on request'}
+                </TableCell>
+                <TableCell>
+                  <div className="actions">
+                    {!model.enabled ? (
+                      <Button
+                        variant="outline"
+                        onClick={() => actions.enable(model, true)}
+                      >
+                        Enable
+                      </Button>
+                    ) : !loaded && !transitioning && !unavailable ? (
+                      <Button
+                        variant="outline"
+                        onClick={() => actions.load('deployments', model)}
+                      >
+                        Load model
+                      </Button>
+                    ) : null}
+                    <Menu label={'Actions for ' + model.name}>
+                      <DropdownMenuItem
+                        render={
+                          <a href={`#/deployments/${model.id}/configuration`} />
+                        }
+                      >
+                        Edit settings
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        render={<a href={`#/deployments/${model.id}/logs`} />}
+                      >
+                        Logs
+                      </DropdownMenuItem>
+                      {model.enabled && (
+                        <DropdownMenuItem
+                          disabled={model.changes_pending}
+                          onClick={() => actions.enable(model, false)}
+                        >
+                          Disable for clients
+                        </DropdownMenuItem>
+                      )}
+                    </Menu>
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
 function unitVram(
   d: ServingDeployment,
   host: HostSnapshot,
@@ -349,230 +452,6 @@ function unitVram(
     ? values.reduce((a: number, b: number) => a + b, 0)
     : undefined;
 }
-export function ServingTable({
-  rows,
-  host,
-  actions,
-  compact = false,
-  runtimes = [],
-}: {
-  rows: ServingDeployment[];
-  host: HostSnapshot;
-  actions: DeploymentActions;
-  compact?: boolean;
-  runtimes?: Runtime[];
-}) {
-  const [expanded, setExpanded] = useState<string[]>([]);
-  function poolSubtitle(d: ServingDeployment) {
-    const modelCount = d.members?.length ?? 0;
-    if (modelCount <= 1) return null;
-    const runtimeName = runtimes.find((r) => r.id === d.runtime_id)?.name;
-    const parts: string[] = [`${modelCount} models`];
-    if (d.runtime_id) parts.push(runtimeName ? runtimeName : d.runtime_id);
-    if (d.port != null) parts.push(`:${d.port}`);
-    return parts.join(' · ');
-  }
-  function primary(d: ServingDeployment) {
-    const label = !d.enabled ? 'Enable' : active(d) ? 'Unload' : 'Load';
-    const onClick = () =>
-      !d.enabled
-        ? actions.enable(d, true)
-        : active(d)
-          ? actions.stop('serving-deployments', d)
-          : actions.load('serving-deployments', d);
-    if (d.state === 'STOPPING') return null;
-    return (
-      <Button variant="outline" type="button" onClick={onClick}>
-        {label}
-      </Button>
-    );
-  }
-  const stale = telemetryStale(host);
-  return (
-    <div className="table-wrap">
-      <Table className={'deployment-table ' + (compact ? 'compact' : '')}>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Status</TableHead>
-            <TableHead>Deployment</TableHead>
-            <TableHead>Mode</TableHead>
-            <TableHead className="numeric">
-              VRAM (GiB)
-              {stale && (
-                <small className="muted" title="Telemetry has not updated">
-                  {' '}
-                  · stale
-                </small>
-              )}
-            </TableHead>
-            <TableHead className="numeric">Active requests</TableHead>
-            <TableHead
-              className="numeric"
-              title="All finished requests, including failures and cancellations. Counts start with retained history on upgrade."
-            >
-              Historical requests
-            </TableHead>
-            {!compact && (
-              <TableHead>
-                <span className="sr-only">Actions</span>
-              </TableHead>
-            )}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((d) => (
-            <Fragment key={d.id}>
-              <TableRow
-                className="deployment-row"
-                onClick={(e) => {
-                  if (
-                    !(e.target as HTMLElement).closest(
-                      'a, button, input, [role="menuitem"]',
-                    )
-                  )
-                    go('deployments/' + d.id);
-                }}
-              >
-                <TableCell>
-                  <Status
-                    value={
-                      d.state === 'FAILED' || d.lifecycle?.failure
-                        ? 'Errored'
-                        : state(d)
-                    }
-                  />
-                </TableCell>
-                <TableCell>
-                  <div className="deployment-name">
-                    {d.members?.length > 1 && (
-                      <Button
-                        variant="ghost"
-                        type="button"
-                        aria-label={
-                          (expanded.includes(d.id) ? 'Collapse ' : 'Expand ') +
-                          d.name
-                        }
-                        aria-expanded={expanded.includes(d.id)}
-                        onClick={() =>
-                          setExpanded((s) =>
-                            s.includes(d.id)
-                              ? s.filter((id) => id !== d.id)
-                              : [...s, d.id],
-                          )
-                        }
-                      >
-                        {expanded.includes(d.id) ? (
-                          <ChevronDown size={15} />
-                        ) : (
-                          <ChevronRight size={15} />
-                        )}
-                      </Button>
-                    )}
-                    <div>
-                      <a className="row-link" href={'#/deployments/' + d.id}>
-                        {d.name}
-                      </a>
-                      {d.members?.length > 1 && (
-                        <small className="muted">{poolSubtitle(d)}</small>
-                      )}
-                      {(d.state === 'FAILED' || d.lifecycle?.failure) && (
-                        <a
-                          className="block text-muted-foreground"
-                          href={`#/deployments/${d.id}/logs`}
-                        >
-                          View logs
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell>{mode(d)}</TableCell>
-                <TableCell className="numeric">
-                  {gib(unitVram(d, host))}
-                </TableCell>
-                <TableCell className="numeric">{d.inflight || 0}</TableCell>
-                <TableCell className="numeric">
-                  {number(d.historical_requests, 0)}
-                </TableCell>
-                {!compact && (
-                  <TableCell>
-                    <div className="actions">
-                      {primary(d)}
-                      <Menu label={'Actions for ' + d.name}>
-                        {d.multi_model ? (
-                          <DropdownMenuItem
-                            onClick={() => actions.edit('deployment_sets', d)}
-                          >
-                            Edit
-                          </DropdownMenuItem>
-                        ) : (
-                          <DropdownMenuItem
-                            render={
-                              <a href={`#/deployments/${d.id}/configuration`} />
-                            }
-                          >
-                            Edit
-                          </DropdownMenuItem>
-                        )}
-                        {!d.multi_model && (
-                          <DropdownMenuItem
-                            onClick={() => actions.edit('deployments', d, true)}
-                          >
-                            Duplicate
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuItem
-                          onClick={() => go('deployments/' + d.id + '/logs')}
-                        >
-                          Logs
-                        </DropdownMenuItem>
-                        {d.enabled && (
-                          <DropdownMenuItem
-                            variant="destructive"
-                            disabled={active(d)}
-                            onClick={() => actions.enable(d, false)}
-                          >
-                            Disable
-                          </DropdownMenuItem>
-                        )}
-                      </Menu>
-                    </div>
-                  </TableCell>
-                )}
-              </TableRow>
-              {expanded.includes(d.id) &&
-                d.members?.map((member: Deployment) => (
-                  <TableRow className="member-row" key={member.id}>
-                    <TableCell>
-                      <Status value={state(member)} />
-                    </TableCell>
-                    <TableCell>
-                      <a href={'#/deployments/' + d.id + '/models'}>
-                        {member.name}
-                      </a>
-                    </TableCell>
-                    <TableCell />
-                    <TableCell className="numeric">
-                      {gib(host.deployments?.[member.id]?.gpu_mib)}
-                    </TableCell>
-                    <TableCell className="numeric">
-                      {member.inflight || 0}
-                    </TableCell>
-                    <TableCell className="numeric">
-                      {number(member.historical_requests, 0)}
-                    </TableCell>
-                    {!compact && <TableCell />}
-                  </TableRow>
-                ))}
-            </Fragment>
-          ))}
-        </TableBody>
-      </Table>
-      {!rows.length && <Empty title="No matching deployments" />}
-    </div>
-  );
-}
-
 export function DeploymentSetEditor({
   initial,
   data,

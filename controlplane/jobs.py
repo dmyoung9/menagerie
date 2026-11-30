@@ -270,6 +270,38 @@ class Jobs:
                 if "mmproj" in f["name"].lower() and f["name"].lower().endswith(".gguf")
             ]
             result["capabilities"]["warnings"] = warnings
+            # Identify a conventional root snapshot from its index (or single
+            # model.safetensors), never by bundling every weight in a repo.
+            names = {f["name"] for f in result["files"]}
+            weights = []
+            if "model.safetensors.index.json" in names:
+                index_text = await read_file("model.safetensors.index.json")
+                try:
+                    index = json.loads(index_text or "{}")
+                    weight_map = index.get("weight_map", {})
+                    if (
+                        isinstance(weight_map, dict)
+                        and weight_map
+                        and all(
+                            isinstance(n, str) and n.endswith(".safetensors")
+                            for n in weight_map.values()
+                        )
+                    ):
+                        weights = sorted(set(weight_map.values()))
+                except (ValueError, AttributeError):
+                    pass
+            elif "model.safetensors" in names:
+                weights = ["model.safetensors"]
+            if weights and "config.json" in names:
+                auxiliary = [
+                    n
+                    for n in names
+                    if "/" not in n
+                    and n.endswith((".json", ".model", ".tiktoken", ".txt", ".jinja"))
+                ]
+                result["bundle_map"] = {
+                    "Model snapshot": sorted(set(weights + auxiliary))
+                }
             return result
         except Exception as exc:
             raise ValueError(
@@ -526,9 +558,8 @@ class Jobs:
             )
 
     async def _download_files(self, ident, repo, revision, selected, bundle_map=None):
-        """Stage 3 independent acquisition: download the selected groups' required
-        files into the per-file inventory (``downloaded_file`` records) without
-        creating a deployable artifact. Partial success: one file failing never
+        """Download selected files and register complete model groups.
+        Partial success: one file failing never
         cancels the others — each file is recorded with its own status and the
         job returns a summary. Re-running with the same selection re-acquires only
         the failed/missing files (already-downloaded bytes are never retransferred),
@@ -538,7 +569,10 @@ class Jobs:
         metadata = await self.hf_files(repo, revision)
         resolved = metadata["revision"]
         manifest = manifests.build_manifest(
-            repo, resolved, metadata["files"], bundle_map
+            repo,
+            resolved,
+            metadata["files"],
+            bundle_map if bundle_map is not None else metadata.get("bundle_map"),
         )
         required = manifests.required_files(manifest, selected)
 
@@ -628,8 +662,157 @@ class Jobs:
                 results["files"].append(
                     {"name": name, "status": "failed", "error": error}
                 )
+        selected_manifest = {
+            "groups": [g for g in manifest["groups"] if g["id"] in selected]
+        }
+        errors = await self._register_downloaded_models(
+            repo, resolved, selected_manifest, metadata
+        )
+        if errors:
+            raise ValueError(
+                "Files downloaded, but model registration failed: " + "; ".join(errors)
+            )
         self.progress(ident, "Complete")
         return results
+
+    async def _register_downloaded_models(self, repo, revision, manifest, metadata):
+        errors = []
+        for group in manifest["groups"]:
+            try:
+                await self._register_downloaded_group(repo, revision, group, metadata)
+            except (ValueError, OSError, KeyError) as exc:
+                errors.append(f"{group['name']}: {redact(str(exc))}")
+        return errors
+
+    async def _register_downloaded_group(self, repo, revision, group, metadata):
+        """Inspect only complete, local model groups; never fetch weights here.
+
+        A registration marker survives artifact removal. Explicit acquisition may
+        register it again, but startup recovery must not undo a user's deletion.
+        """
+        names = group["required"]
+        if not group["complete"] or not names:
+            return
+        split = group["kind"] == "gguf_split"
+        snapshot = group["kind"] == "safetensors"
+        if not snapshot and manifests.COMPANION.search(group["name"].lower()):
+            return
+        if not (
+            split
+            or snapshot
+            or (group["kind"] == "standalone" and names[0].lower().endswith(".gguf"))
+        ):
+            return
+        rows = [self._get_file(repo, revision, name) for name in names]
+        if any(not row or row["status"] != "downloaded" for row in rows):
+            return
+        if all(row.get("registered_artifact_id") for row in rows):
+            if metadata is None or any(
+                a["id"] == rows[0]["registered_artifact_id"]
+                for a in self.store.list("artifact")
+            ):
+                return
+        paths = [Path(row["local_path"]) for row in rows if row.get("local_path")]
+        if len(paths) != len(rows) or not all(p.is_file() for p in paths):
+            return
+        digests = [await asyncio.to_thread(adapters.file_hash, p) for p in paths]
+        for row, digest in zip(rows, digests):
+            if row.get("sha256") and row["sha256"] != digest:
+                raise ValueError(f"Cached checksum mismatch: {row['name']}")
+        if snapshot:
+            weights = [p for n, p in zip(names, paths) if n.endswith(".safetensors")]
+            if not weights or len({p.parent for p in weights}) != 1:
+                raise ValueError("Model bundle must identify one snapshot directory")
+            path = weights[0].parent
+        else:
+            path = paths[0]
+        artifact = await asyncio.to_thread(adapters.inspect_artifact, path, snapshot)
+        if not snapshot:
+            artifact["sha256"] = digests[0]
+        artifact.update(
+            id="artifact-" + artifact["sha256"][:20],
+            source="huggingface",
+            repo=repo,
+            source_revision=revision,
+        )
+        if snapshot:
+            artifact["name"] = repo
+        if split:
+            artifact["name"] = group["name"].split("/")[-1]
+            artifact["size_bytes"] = sum(p.stat().st_size for p in paths)
+            artifact["metadata"]["shards"] = [
+                {"name": n, "path": str(p), "size": p.stat().st_size, "sha256": d}
+                for n, p, d in zip(names, paths, digests)
+            ]
+        existing = next(
+            (a for a in self.store.list("artifact") if a["id"] == artifact["id"]), None
+        )
+        if existing is None:
+            artifact["metadata"]["discovery"] = (metadata or {}).get("capabilities", {})
+            # Cached/embedded templates only; registration adds no transfers.
+            templates.ensure_defaults(artifact)
+            drafts = templates.collect_template_drafts(artifact, metadata or {})
+            for draft in drafts:
+                if draft["kind"] != "published":
+                    continue
+                # Published drafts initially carry repository-relative paths.
+                # Materialize their already-inspected contents so runtime flags
+                # never point at a relative/nonexistent repository filename.
+                draft["file_path"] = None
+                if draft.get("content") is not None:
+                    template_path = (
+                        self.store.root
+                        / "templates"
+                        / artifact["id"]
+                        / (identity(draft["content"]) + ".jinja")
+                    )
+                    template_path.parent.mkdir(parents=True, exist_ok=True)
+                    template_path.write_text(draft["content"], encoding="utf-8")
+                    draft["file_path"] = str(template_path)
+            templates.create_template_assets(
+                self.store,
+                artifact["id"],
+                drafts,
+            )
+            self.store.put("artifact", artifact)
+        for row in rows:
+            self._set_file(
+                repo,
+                revision,
+                row["name"],
+                status=row["status"],
+                registered_artifact_id=artifact["id"],
+            )
+
+    async def recover_downloaded_models(self):
+        """Recover pre-registration GGUF downloads without contacting upstream.
+
+        Split names encode the full required shard set. Unidentified safetensors
+        cannot safely be reconstructed from an incomplete inventory alone.
+        """
+        inventories = {}
+        for row in self.store.list("downloaded_file"):
+            inventories.setdefault((row["repo"], row["source_revision"]), []).append(
+                row
+            )
+        for (repo, revision), rows in inventories.items():
+            manifest = manifests.build_manifest(
+                repo,
+                revision,
+                [
+                    {
+                        "name": r["name"],
+                        "size": r.get("size_bytes"),
+                        "sha256": r.get("sha256"),
+                    }
+                    for r in rows
+                ],
+            )
+            errors = await self._register_downloaded_models(
+                repo, revision, manifest, None
+            )
+            if errors:
+                self.store.event("model_registration_failed", {"errors": errors})
 
     def _file_statuses(self, repo, resolved):
         """Current local acquisition status per file at (repo, resolved)."""
@@ -657,9 +840,16 @@ class Jobs:
         existing = self._get_file(repo, resolved, name)
         data = manifests.downloaded_file_record(repo, resolved, name)
         if existing is not None:
-            for key in ("group_id", "size_bytes", "sha256", "local_path", "error"):
+            for key in (
+                "group_id",
+                "size_bytes",
+                "sha256",
+                "local_path",
+                "error",
+                "registered_artifact_id",
+            ):
                 if key not in overrides:
-                    data[key] = existing[key]
+                    data[key] = existing.get(key)
         data.update(overrides)
         data["id"] = downloaded_file_id(repo, resolved, name)
         return self.store.put(
@@ -676,7 +866,10 @@ class Jobs:
         metadata = await self.hf_files(repo, revision)
         resolved = metadata["revision"]
         manifest = manifests.build_manifest(
-            repo, resolved, metadata["files"], bundle_map
+            repo,
+            resolved,
+            metadata["files"],
+            bundle_map if bundle_map is not None else metadata.get("bundle_map"),
         )
         statuses = self._file_statuses(repo, resolved)
 

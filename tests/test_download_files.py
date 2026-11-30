@@ -8,6 +8,8 @@ faked at the client / SDK boundaries, matching the Stage-1
 
 import asyncio
 import hashlib
+import json
+import struct
 from types import SimpleNamespace
 
 import httpx
@@ -93,7 +95,9 @@ async def test_interrupted_file_can_be_retried(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_download_files_registers_per_file_no_artifact(tmp_path, monkeypatch):
+async def test_unbundled_weights_and_companions_remain_file_inventory(
+    tmp_path, monkeypatch
+):
     files = [
         hf_file("model.safetensors"),
         hf_file("mmproj.gguf"),
@@ -118,8 +122,8 @@ async def test_download_files_registers_per_file_no_artifact(tmp_path, monkeypat
     assert rows["model.safetensors"]["sha256"]
     assert rows["config.json"]["sha256"] is None
     assert rows["model.safetensors"]["local_path"] == CACHE + "model.safetensors"
-    # Independent acquisition registers inventory only: no deployable artifact
-    # and no deployment is created or enabled.
+    # Unidentified safetensors files and companions are not complete models.
+    # Acquisition never creates or enables a deployment.
     assert store.list("artifact") == []
     assert store.list("deployment") == []
     # Deterministic (repo, revision, path) identity.
@@ -380,3 +384,261 @@ async def test_download_files_endpoint_requires_selection_and_sha(
             headers=headers,
         )
         assert r.status_code == 400
+
+
+@pytest.mark.parametrize("split", [False, True])
+async def test_complete_download_is_installed_and_recovery_respects_removal(
+    tmp_path, monkeypatch, split
+):
+    names = (
+        ["model-00001-of-00002.gguf", "model-00002-of-00002.gguf"]
+        if split
+        else ["model.gguf"]
+    )
+    weights = b"GGUF" + struct.pack("<IQQ", 3, 0, 0)
+    digest = hashlib.sha256(weights).hexdigest()
+    files = [{"name": n, "size": len(weights), "sha256": digest} for n in names]
+    jobs, store = make_jobs(tmp_path, files, monkeypatch)
+    calls = []
+
+    def download(**kw):
+        calls.append(kw["filename"])
+        path = tmp_path / kw["filename"]
+        path.write_bytes(weights)
+        return str(path)
+
+    monkeypatch.setattr(jobs_module, "hf_hub_download", download)
+    job = store.put("job", {"id": "install", "state": "RUNNING"})
+    manifest = manifests.build_manifest(REPO, SHA, files)
+    await jobs.download_files(job["id"], REPO, SHA, complete_ids(manifest))
+    (artifact,) = store.list("artifact")
+    assert artifact["source"] == "huggingface"
+    assert artifact["repo"] == REPO and artifact["source_revision"] == SHA
+    assert artifact["format"] == "gguf"
+    assert artifact["size_bytes"] == len(weights) * len(names)
+    assert store.list("deployment") == []
+    if split:
+        assert [s["name"] for s in artifact["metadata"]["shards"]] == names
+    assert all(
+        r["registered_artifact_id"] == artifact["id"]
+        for r in store.list("downloaded_file")
+    )
+
+    # The ordinary Installed API now exposes the artifact and its detail data.
+    app = create_app(store.root)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        models = (await client.get("/api/registry/models")).json()
+        assert models[0]["id"] == artifact["id"]
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        removed = await client.post(
+            f"/api/registry/models/{artifact['id']}/delete",
+            json={},
+            headers={"X-Menagerie-Token": token},
+        )
+        assert removed.status_code == 200
+    await jobs.recover_downloaded_models()
+    assert store.list("artifact") == []
+    # Acquiring a different file from the same repo must not resurrect it either.
+    files.append(hf_file("notes.txt", verified=False))
+    await jobs.download_files(job["id"], REPO, SHA, ["notes.txt"])
+    assert store.list("artifact") == []
+    # Explicitly downloading again re-registers cached bytes, without transfers.
+    await jobs.download_files(job["id"], REPO, SHA, complete_ids(manifest))
+    assert len(store.list("artifact")) == 1
+    assert calls == names + ["notes.txt"]
+
+
+async def test_legacy_inventory_recovery_excludes_partial_and_companion(
+    tmp_path, monkeypatch
+):
+    jobs, store = make_jobs(tmp_path, [], monkeypatch)
+    weights = b"GGUF" + struct.pack("<IQQ", 3, 0, 0)
+    for name in ["model.gguf", "partial-00001-of-00002.gguf", "mmproj.gguf"]:
+        path = tmp_path / name
+        path.write_bytes(weights)
+        jobs._set_file(REPO, SHA, name, status="downloaded", local_path=str(path))
+    await jobs.recover_downloaded_models()
+    (artifact,) = store.list("artifact")
+    assert artifact["name"] == "model"
+    await jobs.recover_downloaded_models()
+    assert len(store.list("artifact")) == 1
+
+
+async def test_failed_shard_stays_uninstalled_until_retry(tmp_path, monkeypatch):
+    names = ["model-00001-of-00002.gguf", "model-00002-of-00002.gguf"]
+    files = [hf_file(n, verified=False) for n in names]
+    jobs, store = make_jobs(tmp_path, files, monkeypatch)
+    calls = []
+
+    def download(**kw):
+        name = kw["filename"]
+        calls.append(name)
+        if name == names[1] and calls.count(name) == 1:
+            raise OSError("Synthetic failure")
+        path = tmp_path / name
+        path.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0))
+        return str(path)
+
+    monkeypatch.setattr(jobs_module, "hf_hub_download", download)
+    job = store.put("job", {"id": "retry", "state": "RUNNING"})
+    selected = complete_ids(manifests.build_manifest(REPO, SHA, files))
+    first = await jobs.download_files(job["id"], REPO, SHA, selected)
+    assert first["failed"] == 1 and not store.list("artifact")
+    await jobs.recover_downloaded_models()
+    assert not store.list("artifact")
+    await jobs.download_files(job["id"], REPO, SHA, selected)
+    assert len(store.list("artifact")) == 1
+    assert calls.count(names[0]) == 1
+
+
+async def test_safetensors_bundle_is_registered_only_when_complete(
+    tmp_path, monkeypatch
+):
+    names = [
+        "config.json",
+        "model.safetensors",
+        "tokenizer_config.json",
+        "chat_template.jinja",
+    ]
+    jobs, store = make_jobs(
+        tmp_path, [hf_file(n, verified=False) for n in names], monkeypatch
+    )
+    bundle_map = {"Model snapshot": names}
+    calls = []
+
+    async def metadata(repo, revision):
+        return {
+            "repo": repo,
+            "revision": revision,
+            "files": [hf_file(n, verified=False) for n in names],
+            "contents": {"chat_template.jinja": "synthetic published template"},
+        }
+
+    jobs.hf_files = metadata
+
+    def download(**kw):
+        name = kw["filename"]
+        calls.append(name)
+        path = tmp_path / "snapshot" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(
+            '{"model_type":"synthetic"}'
+            if name == "config.json"
+            else '{"chat_template":"synthetic template"}'
+            if name.endswith(".json")
+            else "synthetic weights"
+        )
+        return str(path)
+
+    monkeypatch.setattr(jobs_module, "hf_hub_download", download)
+    job = store.put("job", {"id": "snapshot", "state": "RUNNING"})
+    await jobs.download_files(
+        job["id"], REPO, SHA, ["bundle-Model snapshot"], bundle_map
+    )
+    (artifact,) = store.list("artifact")
+    assert artifact["format"] == "safetensors"
+    assert artifact["architecture"] == "synthetic"
+    assert artifact["name"] == REPO
+    assert store.list("template")
+    published = next(t for t in store.list("template") if t["kind"] == "published")
+    assert (
+        jobs_module.Path(published["file_path"]).read_text()
+        == "synthetic published template"
+    )
+    await jobs.download_files(
+        job["id"], REPO, SHA, ["bundle-Model snapshot"], bundle_map
+    )
+    assert len(store.list("artifact")) == 1
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("indexed", [False, True])
+async def test_catalog_identifies_snapshot_without_absorbing_other_weights(
+    tmp_path, monkeypatch, indexed
+):
+    weights = (
+        ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+        if indexed
+        else ["model.safetensors"]
+    )
+    names = ["config.json", "tokenizer_config.json", "adapter.safetensors", *weights]
+    if indexed:
+        names.append("model.safetensors.index.json")
+    monkeypatch.setattr(
+        jobs_module,
+        "HfApi",
+        lambda: SimpleNamespace(
+            model_info=lambda *a, **kw: SimpleNamespace(
+                sha=SHA,
+                siblings=[
+                    SimpleNamespace(rfilename=n, size=100, lfs=None) for n in names
+                ],
+            )
+        ),
+    )
+
+    def response(request):
+        body = (
+            {"weight_map": {str(i): n for i, n in enumerate(weights)}}
+            if request.url.path.endswith("index.json")
+            else {}
+        )
+        return httpx.Response(200, text=json.dumps(body))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(response)) as client:
+        jobs = Jobs(SimpleNamespace(store=Store(tmp_path / "state"), client=client))
+        metadata = await jobs.hf_files(REPO, SHA)
+        assert set(metadata["bundle_map"]["Model snapshot"]) == set(names) - {
+            "adapter.safetensors"
+        }
+        manifest = await jobs.manifest(REPO, SHA)
+        snapshot = next(g for g in manifest["groups"] if g["kind"] == "safetensors")
+        assert snapshot["complete"]
+        assert "adapter.safetensors" not in snapshot["required"]
+
+
+async def test_installed_companions_come_from_pinned_inventory(tmp_path):
+    app = create_app(tmp_path / "state")
+    store = app.state.store
+    store.put(
+        "artifact",
+        {
+            "id": "model",
+            "name": "model",
+            "format": "gguf",
+            "source": "huggingface",
+            "repo": REPO,
+            "source_revision": SHA,
+            "metadata": {},
+        },
+    )
+    jobs = Jobs(SimpleNamespace(store=store))
+    for repo, revision, name in [
+        (REPO, SHA, "vision.mmproj"),
+        (REPO, SHA, "missing-mmproj.gguf"),
+        (REPO, "b" * 40, "wrong-revision-mmproj.gguf"),
+        ("other/repo", SHA, "wrong-repo-mmproj.gguf"),
+        (REPO, SHA, "unrelated.gguf"),
+    ]:
+        path = tmp_path / name
+        if not name.startswith("missing"):
+            path.write_bytes(b"synthetic companion")
+        jobs._set_file(
+            repo,
+            revision,
+            name,
+            status="downloaded",
+            local_path=str(path),
+            size_bytes=19,
+        )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        for endpoint in ["/api/models", "/api/registry/models"]:
+            (model,) = (await client.get(endpoint)).json()
+            companions = {f["name"]: f for f in model["companion_files"]}
+            assert set(companions) == {"vision.mmproj", "missing-mmproj.gguf"}
+            assert companions["vision.mmproj"]["status"] == "downloaded"
+            assert companions["missing-mmproj.gguf"]["status"] == "missing"

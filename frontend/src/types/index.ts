@@ -159,6 +159,11 @@ export type Artifact = {
   discovered_capabilities?: DiscoveredCapabilities;
   template_default?: TemplateSelection | null;
   templates?: TemplateAssetPublic[];
+  companion_files?: {
+    name: string;
+    size_bytes?: number | null;
+    status: string;
+  }[];
 };
 export type RuntimeCapabilities = {
   formats?: string[];

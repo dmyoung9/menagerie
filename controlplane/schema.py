@@ -99,8 +99,8 @@ class DownloadedFile(Record):
     """A single file acquired from a repository snapshot.
 
     The acquired-file record, kept distinct from the deployable :class:`Artifact`
-    and from deployment configuration: acquiring a file neither creates nor
-    enables a model. One record per repository file path; the same file may be
+    and from deployment configuration: complete model downloads are registered
+    separately, but never enabled. One record per repository file path; the same file may be
     shared across many deployments without copying bytes. Revision identity is
     part of the key, so changing revisions never silently applies old selection
     to new bytes. (The store-injected row ``revision`` is a separate integer and
@@ -115,6 +115,9 @@ class DownloadedFile(Record):
     status: AcquisitionStatus = "not_downloaded"
     local_path: str | None = None
     error: str | None = None
+
+    # Retained after artifact deletion so startup recovery does not resurrect it.
+    registered_artifact_id: str | None = None
 
 
 class TemplateAsset(Record):

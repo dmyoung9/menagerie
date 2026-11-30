@@ -1,23 +1,23 @@
 # Editing deployments
 
-Deployments are created and edited with the same data and naming semantics. In the
-pool-first model every model is a **member of a serving pool**; there are no standalone
-deployments. On the Deployments page the page head offers two page-level actions:
+Start with **Set up model** on Deployments or an installed model. The same wizard
+opens with the selected weights prefilled. Deployments lists configured models;
+Enabled and Disabled refer to each model's client availability, not its pool.
+**Load model** opens launch review for that model. Saving or visiting setup never
+installs an engine, runs inference, or starts a runtime by itself.
 
-- **New pool** opens a pool wizard that creates an empty pool.
-- **New deployment** opens the setup wizard for a member that joins an *existing* pool.
-
-The wizard does **not** create pools inline — a pool must already exist, and **New
-deployment** offers a **Pool** selector for the member to join. The old **Add model**
-action is retired. In the zero-pool empty state, **Create a pool** appears as the
-primary action. **Create deployment** on an installed model card opens the same
-wizard directly, with that model preselected. Creating a deployment saves its
-configuration; it does not load models until you choose a loading action.
+Setup reuses a sole compatible, enabled, unloaded pool with no pending changes.
+If none is eligible, it proposes a separate runtime, created atomically with the
+model when you save. Existing models are not stopped to make membership changes.
+Multiple eligible pools require a choice in **Runtime settings**; multiple engines
+for a separate runtime require an explicit engine choice. A suggested port avoids
+registered pool ports, but actual availability is checked during launch review.
+No suggestion establishes model fit or hardware compatibility.
 
 ## Creating a pool
 
-**New pool** (from the Deployments page head, or from **Create a pool** in the zero-pool
-empty state) opens a pool wizard. A pool is the serving unit: one installed native
+Pool management is optional: expand **Advanced: runtime pools** on Deployments,
+then choose **New pool**. A pool is the serving unit: one installed native
 runtime, one device, and one shared serving port. The wizard fields are:
 
 - **Name** — the pool's display name.
@@ -28,31 +28,30 @@ runtime, one device, and one shared serving port. The wizard fields are:
   reserves 8001 and 8017.
 
 **Create pool** saves the empty pool. No members are created yet; models join through
-**New deployment**.
+**Set up model**, using **Runtime settings** to select this pool.
 
 ## Setting up a model
 
-The **New deployment** wizard runs three steps — **Choose model**, **Review setup**,
+The **Set up model** wizard runs three steps — **Choose model**, **Review setup**,
 and **Make available**.
 
-- **Choose model** selects an installed model. The engine is inherited from the pool,
-  so there is no engine selection in this wizard. A note reads:
-  "The selected pool's runtime, device and policy are inherited."
+- **Choose model** selects installed weights.
   If no models are installed, the step shows **Add your first model** with
   **Discover models** and **Add from file**; the setup draft is retained through those
   detours.
 - **Review setup** shows the display name (helper: "Used throughout Menagerie and in
-  connected clients.") and API model, plus a **Pool** selector whose options are
-  "Join pool: {pool name}" and whose hint is "Joins the selected pool, including its
-  runtime, device and policy." Joining inherits the pool's residency, priority, idle
-  timeout, eviction consent, and queue timeout. There is no inline pool creation and no
-  **Pool name** / **Serving port** field here.
+  connected clients."), API model, context capacity, and the proposed runtime setup.
+  Reusing a pool preserves its device and availability policy. A separate runtime
+  uses engine-default device visibility and unloads after five idle minutes.
+  **Runtime settings** exposes the pool choice and separate-runtime port.
+  If no compatible engine is installed, **Install engine** visits Engines and
+  retains the model draft for return; installation still requires an explicit action.
 - **Make available** offers:
   - **Make available and load** — saves, enables, and proceeds through the required
     launch review, which lists any deployments that would unload; it does not send an
     inference test.
   - **Make available without loading** — enables on-demand use without an immediate load.
-  - **Save disabled** — saves the member disabled (advanced/secondary action).
+  - **More options → Save disabled** — saves the member disabled.
 - A load that requires unloading other work shows **Will unload** in the launch review
   before proceeding. A failed load keeps the saved configuration for review, with
   **View error**, **Edit setup**, and **Try again**.
@@ -92,15 +91,16 @@ pool-settings-only editor. It shows only the settings shared by every member:
   - **Advanced availability** — queue timeout and private port.
 - **Lifecycle owner** and **Maximum resident models**.
 
-Pool settings affect every pool member: "Shared engine, device visibility, loading
-policy and resident-model limit affect every pool member. Resource estimates are
-per-model advice, not individual shares of the pool process allocation. Unload the
-entire pool before editing." Changing the shared engine resets engine-specific options
-for every member and asks for confirmation.
+Pool settings affect every pool member. Resource estimates are per-model advice,
+not individual shares of the pool process allocation. Settings remain editable
+while loaded; applying them uses the reviewed pool-wide reload actions described
+below. Changing the shared engine resets engine-specific options for every member
+and asks for confirmation.
 
 ## Per-member enable/disable
 
-Each member row in a pool offers an **Enable** / **Disable** button that toggles that
+The configured-model list offers **Enable** or **Actions → Disable for clients**.
+Advanced pool rows also offer **Enable** / **Disable**, toggling that
 member's client availability via the pool's member enable endpoint. The confirmation
 dialog is titled **Enable {member}?** or **Disable {member}?** and explains the effect:
 "Enable this deployment for clients? It will not load immediately." or "Remove this

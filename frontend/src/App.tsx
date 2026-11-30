@@ -53,8 +53,8 @@ import { Connect, LaunchReview, PolicyEditor, SourceBuild } from './Operations';
 import {
   DeploymentSetEditor,
   MultiDeploymentDetail,
-  ServingTable,
   PoolSection,
+  ConfiguredModels,
 } from './ServingDeployments';
 import {
   ActivityFeed,
@@ -481,11 +481,16 @@ export default function App() {
     member_ids: [d.id],
   }));
   const running = deployments.filter((d) => d.state === 'READY');
-  // Every model belongs to a pool, so the deployments destination is a list of
-  // pools with their member models rather than a flat model table.
-  const pools = serving.filter((d): d is DeploymentSet => d.multi_model),
-    enabledPools = pools.filter((d) => d.enabled),
-    inactivePools = pools.filter((d) => !d.enabled);
+  const pools = serving.filter((d): d is DeploymentSet => d.multi_model);
+  const modelRows = deployments.map((model) => {
+    const owner = pools.find((pool) => pool.member_ids.includes(model.id));
+    return {
+      ...model,
+      member_availability: model.member_availability ?? owner?.enabled,
+    };
+  });
+  const enabledModels = modelRows.filter((d) => d.enabled);
+  const disabledModels = modelRows.filter((d) => !d.enabled);
   // A slice is only "pending" before its first successful answer; once a slice
   // has responded, refreshes keep its last-good data and must not re-gate the
   // destination.
@@ -620,6 +625,34 @@ export default function App() {
     modelId?: string;
     poolId?: string;
   } | null>(null);
+  const [engineDetour, setEngineDetour] = useState<{
+    returnTo: string;
+    recipeId?: string;
+    target?: 'model';
+  } | null>(null);
+  const resumePool = useCallback(() => {
+    if (!engineDetour) return;
+    go(engineDetour.returnTo);
+    setModalError('');
+    setModal(
+      engineDetour.target === 'model' && suspendedWizard
+        ? suspendedWizard
+        : { type: 'pool-wizard' },
+    );
+    if (engineDetour.target === 'model') setSuspendedWizard(null);
+    setEngineDetour(null);
+  }, [engineDetour, suspendedWizard]);
+  useEffect(() => {
+    if (
+      engineDetour?.recipeId &&
+      slices.runtimes.data.some(
+        (runtime) => runtime.managed?.recipe_id === engineDetour.recipeId,
+      )
+    ) {
+      resumePool();
+      setNotice('Engine installed. Continue setup.');
+    }
+  }, [engineDetour, slices.runtimes.data, resumePool]);
   const newDeployment = (modelId?: string, poolId?: string) => {
     open({ type: 'wizard', modelId, poolId });
   };
@@ -772,28 +805,30 @@ export default function App() {
                     <Button
                       variant="default"
                       type="button"
-                      onClick={() => newPool()}
-                    >
-                      <Plus size={16} />
-                      New pool
-                    </Button>
-                    <Button
-                      variant="outline"
-                      type="button"
                       onClick={() => newDeployment()}
                     >
-                      New deployment
+                      <Plus data-icon="inline-start" />
+                      Set up model
                     </Button>
                   </>
                 )}
-                {suspendedWizard && modal?.type !== 'wizard' && (
-                  <Button
-                    variant="outline"
-                    onClick={() => open(suspendedWizard)}
-                  >
-                    Return to setup
+                {engineDetour && (
+                  <Button variant="outline" type="button" onClick={resumePool}>
+                    {engineDetour.target === 'model'
+                      ? 'Return to model setup'
+                      : 'Return to pool setup'}
                   </Button>
                 )}
+                {suspendedWizard &&
+                  !engineDetour &&
+                  modal?.type !== 'wizard' && (
+                    <Button
+                      variant="outline"
+                      onClick={() => open(suspendedWizard)}
+                    >
+                      Return to setup
+                    </Button>
+                  )}
               </div>
             </div>
           )}
@@ -826,19 +861,16 @@ export default function App() {
                   </div>
                   <Card className="mb-5 min-w-0 gap-0 p-0">
                     <CardContent className="p-0">
-                      {enabledPools.length ? (
-                        <ServingTable
-                          rows={enabledPools}
-                          host={host}
+                      {enabledModels.length ? (
+                        <ConfiguredModels
+                          rows={enabledModels}
                           actions={actions}
-                          compact
-                          runtimes={data.runtimes}
                         />
                       ) : (
                         <Empty
                           title={
                             data.models?.length
-                              ? 'No enabled pools'
+                              ? 'Set up your first model'
                               : 'Add your first model'
                           }
                         >
@@ -852,7 +884,7 @@ export default function App() {
                             }
                           >
                             {data.models?.length
-                              ? 'Create deployment'
+                              ? 'Set up model'
                               : 'Discover models'}
                           </Button>
                           {!data.models?.length && (
@@ -1000,6 +1032,10 @@ export default function App() {
                         open({ type: 'local-model', path: '' })
                       }
                       discover={() => go('models/discover')}
+                      removed={() => void refreshSlices(['models'])}
+                      detailsSuspended={Boolean(
+                        modal || suspendedWizard || engineDetour,
+                      )}
                     />
                   ) : modelTab === 'Downloads' ? (
                     <Downloads jobs={jobs} models={data.models} />
@@ -1078,13 +1114,13 @@ export default function App() {
                   <>
                     <Tabs
                       items={[
-                        `Enabled (${enabledPools.length})`,
-                        `Disabled (${inactivePools.length})`,
+                        `Enabled (${enabledModels.length})`,
+                        `Disabled (${disabledModels.length})`,
                       ]}
                       value={
                         depView === 'inactive'
-                          ? `Disabled (${inactivePools.length})`
-                          : `Enabled (${enabledPools.length})`
+                          ? `Disabled (${disabledModels.length})`
+                          : `Enabled (${enabledModels.length})`
                       }
                       onChange={(t) =>
                         go('deployments/' + t.split(' ')[0].toLowerCase())
@@ -1093,56 +1129,77 @@ export default function App() {
                     <Input
                       className="search"
                       type="search"
-                      aria-label="Search pools"
-                      placeholder="Search pools and models…"
+                      aria-label="Search configured models"
+                      placeholder="Search models…"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                     />
-                    {(depView === 'inactive' ? inactivePools : enabledPools)
-                      .length ? (
-                      (depView === 'inactive' ? inactivePools : enabledPools)
-                        .filter((pool) =>
-                          (
-                            pool.name +
-                            ' ' +
-                            pool.members
-                              .map((m) => m.alias + ' ' + m.name)
-                              .join(' ')
-                          )
+                    {(depView === 'inactive'
+                      ? disabledModels
+                      : enabledModels
+                    ).filter((model) =>
+                      `${model.name} ${model.alias}`
+                        .toLowerCase()
+                        .includes(query.toLowerCase()),
+                    ).length ? (
+                      <ConfiguredModels
+                        rows={(depView === 'inactive'
+                          ? disabledModels
+                          : enabledModels
+                        ).filter((model) =>
+                          `${model.name} ${model.alias}`
                             .toLowerCase()
                             .includes(query.toLowerCase()),
-                        )
-                        .map((pool) => (
-                          <PoolSection
-                            key={pool.id}
-                            d={pool}
-                            data={data}
-                            host={host}
-                            actions={actions}
-                            changed={(text) =>
-                              completed(text, ['deployments', 'status'])
-                            }
-                          />
-                        ))
+                        )}
+                        actions={actions}
+                      />
                     ) : (
                       <Empty
                         title={
-                          pools.length
-                            ? depView === 'inactive'
-                              ? 'No disabled pools'
-                              : 'No enabled pools'
-                            : 'No pools yet'
+                          query
+                            ? 'No matching models'
+                            : deployments.length
+                              ? depView === 'inactive'
+                                ? 'No disabled models'
+                                : 'No enabled models'
+                              : 'Set up your first model'
                         }
                       >
                         <Button
                           variant="default"
                           type="button"
-                          onClick={() => newPool()}
+                          onClick={() => newDeployment()}
                         >
-                          Create a pool
+                          Set up model
                         </Button>
                       </Empty>
                     )}
+                    <details className="mt-5">
+                      <summary>Advanced: runtime pools</summary>
+                      <p className="muted">
+                        Shared engine, device and restart settings. Unloading a
+                        pool affects all of its models.
+                      </p>
+                      <Button
+                        variant="outline"
+                        type="button"
+                        onClick={() => newPool()}
+                      >
+                        New pool
+                      </Button>
+                      {pools.map((pool) => (
+                        <PoolSection
+                          key={pool.id}
+                          d={pool}
+                          data={data}
+                          host={host}
+                          actions={actions}
+                          changed={(text) =>
+                            completed(text, ['deployments', 'status'])
+                          }
+                        />
+                      ))}
+                    </details>
                   </>
                 ))}
               {page === 'activity' && (
@@ -1155,6 +1212,11 @@ export default function App() {
               )}
               {page === 'settings' && (
                 <SettingsPage
+                  engineQueued={(recipeId) =>
+                    setEngineDetour((current) =>
+                      current ? { ...current, recipeId } : null,
+                    )
+                  }
                   tab={settingsTab}
                   data={data}
                   status={status}
@@ -1223,12 +1285,21 @@ export default function App() {
           acquireModel={(local) => {
             if (modal?.type === 'wizard') setSuspendedWizard(modal);
             close();
-            go('models');
+            go(local ? 'models' : 'models/discover');
             if (local) open({ type: 'local-model', path: '' });
           }}
           newPool={() => {
-            close();
+            if (modal?.type === 'wizard') setSuspendedWizard(modal);
             open({ type: 'pool-wizard' });
+          }}
+          installEngine={() => {
+            if (modal?.type === 'wizard') setSuspendedWizard(modal);
+            setEngineDetour({
+              returnTo: window.location.hash.slice(2) || 'deployments',
+              target: 'model',
+            });
+            close();
+            go('settings/engines');
           }}
           created={(row) => {
             void refreshSlices(affectedSlices('deployments'));
@@ -1266,13 +1337,34 @@ export default function App() {
           }}
         />
       )}
-      {modal?.type === 'pool-wizard' && (
+      {(modal?.type === 'pool-wizard' ||
+        (engineDetour && engineDetour.target !== 'model')) && (
         <PoolWizard
           data={data}
-          close={close}
-          saved={(id) => {
-            completed('Pool created', affectedSlices('deployment_set'));
-            go('deployments/' + id);
+          suspended={modal?.type !== 'pool-wizard'}
+          installEngine={() => {
+            setEngineDetour({
+              returnTo: window.location.hash.slice(2) || 'deployments',
+            });
+            close();
+            go('settings/engines');
+          }}
+          close={() => {
+            if (suspendedWizard) {
+              open(suspendedWizard);
+              setSuspendedWizard(null);
+            } else close();
+          }}
+          saved={async (id) => {
+            if (suspendedWizard) {
+              await refreshSlices(affectedSlices('deployment_set'));
+              open({ ...suspendedWizard, poolId: id });
+              setSuspendedWizard(null);
+              setNotice('Pool created');
+            } else {
+              completed('Pool created', affectedSlices('deployment_set'));
+              go('deployments/' + id);
+            }
           }}
         />
       )}
@@ -1596,7 +1688,7 @@ export default function App() {
                     type="button"
                     onClick={() => newDeployment(modal.value.id)}
                   >
-                    Create deployment
+                    Set up model
                   </Button>
                 </div>
               </>

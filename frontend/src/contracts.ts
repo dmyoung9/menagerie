@@ -217,6 +217,15 @@ export const artifact = d.object<T.Artifact>({
   discovered_capabilities: opt(discoveredCapabilities),
   template_default: opt(d.nullable(templateSelection)),
   templates: opt(d.array(templateAssetPublic)),
+  companion_files: opt(
+    d.array(
+      d.object({
+        name: d.string,
+        size_bytes: maybeNumber,
+        status: d.string,
+      }),
+    ),
+  ),
 });
 export const runtimeCapabilities = d.object<T.RuntimeCapabilities>({
   features: opt(d.record(capability)),

@@ -12,7 +12,7 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
     page.getByText('Unload Example idle', { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('cell', { name: '—', exact: true }).first(),
+    page.getByRole('columnheader', { name: 'Availability', exact: true }),
   ).toBeVisible();
   expect(
     await page.locator('[data-slot="chart"] svg path').count(),
@@ -75,7 +75,7 @@ test('dialogs trap and restore focus; menus use keyboard navigation and fit the 
   await page.keyboard.press('ArrowDown');
   const menu = page.getByRole('menu');
   await expect(
-    menu.getByRole('menuitem', { name: 'Edit', exact: true }),
+    menu.getByRole('menuitem', { name: 'Edit settings', exact: true }),
   ).toBeFocused();
   const box = (await menu.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
@@ -83,7 +83,9 @@ test('dialogs trap and restore focus; menus use keyboard navigation and fit the 
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   await trigger.click();
-  await menu.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await menu
+    .getByRole('menuitem', { name: 'Edit settings', exact: true })
+    .click();
   await expect(page).toHaveURL(/\/idle\/configuration$/);
   await openIdentity(page);
   await expect(page.getByLabel('Display name', { exact: true })).toBeVisible();
@@ -118,7 +120,7 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
 }) => {
   const opener = page
     .locator('.page-head')
-    .getByRole('button', { name: 'New deployment', exact: true });
+    .getByRole('button', { name: 'Set up model', exact: true });
   await page.goto('/#/deployments');
 
   // No changes yet: Escape closes the wizard and returns focus to the trigger.
@@ -133,11 +135,7 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog.getByLabel('Name', { exact: true }).fill('Unsaved deployment');
-  // Joins the starter pool; the pool owns the runtime/device/port, so there are
-  // no inline pool fields to fill in the wizard.
-  await dialog
-    .getByLabel('Pool', { exact: true })
-    .selectOption({ label: 'Join pool: Example pool' });
+  // The sole eligible pool is suggested without an infrastructure step.
   expect(
     await page.evaluate(() => {
       const event = new Event('beforeunload', { cancelable: true });
@@ -212,7 +210,7 @@ test('multi-model controls preserve payloads, failed input, invalid JSON and sli
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .getByRole('button', { name: 'Set up model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -287,7 +285,7 @@ test('multi-model controls preserve payloads, failed input, invalid JSON and sli
   await navigate(page, 'Deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .getByRole('button', { name: 'Set up model', exact: true })
     .click();
   const wizard = page.getByRole('dialog');
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -573,11 +571,12 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   await navigate(page, 'Deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .getByRole('button', { name: 'Set up model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   // Wizard select: choose a pool through the value, not a DOM option click.
+  await dialog.getByText('Runtime settings', { exact: true }).click();
   const poolSelect = dialog.getByLabel('Pool', { exact: true });
   await poolSelect.selectOption({ label: 'Join pool: Example pool' });
   await expect(poolSelect).toContainText('Join pool: Example pool');
@@ -637,14 +636,11 @@ for (const width of [1440, 390])
     await navigate(page, 'Deployments');
     await page
       .locator('.page-head')
-      .getByRole('button', { name: 'New deployment', exact: true })
+      .getByRole('button', { name: 'Set up model', exact: true })
       .click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
     await dialog.getByLabel('Name', { exact: true }).fill('Surface');
-    await dialog
-      .getByLabel('Pool', { exact: true })
-      .selectOption({ label: 'Join pool: Example pool' });
     await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(
       dialog.getByRole('heading', { name: 'Resource preview', exact: true }),

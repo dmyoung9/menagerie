@@ -45,6 +45,7 @@ import { ChatTemplateSettings } from './ChatTemplateSettings';
 import { DraftFormProvider, useDraftForm } from './use-draft-form';
 import { useSuggestedAlias } from './hooks/use-suggested-alias';
 import { localAliasFallback, type IdentifierMode } from './alias-suggestion';
+import { setupPlacement } from './setup-placement';
 
 type ContextMode = 'default' | 'automatic' | 'custom';
 const setupSteps = [
@@ -90,6 +91,7 @@ export function DeploymentWizard({
   created,
   acquireModel,
   newPool,
+  installEngine,
   suspended = false,
   onConnect,
 }: {
@@ -100,6 +102,7 @@ export function DeploymentWizard({
   created: (row: Deployment) => void;
   acquireModel: (local: boolean) => void;
   newPool: () => void;
+  installEngine: () => void;
   suspended?: boolean;
   onConnect: () => void;
 }) {
@@ -135,9 +138,12 @@ export function DeploymentWizard({
   const [context, setContext] = useState(8192),
     [parallel, setParallel] = useState(1);
   const [contextMode, setContextMode] = useState<ContextMode>('default');
-  const [placement, setPlacement] = useState<`pool:${string}` | ''>(
+  const [placement, setPlacement] = useState<string>(
     poolId ? `pool:${poolId}` : '',
   );
+  useEffect(() => {
+    if (poolId) setPlacement(`pool:${poolId}`);
+  }, [poolId]);
   const [catalog, setCatalog] = useState<ModelCatalog>({
     model: {
       capabilities: {
@@ -174,58 +180,54 @@ export function DeploymentWizard({
     [invalid, setInvalid] = useState<Record<string, boolean>>({});
   const [templateOverride, setTemplateOverride] =
     useState<TemplateSelection | null>(null);
-  const usedPorts = new Set((data.deployments || []).map((d) => d.port));
-  const [advanced, setAdvanced] = useState<DeploymentDraft>({
+  const [advanced] = useState<DeploymentDraft>({
     ...defaults.deployments,
     allow_eviction: true,
     runtime_assignment: 'automatic',
-    port:
-      Array.from({ length: 50000 }, (_, i) => 8120 + i).find(
-        (p) => !usedPorts.has(p),
-      ) ?? 0,
+    port: null,
   });
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const artifact = data.models?.find((m) => m.id === artifactId);
-  const engines = (data.runtimes || []).filter(
-    (r) =>
-      artifact !== undefined &&
-      r.capabilities?.formats?.includes(artifact.format),
+  const suggestedPlacement = setupPlacement(
+    artifact?.format,
+    data.runtimes || [],
+    data.serving || [],
   );
+  const engines = suggestedPlacement.engines;
+  const effectivePlacement = placement || suggestedPlacement.placement;
+  const newRuntimeId = runtimeId || suggestedPlacement.runtimeId;
+  const newPoolPort = suggestedPlacement.port;
 
-  const availablePools = (data.serving || [])
-    .filter((d) => d.multi_model && d.engine_pool !== false)
-    .map((d) => ({
-      id: d.id,
-      name: d.name,
-      runtime_id: d.runtime_id || '',
-      gpu: d.gpu ?? null,
-      residency: d.residency || 'on-demand',
-      priority: d.priority ?? 50,
-      idle_timeout: d.idle_timeout ?? 300,
-      allow_eviction: d.allow_eviction ?? false,
-      queue_timeout: d.queue_timeout ?? 300,
-    }))
-    .filter((p) => {
-      if (p.id === poolId) return true;
-      const rt = (data.runtimes || []).find((r) => r.id === p.runtime_id);
-      return (
-        !artifact ||
-        !rt ||
-        (rt.capabilities?.formats || []).includes(artifact.format)
-      );
-    });
-  const selectedPoolId = placement.startsWith('pool:')
-    ? placement.slice(5)
+  const availablePools = suggestedPlacement.pools.map((d) => ({
+    id: d.id,
+    name: d.name,
+    runtime_id: d.runtime_id || '',
+    gpu: d.gpu ?? null,
+    residency: d.residency || 'on-demand',
+    priority: d.priority ?? 50,
+    idle_timeout: d.idle_timeout ?? 300,
+    allow_eviction: d.allow_eviction ?? false,
+    queue_timeout: d.queue_timeout ?? 300,
+  }));
+  const selectedPoolId = effectivePlacement.startsWith('pool:')
+    ? effectivePlacement.slice(5)
     : null;
-  const placementIncomplete = !selectedPoolId;
   const isEditing = Boolean(savedRow);
   const joinedPool = availablePools.find((p) => p.id === selectedPoolId);
   const poolRuntime = joinedPool
     ? (data.runtimes || []).find((r) => r.id === joinedPool.runtime_id)
     : undefined;
-  const runtime =
-    poolRuntime || engines.find((r) => r.id === runtimeId) || engines[0];
+  // Eligibility is for NEW membership only. Once saved, editing must keep the
+  // assigned engine/policy even when its pool becomes loaded or unavailable.
+  const runtime = savedRow
+    ? (data.runtimes || []).find((r) => r.id === savedRow.runtime_id)
+    : poolRuntime || engines.find((r) => r.id === newRuntimeId);
+  const placementIncomplete =
+    !savedRow &&
+    (effectivePlacement === 'new'
+      ? !runtime || newPoolPort === undefined
+      : !joinedPool);
   const schema = runtime?.capabilities?.schema || {};
   const memberPolicy = (): {
     residency: string;
@@ -234,16 +236,16 @@ export function DeploymentWizard({
     allow_eviction: boolean;
     queue_timeout: number;
   } => {
-    if (joinedPool)
+    const owner = savedRow || joinedPool;
+    if (owner)
       return {
-        residency: joinedPool.residency,
-        priority: joinedPool.priority,
-        idle_timeout: joinedPool.idle_timeout,
-        allow_eviction: joinedPool.allow_eviction,
-        queue_timeout: joinedPool.queue_timeout,
+        residency: owner.residency ?? 'on-demand',
+        priority: owner.priority ?? 50,
+        idle_timeout: owner.idle_timeout ?? 300,
+        allow_eviction: owner.allow_eviction ?? false,
+        queue_timeout: owner.queue_timeout ?? 300,
       };
-    // New deployments always join an existing pool, so the fallback below is
-    // only a guard for a path the UI no longer reaches.
+    // New owners use the same visible on-demand policy as model setup.
     return {
       residency: 'on-demand',
       priority: advanced.priority ?? 50,
@@ -369,6 +371,10 @@ export function DeploymentWizard({
         );
 
   async function save(mode: 'load' | 'none' | 'disabled') {
+    if (!runtime || (!savedRow && placementIncomplete)) {
+      setError('Choose a compatible runtime setup before saving.');
+      return;
+    }
     if (!displayName.trim()) {
       setError('Enter a name for this model.');
       return;
@@ -405,7 +411,20 @@ export function DeploymentWizard({
           enabled: mode !== 'disabled',
           // Placement is fixed once the member exists; the API only accepts
           // pool targeting when creating one.
-          ...(savedRow ? {} : { pool_id: selectedPoolId }),
+          ...(savedRow
+            ? {}
+            : joinedPool
+              ? { pool_id: joinedPool.id }
+              : {
+                  pool: {
+                    name: `${displayName} runtime`,
+                    enabled: true,
+                    runtime_id: runtime.id,
+                    gpu: null,
+                    port: newPoolPort,
+                    ...policy,
+                  },
+                }),
         },
       );
       setSavedRow(saved);
@@ -540,6 +559,9 @@ export function DeploymentWizard({
       setError('Enter a name for this model.');
       return;
     }
+    if (step === 0 && !placement && effectivePlacement) {
+      setPlacement(effectivePlacement);
+    }
     if (
       step === 1 &&
       contextMode === 'custom' &&
@@ -574,12 +596,12 @@ export function DeploymentWizard({
   if (suspended) return null;
   return (
     <Dialog
-      title={'New deployment'}
+      title="Set up model"
       close={close}
       busy={busy || launchBusy || testBusy}
       wide
     >
-      <ol className="steps" aria-label="New deployment">
+      <ol className="steps" aria-label="Set up model">
         {['Choose model', 'Review setup', 'Make available'].map((s, i) => (
           <li
             key={s}
@@ -637,6 +659,7 @@ export function DeploymentWizard({
                     onChange={(e) => {
                       setArtifactId(e.target.value);
                       setRuntimeId('');
+                      setPlacement('');
                       setExtra({});
                       setTemplateOverride(null);
                     }}
@@ -660,9 +683,12 @@ export function DeploymentWizard({
                     onChange={setTemplateOverride}
                   />
                 )}
-                <p className="muted">
-                  The selected pool's runtime, device and policy are inherited.
-                </p>
+                {!engines.length && (
+                  <p className="muted">
+                    This model needs a compatible installed engine. Continue to
+                    review setup for installation options.
+                  </p>
+                )}
               </>
             )}
             {step === 1 && (
@@ -689,48 +715,96 @@ export function DeploymentWizard({
                     </p>
                   </Field>
                 ) : (
-                  <Field
-                    label="Pool"
-                    hint={
-                      availablePools.length
-                        ? 'Joins the selected pool, including its runtime, device and policy.'
-                        : undefined
-                    }
-                  >
-                    {availablePools.length ? (
-                      <NativeSelect
-                        value={placement}
-                        onChange={(e) =>
-                          setPlacement(e.target.value as `pool:${string}`)
-                        }
-                      >
-                        <NativeSelectOption value="" disabled>
-                          Choose a pool…
-                        </NativeSelectOption>
-                        {availablePools.map((p) => (
-                          <NativeSelectOption key={p.id} value={'pool:' + p.id}>
-                            Join pool: {p.name}
-                          </NativeSelectOption>
-                        ))}
-                      </NativeSelect>
-                    ) : (
-                      <div className="empty">
-                        <h3>No pools to join</h3>
-                        <p className="muted">
-                          A model joins an existing runtime pool, which owns the
-                          shared runtime, device, port and policy. Create one
-                          first.
-                        </p>
-                        <Button
-                          variant="outline"
-                          type="button"
-                          onClick={newPool}
-                        >
-                          Create a pool
-                        </Button>
-                      </div>
+                  <>
+                    {effectivePlacement.startsWith('pool:') && !joinedPool && (
+                      <Alert>
+                        <AlertDescription>
+                          The selected runtime can no longer accept a model.
+                          Choose another setup in Runtime settings; no existing
+                          models will be stopped automatically.
+                        </AlertDescription>
+                      </Alert>
                     )}
-                  </Field>
+                    <p className="muted">
+                      {joinedPool
+                        ? `Uses ${joinedPool.name}. Its existing device and availability settings are preserved.`
+                        : effectivePlacement === 'new'
+                          ? 'Creates a separate runtime when you save. Existing models are not stopped or changed.'
+                          : 'Choose a runtime setup below. Existing models are not stopped or changed.'}
+                    </p>
+                    {effectivePlacement === 'new' && (
+                      <Field label="Engine">
+                        <NativeSelect
+                          required
+                          value={newRuntimeId}
+                          onChange={(e) => setRuntimeId(e.target.value)}
+                        >
+                          <NativeSelectOption value="">
+                            Choose an engine…
+                          </NativeSelectOption>
+                          {engines.map((engine) => (
+                            <NativeSelectOption
+                              key={engine.id}
+                              value={engine.id}
+                            >
+                              {engine.name}
+                            </NativeSelectOption>
+                          ))}
+                        </NativeSelect>
+                      </Field>
+                    )}
+                    {!engines.length && (
+                      <Button
+                        variant="outline"
+                        type="button"
+                        onClick={installEngine}
+                      >
+                        Install engine
+                      </Button>
+                    )}
+                    <details
+                      open={
+                        (availablePools.length > 1 && !effectivePlacement) ||
+                        (effectivePlacement.startsWith('pool:') && !joinedPool)
+                      }
+                    >
+                      <summary>Runtime settings</summary>
+                      <Field
+                        label="Pool"
+                        hint="Only unloaded, enabled, compatible pools can accept a model. Loaded pools are never stopped automatically."
+                      >
+                        <NativeSelect
+                          value={effectivePlacement}
+                          onChange={(e) => setPlacement(e.target.value)}
+                        >
+                          <NativeSelectOption value="" disabled>
+                            Choose a pool…
+                          </NativeSelectOption>
+                          <NativeSelectOption value="new">
+                            Separate runtime (new pool)
+                          </NativeSelectOption>
+                          {availablePools.map((p) => (
+                            <NativeSelectOption
+                              key={p.id}
+                              value={'pool:' + p.id}
+                            >
+                              Join pool: {p.name}
+                            </NativeSelectOption>
+                          ))}
+                        </NativeSelect>
+                      </Field>
+                      {effectivePlacement === 'new' && (
+                        <p className="muted">
+                          Serving port: {newPoolPort ?? 'No unassigned port'}.
+                          Device visibility uses the engine default. Port
+                          availability is checked during launch review.
+                        </p>
+                      )}
+                      <Button variant="outline" type="button" onClick={newPool}>
+                        Create a pool
+                      </Button>
+                    </details>
+                  </>
                 )}
 
                 {identifierMode === 'generated' ? (
@@ -927,30 +1001,6 @@ export function DeploymentWizard({
                 />
                 <details>
                   <summary>Advanced</summary>
-                  <Field
-                    label="Runtime pool"
-                    hint="Uses a compatible shared runtime when available."
-                  >
-                    <NativeSelect
-                      value={advanced.runtime_assignment}
-                      onChange={(e) =>
-                        setAdvanced((value) => ({
-                          ...value,
-                          runtime_assignment:
-                            e.target.value === 'dedicated'
-                              ? 'dedicated'
-                              : 'automatic',
-                        }))
-                      }
-                    >
-                      <NativeSelectOption value="automatic">
-                        Automatic assignment
-                      </NativeSelectOption>
-                      <NativeSelectOption value="dedicated">
-                        Dedicated runtime
-                      </NativeSelectOption>
-                    </NativeSelect>
-                  </Field>
                   <RuntimeSettings
                     engineSelected={Boolean(runtime)}
                     formPath="config"
@@ -1062,8 +1112,7 @@ export function DeploymentWizard({
                 type="submit"
                 disabled={
                   Object.values(invalid).some(Boolean) ||
-                  !runtime ||
-                  (step > 0 && placementIncomplete)
+                  (step > 0 && (!runtime || placementIncomplete))
                 }
               >
                 Continue
@@ -1145,9 +1194,12 @@ function MakeAvailableForm({
           >
             Make available without loading
           </Button>
-          <Button variant="outline" type="button" onClick={onSaveDisabled}>
-            Save disabled
-          </Button>
+          <details>
+            <summary>More options</summary>
+            <Button variant="outline" type="button" onClick={onSaveDisabled}>
+              Save disabled
+            </Button>
+          </details>
         </div>
       </div>
     </>

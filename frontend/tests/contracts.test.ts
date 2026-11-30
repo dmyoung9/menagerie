@@ -4,6 +4,40 @@ import * as contracts from '../src/contracts.ts';
 import { editable } from '../src/editor-state.ts';
 import { artifactLimits } from '../src/artifact-metadata.ts';
 
+test('artifact companion files validate acquired status and size', () => {
+  const model = {
+    id: 'model',
+    revision: 1,
+    name: 'Example',
+    format: 'gguf',
+    companion_files: [
+      { name: 'example.mmproj', status: 'downloaded', size_bytes: 1024 },
+    ],
+  };
+  assert.deepEqual(
+    contracts.artifact(model).companion_files,
+    model.companion_files,
+  );
+  assert.throws(
+    () =>
+      contracts.artifact({
+        ...model,
+        companion_files: [{ name: 'example.mmproj', status: false }],
+      }),
+    /status/,
+  );
+  assert.throws(
+    () =>
+      contracts.artifact({
+        ...model,
+        companion_files: [
+          { name: 'example.mmproj', status: 'downloaded', size_bytes: 'large' },
+        ],
+      }),
+    /size_bytes/,
+  );
+});
+
 test('parameter annotations remain additive and validate mode ownership', () => {
   assert.deepEqual(contracts.runtimeField({ type: 'integer' }), {
     type: 'integer',

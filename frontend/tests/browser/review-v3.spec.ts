@@ -99,6 +99,7 @@ test('interrupting requests requires an explicit unload action', async ({
   // exposes the Unload control (member rows only expose Load/Enable).
   fixture.sets[0].state = 'LOADING';
   await page.goto('/#/deployments');
+  await page.getByText('Advanced: runtime pools', { exact: true }).click();
   await page.getByRole('button', { name: 'Unload', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Active requests finish first');
