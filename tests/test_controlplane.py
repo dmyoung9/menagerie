@@ -332,6 +332,32 @@ async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
             assert not m.inflight["a"]
             rows = (await c.get("/api/history/requests")).json()
             assert len(rows) == 2 and any(r["data"]["ttft"] is not None for r in rows)
+            with store.connect() as db:
+                now = time.time()
+                db.executemany(
+                    "INSERT INTO requests VALUES(?,?,?,?)",
+                    [
+                        ("sibling", now, "b", '{"generation_tok_s":99}'),
+                        ("untimed", now, "a", '{"output_tokens":99,"latency":1}'),
+                        (
+                            "failed",
+                            now,
+                            "a",
+                            '{"generation_tok_s":99,"error":"failed"}',
+                        ),
+                        ("old", now - 7200, "a", '{"generation_tok_s":99}'),
+                    ],
+                )
+            response = await c.get("/api/deployments/a/throughput?hours=1")
+            assert response.status_code == 200
+            assert response.json() == [
+                {"ts": rows[1]["ts"], "prefill_tok_s": 200, "generation_tok_s": 50},
+                {"ts": rows[0]["ts"], "prefill_tok_s": 100, "generation_tok_s": 40},
+            ]
+            sibling = (await c.get("/api/deployments/b/throughput")).json()
+            assert sibling == [
+                {"ts": now, "prefill_tok_s": None, "generation_tok_s": 99}
+            ]
             response = await c.post(
                 "/v1/chat/completions", json={"model": "missing", "messages": []}
             )

@@ -706,6 +706,11 @@ export type HistoryRequest = {
     error?: string | null;
   } & UnknownRecord;
 };
+export type RequestThroughput = {
+  ts: number;
+  prefill_tok_s: number | null;
+  generation_tok_s: number | null;
+};
 export type HistorySession = {
   id: string;
   started_at: number;

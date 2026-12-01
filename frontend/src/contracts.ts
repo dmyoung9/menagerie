@@ -789,6 +789,11 @@ export const historyRequest = d.object<T.HistoryRequest>({
     error: maybeString,
   }),
 });
+export const requestThroughput = d.object<T.RequestThroughput>({
+  ts: d.number,
+  prefill_tok_s: d.nullable(d.number),
+  generation_tok_s: d.nullable(d.number),
+});
 export const historyActivation = d.object<T.HistoryActivation>({
   id: d.string,
   state: d.string,

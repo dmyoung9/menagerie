@@ -151,6 +151,55 @@ test('process ownership, RAM residency and per-GPU telemetry stay explicit', asy
   });
 });
 
+test('deployment and pool details show only the selected model’s measured throughput', async ({
+  page,
+  fixture,
+}) => {
+  const rates: Record<string, [number | null, number]> = {
+    ready: [181.5, 42.6],
+    idle: [null, 12.3],
+  };
+  await page.route('**/api/deployments/*/throughput?*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/')[3];
+    return route.fulfill({
+      json: rates[id]
+        ? [
+            {
+              ts: fixture.host.ts,
+              prefill_tok_s: rates[id][0],
+              generation_tok_s: rates[id][1],
+            },
+          ]
+        : [],
+    });
+  });
+  await page.goto('/#/deployments/ready');
+  const prefill = page.getByRole('list', { name: 'Prefill throughput legend' });
+  const generation = page.getByRole('list', {
+    name: 'Generation throughput legend',
+  });
+  await expect(prefill).toContainText('181.5 prompt tokens/s');
+  await expect(generation).toContainText('42.6 output tokens/s');
+  await expect(page.locator('.recharts-line-dot')).toHaveCount(2);
+  await expect(
+    page.getByText('12.3 output tokens/s', { exact: true }),
+  ).toHaveCount(0);
+
+  await page.goto('/#/deployments/pool');
+  const idle = page.locator('[data-slot="card"]').filter({
+    has: page.getByRole('heading', { name: 'Performance · Example idle' }),
+  });
+  await expect(
+    idle.getByText('12.3 output tokens/s', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    idle.getByRole('list', { name: 'Prefill throughput legend' }),
+  ).toContainText('—');
+  await expect(
+    idle.getByText('42.6 output tokens/s', { exact: true }),
+  ).toHaveCount(0);
+});
+
 test('history shows per-configuration measured counts, peaks and individual failed runs', async ({
   page,
   fixture,

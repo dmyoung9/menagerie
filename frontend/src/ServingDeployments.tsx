@@ -1155,7 +1155,7 @@ export function MultiDeploymentDetail({
       )}
       {tab === 'Models' &&
         d.members.map((m) => (
-          <DeploymentPerformance key={m.id} deployment={m} />
+          <DeploymentPerformance key={m.id} deployment={m} showModelName />
         ))}
       {tab === 'Models' &&
         [

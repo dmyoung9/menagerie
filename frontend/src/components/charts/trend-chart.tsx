@@ -30,6 +30,7 @@ export function TrendChart({
   maximum,
   limit,
   interval = 2,
+  discrete = false,
 }: {
   label: string;
   points: TrendPoint[];
@@ -38,11 +39,13 @@ export function TrendChart({
   maximum?: number;
   limit?: number;
   interval?: number;
+  discrete?: boolean;
 }) {
   const data: TrendPoint[] = [];
   for (const point of points) {
     const previous = data.at(-1);
     if (
+      !discrete &&
       previous &&
       (point.ts - previous.ts > interval * 3 || point.run !== previous.run)
     )
@@ -150,9 +153,15 @@ export function TrendChart({
                 key={l.key}
                 dataKey={l.key}
                 type="linear"
-                stroke={`var(--color-${l.key})`}
+                stroke={discrete ? 'none' : `var(--color-${l.key})`}
                 strokeWidth={2}
-                dot={points.length < 10 ? { r: 2 } : false}
+                dot={
+                  discrete
+                    ? { r: 2, fill: `var(--color-${l.key})` }
+                    : points.length < 10
+                      ? { r: 2 }
+                      : false
+                }
                 connectNulls={false}
                 isAnimationActive={false}
               />

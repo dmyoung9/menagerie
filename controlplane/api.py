@@ -3,6 +3,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -89,6 +90,23 @@ def host_view(manager, sample_seconds):
             or age > max(10, 2 * float(sample_seconds))
         ),
     }
+
+
+def measured_token_rate(value):
+    if type(value) in (int, float) and 0 <= value <= sys.float_info.max:
+        return value
+    return None
+
+
+def capture_request_timings(record, timings):
+    if isinstance(timings, dict):
+        for field, key in (
+            ("prefill_tok_s", "prompt_per_second"),
+            ("generation_tok_s", "predicted_per_second"),
+        ):
+            rate = measured_token_rate(timings.get(key))
+            if rate is not None:
+                record[field] = rate
 
 
 def create_app(state=None, dashboard_address=None, gateway_port=8001):
@@ -1701,6 +1719,33 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         return performance_samples(store, ident, max(1, min(hours, 2160)))
 
+    @app.get("/api/deployments/{ident}/throughput")
+    async def throughput(ident: str, hours: int = 24):
+        store.get("deployment", ident)
+        cutoff = time.time() - max(1, min(hours, 2160)) * 3600
+        with store.connect() as c:
+            rows = c.execute(
+                """SELECT ts,
+                          CASE WHEN json_type(data, '$.prefill_tok_s') IN ('integer', 'real')
+                               THEN json_extract(data, '$.prefill_tok_s') END AS prefill,
+                          CASE WHEN json_type(data, '$.generation_tok_s') IN ('integer', 'real')
+                               THEN json_extract(data, '$.generation_tok_s') END AS generation
+                   FROM requests
+                   WHERE deployment_id=? AND ts>=? AND json_extract(data, '$.error') IS NULL
+                     AND (json_type(data, '$.prefill_tok_s') IN ('integer', 'real')
+                       OR json_type(data, '$.generation_tok_s') IN ('integer', 'real'))
+                   ORDER BY ts DESC LIMIT 300""",
+                (ident, cutoff),
+            ).fetchall()
+        return [
+            {
+                "ts": row["ts"],
+                "prefill_tok_s": measured_token_rate(row["prefill"]),
+                "generation_tok_s": measured_token_rate(row["generation"]),
+            }
+            for row in reversed(rows)
+        ]
+
     @app.get("/api/events")
     async def events(after: int = 0):
         return store.events(after)
@@ -2462,12 +2507,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             try:
                 data = json.loads(await upstream.aread())
                 record["output_tokens"] = data.get("usage", {}).get("completion_tokens")
-                record["generation_tok_s"] = data.get("timings", {}).get(
-                    "predicted_per_second"
-                )
-                record["prefill_tok_s"] = data.get("timings", {}).get(
-                    "prompt_per_second"
-                )
+                capture_request_timings(record, data.get("timings"))
                 finish()
                 return JSONResponse(
                     data,
@@ -2511,6 +2551,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                     record["output_tokens"] = item["usage"].get(
                                         "completion_tokens"
                                     )
+                                capture_request_timings(record, item.get("timings"))
                             except ValueError:
                                 pass
                     if len(pending) > 1024 * 1024:

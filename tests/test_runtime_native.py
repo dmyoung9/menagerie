@@ -158,11 +158,19 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(tmp_pat
         assert session["pool_aggregate"]
         assert "--models-autoload" in session["argv"]
         assert session["argv"][session["argv"].index("--models-max") + 1] == "0"
-        response = await manager.client.post(
-            f"http://127.0.0.1:{manager.runtime_port(b)}/v1/chat/completions",
-            json={"model": "b", "messages": []},
-        )
-        assert response.status_code == 200
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/v1/chat/completions",
+                json={"model": "b", "messages": [], "stream": True},
+            )
+            assert response.status_code == 200
+            assert "[DONE]" in response.text
+            assert (await client.get("/api/deployments/a/throughput")).json() == []
+            (sample,) = (await client.get("/api/deployments/b/throughput")).json()
+            assert sample["prefill_tok_s"] == 200
+            assert sample["generation_tok_s"] == 50
         assert await manager.ready(b)
         b = store.get("deployment", "b")
         assert runtime_protocol.observation(store, b)["residency"] == "resident"
