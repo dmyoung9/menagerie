@@ -161,6 +161,7 @@ export type Artifact = {
   templates?: TemplateAssetPublic[];
 };
 export type RuntimeCapabilities = {
+  mechanisms?: { router?: boolean };
   formats?: string[];
   schema?: Record<string, RuntimeField>;
   features?: Record<string, Capability>;

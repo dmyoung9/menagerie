@@ -219,6 +219,7 @@ export const artifact = d.object<T.Artifact>({
   templates: opt(d.array(templateAssetPublic)),
 });
 export const runtimeCapabilities = d.object<T.RuntimeCapabilities>({
+  mechanisms: opt(d.object<{ router?: boolean }>({ router: opt(d.boolean) })),
   features: opt(d.record(capability)),
   sha256: opt(d.string),
   version: opt(d.string),

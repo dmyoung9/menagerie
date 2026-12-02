@@ -96,3 +96,18 @@ retain configuration snapshots, not model weights. See
 Contributors: API and storage invariants are described in
 [development](development.md#serving-deployment-contracts); test requirements are
 in [testing](testing.md).
+
+## Reusing a native runtime from ordinary setup
+
+When a new single-model, on-demand deployment uses a native engine with router
+support, Menagerie creates or reuses a compatible shared runtime. The models
+retain their individual settings and API IDs. Matching requires the same engine
+installation, visible devices, and availability policy. The router manages
+residency and local switching; existing coordinated groups and standalone
+deployments are not converted. Unsupported configurations keep their existing
+serving path.
+
+If a matching runtime is already running, saving asks before restarting it.
+Menagerie waits for current requests without cancelling them. A busy runtime can
+time out without applying the change. A restart clears cached context and the
+router loads models again on request.

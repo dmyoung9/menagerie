@@ -30,6 +30,7 @@ from .schema import (
     ResourcePreview,
     Runtime,
     Settings,
+    SharedModelSetup,
 )
 from .store import Store, encode, identity, uid
 from .version import VERSION
@@ -832,6 +833,166 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     @app.get("/api/profiles/{ident}/revisions")
     async def profile_revisions(ident: str):
         return store.history("profile", ident)
+
+    def shared_plan(body):
+        from . import shared_runtime
+
+        data = body.model_dump(exclude_none=True)
+        if data.get("id"):
+            raise Conflict("Shared runtime setup only creates new models")
+        owner, native = shared_runtime.choose(store, data)
+        active = bool(owner and any(m["state"] in ACTIVE for m in owner["members"]))
+        return (
+            data,
+            owner,
+            native,
+            active,
+            (shared_runtime.review(data, owner, active) if owner else None),
+        )
+
+    @app.post("/api/shared-model-setups/preview")
+    async def preview_shared_setup(body: Deployment):
+        async with manager.lock:
+            _, owner, _, active, token = shared_plan(body)
+            return {
+                "models": [m["name"] for m in owner["members"]] if owner else [],
+                "reload": active,
+                "token": token,
+            }
+
+    @app.post("/api/shared-model-setups")
+    async def save_shared_setup(body: SharedModelSetup):
+        # Catch a runtime change between review and save. Never implicitly
+        # turn an unloaded save into a reload or choose a different runtime.
+        async with manager.lock:
+            _, owner, _, active, token = shared_plan(body.deployment)
+            if token != body.reviewed_runtime:
+                raise Conflict("The runtime changed. Review the setup and try again.")
+            if owner and manager.draining.get(owner["id"]):
+                raise Conflict("The shared runtime is already unloading or changing")
+            if owner and active:
+                manager.draining[owner["id"]] = 1
+        claimed = owner["id"] if owner and active else None
+        try:
+            deadline = (
+                time.monotonic() + min(owner["queue_timeout"], 30)
+                if owner
+                else time.monotonic() + 30
+            )
+            while True:
+                async with manager.lock:
+                    data, current, native, running, token = shared_plan(body.deployment)
+                    if token != body.reviewed_runtime:
+                        raise Conflict(
+                            "The runtime changed. Review the setup and try again."
+                        )
+                    if claimed and manager.draining.get(claimed) != 1:
+                        raise Conflict("Another unload started; review the setup again")
+                    if current and manager.unit_busy(current):
+                        manager.request_changed.clear()
+                    else:
+                        # Validate the new model, alias and port before touching
+                        # the runtime. The transaction never exposes the probe.
+                        if running:
+                            with store.transaction() as c:
+                                c.execute("SAVEPOINT model_setup_probe")
+                                save_member(data.copy(), c=c)
+                                c.execute("ROLLBACK TO model_setup_probe")
+                                c.execute("RELEASE model_setup_probe")
+                            await manager._stop_unit_locked(
+                                current["id"], "Adding model to shared runtime"
+                            )
+                        try:
+                            with store.transaction() as c:
+                                saved = save_member(data, c=c)
+                                if native:
+                                    unit = (
+                                        store.get("deployment_set", current["id"], c)
+                                        if current
+                                        else {
+                                            "name": saved["name"],
+                                            "engine_pool": True,
+                                            "shared_native": True,
+                                            "max_loaded": 4,
+                                            "member_ids": [],
+                                        }
+                                        | {
+                                            k: saved[k]
+                                            for k in deployment_sets.POLICY_KEYS
+                                        }
+                                    )
+                                    stored = save_set(
+                                        unit
+                                        | {
+                                            "member_ids": [
+                                                *unit["member_ids"],
+                                                saved["id"],
+                                            ]
+                                        },
+                                        c=c,
+                                    )
+                                    saved = store.get("deployment", saved["id"], c)
+                            if running:
+                                manager.draining.pop(claimed, None)
+                                claimed = None
+                                manager.request_changed.set()
+                                await manager._activate_locked(stored["member_ids"])
+                            return saved
+                        except Exception as exc:
+                            if not running:
+                                raise
+                            manager.draining.pop(claimed, None)
+                            claimed = None
+                            manager.request_changed.set()
+                            # Membership was either not committed, or the new
+                            # launch failed and the Manager stopped its processes.
+                            with store.transaction() as c:
+                                before = [m["id"] for m in current["members"]]
+                                old = store.get("deployment_set", current["id"], c)
+                                added = set(old["member_ids"]) - set(before)
+                                if added:
+                                    store.put(
+                                        "deployment_set",
+                                        old | {"member_ids": before},
+                                        c=c,
+                                    )
+                                    for ident in added:
+                                        row = store.get("deployment", ident, c)
+                                        c.execute(
+                                            "DELETE FROM objects WHERE kind = 'deployment' AND id = ?",
+                                            (ident,),
+                                        )
+                                        c.execute(
+                                            "DELETE FROM objects WHERE kind = 'profile' AND id = ?",
+                                            (row["profile_id"],),
+                                        )
+                            try:
+                                await manager._activate_locked(before)
+                            except Exception as restore:
+                                raise Conflict(
+                                    "Adding the model failed, and the previous runtime could not be restarted: "
+                                    + redact(str(restore))
+                                ) from exc
+                            raise Conflict(
+                                "Adding the model failed. The previous runtime was restarted: "
+                                + redact(str(exc))
+                            ) from exc
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                await manager.wait_for_requests()
+        except TimeoutError as exc:
+            raise Conflict(
+                "Active requests did not finish in time. Retry when the runtime is idle."
+            ) from exc
+        finally:
+            if claimed:
+                async with manager.lock:
+                    remaining = manager.draining.get(claimed, 1) - 1
+                    if remaining:
+                        manager.draining[claimed] = remaining
+                    else:
+                        manager.draining.pop(claimed, None)
+                    manager.request_changed.set()
 
     @app.post("/api/deployments")
     async def deployment(body: Deployment, expected: int | None = None):

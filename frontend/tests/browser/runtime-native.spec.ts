@@ -92,3 +92,46 @@ test('native pool device visibility is edited once and saved for all members', a
       .size,
   ).toBe(1);
 });
+
+test('existing setup reviews a running shared runtime without adding a pool step', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.runtimes[0].execution_kind = 'native';
+  fixture.registry.runtimes[0].capabilities!.mechanisms = { router: true };
+  const submissions: unknown[] = [];
+  await page.route('**/api/shared-model-setups/preview', (route) =>
+    route.fulfill({
+      json: { models: ['First model'], reload: true, token: 'reviewed' },
+    }),
+  );
+  await page.route('**/api/shared-model-setups', (route) => {
+    submissions.push(route.request().postDataJSON());
+    return route.fulfill({ json: fixture.registry.deployments[0] });
+  });
+  await page.goto('/#/deployments');
+  await page
+    .getByRole('button', { name: 'New deployment', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'New deployment' });
+  await dialog.getByLabel('Name', { exact: true }).fill('Second model');
+  await dialog.getByRole('button', { name: 'Add model', exact: true }).click();
+  const save = dialog.getByRole('button', {
+    name: 'Save deployment',
+    exact: true,
+  });
+  await save.click();
+  const review = page.getByRole('alertdialog');
+  await expect(review.getByText(/wait for active requests/)).toBeVisible();
+  await review.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(submissions).toHaveLength(0);
+  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue(
+    'Second model',
+  );
+  await save.click();
+  await review.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(submissions).toMatchObject([
+    { deployment: { name: 'Second model' }, reviewed_runtime: 'reviewed' },
+  ]);
+});

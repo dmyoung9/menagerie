@@ -1,3 +1,4 @@
+import { saveModelSetup } from './shared-runtime-setup';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -497,8 +498,17 @@ export function DeploymentSetEditor({
             ...shared,
           }
         : value;
-      const result = await readApi(path, contracts.identity, payload);
-      saved(result.id);
+      const engine = data.runtimes?.find(
+        (runtime) => runtime.id === value.members[0]?.configuration?.runtime_id,
+      );
+      const result =
+        single &&
+        engine?.execution_kind === 'native' &&
+        engine.capabilities?.mechanisms?.router &&
+        shared.residency === 'on-demand'
+          ? await saveModelSetup(payload, true, confirm)
+          : await readApi(path, contracts.identity, payload);
+      if (result) saved(result.id);
     } catch (e) {
       setError(message(e));
     } finally {

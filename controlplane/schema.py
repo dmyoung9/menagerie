@@ -144,6 +144,12 @@ class Deployment(DeploymentPolicy):
     template_override: dict | None = None
 
 
+class SharedModelSetup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    deployment: Deployment
+    reviewed_runtime: str | None = None
+
+
 class DeploymentSet(DeploymentPolicy):
     name: str
     engine_pool: bool = False

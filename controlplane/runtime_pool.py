@@ -105,6 +105,7 @@ def launch_spec(unit, store, spec, settings, member_id):
     if member_id == owner["id"]:
         path.write_text(preset(unit, store), encoding="utf-8")
         path.chmod(0o600)
+    can_switch = unit["allow_eviction"] or unit.get("shared_native", False)
     spec["argv"] = [
         runtime["executable"],
         "--models-preset",
@@ -116,13 +117,13 @@ def launch_spec(unit, store, spec, settings, member_id):
         "--no-ui",
         "--metrics",
         "--models-max",
-        str(unit.get("max_loaded", 4) if unit["allow_eviction"] else 0),
+        str(unit.get("max_loaded", 4) if can_switch else 0),
         "--models-autoload",
     ]
     if "models-memory-margin" in runtime.get("capabilities", {}).get("flags", []):
         spec["argv"] += [
             "--models-memory-margin",
-            str(settings["gpu_headroom_mib"] if unit["allow_eviction"] else 0),
+            str(settings["gpu_headroom_mib"] if can_switch else 0),
         ]
     return spec
 

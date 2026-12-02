@@ -16,7 +16,8 @@ import {
 } from 'react';
 import { reconcileRuntimeOptions } from './runtime-options';
 import { readApi } from './ui';
-import { deployment } from './contracts';
+import { saveModelSetup } from './shared-runtime-setup';
+import { useConfirmation } from './hooks/use-confirmation';
 import { jsonObject, stringArray } from './contracts';
 import { Dialog, Field, JsonEdit, message, type Registry } from './ui';
 import { defaults } from './editor-state';
@@ -51,6 +52,7 @@ export function DeploymentWizard({
   created: (row: Deployment, load: boolean) => void;
   setupEngine: () => void;
 }) {
+  const { confirm, confirmation } = useConfirmation();
   const [step, setStep] = useState(0),
     [artifactId, setArtifactId] = useState(
       modelId || data.models?.[0]?.id || '',
@@ -212,17 +214,23 @@ export function DeploymentWizard({
         raw_args: args,
         catalog,
       };
-      const saved = await readApi('/api/deployments', deployment, {
-        ...advanced,
-        name: displayName,
-        configuration,
-        alias: apiAlias,
-        residency,
-        idle_timeout: idle,
-        template_override: templateOverride,
-        enabled: true,
-      });
-      created(saved, load);
+      const saved = await saveModelSetup(
+        {
+          ...advanced,
+          name: displayName,
+          configuration,
+          alias: apiAlias,
+          residency,
+          idle_timeout: idle,
+          template_override: templateOverride,
+          enabled: true,
+        },
+        runtime.execution_kind === 'native' &&
+          Boolean(runtime.capabilities?.mechanisms?.router) &&
+          residency === 'on-demand',
+        confirm,
+      );
+      if (saved) created(saved, load);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -252,6 +260,7 @@ export function DeploymentWizard({
       busy={busy}
       wide
     >
+      {confirmation}
       <ol className="steps" aria-label="Deployment setup">
         {['Model & engine', 'Configuration', 'Review'].map((s, i) => (
           <li
