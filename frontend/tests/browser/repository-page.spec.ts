@@ -69,7 +69,10 @@ test('renders the repository page, README card, and files table', async ({
   await page.goto(
     `/#/models/repo/${REPO}?revision=main&returnTo=models/discover`,
   );
-  await expect(page.getByRole('heading', { name: REPO })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'model', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(REPO, { exact: false }).first()).toBeVisible();
   await expect(page.getByText('Revision main')).toBeVisible();
   await expect(rows(page)).toHaveCount(5);
   // All five groups are present; the first/last of the default file sort
@@ -98,11 +101,8 @@ test('renders the repository page, README card, and files table', async ({
   await expect(selectAll(page)).toBeVisible();
   await expect(selectAll(page)).not.toHaveAttribute('data-checked');
 
-  // README drawer.
-  await page.getByRole('button', { name: 'Open model card' }).click();
-  await expect(
-    page.getByRole('button', { name: 'Close model card' }),
-  ).toBeVisible();
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Model card' })).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Example Model', level: 1 }),
   ).toBeVisible();
@@ -118,12 +118,10 @@ test('renders the repository page, README card, and files table', async ({
   ).toHaveAttribute('href', 'https://huggingface.co/fixture/model');
 
   // Back button honors returnTo.
-  await page.getByRole('button', { name: 'Close model card' }).click();
-  await expect(
-    page.getByRole('button', { name: 'Close model card' }),
-  ).toBeHidden();
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Model card' })).toBeHidden();
   await expect(selectAll(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Back to models' }).click();
+  await page.getByRole('link', { name: 'Back to models' }).click();
   await expect(page).toHaveURL(/#\/models\/discover$/);
 });
 

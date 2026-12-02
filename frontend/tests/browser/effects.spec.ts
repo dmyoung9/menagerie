@@ -95,7 +95,7 @@ test('wizard preserves explicit edits on polling and schema refresh without seed
     }),
   );
   await page.goto('/tests/effects.html?scenario=wizard');
-  await page.locator('summary').filter({ hasText: 'Generation' }).click();
+  await page.getByRole('button', { name: 'Generation', exact: true }).click();
   const input = page.getByRole('spinbutton', { name: 'Temperature' });
   await expect(input).toHaveValue('');
   await input.fill('0.7');

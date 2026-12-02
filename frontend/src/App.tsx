@@ -34,6 +34,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { ModelCatalog } from './ModelCatalog';
+import { useCatalogSearch } from './hooks/use-catalog-search';
 import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
@@ -280,6 +281,7 @@ function initSlice<T>(data: T): Slice<T> {
 }
 
 export default function App() {
+  const catalog = useCatalogSearch();
   const { confirm: confirmApply, confirmation: applyConfirmation } =
     useConfirmation();
   const { route, hashQuery } = useRoute(),
@@ -656,7 +658,9 @@ export default function App() {
       setNotice('Engine installed. Continue setup.');
     }
   }, [engineDetour, slices.runtimes.data, resumePool]);
+  const [deploymentWorkspace, setDeploymentWorkspace] = useState(false);
   const newDeployment = (modelId?: string, poolId?: string) => {
+    setDeploymentWorkspace(false);
     open({ type: 'wizard', modelId, poolId });
   };
   const newPool = () => open({ type: 'pool-wizard' });
@@ -680,7 +684,7 @@ export default function App() {
     repoReturnTo = repoRoute ? hashQuery.returnTo || 'models' : 'models';
   const onRepoJobFinished = useCallback(
     (_repo: string) => {
-      void refreshSlices(['jobs']);
+      void refreshSlices(['jobs', 'models']);
     },
     [refreshSlices],
   );
@@ -777,477 +781,549 @@ export default function App() {
               </AlertDescription>
             </Alert>
           )}
-          {!detail && (
-            <div className="page-head">
-              <h1>
-                {navigation.find((n) => n.id === page)?.label ||
-                  'Page not found'}
-              </h1>
-              <div className="actions">
-                {page === 'overview' && (
-                  <Button
-                    variant="outline"
-                    type="button"
-                    onClick={() => open({ type: 'connect' })}
-                  >
-                    Connect client <ArrowUpRight size={16} />
-                  </Button>
-                )}
-                {page === 'models' && (
-                  <Button
-                    variant="outline"
-                    type="button"
-                    onClick={() => open({ type: 'local-model', path: '' })}
-                  >
-                    <Plus size={16} />
-                    Add from File
-                  </Button>
-                )}
-                {page === 'deployments' && (
-                  <>
-                    <Button
-                      variant="default"
-                      type="button"
-                      onClick={() => newDeployment()}
-                    >
-                      <Plus data-icon="inline-start" />
-                      Deploy model
-                    </Button>
-                  </>
-                )}
-                {engineDetour && (
-                  <Button variant="outline" type="button" onClick={resumePool}>
-                    {engineDetour.target === 'model'
-                      ? 'Return to model setup'
-                      : 'Return to pool setup'}
-                  </Button>
-                )}
-                {suspendedWizard &&
-                  !engineDetour &&
-                  modal?.type !== 'wizard' && (
-                    <Button
-                      variant="outline"
-                      onClick={() => open(suspendedWizard)}
-                    >
-                      Return to setup
-                    </Button>
-                  )}
-              </div>
-            </div>
+          {(modal?.type === 'wizard' || suspendedWizard) && (
+            <DeploymentWizard
+              data={data}
+              workspace={deploymentWorkspace}
+              openWorkspace={() => setDeploymentWorkspace(true)}
+              modelId={
+                modal?.type === 'wizard'
+                  ? modal.modelId
+                  : suspendedWizard?.modelId
+              }
+              poolId={
+                modal?.type === 'wizard'
+                  ? modal.poolId
+                  : suspendedWizard?.poolId
+              }
+              suspended={modal?.type !== 'wizard'}
+              close={() => {
+                setSuspendedWizard(null);
+                close();
+              }}
+              acquireModel={(local) => {
+                if (modal?.type === 'wizard') setSuspendedWizard(modal);
+                close();
+                go(local ? 'models' : 'models/discover');
+                if (local) open({ type: 'local-model', path: '' });
+              }}
+              installEngine={() => {
+                if (modal?.type === 'wizard') setSuspendedWizard(modal);
+                setEngineDetour({
+                  returnTo: window.location.hash.slice(2) || 'deployments',
+                  target: 'model',
+                });
+                close();
+                go('settings/engines');
+              }}
+              created={(row) => {
+                setSuspendedWizard(null);
+                completed('Deployment created', affectedSlices('deployments'));
+                go('deployments/' + row.id);
+              }}
+            />
           )}
-          {pagePending ? (
-            <div
-              role="status"
-              aria-label={`Loading ${pageName}`}
-              className="flex flex-col gap-5"
-            >
-              <Skeleton className="h-28 w-full" />
-              <Skeleton className="h-72 w-full" />
-              <span className="sr-only">Loading {pageName}…</span>
-            </div>
-          ) : (
+          {!(modal?.type === 'wizard' && deploymentWorkspace) && (
             <>
-              {host.pressure && (
-                <Alert variant="destructive" className="mb-5" role="alert">
-                  <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
-                    Low memory headroom. Review running deployments.
-                  </AlertDescription>
-                </Alert>
-              )}
-              {page === 'overview' && (
-                <>
-                  <div className="section-heading">
-                    <h2>Deployments</h2>
-                    <a href="#/deployments">
-                      View all <ArrowUpRight size={14} />
-                    </a>
-                  </div>
-                  <Card className="mb-5 min-w-0 gap-0 p-0">
-                    <CardContent className="p-0">
-                      {enabledModels.length ? (
-                        <ConfiguredModels
-                          rows={enabledModels}
-                          actions={actions}
-                        />
-                      ) : (
-                        <Empty
-                          title={
-                            data.models?.length
-                              ? 'Set up your first model'
-                              : 'Add your first model'
+              {!detail &&
+                !(
+                  page === 'models' &&
+                  (route[1] === 'repo' ||
+                    (route[1] === 'installed' && route[2]))
+                ) && (
+                  <div className="page-head">
+                    <h1>
+                      {navigation.find((n) => n.id === page)?.label ||
+                        'Page not found'}
+                    </h1>
+                    <div className="actions">
+                      {page === 'overview' && (
+                        <Button
+                          variant="outline"
+                          type="button"
+                          onClick={() => open({ type: 'connect' })}
+                        >
+                          Connect client <ArrowUpRight size={16} />
+                        </Button>
+                      )}
+                      {page === 'models' && (
+                        <Button
+                          variant="outline"
+                          type="button"
+                          onClick={() =>
+                            open({ type: 'local-model', path: '' })
                           }
                         >
+                          <Plus size={16} />
+                          Add from File
+                        </Button>
+                      )}
+                      {page === 'deployments' && (
+                        <>
                           <Button
                             variant="default"
                             type="button"
-                            onClick={() =>
-                              data.models?.length
-                                ? newDeployment()
-                                : go('models/discover')
-                            }
+                            onClick={() => newDeployment()}
                           >
-                            {data.models?.length
-                              ? 'Deploy model'
-                              : 'Discover models'}
+                            <Plus data-icon="inline-start" />
+                            Deploy model
                           </Button>
-                          {!data.models?.length && (
-                            <Button
-                              variant="outline"
-                              type="button"
-                              onClick={() =>
-                                open({ type: 'local-model', path: '' })
+                        </>
+                      )}
+                      {engineDetour && (
+                        <Button
+                          variant="outline"
+                          type="button"
+                          onClick={resumePool}
+                        >
+                          {engineDetour.target === 'model'
+                            ? 'Return to deployment'
+                            : 'Return to pool setup'}
+                        </Button>
+                      )}
+                      {suspendedWizard &&
+                        !engineDetour &&
+                        modal?.type !== 'wizard' && (
+                          <Button
+                            variant="outline"
+                            onClick={() => open(suspendedWizard)}
+                          >
+                            Return to deployment
+                          </Button>
+                        )}
+                    </div>
+                  </div>
+                )}
+              {pagePending ? (
+                <div
+                  role="status"
+                  aria-label={`Loading ${pageName}`}
+                  className="flex flex-col gap-5"
+                >
+                  <Skeleton className="h-28 w-full" />
+                  <Skeleton className="h-72 w-full" />
+                  <span className="sr-only">Loading {pageName}…</span>
+                </div>
+              ) : (
+                <>
+                  {host.pressure && (
+                    <Alert variant="destructive" className="mb-5" role="alert">
+                      <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
+                        Low memory headroom. Review running deployments.
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {page === 'overview' && (
+                    <>
+                      <div className="section-heading">
+                        <h2>Deployments</h2>
+                        <a href="#/deployments">
+                          View all <ArrowUpRight size={14} />
+                        </a>
+                      </div>
+                      <Card className="mb-5 min-w-0 gap-0 p-0">
+                        <CardContent className="p-0">
+                          {enabledModels.length ? (
+                            <ConfiguredModels
+                              rows={enabledModels}
+                              actions={actions}
+                            />
+                          ) : (
+                            <Empty
+                              title={
+                                data.models?.length
+                                  ? 'Set up your first model'
+                                  : 'Add your first model'
                               }
                             >
-                              <Plus size={16} />
-                              Add from File
-                            </Button>
-                          )}
-                        </Empty>
-                      )}
-                    </CardContent>
-                  </Card>
-                  <div className="stats">
-                    {(host.gpus || []).map((g, index: number) => (
-                      <Card
-                        className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3"
-                        key={g.index ?? index}
-                      >
-                        <CardHeader className="p-0 pb-3">
-                          <CardDescription>
-                            {host.gpus?.length && host.gpus.length > 1
-                              ? `GPU ${g.index ?? index} memory`
-                              : 'GPU memory'}
-                          </CardDescription>
-                        </CardHeader>
-                        <CardContent className="flex flex-col gap-3 p-0">
-                          <strong>
-                            {memory(g.used_mib)}{' '}
-                            <small>/ {memory(g.total_mib)}</small>
-                          </strong>
-                          {g.used_mib != null &&
-                            g.total_mib != null &&
-                            g.total_mib > 0 && (
-                              <meter
-                                aria-label={
-                                  'GPU ' + (g.index ?? index) + ' memory used'
+                              <Button
+                                variant="default"
+                                type="button"
+                                onClick={() =>
+                                  data.models?.length
+                                    ? newDeployment()
+                                    : go('models/discover')
                                 }
-                                value={g.used_mib || 0}
-                                max={g.total_mib || 1}
-                              />
-                            )}
+                              >
+                                {data.models?.length
+                                  ? 'Deploy model'
+                                  : 'Discover models'}
+                              </Button>
+                              {!data.models?.length && (
+                                <Button
+                                  variant="outline"
+                                  type="button"
+                                  onClick={() =>
+                                    open({ type: 'local-model', path: '' })
+                                  }
+                                >
+                                  <Plus size={16} />
+                                  Add from File
+                                </Button>
+                              )}
+                            </Empty>
+                          )}
                         </CardContent>
                       </Card>
-                    ))}
-                    <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-                      <CardHeader className="p-0 pb-3">
-                        <CardDescription>Available models</CardDescription>
-                      </CardHeader>
-                      <CardContent className="flex flex-col gap-3 p-0">
-                        <strong>
-                          {
-                            deployments.filter((d) => d.lifecycle?.serving)
-                              .length
-                          }
-                        </strong>
-                        <small>{running.length} loaded</small>
-                      </CardContent>
-                    </Card>
-                    <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-                      <CardHeader className="p-0 pb-3">
-                        <CardDescription>System RAM</CardDescription>
-                      </CardHeader>
-                      <CardContent className="flex flex-col gap-3 p-0">
-                        <strong>
-                          {typeof host.ram_total_mib === 'number' &&
-                          typeof host.ram_available_mib === 'number'
-                            ? memory(
-                                host.ram_total_mib - host.ram_available_mib,
-                              )
-                            : 'Unavailable'}
-                        </strong>
-                        <small>
-                          {memory(host.ram_available_mib)} available
-                        </small>
-                      </CardContent>
-                    </Card>
-                  </div>
-                  <LiveResources
-                    host={host}
-                    deployments={deployments}
-                    settings={status?.settings || {}}
-                  />
-                  <div className="section-heading">
-                    <h2>Activity</h2>
-                    <a href="#/activity">
-                      View all <ArrowUpRight size={14} />
-                    </a>
-                  </div>
-                  <Card className="mb-5 min-w-0 gap-0 p-0">
-                    <CardContent className="p-0">
-                      <ActivityFeed
-                        events={events}
-                        jobs={jobs}
-                        limit={4}
+                      <div className="stats">
+                        {(host.gpus || []).map((g, index: number) => (
+                          <Card
+                            className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3"
+                            key={g.index ?? index}
+                          >
+                            <CardHeader className="p-0 pb-3">
+                              <CardDescription>
+                                {host.gpus?.length && host.gpus.length > 1
+                                  ? `GPU ${g.index ?? index} memory`
+                                  : 'GPU memory'}
+                              </CardDescription>
+                            </CardHeader>
+                            <CardContent className="flex flex-col gap-3 p-0">
+                              <strong>
+                                {memory(g.used_mib)}{' '}
+                                <small>/ {memory(g.total_mib)}</small>
+                              </strong>
+                              {g.used_mib != null &&
+                                g.total_mib != null &&
+                                g.total_mib > 0 && (
+                                  <meter
+                                    aria-label={
+                                      'GPU ' +
+                                      (g.index ?? index) +
+                                      ' memory used'
+                                    }
+                                    value={g.used_mib || 0}
+                                    max={g.total_mib || 1}
+                                  />
+                                )}
+                            </CardContent>
+                          </Card>
+                        ))}
+                        <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
+                          <CardHeader className="p-0 pb-3">
+                            <CardDescription>Available models</CardDescription>
+                          </CardHeader>
+                          <CardContent className="flex flex-col gap-3 p-0">
+                            <strong>
+                              {
+                                deployments.filter((d) => d.lifecycle?.serving)
+                                  .length
+                              }
+                            </strong>
+                            <small>{running.length} loaded</small>
+                          </CardContent>
+                        </Card>
+                        <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
+                          <CardHeader className="p-0 pb-3">
+                            <CardDescription>System RAM</CardDescription>
+                          </CardHeader>
+                          <CardContent className="flex flex-col gap-3 p-0">
+                            <strong>
+                              {typeof host.ram_total_mib === 'number' &&
+                              typeof host.ram_available_mib === 'number'
+                                ? memory(
+                                    host.ram_total_mib - host.ram_available_mib,
+                                  )
+                                : 'Unavailable'}
+                            </strong>
+                            <small>
+                              {memory(host.ram_available_mib)} available
+                            </small>
+                          </CardContent>
+                        </Card>
+                      </div>
+                      <LiveResources
+                        host={host}
                         deployments={deployments}
+                        settings={status?.settings || {}}
                       />
-                    </CardContent>
-                  </Card>
-                  <ProcessResources
-                    host={host}
-                    deployments={data.deployments || []}
-                  />
-                  <TelemetrySeries
-                    temperatureLimit={status?.settings.temperature_limit}
-                    samples={samples}
-                    deployments={data.deployments || []}
-                    interval={status?.settings.sample_seconds || 2}
-                  />
-                </>
-              )}
-              {page === 'models' && route[1] === 'repo' && (
-                <RepositoryPage
-                  key={repo}
-                  repo={repo}
-                  revision={repoRevision}
-                  returnTo={repoReturnTo}
-                  jobs={jobs}
-                  onJobFinished={onRepoJobFinished}
-                />
-              )}
-              {page === 'models' && route[1] !== 'repo' && (
-                <>
-                  <Tabs
-                    items={['Installed', 'Discover', 'Downloads']}
-                    value={modelTab}
-                    onChange={(t) => go('models/' + t.toLowerCase())}
-                  />
-                  {modelTab === 'Installed' ? (
-                    <ModelLibrary
-                      key={route[2] || 'library'}
-                      data={data}
-                      query={query}
-                      setQuery={setQuery}
-                      create={newDeployment}
-                      inspect={(title, value) =>
-                        open({ type: 'model', title, value })
+                      <div className="section-heading">
+                        <h2>Activity</h2>
+                        <a href="#/activity">
+                          View all <ArrowUpRight size={14} />
+                        </a>
+                      </div>
+                      <Card className="mb-5 min-w-0 gap-0 p-0">
+                        <CardContent className="p-0">
+                          <ActivityFeed
+                            events={events}
+                            jobs={jobs}
+                            limit={4}
+                            deployments={deployments}
+                          />
+                        </CardContent>
+                      </Card>
+                      <ProcessResources
+                        host={host}
+                        deployments={data.deployments || []}
+                      />
+                      <TelemetrySeries
+                        temperatureLimit={status?.settings.temperature_limit}
+                        samples={samples}
+                        deployments={data.deployments || []}
+                        interval={status?.settings.sample_seconds || 2}
+                      />
+                    </>
+                  )}
+                  {page === 'models' && route[1] === 'repo' && (
+                    <RepositoryPage
+                      key={repo}
+                      repo={repo}
+                      revision={repoRevision}
+                      returnTo={repoReturnTo}
+                      jobs={jobs}
+                      initialSection={
+                        hashQuery.view === 'about' ? 'About' : 'Files'
                       }
-                      addFromFile={() =>
-                        open({ type: 'local-model', path: '' })
-                      }
-                      discover={() => go('models/discover')}
-                      removed={() => void refreshSlices(['models'])}
-                      detailsSuspended={Boolean(
-                        modal || suspendedWizard || engineDetour,
-                      )}
-                    />
-                  ) : modelTab === 'Downloads' ? (
-                    <Downloads jobs={jobs} models={data.models} />
-                  ) : (
-                    <ModelCatalog
-                      api={api}
-                      queued={() => {
-                        void refreshSlices(['jobs']);
-                      }}
+                      installed={data.models
+                        .filter(
+                          (m) =>
+                            m.repo === repo &&
+                            (!repoRevision ||
+                              m.source_revision === repoRevision),
+                        )
+                        .map(({ id, name }) => ({ id, name }))}
+                      onJobFinished={onRepoJobFinished}
                     />
                   )}
-                </>
-              )}
-              {page === 'deployments' &&
-                (detail ? (
-                  selected ? (
-                    selected.multi_model ? (
-                      <MultiDeploymentDetail
-                        key={selected.id}
-                        d={selected}
-                        tab={
-                          [
-                            'configuration',
-                            'requests',
-                            'policy',
-                            'activity',
-                            'logs',
-                          ].includes(route[2])
-                            ? titleCase(route[2])
-                            : 'Models'
-                        }
-                        data={data}
-                        host={host}
-                        actions={actions}
-                        events={events}
-                        saved={() =>
-                          void refreshSlices(affectedSlices('deployment_set'))
-                        }
-                      />
+                  {page === 'models' && route[1] !== 'repo' && (
+                    <>
+                      {!(route[1] === 'installed' && route[2]) && (
+                        <Tabs
+                          items={['Installed', 'Discover', 'Downloads']}
+                          value={modelTab}
+                          onChange={(t) => go('models/' + t.toLowerCase())}
+                        />
+                      )}
+                      {modelTab === 'Installed' ? (
+                        <ModelLibrary
+                          selectedId={route[2]}
+                          data={data}
+                          query={query}
+                          setQuery={setQuery}
+                          create={newDeployment}
+                          inspect={(title, value) =>
+                            open({ type: 'model', title, value })
+                          }
+                          addFromFile={() =>
+                            open({ type: 'local-model', path: '' })
+                          }
+                          discover={() => go('models/discover')}
+                          removed={() => void refreshSlices(['models'])}
+                        />
+                      ) : modelTab === 'Downloads' ? (
+                        <Downloads jobs={jobs} models={data.models} />
+                      ) : (
+                        <ModelCatalog
+                          api={api}
+                          catalog={catalog}
+                          queued={() => {
+                            void refreshSlices(['jobs']);
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
+                  {page === 'deployments' &&
+                    (detail ? (
+                      selected ? (
+                        selected.multi_model ? (
+                          <MultiDeploymentDetail
+                            key={selected.id}
+                            d={selected}
+                            tab={
+                              [
+                                'configuration',
+                                'requests',
+                                'policy',
+                                'activity',
+                                'logs',
+                              ].includes(route[2])
+                                ? titleCase(route[2])
+                                : 'Models'
+                            }
+                            data={data}
+                            host={host}
+                            actions={actions}
+                            events={events}
+                            saved={() =>
+                              void refreshSlices(
+                                affectedSlices('deployment_set'),
+                              )
+                            }
+                          />
+                        ) : (
+                          <DeploymentDetail
+                            key={selected.id}
+                            d={selected}
+                            tab={
+                              [
+                                'configuration',
+                                'requests',
+                                'activity',
+                                'logs',
+                              ].includes(route[2])
+                                ? titleCase(route[2])
+                                : 'Overview'
+                            }
+                            data={data}
+                            host={host}
+                            inflight={selected.inflight || 0}
+                            actions={actions}
+                            connect={(modelAlias) =>
+                              open({ type: 'connect', modelAlias })
+                            }
+                            events={events}
+                            saved={() =>
+                              void refreshSlices(affectedSlices('deployments'))
+                            }
+                          />
+                        )
+                      ) : (
+                        <Empty title="Deployment not found">
+                          <Button
+                            nativeButton={false}
+                            variant="outline"
+                            render={<a href="#/deployments" />}
+                          >
+                            Back to deployments
+                          </Button>
+                        </Empty>
+                      )
                     ) : (
-                      <DeploymentDetail
-                        key={selected.id}
-                        d={selected}
-                        tab={
-                          [
-                            'configuration',
-                            'requests',
-                            'activity',
-                            'logs',
-                          ].includes(route[2])
-                            ? titleCase(route[2])
-                            : 'Overview'
-                        }
-                        data={data}
-                        host={host}
-                        inflight={selected.inflight || 0}
-                        actions={actions}
-                        connect={(modelAlias) =>
-                          open({ type: 'connect', modelAlias })
-                        }
-                        events={events}
-                        saved={() =>
-                          void refreshSlices(affectedSlices('deployments'))
-                        }
-                      />
-                    )
-                  ) : (
-                    <Empty title="Deployment not found">
-                      <Button
-                        nativeButton={false}
-                        variant="outline"
-                        render={<a href="#/deployments" />}
-                      >
-                        Back to deployments
-                      </Button>
-                    </Empty>
-                  )
-                ) : (
-                  <>
-                    <Tabs
-                      items={[
-                        `Enabled (${enabledModels.length})`,
-                        `Disabled (${disabledModels.length})`,
-                      ]}
-                      value={
-                        depView === 'inactive'
-                          ? `Disabled (${disabledModels.length})`
-                          : `Enabled (${enabledModels.length})`
-                      }
-                      onChange={(t) =>
-                        go('deployments/' + t.split(' ')[0].toLowerCase())
-                      }
-                    />
-                    <Input
-                      className="search"
-                      type="search"
-                      aria-label="Search configured models"
-                      placeholder="Search models…"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                    {(depView === 'inactive'
-                      ? disabledModels
-                      : enabledModels
-                    ).filter((model) =>
-                      `${model.name} ${model.alias}`
-                        .toLowerCase()
-                        .includes(query.toLowerCase()),
-                    ).length ? (
-                      <ConfiguredModels
-                        rows={(depView === 'inactive'
+                      <>
+                        <Tabs
+                          items={[
+                            `Enabled (${enabledModels.length})`,
+                            `Disabled (${disabledModels.length})`,
+                          ]}
+                          value={
+                            depView === 'inactive'
+                              ? `Disabled (${disabledModels.length})`
+                              : `Enabled (${enabledModels.length})`
+                          }
+                          onChange={(t) =>
+                            go('deployments/' + t.split(' ')[0].toLowerCase())
+                          }
+                        />
+                        <Input
+                          className="search"
+                          type="search"
+                          aria-label="Search configured models"
+                          placeholder="Search models…"
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                        />
+                        {(depView === 'inactive'
                           ? disabledModels
                           : enabledModels
                         ).filter((model) =>
                           `${model.name} ${model.alias}`
                             .toLowerCase()
                             .includes(query.toLowerCase()),
+                        ).length ? (
+                          <ConfiguredModels
+                            rows={(depView === 'inactive'
+                              ? disabledModels
+                              : enabledModels
+                            ).filter((model) =>
+                              `${model.name} ${model.alias}`
+                                .toLowerCase()
+                                .includes(query.toLowerCase()),
+                            )}
+                            actions={actions}
+                          />
+                        ) : (
+                          <Empty
+                            title={
+                              query
+                                ? 'No matching models'
+                                : deployments.length
+                                  ? depView === 'inactive'
+                                    ? 'No disabled models'
+                                    : 'No enabled models'
+                                  : 'Set up your first model'
+                            }
+                          >
+                            <Button
+                              variant="default"
+                              type="button"
+                              onClick={() => newDeployment()}
+                            >
+                              Deploy model
+                            </Button>
+                          </Empty>
                         )}
-                        actions={actions}
-                      />
-                    ) : (
-                      <Empty
-                        title={
-                          query
-                            ? 'No matching models'
-                            : deployments.length
-                              ? depView === 'inactive'
-                                ? 'No disabled models'
-                                : 'No enabled models'
-                              : 'Set up your first model'
-                        }
-                      >
-                        <Button
-                          variant="default"
-                          type="button"
-                          onClick={() => newDeployment()}
-                        >
-                          Deploy model
-                        </Button>
-                      </Empty>
-                    )}
-                    <details className="mt-5">
-                      <summary>Advanced: runtime pools</summary>
-                      <p className="muted">
-                        Shared engine, device and restart settings. Unloading a
-                        pool affects all of its models.
-                      </p>
-                      <Button
-                        variant="outline"
-                        type="button"
-                        onClick={() => newPool()}
-                      >
-                        New pool
-                      </Button>
-                      {pools.map((pool) => (
-                        <PoolSection
-                          key={pool.id}
-                          d={pool}
-                          data={data}
-                          host={host}
-                          actions={actions}
-                          changed={(text) =>
-                            completed(text, ['deployments', 'status'])
-                          }
-                        />
-                      ))}
-                    </details>
-                  </>
-                ))}
-              {page === 'activity' && (
-                <ActivityPage
-                  tab={activityTab}
-                  jobs={jobs}
-                  events={events}
-                  deployments={deployments}
-                />
-              )}
-              {page === 'settings' && (
-                <SettingsPage
-                  engineQueued={(recipeId) =>
-                    setEngineDetour((current) =>
-                      current ? { ...current, recipeId } : null,
-                    )
-                  }
-                  tab={settingsTab}
-                  data={data}
-                  status={status}
-                  actions={actions}
-                  savePolicy={async (value) => {
-                    await api('/api/settings', value);
-                    await refresh();
-                  }}
-                  purge={() => open({ type: 'purge', days: 7 })}
-                  backup={() => open({ type: 'backup' })}
-                  install={() => open({ type: 'source' })}
-                  pull={() =>
-                    open({
-                      type: 'edit',
-                      kind: 'runtimes',
-                      pull: true,
-                      value: {
-                        ...editable('runtimes'),
-                        name: 'vLLM container',
-                        engine: 'vllm',
-                        execution_kind: 'docker',
-                      },
-                    })
-                  }
-                />
+                        <details className="mt-5">
+                          <summary>Advanced: runtime pools</summary>
+                          <p className="muted">
+                            Shared engine, device and restart settings.
+                            Unloading a pool affects all of its models.
+                          </p>
+                          <Button
+                            variant="outline"
+                            type="button"
+                            onClick={() => newPool()}
+                          >
+                            New pool
+                          </Button>
+                          {pools.map((pool) => (
+                            <PoolSection
+                              key={pool.id}
+                              d={pool}
+                              data={data}
+                              host={host}
+                              actions={actions}
+                              changed={(text) =>
+                                completed(text, ['deployments', 'status'])
+                              }
+                            />
+                          ))}
+                        </details>
+                      </>
+                    ))}
+                  {page === 'activity' && (
+                    <ActivityPage
+                      tab={activityTab}
+                      jobs={jobs}
+                      events={events}
+                      deployments={deployments}
+                    />
+                  )}
+                  {page === 'settings' && (
+                    <SettingsPage
+                      engineQueued={(recipeId) =>
+                        setEngineDetour((current) =>
+                          current ? { ...current, recipeId } : null,
+                        )
+                      }
+                      tab={settingsTab}
+                      data={data}
+                      status={status}
+                      actions={actions}
+                      savePolicy={async (value) => {
+                        await api('/api/settings', value);
+                        await refresh();
+                      }}
+                      purge={() => open({ type: 'purge', days: 7 })}
+                      backup={() => open({ type: 'backup' })}
+                      install={() => open({ type: 'source' })}
+                      pull={() =>
+                        open({
+                          type: 'edit',
+                          kind: 'runtimes',
+                          pull: true,
+                          value: {
+                            ...editable('runtimes'),
+                            name: 'vLLM container',
+                            engine: 'vllm',
+                            execution_kind: 'docker',
+                          },
+                        })
+                      }
+                    />
+                  )}
+                </>
               )}
             </>
           )}
@@ -1274,42 +1350,6 @@ export default function App() {
           )}
         </div>
       </SidebarInset>
-      {(modal?.type === 'wizard' || suspendedWizard) && (
-        <DeploymentWizard
-          data={data}
-          modelId={
-            modal?.type === 'wizard' ? modal.modelId : suspendedWizard?.modelId
-          }
-          poolId={
-            modal?.type === 'wizard' ? modal.poolId : suspendedWizard?.poolId
-          }
-          suspended={modal?.type !== 'wizard'}
-          close={() => {
-            setSuspendedWizard(null);
-            close();
-          }}
-          acquireModel={(local) => {
-            if (modal?.type === 'wizard') setSuspendedWizard(modal);
-            close();
-            go(local ? 'models' : 'models/discover');
-            if (local) open({ type: 'local-model', path: '' });
-          }}
-          installEngine={() => {
-            if (modal?.type === 'wizard') setSuspendedWizard(modal);
-            setEngineDetour({
-              returnTo: window.location.hash.slice(2) || 'deployments',
-              target: 'model',
-            });
-            close();
-            go('settings/engines');
-          }}
-          created={(row) => {
-            setSuspendedWizard(null);
-            completed('Deployment created', affectedSlices('deployments'));
-            go('deployments/' + row.id);
-          }}
-        />
-      )}
       {modal?.type === 'launch' && (
         <LaunchReview
           modal={modal}

@@ -82,7 +82,7 @@ test('empty library detour retains deployment intent', async ({
     .click();
   await expect(page).toHaveURL(/#\/models\/discover$/);
   await page
-    .getByRole('button', { name: 'Return to setup', exact: true })
+    .getByRole('button', { name: 'Return to deployment', exact: true })
     .click();
   await expect(
     dialogOf(page).getByRole('button', { name: 'Add from file', exact: true }),

@@ -35,8 +35,9 @@ test('resource preview pairs stacked capacity and allocation selection without p
   const dialog = page.getByRole('dialog');
   const selector = dialog.getByLabel('Runtime', { exact: true });
   if (await selector.count()) await selector.selectOption('pool:seed-pool');
-  await dialog.getByText('Advanced', { exact: true }).click();
-  const preview = dialog.getByRole('complementary', {
+  await dialog.getByRole('button', { name: 'Customize deployment' }).click();
+  await page.getByRole('button', { name: 'Hardware & context' }).click();
+  const preview = page.getByRole('complementary', {
     name: 'Deployment resource preview',
   });
   await expect(preview.getByRole('heading', { name: /GPU 0/ })).toBeVisible();

@@ -215,39 +215,41 @@ test('deployment form keeps edits after a failed save and shares a selected runt
   const pick = dialog.getByLabel('Runtime', { exact: true });
   if (await pick.count()) await pick.selectOption('pool:buffered-pair');
   await dialog.getByLabel('Context per request').fill('32768');
-  await dialog
-    .locator('summary')
-    .filter({ hasText: 'Modalities and capabilities' })
+  await dialog.getByRole('button', { name: 'Customize deployment' }).click();
+  const editor = page.getByRole('region', { name: 'Configure deployment' });
+  await editor
+    .getByRole('button', { name: 'Compatibility', exact: true })
     .click();
-  await dialog
-    .getByText('Override client capabilities', { exact: true })
-    .click();
-  const tools = dialog.getByRole('button', { name: 'Tools', exact: true });
+  const tools = editor.getByRole('button', { name: 'Tools', exact: true });
   if ((await tools.getAttribute('aria-pressed')) !== 'true')
     await tools.click();
   // Failed input: alias collision keeps the form intact.
   fixture.failSave = true;
-  await dialog
+  await editor
     .getByRole('button', {
       name: 'Deploy model',
       exact: true,
     })
     .click();
-  await expect(dialog.getByText('Alias already exists')).toBeVisible();
+  await expect(editor.getByText('Alias already exists')).toBeVisible();
+  await editor.getByRole('button', { name: 'Deployment', exact: true }).click();
   await expect(
-    dialog.getByLabel('Deployment name', { exact: true }),
+    editor.getByLabel('Deployment name', { exact: true }),
   ).toHaveValue('Pair');
   fixture.failSave = false;
 
-  await dialog.getByLabel('Context per request').fill('0');
+  await editor
+    .getByRole('button', { name: 'Hardware & context', exact: true })
+    .click();
+  await editor.getByLabel('Context per request').fill('0');
   await expect(
-    dialog.getByRole('button', { name: 'Deploy model', exact: true }),
+    editor.getByRole('button', { name: 'Deploy model', exact: true }),
   ).toBeDisabled();
-  await dialog.getByLabel('Context per request').fill('32768');
-  await dialog
+  await editor.getByLabel('Context per request').fill('32768');
+  await editor
     .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
-  await expect(dialog).toBeHidden();
+  await expect(editor).toBeHidden();
   await expect(fixture.sets).toHaveLength(2);
   let pool = fixture.sets.find((s) => s.id === 'buffered-pair')!;
 
@@ -539,26 +541,24 @@ test('wizard select and switch drafts are discarded without writes; outside dism
     .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog
-    .locator('summary')
-    .filter({ hasText: 'Modalities and capabilities' })
+  await dialog.getByRole('button', { name: 'Customize deployment' }).click();
+  const editor = page.getByRole('region', { name: 'Configure deployment' });
+  await editor
+    .getByRole('button', { name: 'Compatibility', exact: true })
     .click();
-  await dialog
-    .getByText('Override client capabilities', { exact: true })
-    .click();
-  const tools = dialog.getByRole('button', { name: 'Tools', exact: true });
+  const tools = editor.getByRole('button', { name: 'Tools', exact: true });
   const initial = await tools.getAttribute('aria-pressed');
   await tools.click();
   await expect(tools).toHaveAttribute(
     'aria-pressed',
     initial === 'true' ? 'false' : 'true',
   );
-  await dialog.getByRole('button', { name: 'Close dialog' }).click();
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await page
     .getByRole('button', { name: 'Discard changes', exact: true })
     .click();
-  await expect(dialog).toBeHidden();
+  await expect(editor).toBeHidden();
   expect(
     fixture.writes.filter(
       (w) =>

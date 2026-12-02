@@ -8,6 +8,6 @@ import './style.css';
 createRoot(document.getElementById('root')!).render(
   <TooltipProvider>
     <App />
-    <Toaster theme="dark" closeButton duration={7000} />
+    <Toaster theme="dark" position="top-right" closeButton duration={4000} />
   </TooltipProvider>,
 );

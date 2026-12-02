@@ -6,7 +6,7 @@ import { VariantDialog } from './VariantDialog';
 import { parameterSize } from './variants';
 import './catalog.css';
 
-import type { CatalogModel } from './types';
+import type { useCatalogSearch } from './hooks/use-catalog-search';
 import type { api as request } from './ui';
 import { readApi } from './ui';
 import { array } from './decode';
@@ -15,14 +15,22 @@ import { go, repoPath } from '@/navigation';
 type Props = {
   api: typeof request;
   queued: () => void;
+  catalog: ReturnType<typeof useCatalogSearch>;
 };
-export function ModelCatalog({ api, queued }: Props) {
-  const [query, setQuery] = useState(''),
-    [rows, setRows] = useState<CatalogModel[]>([]);
-  const [model, setModel] = useState<string | null>(null),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false),
-    [searched, setSearched] = useState(false);
+export function ModelCatalog({ api, queued, catalog }: Props) {
+  const {
+    query,
+    setQuery,
+    rows,
+    setRows,
+    error,
+    setError,
+    busy,
+    setBusy,
+    searched,
+    setSearched,
+  } = catalog;
+  const [model, setModel] = useState<string | null>(null);
   async function search() {
     setError('');
     setBusy(true);
@@ -105,10 +113,15 @@ export function ModelCatalog({ api, queued }: Props) {
             >
               <div className="actions">
                 <Button
-                  variant="ghost"
+                  variant="default"
                   type="button"
                   onClick={() =>
-                    go(repoPath(name, { returnTo: 'models/discover' }))
+                    go(
+                      repoPath(name, {
+                        returnTo: 'models/discover',
+                        view: 'about',
+                      }),
+                    )
                   }
                 >
                   Explore model

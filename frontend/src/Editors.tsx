@@ -1,3 +1,8 @@
+import {
+  ATTENTION_KEYS,
+  BATCH_KEYS,
+  GENERATION_KEYS,
+} from './configuration-sections';
 import { FieldSet, FieldGroup } from '@/components/ui/field';
 import {
   NativeSelect,
@@ -86,17 +91,6 @@ const RESOURCE_ADVANCED = [
   'cpu-moe',
   'n-cpu-ffn',
   'n-cpu-moe',
-];
-const ATTENTION_KEYS = ['flash-attn', 'cache-type-k', 'cache-type-v'];
-const BATCH_KEYS = ['threads', 'threads-batch', 'batch-size', 'ubatch-size'];
-const GENERATION_KEYS = [
-  'temp',
-  'top-p',
-  'top-k',
-  'min-p',
-  'presence-penalty',
-  'repeat-penalty',
-  'reasoning-budget',
 ];
 const MODEL_COMPONENT_KEYS = [
   'mmproj',

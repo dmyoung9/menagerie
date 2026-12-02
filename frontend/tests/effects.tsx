@@ -105,6 +105,8 @@ function WizardHarness() {
     <>
       <output aria-label="Registry snapshot">{snapshot}</output>
       <DeploymentWizard
+        workspace
+        openWorkspace={() => undefined}
         installEngine={() => undefined}
         acquireModel={() => undefined}
         data={{

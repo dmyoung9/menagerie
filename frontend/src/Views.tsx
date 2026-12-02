@@ -28,7 +28,6 @@ import {
   active,
   api,
   CopyButton,
-  Dialog,
   Empty,
   Field,
   Menu,
@@ -43,6 +42,7 @@ import {
   visible,
   type Registry,
 } from './ui';
+import { ModelDetailHeader } from '@/components/model-detail-header';
 import { ModelCard } from './ModelCard';
 import { ResourceHistory } from '@/components/resource-history';
 import { InstalledVariants } from '@/components/installed-variants';
@@ -514,6 +514,7 @@ export function DeploymentDetail({
 
 export function ModelLibrary({
   data,
+  selectedId,
   query,
   setQuery,
   create,
@@ -521,9 +522,9 @@ export function ModelLibrary({
   addFromFile,
   discover,
   removed,
-  detailsSuspended = false,
 }: {
   data: Registry;
+  selectedId?: string;
   query: string;
   setQuery: (q: string) => void;
   create: (id: string) => void;
@@ -531,13 +532,12 @@ export function ModelLibrary({
   addFromFile: () => void;
   discover: () => void;
   removed: () => void;
-  detailsSuspended?: boolean;
 }) {
   const [format, setFormat] = useState(''),
-    [capability, setCapability] = useState(''),
-    [selected, setSelected] = useState(
-      () => window.location.hash.slice(2).split('/')[2] || '',
-    );
+    [capability, setCapability] = useState('');
+  const selected = selectedId || '';
+  const selectVariant = (id: string) => go('models/installed/' + id);
+  const [modelSection, setModelSection] = useState('Overview');
   const { confirm, confirmation } = useConfirmation();
   const [modelBusy, setModelBusy] = useState(false),
     [modelError, setModelError] = useState('');
@@ -611,9 +611,10 @@ export function ModelLibrary({
     });
   for (const file of current?.companion_files || [])
     companionFiles.set(file.name, file);
-  const referenced = data.deployments?.some(
+  const deploymentsUsingModel = (data.deployments || []).filter(
     (d) => d.profile_snapshot?.artifact_id === current?.id,
   );
+  const referenced = deploymentsUsingModel.length > 0;
   const siblings = current
     ? (data.models || []).filter((m) =>
         current.repo
@@ -663,7 +664,6 @@ export function ModelLibrary({
     setModelError('');
     try {
       await api(`/api/registry/models/${current.id}/delete`, {});
-      setSelected('');
       go('models/installed');
       removed();
     } catch (e) {
@@ -765,363 +765,461 @@ export function ModelLibrary({
   return (
     <>
       {confirmation}
-      <div className="toolbar">
-        <Input
-          className="search"
-          type="search"
-          aria-label="Search installed models"
-          placeholder="Search models…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <NativeSelect
-          aria-label="Filter model format"
-          value={format}
-          onChange={(e) => setFormat(e.target.value)}
-        >
-          <NativeSelectOption value="">All formats</NativeSelectOption>
-          {[...new Set((data.models || []).map((m) => m.format))].map((f) => (
-            <NativeSelectOption key={f}>{f}</NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          aria-label="Filter model capability"
-          value={capability}
-          onChange={(e) => setCapability(e.target.value)}
-        >
-          <NativeSelectOption value="">All capabilities</NativeSelectOption>
-          {['reasoning', 'tools', 'image', 'audio', 'video'].map((c) => (
-            <NativeSelectOption key={c}>{c}</NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
-      <div className="catalog-grid">
-        {[...groups].map(([key, models]) => {
-          const m = models[0];
-          return (
-            <ModelCard
-              key={key}
-              name={m.repo || m.name}
-              url={
-                m.source === 'huggingface' && m.repo
-                  ? `https://huggingface.co/${m.repo}`
-                  : undefined
-              }
-              chips={
-                models.length === 1
-                  ? chips(m)
-                  : [...new Set(models.flatMap(chips))]
-              }
-              footer={`${models.length} installed variant${models.length === 1 ? '' : 's'}`}
+      {!current && !selected && (
+        <>
+          <div className="toolbar">
+            <Input
+              className="search"
+              type="search"
+              aria-label="Search installed models"
+              placeholder="Search models…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <NativeSelect
+              aria-label="Filter model format"
+              value={format}
+              onChange={(e) => setFormat(e.target.value)}
             >
-              <div className="actions">
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() =>
-                    models.length === 1 ? create(m.id) : setSelected(m.id)
+              <NativeSelectOption value="">All formats</NativeSelectOption>
+              {[...new Set((data.models || []).map((m) => m.format))].map(
+                (f) => (
+                  <NativeSelectOption key={f}>{f}</NativeSelectOption>
+                ),
+              )}
+            </NativeSelect>
+            <NativeSelect
+              aria-label="Filter model capability"
+              value={capability}
+              onChange={(e) => setCapability(e.target.value)}
+            >
+              <NativeSelectOption value="">All capabilities</NativeSelectOption>
+              {['reasoning', 'tools', 'image', 'audio', 'video'].map((c) => (
+                <NativeSelectOption key={c}>{c}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+          <div className="catalog-grid">
+            {[...groups].map(([key, models]) => {
+              const m = models[0];
+              return (
+                <ModelCard
+                  key={key}
+                  name={m.repo || m.name}
+                  url={
+                    m.source === 'huggingface' && m.repo
+                      ? `https://huggingface.co/${m.repo}`
+                      : undefined
                   }
+                  chips={
+                    models.length === 1
+                      ? chips(m)
+                      : [...new Set(models.flatMap(chips))]
+                  }
+                  footer={`${models.length} installed variant${models.length === 1 ? '' : 's'}`}
                 >
-                  {models.length === 1 ? 'Deploy model' : 'Choose variant'}
-                </Button>
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => setSelected(m.id)}
-                >
-                  Details
-                </Button>
-                {m.repo ? (
+                  <div className="actions">
+                    <Button
+                      variant="outline"
+                      type="button"
+                      onClick={() =>
+                        models.length === 1
+                          ? create(m.id)
+                          : go('models/installed/' + m.id)
+                      }
+                    >
+                      {models.length === 1 ? 'Deploy model' : 'Choose variant'}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      type="button"
+                      onClick={() => go('models/installed/' + m.id)}
+                    >
+                      Details
+                    </Button>
+                    {m.repo ? (
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        onClick={() =>
+                          go(
+                            repoPath(m.repo || m.name, {
+                              revision: m.source_revision || undefined,
+                              returnTo: 'models/installed',
+                            }),
+                          )
+                        }
+                      >
+                        Browse repository files
+                      </Button>
+                    ) : null}
+                  </div>
+                </ModelCard>
+              );
+            })}
+          </div>
+          {!rows.length && <Empty title="No matching models" />}
+        </>
+      )}
+      {!current && selected && (
+        <Empty title="Installed model not found">
+          <a href="#/models/installed">Back to installed models</a>
+        </Empty>
+      )}
+      {current && (
+        <section aria-label="Installed model details" className="max-w-6xl">
+          <ModelDetailHeader
+            title={current.repo?.split('/').at(-1) || current.name}
+            eyebrow="Installed model"
+            detail={current.repo && <span>{current.repo}</span>}
+            returnTo="models/installed"
+            backLabel="Installed models"
+            actions={
+              <>
+                {current.repo && (
                   <Button
-                    variant="ghost"
+                    variant="outline"
                     type="button"
                     onClick={() =>
                       go(
-                        repoPath(m.repo || m.name, {
-                          revision: m.source_revision || undefined,
-                          returnTo: 'models/installed',
+                        repoPath(current.repo!, {
+                          revision: current.source_revision || undefined,
+                          returnTo: 'models/installed/' + current.id,
                         }),
                       )
                     }
                   >
-                    Browse repository files
+                    Explore repository
                   </Button>
-                ) : null}
-              </div>
-            </ModelCard>
-          );
-        })}
-      </div>
-      {!rows.length && <Empty title="No matching models" />}
-      {current && !detailsSuspended && (
-        <Dialog
-          title={current.repo || current.name}
-          close={() => {
-            setSelected('');
-            if (window.location.hash.split('/')[3]) go('models/installed');
-          }}
-          wide
-          busy={modelBusy}
-        >
-          <InstalledVariants
-            models={siblings}
-            selected={selected}
-            select={setSelected}
-          />
-          <div className="catalog-chips">
-            {chips(current)
-              .filter(
-                (c) =>
-                  ![
-                    'text',
-                    'image',
-                    'audio',
-                    'video',
-                    'reasoning',
-                    'tools',
-                  ].includes(c),
-              )
-              .map((c) => (
-                <Badge
-                  variant="secondary"
-                  className="max-w-full whitespace-normal break-words"
-                  key={c}
-                >
-                  {c}
-                </Badge>
-              ))}
-          </div>
-          <section className="model-section">
-            <h3>Capabilities</h3>
-            <CapabilityBadges hints={current.discovered_capabilities} />
-            {companionFiles.size > 0 && (
-              <>
-                <h3>Companion files</h3>
-                <p className="muted">
-                  Files from the same repository revision. Downloaded does not
-                  imply selected or verified compatible.
-                </p>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>File</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead>Size</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {[...companionFiles.values()].map((d) => (
-                      <TableRow key={d.name}>
-                        <TableCell>{d.name}</TableCell>
-                        <TableCell>Projector</TableCell>
-                        <TableCell>{byteSize(d.size_bytes ?? null)}</TableCell>
-                        <TableCell>
-                          {d.status.charAt(0).toUpperCase() +
-                            d.status.slice(1).replaceAll('_', ' ')}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                )}
+                <Button type="button" onClick={() => create(current.id)}>
+                  Deploy model
+                </Button>
               </>
-            )}
-            <InspectModel key={current.id} id={current.id} />
-          </section>
-          <ResourceHistory
-            key={'history-' + current.id}
-            artifactId={current.id}
+            }
           />
-          <h3>Deployments</h3>
-          {(data.deployments || [])
-            .filter((d) => d.profile_snapshot?.artifact_id === current.id)
-            .map((d) => (
-              <p key={d.id}>
-                <a
-                  href={`#/deployments/${d.id}`}
-                  onClick={() => setSelected('')}
-                >
-                  {d.name}
-                </a>{' '}
-                · {d.state}
-              </p>
-            ))}
-          <h3>Chat templates</h3>
-          <Field label="Model default">
-            <NativeSelect
-              value={
-                modelDefault && modelDefault.source !== 'automatic'
-                  ? (modelDefault.asset_id ?? 'automatic')
-                  : 'automatic'
-              }
-              onChange={(e) => {
-                const value = e.target.value;
-                if (value === 'automatic') {
-                  applyModelDefault('automatic', null);
-                } else {
-                  const t = templates.find((x) => x.id === value);
-                  if (t) applyModelDefault(t.kind, t.id);
-                }
-              }}
-            >
-              <NativeSelectOption value="automatic">
-                Automatic (engine default)
-              </NativeSelectOption>
-              {templates.map((t) => (
-                <NativeSelectOption key={t.id} value={t.id}>
-                  {templateKindLabel(t.kind)} · {t.name}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </Field>
-          {templates.length === 0 ? (
-            <p className="muted">
-              No chat templates available. Refresh after download or add a
-              custom template.
-            </p>
-          ) : (
-            <ul className="template-list mb-3">
-              {templates.map((t) => (
-                <li key={t.id} className="text-sm">
-                  <span className="mr-2 text-muted-foreground">
-                    {templateKindLabel(t.kind)}
-                  </span>
-                  {t.name}
-                  {t.status && t.status !== 'available' && (
-                    <span className="ml-2 text-destructive-foreground">
-                      ({t.status})
-                    </span>
-                  )}
-                  {t.kind === 'custom' && (
-                    <span className="ml-4 inline-flex gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => startEditing(t)}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => deleteTemplate(t)}
-                      >
-                        Delete
-                      </Button>
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              type="button"
-              disabled={refreshingTemplates}
-              onClick={refreshTemplates}
-            >
-              {refreshingTemplates ? 'Refreshing…' : 'Refresh templates'}
-            </Button>
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => startEditing(null)}
-            >
-              New custom template
-            </Button>
-          </div>
-          {(templateError || templateNotice) && (
-            <p
-              role="status"
-              className={
-                templateError
-                  ? 'text-destructive-foreground'
-                  : 'text-success-foreground'
-              }
-            >
-              {templateError || templateNotice}
-            </p>
-          )}
-          {templateOpen && (
-            <details
-              className="mt-2"
-              open
-              onToggle={(e) =>
-                setTemplateOpen((e.target as HTMLDetailsElement).open)
-              }
-            >
-              <summary>
-                {editingTemplate
-                  ? `Edit “${editingTemplate.name}”`
-                  : 'New custom template'}
-              </summary>
-              <textarea
-                className="mb-2 h-48 w-full rounded-md border border-neutral-300 bg-white p-2 font-mono text-sm"
-                placeholder='Paste a Jinja chat template, e.g. {{" - prompt }}{{ - ... }}'
-                value={templateContent}
-                onChange={(e) => setTemplateContent(e.target.value)}
-              />
-              <div className="dialog-actions">
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => {
-                    setEditingTemplate(null);
-                    setTemplateOpen(false);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  variant="default"
-                  type="button"
-                  disabled={templateBusy || !templateContent.trim()}
-                  onClick={saveTemplate}
-                >
-                  {templateBusy ? 'Saving…' : 'Save template'}
-                </Button>
+          <Tabs
+            label="Model detail sections"
+            items={['Overview', 'Files', 'Chat templates', 'Resource history']}
+            value={modelSection}
+            onChange={setModelSection}
+          />
+          {modelSection === 'Overview' && (
+            <>
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Choose installed weights</CardTitle>
+                    <CardDescription>
+                      Choose a variant to inspect or deploy.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <InstalledVariants
+                      models={siblings}
+                      selected={selected}
+                      select={selectVariant}
+                    />
+                    <div className="catalog-chips">
+                      {chips(current)
+                        .filter(
+                          (c) =>
+                            ![
+                              'text',
+                              'image',
+                              'audio',
+                              'video',
+                              'reasoning',
+                              'tools',
+                            ].includes(c),
+                        )
+                        .map((c) => (
+                          <Badge
+                            variant="secondary"
+                            className="max-w-full whitespace-normal break-words"
+                            key={c}
+                          >
+                            {c}
+                          </Badge>
+                        ))}
+                    </div>
+                  </CardContent>
+                </Card>
+                <div className="space-y-5">
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Capabilities</CardTitle>
+                      <CardDescription>
+                        Detected from the model files. A deployment can override
+                        these.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <CapabilityBadges
+                        hints={current.discovered_capabilities}
+                      />
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Deployments</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {referenced ? (
+                        deploymentsUsingModel.map((d) => (
+                          <div
+                            key={d.id}
+                            className="flex items-center justify-between gap-2 border-b py-2 last:border-b-0"
+                          >
+                            <a
+                              className="underline underline-offset-4"
+                              href={`#/deployments/${d.id}`}
+                            >
+                              {d.name}
+                            </a>
+                            <Status value={state(d)} />
+                          </div>
+                        ))
+                      ) : (
+                        <p className="muted">
+                          This variant has no deployments yet.
+                        </p>
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
               </div>
-            </details>
+            </>
           )}
-          <details>
-            <summary>Local file</summary>
-            <code>{current.local_path}</code>
-          </details>
-          <div className="dialog-actions">
-            <Button
-              variant="destructive"
-              type="button"
-              disabled={modelBusy || referenced}
-              onClick={() => void deleteModel()}
-            >
-              {modelBusy ? 'Deleting…' : 'Delete model'}
-            </Button>
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => inspect(current.name, current)}
-            >
-              Inspect metadata
-            </Button>
-            <Button
-              variant="default"
-              type="button"
-              onClick={() => {
-                setSelected('');
-                create(current.id);
-              }}
-            >
-              Deploy model
-            </Button>
-          </div>
-          {referenced && (
-            <p className="muted">
-              Remove the deployments using this model before deleting it.
-            </p>
+          {modelSection === 'Files' && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Model files</CardTitle>
+                <CardDescription>
+                  Manage the selected variant and view its on-disk files.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div>
+                  <h3>Weights</h3>
+                  <code className="break-all">{current.local_path}</code>
+                </div>
+                {companionFiles.size > 0 && (
+                  <>
+                    <h3>Companion files</h3>
+                    <p className="muted">
+                      Files from the same repository revision. Downloaded does
+                      not imply selected or verified compatible.
+                    </p>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>File</TableHead>
+                          <TableHead>Type</TableHead>
+                          <TableHead>Size</TableHead>
+                          <TableHead>Status</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {[...companionFiles.values()].map((d) => (
+                          <TableRow key={d.name}>
+                            <TableCell>{d.name}</TableCell>
+                            <TableCell>Projector</TableCell>
+                            <TableCell>
+                              {byteSize(d.size_bytes ?? null)}
+                            </TableCell>
+                            <TableCell>
+                              {d.status.charAt(0).toUpperCase() +
+                                d.status.slice(1).replaceAll('_', ' ')}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <InspectModel key={current.id} id={current.id} />
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => inspect(current.name, current)}
+                  >
+                    Inspect metadata
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    type="button"
+                    disabled={modelBusy || referenced}
+                    onClick={() => void deleteModel()}
+                  >
+                    {modelBusy ? 'Deleting…' : 'Delete model'}
+                  </Button>
+                </div>
+                {referenced && (
+                  <p className="muted">
+                    Remove the deployments using this variant before deleting
+                    it.
+                  </p>
+                )}
+                {modelError && <p role="alert">{modelError}</p>}
+              </CardContent>
+            </Card>
           )}
-          {modelError && <p role="alert">{modelError}</p>}
-        </Dialog>
+          {modelSection === 'Resource history' && (
+            <ResourceHistory key={current.id} artifactId={current.id} />
+          )}
+          {modelSection === 'Chat templates' && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Chat templates</CardTitle>
+                <CardDescription>
+                  Change how messages are formatted for this model. Existing
+                  deployment overrides are unaffected.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <Field label="Model default">
+                  <NativeSelect
+                    value={
+                      modelDefault && modelDefault.source !== 'automatic'
+                        ? (modelDefault.asset_id ?? 'automatic')
+                        : 'automatic'
+                    }
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === 'automatic') {
+                        applyModelDefault('automatic', null);
+                      } else {
+                        const t = templates.find((x) => x.id === value);
+                        if (t) applyModelDefault(t.kind, t.id);
+                      }
+                    }}
+                  >
+                    <NativeSelectOption value="automatic">
+                      Automatic (engine default)
+                    </NativeSelectOption>
+                    {templates.map((t) => (
+                      <NativeSelectOption key={t.id} value={t.id}>
+                        {templateKindLabel(t.kind)} · {t.name}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                {templates.length === 0 ? (
+                  <p className="muted">
+                    No chat templates available. Refresh after download or add a
+                    custom template.
+                  </p>
+                ) : (
+                  <ul className="template-list mb-3">
+                    {templates.map((t) => (
+                      <li key={t.id} className="text-sm">
+                        <span className="mr-2 text-muted-foreground">
+                          {templateKindLabel(t.kind)}
+                        </span>
+                        {t.name}
+                        {t.status && t.status !== 'available' && (
+                          <span className="ml-2 text-destructive-foreground">
+                            ({t.status})
+                          </span>
+                        )}
+                        {t.kind === 'custom' && (
+                          <span className="ml-4 inline-flex gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => startEditing(t)}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => deleteTemplate(t)}
+                            >
+                              Delete
+                            </Button>
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={refreshingTemplates}
+                    onClick={refreshTemplates}
+                  >
+                    {refreshingTemplates ? 'Refreshing…' : 'Refresh templates'}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => startEditing(null)}
+                  >
+                    New custom template
+                  </Button>
+                </div>
+                {(templateError || templateNotice) && (
+                  <p
+                    role="status"
+                    className={
+                      templateError
+                        ? 'text-destructive-foreground'
+                        : 'text-success-foreground'
+                    }
+                  >
+                    {templateError || templateNotice}
+                  </p>
+                )}
+                {templateOpen && (
+                  <details
+                    className="mt-2"
+                    open
+                    onToggle={(e) =>
+                      setTemplateOpen((e.target as HTMLDetailsElement).open)
+                    }
+                  >
+                    <summary>
+                      {editingTemplate
+                        ? `Edit “${editingTemplate.name}”`
+                        : 'New custom template'}
+                    </summary>
+                    <textarea
+                      className="mb-2 h-48 w-full rounded-md border border-neutral-300 bg-white p-2 font-mono text-sm"
+                      placeholder='Paste a Jinja chat template, e.g. {{" - prompt }}{{ - ... }}'
+                      value={templateContent}
+                      onChange={(e) => setTemplateContent(e.target.value)}
+                    />
+                    <div className="dialog-actions">
+                      <Button
+                        variant="outline"
+                        type="button"
+                        onClick={() => {
+                          setEditingTemplate(null);
+                          setTemplateOpen(false);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        variant="default"
+                        type="button"
+                        disabled={templateBusy || !templateContent.trim()}
+                        onClick={saveTemplate}
+                      >
+                        {templateBusy ? 'Saving…' : 'Save template'}
+                      </Button>
+                    </div>
+                  </details>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </section>
       )}
     </>
   );

@@ -8,16 +8,13 @@ import {
 } from 'react';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
-  BookOpen,
   Download,
   Info,
   RefreshCw,
   Search,
-  X,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
   AlertDialog,
@@ -30,21 +27,15 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Card, CardContent } from '@/components/ui/card';
+import { ModelDetailHeader } from '@/components/model-detail-header';
+import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Drawer,
-  DrawerContent,
-  DrawerHeader,
-  DrawerTitle,
-} from '@/components/ui/drawer';
 import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
-import { useIsMobile } from '@/hooks/use-mobile';
 import { bytes } from '@/lib/formatters';
 import { SafeMarkdownArticle } from '@/components/safe-markdown';
 import {
@@ -63,7 +54,7 @@ import {
   type StatusFilter,
 } from '@/repository-model';
 import { repositoryManifest, repositoryReadme } from '@/contracts';
-import { api, message, readApi, waitForToken } from '@/ui';
+import { api, message, readApi, Tabs, waitForToken } from '@/ui';
 import type { Job, RepositoryManifest, RepositoryReadme } from '@/types';
 import { go } from '@/navigation';
 
@@ -78,6 +69,8 @@ interface RepositoryPageProps {
   jobs?: Job[];
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
+  initialSection?: 'About' | 'Files';
+  installed?: { id: string; name: string }[];
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -108,6 +101,8 @@ export function RepositoryPage({
   returnTo,
   jobs = [],
   onJobFinished,
+  initialSection = 'Files',
+  installed = [],
 }: RepositoryPageProps) {
   const [requestedRepo, setRequestedRepo] = useState<string | null>(null);
   const [requestedRevision, setRequestedRevision] = useState<string | null>(
@@ -133,14 +128,12 @@ export function RepositoryPage({
   const [sortKey, setSortKey] = useState<SortKey>('file');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [cardOpen, setCardOpen] = useState(false);
+  const [section, setSection] = useState(initialSection);
   const [quantGuidanceOpen, setQuantGuidanceOpen] = useState(false);
 
   const manifestSeq = useRef(0);
   const readmeSeq = useRef(0);
   const processedJob = useRef<string | null>(null);
-  const cardTriggerRef = useRef<HTMLButtonElement>(null);
-  const mobile = useIsMobile();
 
   const resolvedRevision = manifest?.revision ?? null;
 
@@ -429,428 +422,425 @@ export function RepositoryPage({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2 pt-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Back to models"
-          onClick={() => go(returnTo ? returnTo : 'models')}
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div className="flex-1 min-w-0">
-          <h1 className="font-heading text-sm font-medium tracking-tight">
+      <ModelDetailHeader
+        title={repo.split('/').at(-1) || repo}
+        eyebrow="Hugging Face repository"
+        detail={
+          <>
             {repo}
-          </h1>
-          {resolvedRevision && (
-            <p className="text-xs text-muted-foreground truncate">
-              Revision {resolvedRevision.slice(0, 7)}
-            </p>
-          )}
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="flex items-center gap-1.5"
-          aria-label="Open model card"
-          ref={cardTriggerRef}
-          onClick={() => setCardOpen(true)}
-        >
-          <BookOpen className="h-4 w-4" />
-          Model card
-        </Button>
-      </div>
-
-      {manifestError && (
-        <Alert variant="destructive">
-          <AlertTitle>Could not load the repository files.</AlertTitle>
-          <AlertDescription>{manifestError}</AlertDescription>
-          <Button variant="outline" size="sm" onClick={reload}>
-            Try again
-          </Button>
-        </Alert>
+            {resolvedRevision && (
+              <span title={resolvedRevision}>
+                {' '}
+                · Revision {resolvedRevision.slice(0, 7)}
+              </span>
+            )}
+          </>
+        }
+        returnTo={returnTo || 'models'}
+        backLabel="Back to models"
+        actions={
+          <a
+            className={buttonVariants({ variant: 'outline' })}
+            href={`https://huggingface.co/${repo}`}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            View on Hugging Face
+          </a>
+        }
+      />
+      <Tabs
+        label="Model detail sections"
+        items={['About', 'Files']}
+        value={section}
+        onChange={(next) => setSection(next === 'About' ? 'About' : 'Files')}
+      />
+      {installed.length > 0 && (
+        <Card className="mb-2">
+          <CardHeader>
+            <CardTitle>Installed variants</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            {installed.map((model) => (
+              <a
+                key={model.id}
+                className={buttonVariants({
+                  variant: 'outline',
+                  className:
+                    'h-auto whitespace-normal text-left break-all py-1',
+                })}
+                href={'#/models/installed/' + model.id}
+              >
+                {model.name}
+              </a>
+            ))}
+          </CardContent>
+        </Card>
       )}
-
-      <Card>
-        <CardContent className="p-0">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 border-b p-3">
-            <label className="flex w-full sm:w-96 items-center gap-2 text-xs text-muted-foreground">
-              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <Input
-                placeholder="Filter files…"
-                aria-label="Filter repository files"
-                value={filters.search}
-                onChange={(e) =>
-                  setFilters({ ...filters, search: e.target.value })
-                }
-              />
-            </label>
-            <SelectFilter
-              label="File type"
-              value={filters.type}
-              options={typeOptions()}
-              onChange={(v) =>
-                setFilters({ ...filters, type: v as RepositoryFilters['type'] })
-              }
-            />
-            <SelectFilter
-              label="Quantization"
-              value={filters.quantization}
-              options={quantOptions(rows)}
-              onChange={(v) => setFilters({ ...filters, quantization: v })}
-            />
-            <SelectFilter
-              label="Local status"
-              value={filters.status}
-              options={statusFilterOptions()}
-              onChange={(v) =>
-                setFilters({ ...filters, status: v as StatusFilter })
-              }
-            />
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => setQuantGuidanceOpen((o) => !o)}
-              aria-expanded={quantGuidanceOpen}
-            >
-              How to choose
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!anyActiveFilters(filters)}
-              onClick={() =>
-                setFilters({
-                  search: '',
-                  type: 'all',
-                  quantization: 'all',
-                  status: 'all',
-                })
-              }
-            >
-              Clear filters
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {sorted.length} of {rows.length} rows
-            </span>
-          </div>
-          {quantGuidanceOpen && (
-            <div className="border-b p-2 bg-muted/25 text-xs text-muted-foreground">
-              Smaller quantizations use less memory but may reduce accuracy.
-              Larger ones leave less room for context and may run more slowly.
-            </div>
+      {section === 'Files' && (
+        <>
+          {manifestError && (
+            <Alert variant="destructive">
+              <AlertTitle>Could not load the repository files.</AlertTitle>
+              <AlertDescription>{manifestError}</AlertDescription>
+              <Button variant="outline" size="sm" onClick={reload}>
+                Try again
+              </Button>
+            </Alert>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full caption-bottom text-xs">
-              <thead className="border-b">
-                <tr>
-                  <th
-                    className="h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground"
-                    style={{ width: '2.5rem' }}
-                  >
-                    <Checkbox
-                      aria-label="Select all visible files"
-                      checked={allSelected}
-                      indeterminate={partial}
-                      onCheckedChange={setHeaderSelection}
-                    />
-                  </th>
-                  <SortableHeader
-                    label="File"
-                    columnKey="file"
-                    align="left"
-                    sortKey={sortKey}
-                    sortDir={sortDir}
-                    onToggle={toggleSort}
+
+          <Card>
+            <CardContent className="p-0">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 border-b p-3">
+                <label className="flex w-full sm:w-96 items-center gap-2 text-xs text-muted-foreground">
+                  <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <Input
+                    placeholder="Filter files…"
+                    aria-label="Filter repository files"
+                    value={filters.search}
+                    onChange={(e) =>
+                      setFilters({ ...filters, search: e.target.value })
+                    }
                   />
-                  <SortableHeader
-                    label="Type"
-                    columnKey="type"
-                    align="left"
-                    sortKey={sortKey}
-                    sortDir={sortDir}
-                    onToggle={toggleSort}
-                  />
-                  <SortableHeader
-                    label="Quantization"
-                    columnKey="quantization"
-                    align="left"
-                    sortKey={sortKey}
-                    sortDir={sortDir}
-                    onToggle={toggleSort}
-                  />
-                  <SortableHeader
-                    label="Size"
-                    columnKey="size"
-                    align="right"
-                    sortKey={sortKey}
-                    sortDir={sortDir}
-                    onToggle={toggleSort}
-                  />
-                  <SortableHeader
-                    label="Local status"
-                    columnKey="status"
-                    align="left"
-                    sortKey={sortKey}
-                    sortDir={sortDir}
-                    onToggle={toggleSort}
-                  />
-                </tr>
-              </thead>
-              <tbody className="[&>tr:last-child]:border-0">
-                {manifestLoading && (
-                  <tr>
-                    <td colSpan={6} className="p-4">
-                      <Skeleton className="w-full h-4 rounded" />
-                    </td>
-                  </tr>
-                )}
-                {sorted.map((row) => {
-                  const isRowBundle = isBundle(row);
-                  const isExpanded = expanded === row.id;
-                  return (
-                    <Fragment key={row.id}>
-                      <tr
-                        className="border-b transition-colors hover:bg-muted/50"
-                        style={{
-                          backgroundColor: selected.includes(row.id)
-                            ? 'rgb(230 246 234 / 0.25)'
-                            : undefined,
-                        }}
+                </label>
+                <SelectFilter
+                  label="File type"
+                  value={filters.type}
+                  options={typeOptions()}
+                  onChange={(v) =>
+                    setFilters({
+                      ...filters,
+                      type: v as RepositoryFilters['type'],
+                    })
+                  }
+                />
+                <SelectFilter
+                  label="Quantization"
+                  value={filters.quantization}
+                  options={quantOptions(rows)}
+                  onChange={(v) => setFilters({ ...filters, quantization: v })}
+                />
+                <SelectFilter
+                  label="Local status"
+                  value={filters.status}
+                  options={statusFilterOptions()}
+                  onChange={(v) =>
+                    setFilters({ ...filters, status: v as StatusFilter })
+                  }
+                />
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setQuantGuidanceOpen((o) => !o)}
+                  aria-expanded={quantGuidanceOpen}
+                >
+                  How to choose
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!anyActiveFilters(filters)}
+                  onClick={() =>
+                    setFilters({
+                      search: '',
+                      type: 'all',
+                      quantization: 'all',
+                      status: 'all',
+                    })
+                  }
+                >
+                  Clear filters
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  {sorted.length} of {rows.length} rows
+                </span>
+              </div>
+              {quantGuidanceOpen && (
+                <div className="border-b p-2 bg-muted/25 text-xs text-muted-foreground">
+                  Smaller quantizations use less memory but may reduce accuracy.
+                  Larger ones leave less room for context and may run more
+                  slowly.
+                </div>
+              )}
+              <div className="overflow-x-auto">
+                <table className="w-full caption-bottom text-xs">
+                  <thead className="border-b">
+                    <tr>
+                      <th
+                        className="h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground"
+                        style={{ width: '2.5rem' }}
                       >
-                        <td className="py-1.5" style={{ width: '2.5rem' }}>
-                          <Checkbox
-                            aria-label={
-                              isRowBundle
-                                ? `Select ${row.name} and all required files`
-                                : `Select ${row.name}`
-                            }
-                            checked={selected.includes(row.id)}
-                            onCheckedChange={() => toggleSelected(row.id)}
-                          />
-                        </td>
-                        <td className="p-2">
-                          <div className="flex items-center gap-1.5 text-xs">
-                            {isRowBundle ? (
-                              <button
-                                type="button"
-                                className="flex items-center gap-1"
-                                onClick={() =>
-                                  setExpanded((prev) =>
-                                    prev === row.id ? null : row.id,
-                                  )
-                                }
-                                aria-expanded={isExpanded}
-                                aria-label={
-                                  isExpanded
-                                    ? `Hide files in ${row.name}`
-                                    : `Show files in ${row.name}`
-                                }
-                              >
-                                <span className="text-muted-foreground">
-                                  {isExpanded ? '▲' : '▼'}
-                                </span>
-                                {row.name}
-                                <span className="text-muted-foreground">
-                                  · {row.count} files
-                                </span>
-                              </button>
-                            ) : (
-                              <span className="text-xs">{row.name}</span>
-                            )}
-                          </div>
-                          {isRowBundle && !row.complete && (
-                            <p className="text-[10px] text-destructive/90">
-                              Incomplete model bundle
-                            </p>
-                          )}
-                        </td>
-                        <td className="p-2">
-                          <Badge variant="default">{row.type}</Badge>
-                        </td>
-                        <td className="p-2">
-                          <span className="text-xs">
-                            {row.quantization === 'Unknown'
-                              ? 'Unknown'
-                              : row.quantization}
-                          </span>
-                        </td>
-                        <td className="p-2 text-right text-xs">
-                          {row.size === null ? '—' : bytes(row.size)}
-                        </td>
-                        <td className="p-2 min-w-32">
-                          {isRowBundle && !row.complete ? (
-                            <span className="text-[10px] text-destructive/90">
-                              {groupStatus(row)}
-                            </span>
-                          ) : (
-                            localStatus(row)
-                          )}
+                        <Checkbox
+                          aria-label="Select all visible files"
+                          checked={allSelected}
+                          indeterminate={partial}
+                          onCheckedChange={setHeaderSelection}
+                        />
+                      </th>
+                      <SortableHeader
+                        label="File"
+                        columnKey="file"
+                        align="left"
+                        sortKey={sortKey}
+                        sortDir={sortDir}
+                        onToggle={toggleSort}
+                      />
+                      <SortableHeader
+                        label="Type"
+                        columnKey="type"
+                        align="left"
+                        sortKey={sortKey}
+                        sortDir={sortDir}
+                        onToggle={toggleSort}
+                      />
+                      <SortableHeader
+                        label="Quantization"
+                        columnKey="quantization"
+                        align="left"
+                        sortKey={sortKey}
+                        sortDir={sortDir}
+                        onToggle={toggleSort}
+                      />
+                      <SortableHeader
+                        label="Size"
+                        columnKey="size"
+                        align="right"
+                        sortKey={sortKey}
+                        sortDir={sortDir}
+                        onToggle={toggleSort}
+                      />
+                      <SortableHeader
+                        label="Local status"
+                        columnKey="status"
+                        align="left"
+                        sortKey={sortKey}
+                        sortDir={sortDir}
+                        onToggle={toggleSort}
+                      />
+                    </tr>
+                  </thead>
+                  <tbody className="[&>tr:last-child]:border-0">
+                    {manifestLoading && (
+                      <tr>
+                        <td colSpan={6} className="p-4">
+                          <Skeleton className="w-full h-4 rounded" />
                         </td>
                       </tr>
-                      {isRowBundle &&
-                        isExpanded &&
-                        row.files.map((f) => (
-                          <tr key={f.name} className="bg-muted/20 border-b">
-                            <td
-                              className="py-1"
-                              style={{
-                                width: '2.5rem',
-                                background: 'rgba(230, 246, 234, 0.15)',
-                              }}
-                            />
-                            <td className="p-2 text-[10px] text-muted-foreground pl-6">
-                              {f.name}
+                    )}
+                    {sorted.map((row) => {
+                      const isRowBundle = isBundle(row);
+                      const isExpanded = expanded === row.id;
+                      return (
+                        <Fragment key={row.id}>
+                          <tr
+                            className="border-b transition-colors hover:bg-muted/50"
+                            style={{
+                              backgroundColor: selected.includes(row.id)
+                                ? 'rgb(230 246 234 / 0.25)'
+                                : undefined,
+                            }}
+                          >
+                            <td className="py-1.5" style={{ width: '2.5rem' }}>
+                              <Checkbox
+                                aria-label={
+                                  isRowBundle
+                                    ? `Select ${row.name} and all required files`
+                                    : `Select ${row.name}`
+                                }
+                                checked={selected.includes(row.id)}
+                                onCheckedChange={() => toggleSelected(row.id)}
+                              />
                             </td>
-                            <td
-                              className="p-2"
-                              style={{
-                                background: 'rgba(230, 246, 234, 0.15)',
-                              }}
-                            >
-                              <span className="text-[10px] text-muted-foreground">
-                                {classifyFileName(f.name)}
+                            <td className="p-2">
+                              <div className="flex items-center gap-1.5 text-xs">
+                                {isRowBundle ? (
+                                  <button
+                                    type="button"
+                                    className="flex items-center gap-1"
+                                    onClick={() =>
+                                      setExpanded((prev) =>
+                                        prev === row.id ? null : row.id,
+                                      )
+                                    }
+                                    aria-expanded={isExpanded}
+                                    aria-label={
+                                      isExpanded
+                                        ? `Hide files in ${row.name}`
+                                        : `Show files in ${row.name}`
+                                    }
+                                  >
+                                    <span className="text-muted-foreground">
+                                      {isExpanded ? '▲' : '▼'}
+                                    </span>
+                                    {row.name}
+                                    <span className="text-muted-foreground">
+                                      · {row.count} files
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span className="text-xs">{row.name}</span>
+                                )}
+                              </div>
+                              {isRowBundle && !row.complete && (
+                                <p className="text-[10px] text-destructive/90">
+                                  Incomplete model bundle
+                                </p>
+                              )}
+                            </td>
+                            <td className="p-2">
+                              <Badge variant="default">{row.type}</Badge>
+                            </td>
+                            <td className="p-2">
+                              <span className="text-xs">
+                                {row.quantization === 'Unknown'
+                                  ? 'Unknown'
+                                  : row.quantization}
                               </span>
                             </td>
-                            <td
-                              className="p-2"
-                              style={{
-                                background: 'rgba(230, 246, 234, 0.15)',
-                              }}
-                            >
-                              <span className="text-[10px] text-muted-foreground">
-                                {row.quantization}
-                              </span>
-                            </td>
-                            <td className="p-2 text-right text-[10px]">
-                              {f.size === null ? '—' : bytes(f.size)}
+                            <td className="p-2 text-right text-xs">
+                              {row.size === null ? '—' : bytes(row.size)}
                             </td>
                             <td className="p-2 min-w-32">
-                              {statusBadge(f.status)}
+                              {isRowBundle && !row.complete ? (
+                                <span className="text-[10px] text-destructive/90">
+                                  {groupStatus(row)}
+                                </span>
+                              ) : (
+                                localStatus(row)
+                              )}
                             </td>
                           </tr>
-                        ))}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div className="border-t bg-muted/50 p-3 flex flex-wrap items-center gap-3">
-            <span className="text-xs text-muted-foreground">
-              {summary ? (
-                <>
-                  {summary.count} files selected ·{' '}
-                  {summary.size === null
-                    ? 'download size partly unknown'
-                    : bytes(summary.size) + ' to download'}
-                </>
-              ) : (
-                'No selection'
-              )}
-            </span>
-            {hiddenSelected > 0 && (
-              <Badge variant="outline" className="text-[10px]">
-                {hiddenSelected} selected file{hiddenSelected > 1 ? 's' : ''}{' '}
-                hidden by filters
-              </Badge>
-            )}
-            <div className="flex-1 flex items-center justify-end gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={selected.length === 0}
-                onClick={clearSelection}
-              >
-                Clear selection
-              </Button>
-              {summary?.allDownloaded ? (
+                          {isRowBundle &&
+                            isExpanded &&
+                            row.files.map((f) => (
+                              <tr key={f.name} className="bg-muted/20 border-b">
+                                <td
+                                  className="py-1"
+                                  style={{
+                                    width: '2.5rem',
+                                    background: 'rgba(230, 246, 234, 0.15)',
+                                  }}
+                                />
+                                <td className="p-2 text-[10px] text-muted-foreground pl-6">
+                                  {f.name}
+                                </td>
+                                <td
+                                  className="p-2"
+                                  style={{
+                                    background: 'rgba(230, 246, 234, 0.15)',
+                                  }}
+                                >
+                                  <span className="text-[10px] text-muted-foreground">
+                                    {classifyFileName(f.name)}
+                                  </span>
+                                </td>
+                                <td
+                                  className="p-2"
+                                  style={{
+                                    background: 'rgba(230, 246, 234, 0.15)',
+                                  }}
+                                >
+                                  <span className="text-[10px] text-muted-foreground">
+                                    {row.quantization}
+                                  </span>
+                                </td>
+                                <td className="p-2 text-right text-[10px]">
+                                  {f.size === null ? '—' : bytes(f.size)}
+                                </td>
+                                <td className="p-2 min-w-32">
+                                  {statusBadge(f.status)}
+                                </td>
+                              </tr>
+                            ))}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="border-t bg-muted/50 p-3 flex flex-wrap items-center gap-3">
                 <span className="text-xs text-muted-foreground">
-                  All selected files are already downloaded.
+                  {summary ? (
+                    <>
+                      {summary.count} files selected ·{' '}
+                      {summary.size === null
+                        ? 'download size partly unknown'
+                        : bytes(summary.size) + ' to download'}
+                    </>
+                  ) : (
+                    'No selection'
+                  )}
                 </span>
-              ) : (
-                <Button
-                  variant="default"
-                  size="sm"
-                  disabled={!summary || summary.toDownload === 0}
-                  onClick={downloadSelected}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download selected
-                </Button>
-              )}
-              {retryIds.length > 0 && (
-                <Button variant="outline" size="sm" onClick={retryFailed}>
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Retry failed files
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => go('models/downloads')}
-              >
-                View downloads
-              </Button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+                {hiddenSelected > 0 && (
+                  <Badge variant="outline" className="text-[10px]">
+                    {hiddenSelected} selected file
+                    {hiddenSelected > 1 ? 's' : ''} hidden by filters
+                  </Badge>
+                )}
+                <div className="flex-1 flex items-center justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={selected.length === 0}
+                    onClick={clearSelection}
+                  >
+                    Clear selection
+                  </Button>
+                  {summary?.allDownloaded ? (
+                    <span className="text-xs text-muted-foreground">
+                      All selected files are already downloaded.
+                    </span>
+                  ) : (
+                    <Button
+                      variant="default"
+                      size="sm"
+                      disabled={!summary || summary.toDownload === 0}
+                      onClick={downloadSelected}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download selected
+                    </Button>
+                  )}
+                  {retryIds.length > 0 && (
+                    <Button variant="outline" size="sm" onClick={retryFailed}>
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Retry failed files
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => go('models/downloads')}
+                  >
+                    View downloads
+                  </Button>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
 
-      {currentJob && (
-        <Alert variant="default" className="flex items-start gap-2">
-          <Info className="h-4 w-4 mt-0.5 text-primary shrink-0" />
-          <div className="flex-1">
-            <AlertTitle>{jobTitle(currentJob)}</AlertTitle>
-            {currentJob.progress ? (
-              <AlertDescription>{currentJob.progress}</AlertDescription>
-            ) : currentJob.state !== 'QUEUED' &&
-              currentJob.state !== 'SUCCEEDED' ? (
-              <AlertDescription>{jobDesc(currentJob)}</AlertDescription>
-            ) : null}
-          </div>
-        </Alert>
+          {currentJob && (
+            <Alert variant="default" className="flex items-start gap-2">
+              <Info className="h-4 w-4 mt-0.5 text-primary shrink-0" />
+              <div className="flex-1">
+                <AlertTitle>{jobTitle(currentJob)}</AlertTitle>
+                {currentJob.progress ? (
+                  <AlertDescription>{currentJob.progress}</AlertDescription>
+                ) : currentJob.state !== 'QUEUED' &&
+                  currentJob.state !== 'SUCCEEDED' ? (
+                  <AlertDescription>{jobDesc(currentJob)}</AlertDescription>
+                ) : null}
+              </div>
+            </Alert>
+          )}
+        </>
       )}
-
-      <Drawer
-        open={cardOpen}
-        swipeDirection={mobile ? 'down' : 'right'}
-        onOpenChange={(open) => setCardOpen(open)}
-      >
-        <DrawerContent finalFocus={cardTriggerRef}>
-          <DrawerHeader>
-            <div className="flex items-center justify-between gap-2">
-              <DrawerTitle>Model card</DrawerTitle>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Close model card"
-                onClick={() => setCardOpen(false)}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              <a
-                href={`https://huggingface.co/${repo}`}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="underline underline-offset-3 hover:text-foreground"
-              >
-                View on Hugging Face
-              </a>
-            </p>
-            {resolvedRevision && (
-              <p className="text-xs text-muted-foreground">
-                Revision{' '}
-                <span className="font-mono truncate" title={resolvedRevision}>
-                  {resolvedRevision}
-                </span>
-              </p>
-            )}
-          </DrawerHeader>
-          <div className="flex-1 overflow-y-auto">
+      {section === 'About' && (
+        <Card className="max-w-4xl">
+          <CardHeader>
+            <CardTitle>Model card</CardTitle>
+          </CardHeader>
+          <CardContent className="min-w-0">
             {readmeLoading ? (
               <p className="p-4 text-sm text-muted-foreground">
                 Loading model card…
@@ -873,9 +863,9 @@ export function RepositoryPage({
                 This repository has no README at this revision.
               </p>
             )}
-          </div>
-        </DrawerContent>
-      </Drawer>
+          </CardContent>
+        </Card>
+      )}
 
       {revisionPrompt !== null && (
         <AlertDialog

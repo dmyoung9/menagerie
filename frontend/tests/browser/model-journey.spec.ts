@@ -1,0 +1,144 @@
+import AxeBuilder from '@axe-core/playwright';
+import { test, expect } from './fixtures';
+
+test('discovery keeps the search around and links to the installed artifact', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.models[0].repo = 'fixture/model';
+  await page.goto('/#/models/discover');
+  await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
+  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Explore model' }).click();
+  await expect(page.getByRole('heading', { name: 'Model card' })).toBeVisible();
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await expect(
+    page.getByRole('checkbox', { name: 'Select all visible files' }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'Back to models' }).click();
+  await expect(
+    page.getByRole('textbox', { name: 'Catalog search' }),
+  ).toHaveValue('fixture');
+  await page.getByRole('button', { name: 'Explore model' }).click();
+  await page
+    .getByRole('link', { name: fixture.registry.models[0].name, exact: true })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'Installed model details' }),
+  ).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { name: 'Choose installed weights' }),
+  ).toBeVisible();
+});
+
+for (const width of [1440, 390]) {
+  test(`quick deploy hands the same draft to the full editor at ${width}px`, async ({
+    page,
+    fixture,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    fixture.registry.models[0].discovered_capabilities = {
+      input: ['text', 'image'],
+    };
+    Object.assign(fixture.registry.runtimes[0].capabilities!.schema!, {
+      temp: { type: 'number', label: 'Temperature', min: 0, max: 2 },
+      'top-p': { type: 'number', label: 'Top-p', min: 0, max: 1 },
+      parallel: { type: 'integer', label: 'Parallel', min: 1, max: 16 },
+      mmproj: { type: 'string', label: 'Projector' },
+    });
+    await page.goto('/#/models/installed/model');
+    await page
+      .getByRole('button', { name: 'Deploy model', exact: true })
+      .click();
+    const quick = page.getByRole('dialog', {
+      name: 'Deploy model',
+      exact: true,
+    });
+    await quick
+      .getByLabel('Deployment name', { exact: true })
+      .fill('Vision fixture');
+    await quick.getByLabel('Context per request').fill('8192');
+    await expect(
+      quick.getByRole('spinbutton', { name: 'Top-p', exact: true }),
+    ).toHaveCount(0);
+    await expect(quick.getByText('Chat template', { exact: true })).toHaveCount(
+      0,
+    );
+    await quick.getByRole('button', { name: 'Choose a projector' }).click();
+    const editor = page.getByRole('region', { name: 'Configure deployment' });
+    await expect(quick).toBeHidden();
+    await expect(
+      editor.getByRole('heading', { name: 'Configure deployment' }),
+    ).toBeFocused();
+    await editor
+      .getByText('Use a projector file on this computer', { exact: true })
+      .click();
+    await editor
+      .getByRole('textbox', { name: 'Projector file path' })
+      .fill('/models/projector.gguf');
+    await editor.getByRole('button', { name: 'Hardware & context' }).click();
+    await expect(editor.getByLabel('Context per request')).toHaveValue('8192');
+    await editor.getByLabel('Concurrent requests').fill('2');
+    await expect(
+      editor.getByText('16,384 total tokens across 2 requests.'),
+    ).toBeVisible();
+    await editor
+      .getByRole('button', { name: 'Generation', exact: true })
+      .click();
+    await editor
+      .getByRole('spinbutton', { name: 'Top-p', exact: true })
+      .fill('0.9');
+    await editor
+      .getByRole('spinbutton', { name: 'Temperature', exact: true })
+      .fill('0.4');
+    await editor
+      .getByRole('button', { name: 'Deployment', exact: true })
+      .click();
+    await expect(editor.getByLabel('Deployment name')).toHaveValue(
+      'Vision fixture',
+    );
+    await editor
+      .getByRole('button', { name: 'Generation', exact: true })
+      .click();
+    await expect(
+      editor.getByRole('spinbutton', { name: 'Top-p', exact: true }),
+    ).toHaveValue('0.9');
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    const deploy = editor.getByRole('button', {
+      name: 'Deploy model',
+      exact: true,
+    });
+    await expect(deploy).toBeEnabled();
+    await expect(deploy).toHaveCSS('opacity', '1');
+    const issues = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+      .analyze();
+    expect(issues.violations).toEqual([]);
+    await page.screenshot({
+      path: testInfo.outputPath('deployment-generation.png'),
+      fullPage: true,
+    });
+    await editor
+      .getByRole('button', { name: 'Deploy model', exact: true })
+      .click();
+    await expect(editor).toBeHidden();
+    await expect(
+      page.getByRole('heading', { name: 'Vision fixture', exact: true }),
+    ).toBeVisible();
+    const saved = fixture.writes.find((w) => w.path === '/api/model-setups');
+    expect(saved?.body).toMatchObject({
+      config: {
+        temp: 0.4,
+        'top-p': 0.9,
+        parallel: 2,
+        'ctx-size': 16384,
+        mmproj: '/models/projector.gguf',
+      },
+    });
+  });
+}

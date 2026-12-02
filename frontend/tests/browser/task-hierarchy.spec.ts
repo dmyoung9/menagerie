@@ -174,7 +174,7 @@ test('model engine-installation detour returns directly to the preserved model d
   // Simulate completed installation; no installer or external service is used.
   fixture.registry.runtimes = [engine];
   await page
-    .getByRole('button', { name: 'Return to model setup', exact: true })
+    .getByRole('button', { name: 'Return to deployment', exact: true })
     .click();
   await expect(
     dialog.getByLabel('Deployment name', { exact: true }),

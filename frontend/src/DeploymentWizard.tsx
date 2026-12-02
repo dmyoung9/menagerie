@@ -1,4 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { ArrowLeft, Settings2 } from 'lucide-react';
+import { SettingsSection } from '@/components/settings-section';
+import { useConfirmation } from '@/hooks/use-confirmation';
+import { setNavigationGuard } from './navigation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { FieldSet } from '@/components/ui/field';
@@ -14,7 +18,13 @@ import { useResourcePreview } from './hooks/use-resource-preview';
 import { DraftResources } from './Resources';
 import { ChatTemplateSettings } from './ChatTemplateSettings';
 import { ModelCompanions } from './ModelCompanions';
-import { RuntimeControl, RuntimeSettings } from './FormControls';
+import {
+  SAMPLING_KEYS,
+  ATTENTION_KEYS,
+  BATCH_KEYS,
+} from './configuration-sections';
+import { RuntimeControl } from './FormControls';
+import { RuntimeFlagCard } from './RuntimeFlagCard';
 import { DraftFormProvider, useDraftForm } from './use-draft-form';
 import { defaults } from './editor-state';
 import {
@@ -25,7 +35,7 @@ import {
 import { setupPlacement } from './setup-placement';
 import { useSuggestedAlias } from './hooks/use-suggested-alias';
 import { localAliasFallback } from './alias-suggestion';
-import { Dialog, Field, message, readApi, type Registry } from './ui';
+import { Dialog, Field, Tabs, message, readApi, type Registry } from './ui';
 import {
   deploymentName,
   detectedCapabilities,
@@ -41,13 +51,38 @@ import type {
   TemplateSelection,
 } from './types';
 
-const generationKeys = [
-  'temp',
-  'top-p',
-  'top-k',
-  'min-p',
-  'presence-penalty',
-  'repeat-penalty',
+const hardwareGroups = [
+  {
+    title: 'Model placement',
+    description:
+      'Choose how much of this model goes on the GPU and how work is split across devices.',
+    keys: [
+      'gpu-layers',
+      'fit',
+      'fit-target',
+      'fit-ctx',
+      'device',
+      'split-mode',
+      'tensor-split',
+      'override-tensor',
+      'cpu-moe',
+      'n-cpu-ffn',
+      'n-cpu-moe',
+      'gpu-memory-utilization',
+    ],
+  },
+  {
+    title: 'Attention & cache',
+    description:
+      'Trade memory and speed for cache precision and attention settings.',
+    keys: ATTENTION_KEYS,
+  },
+  {
+    title: 'CPU & batching',
+    description:
+      'Tune threads and batches for prompt processing and generation.',
+    keys: BATCH_KEYS,
+  },
 ];
 const dedicatedKeys = [
   'ctx-size',
@@ -57,7 +92,7 @@ const dedicatedKeys = [
   'spec-type',
   'spec-draft-model',
   'model-draft',
-  ...generationKeys,
+  ...SAMPLING_KEYS,
 ];
 
 export function DeploymentWizard({
@@ -69,6 +104,8 @@ export function DeploymentWizard({
   acquireModel,
   installEngine,
   suspended = false,
+  workspace = false,
+  openWorkspace,
 }: {
   data: Registry;
   modelId?: string;
@@ -78,8 +115,17 @@ export function DeploymentWizard({
   acquireModel: (local: boolean) => void;
   installEngine: () => void;
   suspended?: boolean;
+  workspace?: boolean;
+  openWorkspace: () => void;
 }) {
   const formId = useId();
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [section, setSection] = useState('Deployment');
+  const { confirm, confirmation } = useConfirmation();
+  useEffect(() => {
+    if (workspace && !suspended) heading.current?.focus();
+  }, [workspace, suspended]);
   const [selected, select] = useState(modelId ?? '');
   const artifactId = selected || data.models?.[0]?.id || '';
   const artifact = data.models?.find((row) => row.id === artifactId);
@@ -325,6 +371,7 @@ export function DeploymentWizard({
               },
             }),
       });
+      guard.current = async () => true;
       created(row);
     } catch (cause) {
       setError(message(cause));
@@ -332,11 +379,53 @@ export function DeploymentWizard({
       setBusy(false);
     }
   }
+  const changed =
+    name !== null ||
+    selected !== (modelId ?? '') ||
+    Boolean(
+      placement ||
+      runtimeId ||
+      !enabled ||
+      context ||
+      parallel ||
+      customAlias ||
+      template ||
+      Object.keys(draft.config).length ||
+      Object.keys(manualCaps).length ||
+      manualCatalog.reasoning?.default_mode ||
+      Object.keys(manualCatalog.model || {}).length ||
+      JSON.stringify(manualCatalog.reasoning?.presets) !==
+        JSON.stringify(defaultReasoningOptions()),
+    );
+  const guard = useRef<() => Promise<boolean>>(async () => true);
+  const mayLeave = async () =>
+    !busy &&
+    (!changed ||
+      (await confirm(
+        'Leave without creating this deployment? Your changes will be discarded.',
+        'Discard changes',
+      )));
+  guard.current = async () => {
+    if (!(await mayLeave())) return false;
+    close();
+    return true;
+  };
+  useEffect(() => {
+    if (workspace && !suspended)
+      return setNavigationGuard(() => guard.current());
+  }, [workspace, suspended]);
+
   if (suspended) return null;
-  const generation = generationKeys.filter((key) => schema[key]);
-  const generationOverrides = generation.filter(
-    (key) => key in draft.config,
-  ).length;
+  const generation = SAMPLING_KEYS.filter((key) => schema[key]);
+  const extraSchema = Object.fromEntries(
+    Object.entries(schema).filter(
+      ([key]) =>
+        !dedicatedKeys.includes(key) &&
+        !hardwareGroups.some(({ keys }) => keys.includes(key)) &&
+        !['reasoning-budget', 'draft-min', 'draft-max'].includes(key) &&
+        !key.startsWith('spec-draft-n-'),
+    ),
+  );
   const imageEvidence =
     findings?.model.input_image?.status === 'supported' ||
     artifact?.discovered_capabilities?.findings?.input_image?.status ===
@@ -353,70 +442,77 @@ export function DeploymentWizard({
       allowProjectorPath
     />
   ) : null;
-  return (
-    <Dialog
-      title="Deploy model"
-      close={close}
-      busy={busy}
-      wide
-      changed={
-        name !== null ||
-        selected !== (modelId ?? '') ||
-        !enabled ||
-        Boolean(
-          context ||
-          parallel ||
-          customAlias ||
-          template ||
-          Object.keys(draft.config).length ||
-          Object.keys(manualCaps).length,
-        )
+  const blocked =
+    !available ||
+    busy ||
+    evidencePending ||
+    hasConflict ||
+    invalidContext ||
+    invalidParallel ||
+    Object.values(invalid).some(Boolean);
+
+  const footer = (dismiss: () => void) => (
+    <footer
+      className={
+        workspace
+          ? 'sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-between gap-3 border-t bg-background p-4'
+          : 'flex shrink-0 flex-wrap items-center justify-between gap-3 border-t px-5 py-3'
       }
-      footer={(dismiss) => (
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-              disabled={busy}
-            />{' '}
-            Available to clients
-          </label>
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={dismiss}
-              disabled={busy}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              form={formId}
-              disabled={
-                !available ||
-                busy ||
-                evidencePending ||
-                hasConflict ||
-                invalidContext ||
-                invalidParallel
-              }
-            >
-              {busy ? 'Deploying…' : 'Deploy model'}
-            </Button>
-          </div>
-        </footer>
-      )}
     >
-      <p className="muted mb-4">
-        {enabled
-          ? (owner?.residency ?? 'on-demand') === 'on-demand'
-            ? 'Save to make the model available to clients. The first request loads it.'
-            : 'Save the configuration here, then manage loading from the deployment page.'
-          : 'This deployment will be saved but hidden from clients until you enable it.'}
-      </p>
+      {workspace ? (
+        <p className="muted text-sm" role="status">
+          {hasConflict
+            ? 'That API model ID is already in use.'
+            : invalidContext || invalidParallel
+              ? 'Review the values in Hardware & context.'
+              : Object.values(invalid).some(Boolean)
+                ? 'Review the highlighted fields under Compatibility.'
+                : evidencePending
+                  ? 'Checking what this engine supports…'
+                  : available
+                    ? 'Settings take effect when the model loads.'
+                    : 'Choose an available engine or runtime under Deployment.'}
+        </p>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            setSection('Deployment');
+            openWorkspace();
+          }}
+          disabled={busy || !artifact}
+        >
+          <Settings2 data-icon="inline-start" /> Customize deployment
+        </Button>
+      )}
+      <div className="ml-auto flex gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={dismiss}
+          disabled={busy}
+        >
+          Cancel
+        </Button>
+        <Button type="submit" form={formId} disabled={blocked}>
+          {busy ? 'Deploying…' : 'Deploy model'}
+        </Button>
+      </div>
+    </footer>
+  );
+  const identity = !workspace || !runtime || section === 'Deployment';
+  const content = (
+    <>
+      {!workspace && (
+        <p className="muted mb-4">
+          {enabled
+            ? (owner?.residency ?? 'on-demand') === 'on-demand'
+              ? 'Save to make the model available to clients. The first request loads it.'
+              : 'Save the configuration here, then manage loading from the deployment page.'
+            : 'This deployment will be saved but hidden from clients until you enable it.'}
+        </p>
+      )}
       {error && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>{error}</AlertDescription>
@@ -425,211 +521,344 @@ export function DeploymentWizard({
       <DraftFormProvider value={form}>
         <form
           id={formId}
-          className="deployment-create space-y-5"
+          className={
+            workspace
+              ? 'deployment-create max-w-5xl'
+              : 'deployment-create space-y-5'
+          }
           onSubmit={(e) => {
             e.preventDefault();
             void save();
           }}
         >
           <FieldSet disabled={busy}>
-            <section
-              className="grid gap-x-5 gap-y-3 sm:grid-cols-2"
-              aria-label="Model and deployment"
-            >
-              <Field label="Model">
-                <NativeSelect
-                  value={artifactId}
-                  onChange={(e) => {
-                    select(e.target.value);
-                    setName(null);
-                    setCustomAlias(null);
-                    setRuntimeId('');
-                    setPlacement('');
-                    setTemplate(null);
-                    setManualCaps({});
-                    setManualCatalog({
-                      reasoning: { presets: defaultReasoningOptions() },
-                    });
-                    resetEngine();
-                  }}
+            {identity && (
+              <SettingsSection
+                name="deployment"
+                title="Deployment identity"
+                description="Choose the model and how clients will find it."
+              >
+                <section
+                  className="grid gap-x-5 gap-y-3 sm:grid-cols-2"
+                  aria-label="Model and deployment"
                 >
-                  {!artifact && (
-                    <NativeSelectOption value="">
-                      Select an installed model
-                    </NativeSelectOption>
-                  )}
-                  {(data.models || []).map((m) => (
-                    <NativeSelectOption key={m.id} value={m.id}>
-                      {deploymentName(m, [])}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              </Field>
-              <Field label="Deployment name">
-                <Input
-                  required
-                  value={displayName}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </Field>
-            </section>
-            {!artifact && (
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => acquireModel(false)}
-                >
-                  Discover models
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => acquireModel(true)}
-                >
-                  Add from file
-                </Button>
-              </div>
-            )}
-            {artifact && !options.engines.length && (
-              <Alert>
-                <AlertDescription>
-                  <p>No compatible runtime is installed for this model.</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={installEngine}
-                  >
-                    Install engine
-                  </Button>
-                </AlertDescription>
-              </Alert>
-            )}
-            {artifact &&
-              options.running.length > 0 &&
-              !options.pools.length &&
-              !choice && (
-                <Alert>
-                  <AlertDescription>
-                    <p>
-                      A compatible runtime is running. Unload it in Deployments
-                      to reuse it, or use a separate runtime without
-                      interrupting it.
-                    </p>
+                  <Field label="Model">
+                    <NativeSelect
+                      value={artifactId}
+                      onChange={(e) => {
+                        select(e.target.value);
+                        setName(null);
+                        setCustomAlias(null);
+                        setRuntimeId('');
+                        setPlacement('');
+                        setTemplate(null);
+                        setManualCaps({});
+                        setManualCatalog({
+                          reasoning: { presets: defaultReasoningOptions() },
+                        });
+                        resetEngine();
+                      }}
+                    >
+                      {!artifact && (
+                        <NativeSelectOption value="">
+                          Select an installed model
+                        </NativeSelectOption>
+                      )}
+                      {(data.models || []).map((m) => (
+                        <NativeSelectOption key={m.id} value={m.id}>
+                          {deploymentName(m, [])}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                  <Field label="Deployment name">
+                    <Input
+                      required
+                      value={displayName}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </Field>
+                </section>
+                {!artifact && (
+                  <div className="flex gap-2">
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => setPlacement('new')}
+                      onClick={() => acquireModel(false)}
                     >
-                      Use a separate runtime
+                      Discover models
                     </Button>
-                  </AlertDescription>
-                </Alert>
-              )}
-            {options.pools.length > 0 && !owner && choice !== 'new' && (
-              <Field
-                label="Runtime"
-                hint="Choose a runtime when available options use different settings."
-              >
-                <NativeSelect
-                  value={choice}
-                  onChange={(e) => {
-                    setPlacement(e.target.value);
-                    resetEngine();
-                  }}
-                >
-                  <NativeSelectOption value="">
-                    Choose a runtime
-                  </NativeSelectOption>
-                  {options.pools.map((p) => (
-                    <NativeSelectOption key={p.id} value={'pool:' + p.id}>
-                      {p.name}
-                    </NativeSelectOption>
-                  ))}
-                  <NativeSelectOption value="new">
-                    Separate runtime
-                  </NativeSelectOption>
-                </NativeSelect>
-              </Field>
-            )}
-            {choice === 'new' && options.engines.length > 1 && (
-              <Field label="Engine">
-                <NativeSelect
-                  value={runtimeId}
-                  onChange={(e) => {
-                    setRuntimeId(e.target.value);
-                    resetEngine();
-                  }}
-                >
-                  <NativeSelectOption value="">
-                    Choose an installed engine
-                  </NativeSelectOption>
-                  {options.engines.map((r) => (
-                    <NativeSelectOption key={r.id} value={r.id}>
-                      {r.name}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              </Field>
-            )}
-            {artifact && runtime && (
-              <>
-                <section
-                  className="grid gap-x-5 sm:grid-cols-2"
-                  aria-label="Context"
-                >
-                  {schema[ctx] && (
-                    <Field
-                      label="Context per request"
-                      hint={
-                        schema.parallel && parallel
-                          ? 'Tokens per request. Total capacity is this value × concurrent requests.'
-                          : 'Tokens per request. Leave blank to use the engine default.'
-                      }
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => acquireModel(true)}
                     >
-                      <Input
-                        type="number"
-                        min={1}
-                        step={1}
-                        placeholder="Engine default"
-                        value={context}
-                        aria-invalid={invalidContext}
-                        onChange={(e) => setContext(e.target.value)}
-                      />
-                    </Field>
-                  )}
-                </section>
-                {projector && (
-                  <details
-                    open={imageEvidence || undefined}
-                    className="deployment-projector rounded-lg border border-[var(--border)] p-3"
-                  >
-                    <summary className="cursor-pointer font-medium">
-                      Image input{' '}
-                      <span className="muted text-sm">
-                        ·{' '}
-                        {config.mmproj
-                          ? 'Projector selected'
-                          : imageEvidence
-                            ? 'Choose a projector or keep text-only'
-                            : 'Optional projector'}
-                      </span>
-                    </summary>
-                    <div className="mt-3">{projector}</div>
-                  </details>
+                      Add from file
+                    </Button>
+                  </div>
                 )}
-                {generation.length > 0 && (
-                  <details className="rounded-lg border border-[var(--border)] p-3">
-                    <summary className="cursor-pointer font-medium">
-                      Generation{' '}
-                      <span className="muted text-sm">
-                        ·{' '}
-                        {generationOverrides
-                          ? generationOverrides + ' overridden'
-                          : 'Engine defaults'}
-                      </span>
-                    </summary>
-                    <div className="mt-3 grid gap-x-5 sm:grid-cols-2">
+                {artifact && !options.engines.length && (
+                  <Alert>
+                    <AlertDescription>
+                      <p>No compatible runtime is installed for this model.</p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={installEngine}
+                      >
+                        Install engine
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {artifact &&
+                  options.running.length > 0 &&
+                  !options.pools.length &&
+                  !choice && (
+                    <Alert>
+                      <AlertDescription>
+                        <p>
+                          A compatible runtime is running. Unload it in
+                          Deployments to reuse it, or use a separate runtime
+                          without interrupting it.
+                        </p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setPlacement('new')}
+                        >
+                          Use a separate runtime
+                        </Button>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                {options.pools.length > 0 && !owner && choice !== 'new' && (
+                  <Field
+                    label="Runtime"
+                    hint="Choose a runtime when available options use different settings."
+                  >
+                    <NativeSelect
+                      value={choice}
+                      onChange={(e) => {
+                        setPlacement(e.target.value);
+                        resetEngine();
+                      }}
+                    >
+                      <NativeSelectOption value="">
+                        Choose a runtime
+                      </NativeSelectOption>
+                      {options.pools.map((p) => (
+                        <NativeSelectOption key={p.id} value={'pool:' + p.id}>
+                          {p.name}
+                        </NativeSelectOption>
+                      ))}
+                      <NativeSelectOption value="new">
+                        Separate runtime
+                      </NativeSelectOption>
+                    </NativeSelect>
+                  </Field>
+                )}
+                {choice === 'new' && options.engines.length > 1 && (
+                  <Field label="Engine">
+                    <NativeSelect
+                      value={runtimeId}
+                      onChange={(e) => {
+                        setRuntimeId(e.target.value);
+                        resetEngine();
+                      }}
+                    >
+                      <NativeSelectOption value="">
+                        Choose an installed engine
+                      </NativeSelectOption>
+                      {options.engines.map((r) => (
+                        <NativeSelectOption key={r.id} value={r.id}>
+                          {r.name}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                )}
+
+                {workspace && (
+                  <Field
+                    label="API model ID"
+                    hint="Leave blank to generate an ID from the deployment name."
+                  >
+                    <Input
+                      value={customAlias || ''}
+                      placeholder={alias || 'Generated from name'}
+                      aria-invalid={hasConflict}
+                      onChange={(e) => setCustomAlias(e.target.value || null)}
+                    />
+                  </Field>
+                )}
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => setEnabled(e.target.checked)}
+                  />
+                  Available to clients
+                </label>
+                {!workspace && schema[ctx] && (
+                  <Field
+                    label="Context per request"
+                    hint="Leave blank to use the engine default."
+                  >
+                    <Input
+                      type="number"
+                      min={1}
+                      step={1}
+                      placeholder="Engine default"
+                      value={context}
+                      aria-invalid={invalidContext}
+                      onChange={(e) => setContext(e.target.value)}
+                    />
+                  </Field>
+                )}
+              </SettingsSection>
+            )}
+            {!workspace && projector && imageEvidence && (
+              <Alert>
+                <AlertDescription>
+                  This model supports image input.{' '}
+                  <button
+                    type="button"
+                    className="underline underline-offset-2"
+                    onClick={() => {
+                      setSection('Compatibility');
+                      openWorkspace();
+                    }}
+                  >
+                    Choose a projector
+                  </button>{' '}
+                  to enable it.
+                </AlertDescription>
+              </Alert>
+            )}
+            {workspace &&
+              artifact &&
+              runtime &&
+              section === 'Hardware & context' && (
+                <>
+                  <SettingsSection
+                    name="context"
+                    title="Context & concurrency"
+                    description="Set how much each request can see and how many can run at once."
+                  >
+                    <div className="grid gap-x-5 sm:grid-cols-2">
+                      {schema[ctx] && (
+                        <Field
+                          label="Context per request"
+                          hint="Tokens per request. Blank uses the engine default."
+                        >
+                          <Input
+                            type="number"
+                            min={1}
+                            step={1}
+                            placeholder="Engine default"
+                            value={context}
+                            aria-invalid={invalidContext}
+                            onChange={(e) => setContext(e.target.value)}
+                          />
+                        </Field>
+                      )}
+                      {schema.parallel && (
+                        <Field
+                          label="Concurrent requests"
+                          hint="Blank uses the engine default."
+                        >
+                          <Input
+                            type="number"
+                            min={1}
+                            step={1}
+                            placeholder="Engine default"
+                            value={parallel}
+                            aria-invalid={invalidParallel}
+                            onChange={(e) => setParallel(e.target.value)}
+                          />
+                        </Field>
+                      )}
+                    </div>
+                    {context &&
+                      parallel &&
+                      !invalidContext &&
+                      !invalidParallel && (
+                        <p className="muted">
+                          {total.toLocaleString()} total tokens across{' '}
+                          {concurrency} requests.
+                        </p>
+                      )}
+                  </SettingsSection>
+                  <SettingsSection
+                    name="hardware"
+                    title="Hardware & memory"
+                    description={
+                      owner
+                        ? 'Device and loading policy come from ' +
+                          owner.name +
+                          '. Tune the allocation for this model below.'
+                        : 'The engine manages placement by default. Override it here when you need to.'
+                    }
+                  >
+                    <DraftResources
+                      preview={resources.data}
+                      error={resources.error}
+                    />
+                  </SettingsSection>
+                  {hardwareGroups.map(
+                    ({ title, description, keys }) =>
+                      keys.some((key) => schema[key]) && (
+                        <SettingsSection
+                          key={title}
+                          name={title}
+                          title={title}
+                          description={description}
+                        >
+                          <div className="grid items-start gap-4 sm:grid-cols-2">
+                            {keys
+                              .filter((key) => schema[key])
+                              .map((key) => (
+                                <RuntimeControl
+                                  key={key}
+                                  configKey={key}
+                                  schema={schema}
+                                  value={draft.config}
+                                  change={setConfig}
+                                  host={data.host?.[0]}
+                                  recommendation={
+                                    resources.data?.members?.[0]?.recommendation
+                                  }
+                                  compact
+                                />
+                              ))}
+                          </div>
+                        </SettingsSection>
+                      ),
+                  )}
+                  <RuntimeFlagCard
+                    name="engine-options"
+                    disabled={busy}
+                    formPath="config"
+                    title="Other engine options"
+                    keys={Object.keys(extraSchema)}
+                    schema={extraSchema}
+                    value={draft.config}
+                    change={setConfig}
+                    host={data.host?.[0] || {}}
+                    showEmpty={false}
+                  />
+                </>
+              )}
+            {workspace && artifact && runtime && section === 'Generation' && (
+              <>
+                <SettingsSection
+                  name="sampling"
+                  title="Sampling"
+                  description="Blank controls use engine defaults. Clients can override these per request."
+                >
+                  {generation.length ? (
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
                       {generation.map((key) => (
                         <RuntimeControl
                           key={key}
@@ -641,81 +870,30 @@ export function DeploymentWizard({
                         />
                       ))}
                     </div>
-                  </details>
-                )}
-                <details className="rounded-lg border border-[var(--border)] p-3">
-                  <summary className="cursor-pointer font-medium">
-                    Modalities and capabilities
-                    <span className="muted ml-2 text-sm">
-                      Input: {catalog.model?.capabilities?.input?.join(', ')} ·
-                      Output: {catalog.model?.capabilities?.output?.join(', ')}
-                      {catalog.model?.capabilities?.tools ? ' · Tools' : ''}
-                      {catalog.model?.capabilities?.reasoning
-                        ? ' · Reasoning'
-                        : ''}
-                    </span>
-                  </summary>
-                  <p className="muted mt-3" role="status">
-                    {evidencePending
-                      ? 'Checking model and runtime evidence…'
-                      : findings
-                        ? 'Suggestions are based on model and runtime evidence, not a test request.'
-                        : 'Based on model metadata. Runtime capability check unavailable.'}
-                  </p>
-                  {findings?.warnings.map((warning) => (
-                    <p key={warning} className="muted">
-                      {warning}
+                  ) : (
+                    <p className="muted">
+                      This engine does not advertise sampling controls.
                     </p>
-                  ))}
-                  <details className="mt-2">
-                    <summary className="cursor-pointer">
-                      Override client capabilities
-                    </summary>
-                    <Capabilities
-                      catalog={catalog}
-                      change={changeCatalog}
-                      valid={(key, valid) =>
-                        setInvalid((v) => ({ ...v, [key]: !valid }))
-                      }
-                      showOutputLimit={false}
+                  )}
+                  {schema['reasoning-budget'] && (
+                    <RuntimeControl
+                      configKey="reasoning-budget"
+                      schema={schema}
+                      value={draft.config}
+                      change={setConfig}
+                      compact
                     />
-                  </details>
-                </details>
-                <details className="rounded-lg border border-[var(--border)] p-3">
-                  <summary className="cursor-pointer font-medium">
-                    Advanced
-                  </summary>
-                  <div className="mt-3">
-                    <Field
-                      label="API model ID"
-                      hint="Leave blank to generate the ID from the deployment name."
-                    >
-                      <Input
-                        value={customAlias || ''}
-                        placeholder={alias || 'Generated from name'}
-                        aria-invalid={hasConflict}
-                        onChange={(e) => setCustomAlias(e.target.value || null)}
-                      />
-                    </Field>
-                    {schema.parallel && (
-                      <Field label="Concurrent requests">
-                        <Input
-                          type="number"
-                          min={1}
-                          step={1}
-                          placeholder="Engine default"
-                          value={parallel}
-                          aria-invalid={invalidParallel}
-                          onChange={(e) => setParallel(e.target.value)}
-                        />
-                      </Field>
-                    )}
-                    <ChatTemplateSettings
-                      label="Chat template"
-                      model={artifact}
-                      override={template}
-                      onChange={setTemplate}
-                    />
+                  )}
+                </SettingsSection>
+                <Variants catalog={catalog} change={changeCatalog} />
+                {(schema['spec-type'] ||
+                  schema['spec-draft-model'] ||
+                  schema['model-draft']) && (
+                  <SettingsSection
+                    name="speculative"
+                    title="Speculative decoding"
+                    description="Use a draft model or built-in prediction for faster generation when supported."
+                  >
                     <ModelCompanions
                       model={artifact}
                       models={data.models || []}
@@ -727,27 +905,119 @@ export function DeploymentWizard({
                       )}
                       change={(d) => setConfig(d.config)}
                     />
-                    <Variants catalog={catalog} change={changeCatalog} />
-                    <DraftResources
-                      preview={resources.data}
-                      error={resources.error}
-                    />
-                    <RuntimeSettings
-                      schema={Object.fromEntries(
-                        Object.entries(schema).filter(
-                          ([key]) => !dedicatedKeys.includes(key),
-                        ),
-                      )}
-                      value={draft.config}
-                      change={setConfig}
-                    />
-                  </div>
-                </details>
+                  </SettingsSection>
+                )}
               </>
             )}
+            {workspace &&
+              artifact &&
+              runtime &&
+              section === 'Compatibility' && (
+                <>
+                  <SettingsSection
+                    name="client-capabilities"
+                    title="Client capabilities"
+                    description="What your clients can send to this deployment and what they can expect back."
+                  >
+                    {projector}
+                    <p className="muted" role="status">
+                      {evidencePending
+                        ? 'Checking model and runtime evidence…'
+                        : findings
+                          ? 'Suggested from the model and engine metadata. Not verified by a request.'
+                          : 'Engine capability check unavailable. Using model metadata.'}
+                    </p>
+                    {findings?.warnings.map((warning) => (
+                      <p key={warning} className="muted">
+                        {warning}
+                      </p>
+                    ))}
+                    <Capabilities
+                      catalog={catalog}
+                      change={changeCatalog}
+                      valid={(key, valid) =>
+                        setInvalid((v) => ({ ...v, [key]: !valid }))
+                      }
+                      showOutputLimit={false}
+                    />
+                  </SettingsSection>
+                  <SettingsSection
+                    name="prompt-format"
+                    title="Prompt format"
+                    description="Keep the model’s chat template unless it needs a different prompt format."
+                  >
+                    <ChatTemplateSettings
+                      label="Chat template"
+                      model={artifact}
+                      override={template}
+                      onChange={setTemplate}
+                    />
+                  </SettingsSection>
+                </>
+              )}
           </FieldSet>
         </form>
       </DraftFormProvider>
-    </Dialog>
+    </>
+  );
+
+  if (!workspace)
+    return (
+      <Dialog
+        title="Deploy model"
+        close={close}
+        busy={busy}
+        changed={changed}
+        footer={footer}
+      >
+        {content}
+      </Dialog>
+    );
+
+  const discard = async () => {
+    if (await mayLeave()) close();
+  };
+  return (
+    <section aria-labelledby={headingId} className="max-w-5xl space-y-5">
+      {confirmation}
+      <Button
+        type="button"
+        variant="ghost"
+        onClick={() => void discard()}
+        disabled={busy}
+        className="-ml-2"
+      >
+        <ArrowLeft data-icon="inline-start" /> Back
+      </Button>
+      <header>
+        <p className="muted text-sm">
+          {artifact ? deploymentName(artifact, []) : 'New deployment'}
+        </p>
+        <h1 ref={heading} tabIndex={-1} id={headingId}>
+          Configure deployment
+        </h1>
+        <p className="muted">
+          Change what you need, then deploy. Unchanged settings use their
+          defaults.
+        </p>
+      </header>
+      <Tabs
+        items={
+          runtime
+            ? [
+                'Deployment',
+                'Hardware & context',
+                'Generation',
+                'Compatibility',
+              ]
+            : ['Deployment']
+        }
+        value={section}
+        onChange={setSection}
+        label="Deployment settings"
+      />
+      {content}
+      {footer(() => void discard())}
+    </section>
   );
 }

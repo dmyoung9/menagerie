@@ -249,7 +249,9 @@ for (const width of [1440, 576, 320]) {
       .getByRole('button', { name: 'Details', exact: true })
       .first()
       .click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('region', {
+      name: 'Installed model details',
+    });
     const quants = dialog.getByRole('group', {
       name: 'Installed quant',
       exact: true,

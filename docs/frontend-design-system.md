@@ -218,3 +218,20 @@ ignored `frontend/test-results/`; CI retains them as fixture-only artifacts.
 Automated accessibility checks are not a substitute for testing with an actual
 screen reader. GPU compatibility and live inference remain outside this
 frontend migration's verification boundary.
+
+### Model details and deployment creation
+
+Installed weights and remote repositories have addressable detail pages. Keep
+the model identity and next action visible while readers move among the model
+card, weights, companion files, and variants. Neither page should require a
+modal to read the details. A repository can link to weights already installed
+from that repository; returning to Discover preserves its search.
+
+Quick deploy exposes only the identity, context and client availability needed
+to create a deployment. Customize moves the same unsaved draft into a full
+workspace. Hardware groups context with concurrency, memory/placement with the
+advisory preview, and cache precision with attention. Generation puts common
+sampling controls directly on the page. Compatibility puts image input next to
+its projector, with the template in prompt formatting. These views never
+submit, load, or interrupt a deployment implicitly. Keep typed overrides absent
+until edited, and do not reset other sections on navigation.

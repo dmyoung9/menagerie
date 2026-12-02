@@ -88,7 +88,7 @@ test('installed variants show installed chips, file details and accessible capab
     .getByRole('button', { name: 'Details', exact: true })
     .first()
     .click();
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('region', { name: 'Installed model details' });
   await expect(
     dialog.getByRole('region', { name: 'Installed model files' }),
   ).toBeVisible();
@@ -135,7 +135,8 @@ test('installed model details show acquired companions and confirmed deletion', 
     });
   });
   await page.goto('/#/models/installed/model');
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('region', { name: 'Installed model details' });
+  await dialog.getByRole('button', { name: 'Files', exact: true }).click();
   const companion = dialog
     .getByRole('row')
     .filter({ hasText: 'example.mmproj' });
@@ -167,17 +168,19 @@ test('installed model deletion preserves references and reports API rejection', 
   fixture,
 }) => {
   await page.goto('/#/models/installed/model');
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('region', { name: 'Installed model details' });
+  await dialog.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(
     dialog.getByRole('button', { name: 'Delete model', exact: true }),
   ).toBeDisabled();
   await expect(
     dialog.getByText(
-      'Remove the deployments using this model before deleting it.',
+      'Remove the deployments using this variant before deleting it.',
     ),
   ).toBeVisible();
   fixture.registry.deployments = [];
   await page.reload();
+  await dialog.getByRole('button', { name: 'Files', exact: true }).click();
   await page.route('**/api/registry/models/model/delete', (route) =>
     route.fulfill({
       status: 409,
@@ -358,5 +361,7 @@ test('engine rows expose all source actions in the toolbar and downloads identif
     page.getByText('Download example/model · example.gguf', { exact: true }),
   ).toBeVisible();
   await page.getByRole('link', { name: 'Model', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Installed model details' }),
+  ).toBeVisible();
 });
