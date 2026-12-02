@@ -45,10 +45,7 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
   ).toBeVisible({ timeout: 8000 });
 });
 
-test('dialogs trap and restore focus; menus use keyboard navigation and fit the viewport', async ({
-  page,
-  fixture,
-}) => {
+test('dialogs trap and restore focus', async ({ page }) => {
   await page.goto('/#/overview');
   const connect = page.getByRole('button', { name: 'Connect client' });
   await connect.click();
@@ -66,7 +63,13 @@ test('dialogs trap and restore focus; menus use keyboard navigation and fit the 
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(connect).toBeFocused();
-  await navigate(page, 'Deployments');
+});
+
+test('deployment menus support keyboard focus, stay on screen and open configuration', async ({
+  page,
+  fixture,
+}) => {
+  await page.goto('/#/deployments');
   const trigger = page.getByRole('button', {
     name: 'Actions for Example idle',
     exact: true,
