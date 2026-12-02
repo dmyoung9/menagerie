@@ -249,6 +249,9 @@ for (const width of [1440, 576, 320]) {
       .getByRole('button', { name: 'Details', exact: true })
       .first()
       .click();
+    // The detail page can put a variant underneath the previous Details button.
+    // Compare resting colors, not the intentional hover color.
+    await page.mouse.move(0, 0);
     const dialog = page.getByRole('region', {
       name: 'Installed model details',
     });
