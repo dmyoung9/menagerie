@@ -909,7 +909,11 @@ export function ModelLibrary({
               <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
                 <Card>
                   <CardHeader>
-                    <CardTitle>Choose installed weights</CardTitle>
+                    <CardTitle>
+                      {siblings.length > 1
+                        ? 'Choose installed weights'
+                        : 'Installed weights'}
+                    </CardTitle>
                     <CardDescription>
                       Choose a variant to inspect or deploy.
                     </CardDescription>

@@ -10,19 +10,27 @@ const capabilityIcons = {
   reasoning: Brain,
   tools: Wrench,
 };
-export function CapabilityBadge({ name }: { name: string }) {
+export function CapabilityBadge({
+  name,
+  showLabel = false,
+}: {
+  name: string;
+  showLabel?: boolean;
+}) {
   const Icon = capabilityIcons[name as keyof typeof capabilityIcons];
   return Icon ? (
     <Badge variant="secondary" title={name} aria-label={name}>
       <Icon aria-hidden="true" />
-      <span className="sr-only">{name}</span>
+      <span className={showLabel ? 'capitalize' : 'sr-only'}>{name}</span>
     </Badge>
   ) : null;
 }
 export function CapabilityBadges({
   hints,
+  showLabels = false,
 }: {
   hints?: DiscoveredCapabilities;
+  showLabels?: boolean;
 }) {
   const reasoning =
     typeof hints?.reasoning === 'object'
@@ -38,7 +46,7 @@ export function CapabilityBadges({
   return (
     <div className="catalog-chips" aria-label="Detected capabilities">
       {names.map((name) => (
-        <CapabilityBadge key={name} name={name} />
+        <CapabilityBadge key={name} name={name} showLabel={showLabels} />
       ))}
     </div>
   );

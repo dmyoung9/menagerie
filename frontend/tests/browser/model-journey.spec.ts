@@ -28,7 +28,7 @@ test('discovery keeps the search around and links to the installed artifact', as
   ).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(
-    page.getByRole('heading', { name: 'Choose installed weights' }),
+    page.getByRole('heading', { name: 'Installed weights', exact: true }),
   ).toBeVisible();
 });
 

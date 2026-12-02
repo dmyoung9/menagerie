@@ -250,7 +250,8 @@ export function DeploymentWizard({
             name: 'Capability preview',
             artifact_id: artifact.id,
             runtime_id: runtime.id,
-            config,
+            // The capability endpoint uses the projector, not sampling or context.
+            config: config.mmproj ? { mmproj: config.mmproj } : {},
             raw_args: [],
           },
           template_override: template,
