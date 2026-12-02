@@ -189,3 +189,38 @@ test('model engine-installation detour returns directly to the preserved model d
     ),
   ).toBe(false);
 });
+
+test('new deployment has a direct client handoff with the right model selected', async ({
+  page,
+  fixture,
+}) => {
+  await page.goto('/#/deployments');
+  await page
+    .locator('.page-head')
+    .getByRole('button', { name: 'Deploy model', exact: true })
+    .click();
+  const form = page.getByRole('dialog', { name: 'Deploy model', exact: true });
+  await form.getByLabel('Deployment name').fill('Connection test');
+  await expect(
+    form.getByRole('button', { name: 'Deploy model', exact: true }),
+  ).toBeEnabled();
+  await form.getByRole('button', { name: 'Deploy model', exact: true }).click();
+  await expect(form).toBeHidden();
+  const row = fixture.registry.deployments.find(
+    (d) => d.name === 'Connection test',
+  )!;
+  await expect(page).toHaveURL(new RegExp('/deployments/' + row.id));
+  await page
+    .getByRole('button', { name: 'Connect this model', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Connect client' });
+  await expect(dialog.getByRole('combobox')).toHaveValue(row.alias);
+  expect(
+    fixture.writes.some(
+      (w) =>
+        w.path.includes('/start') ||
+        w.path.includes('/load-model') ||
+        w.path.includes('/completions'),
+    ),
+  ).toBe(false);
+});

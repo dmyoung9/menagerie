@@ -334,6 +334,25 @@ export function DeploymentWizard({
   }
   if (suspended) return null;
   const generation = generationKeys.filter((key) => schema[key]);
+  const generationOverrides = generation.filter(
+    (key) => key in draft.config,
+  ).length;
+  const imageEvidence =
+    findings?.model.input_image?.status === 'supported' ||
+    artifact?.discovered_capabilities?.findings?.input_image?.status ===
+      'supported' ||
+    artifact?.discovered_capabilities?.input?.includes('image') ||
+    Boolean(artifact?.metadata?.projector || config.mmproj);
+  const projector = schema.mmproj ? (
+    <ModelCompanions
+      model={artifact}
+      models={data.models || []}
+      value={draft}
+      schema={{ mmproj: schema.mmproj }}
+      change={(d) => setConfig(d.config)}
+      allowProjectorPath
+    />
+  ) : null;
   return (
     <Dialog
       title="Deploy model"
@@ -392,7 +411,11 @@ export function DeploymentWizard({
       )}
     >
       <p className="muted mb-4">
-        Configure how an installed model is served. Deploying does not load it.
+        {enabled
+          ? (owner?.residency ?? 'on-demand') === 'on-demand'
+            ? 'Save to make the model available to clients. The first request loads it.'
+            : 'Save the configuration here, then manage loading from the deployment page.'
+          : 'This deployment will be saved but hidden from clients until you enable it.'}
       </p>
       {error && (
         <Alert variant="destructive" role="alert">
@@ -410,7 +433,7 @@ export function DeploymentWizard({
         >
           <FieldSet disabled={busy}>
             <section
-              className="grid gap-x-5 sm:grid-cols-2"
+              className="grid gap-x-5 gap-y-3 sm:grid-cols-2"
               aria-label="Model and deployment"
             >
               <Field label="Model">
@@ -552,82 +575,102 @@ export function DeploymentWizard({
             {artifact && runtime && (
               <>
                 <section
-                  className="border-t pt-4"
-                  aria-label="Context and generation"
+                  className="grid gap-x-5 sm:grid-cols-2"
+                  aria-label="Context"
                 >
-                  <h3 className="mb-3 font-semibold">Context and generation</h3>
-                  <div className="grid gap-x-5 sm:grid-cols-2">
-                    {schema[ctx] && (
-                      <Field
-                        label="Context per request"
-                        hint={
-                          schema.parallel && parallel
-                            ? 'Tokens per request. Total capacity is this value × concurrent requests.'
-                            : 'Tokens per request. Leave blank to use the engine default.'
-                        }
-                      >
-                        <Input
-                          type="number"
-                          min={1}
-                          step={1}
-                          placeholder="Engine default"
-                          value={context}
-                          aria-invalid={invalidContext}
-                          onChange={(e) => setContext(e.target.value)}
-                        />
-                      </Field>
-                    )}
-                    {generation.map((key) => (
-                      <RuntimeControl
-                        key={key}
-                        configKey={key}
-                        schema={schema}
-                        value={draft.config}
-                        change={setConfig}
-                        compact
+                  {schema[ctx] && (
+                    <Field
+                      label="Context per request"
+                      hint={
+                        schema.parallel && parallel
+                          ? 'Tokens per request. Total capacity is this value × concurrent requests.'
+                          : 'Tokens per request. Leave blank to use the engine default.'
+                      }
+                    >
+                      <Input
+                        type="number"
+                        min={1}
+                        step={1}
+                        placeholder="Engine default"
+                        value={context}
+                        aria-invalid={invalidContext}
+                        onChange={(e) => setContext(e.target.value)}
                       />
-                    ))}
-                  </div>
+                    </Field>
+                  )}
                 </section>
-                {schema.mmproj && (
-                  <ModelCompanions
-                    model={artifact}
-                    models={data.models || []}
-                    value={draft}
-                    schema={{ mmproj: schema.mmproj }}
-                    change={(d) => setConfig(d.config)}
-                    allowProjectorPath
-                  />
+                {projector && (
+                  <details
+                    open={imageEvidence || undefined}
+                    className="deployment-projector rounded-lg border border-[var(--border)] p-3"
+                  >
+                    <summary className="cursor-pointer font-medium">
+                      Image input{' '}
+                      <span className="muted text-sm">
+                        ·{' '}
+                        {config.mmproj
+                          ? 'Projector selected'
+                          : imageEvidence
+                            ? 'Choose a projector or keep text-only'
+                            : 'Optional projector'}
+                      </span>
+                    </summary>
+                    <div className="mt-3">{projector}</div>
+                  </details>
                 )}
-                <section
-                  className="border-t pt-4"
-                  aria-label="Detected capabilities"
-                >
-                  <h3 className="mb-1 font-semibold">
+                {generation.length > 0 && (
+                  <details className="rounded-lg border border-[var(--border)] p-3">
+                    <summary className="cursor-pointer font-medium">
+                      Generation{' '}
+                      <span className="muted text-sm">
+                        ·{' '}
+                        {generationOverrides
+                          ? generationOverrides + ' overridden'
+                          : 'Engine defaults'}
+                      </span>
+                    </summary>
+                    <div className="mt-3 grid gap-x-5 sm:grid-cols-2">
+                      {generation.map((key) => (
+                        <RuntimeControl
+                          key={key}
+                          configKey={key}
+                          schema={schema}
+                          value={draft.config}
+                          change={setConfig}
+                          compact
+                        />
+                      ))}
+                    </div>
+                  </details>
+                )}
+                <details className="rounded-lg border border-[var(--border)] p-3">
+                  <summary className="cursor-pointer font-medium">
                     Modalities and capabilities
-                  </h3>
-                  <p className="muted" role="status">
+                    <span className="muted ml-2 text-sm">
+                      Input: {catalog.model?.capabilities?.input?.join(', ')} ·
+                      Output: {catalog.model?.capabilities?.output?.join(', ')}
+                      {catalog.model?.capabilities?.tools ? ' · Tools' : ''}
+                      {catalog.model?.capabilities?.reasoning
+                        ? ' · Reasoning'
+                        : ''}
+                    </span>
+                  </summary>
+                  <p className="muted mt-3" role="status">
                     {evidencePending
                       ? 'Checking model and runtime evidence…'
                       : findings
-                        ? 'Suggested from model and runtime evidence. Not verified until tested.'
-                        : 'Model metadata only. Runtime capability check unavailable.'}
-                  </p>
-                  <p className="mb-2 text-sm">
-                    Input: {catalog.model?.capabilities?.input?.join(', ')} ·
-                    Output: {catalog.model?.capabilities?.output?.join(', ')}
-                    {catalog.model?.capabilities?.tools ? ' · Tools' : ''}
-                    {catalog.model?.capabilities?.reasoning
-                      ? ' · Reasoning'
-                      : ''}
+                        ? 'Suggestions are based on model and runtime evidence, not a test request.'
+                        : 'Based on model metadata. Runtime capability check unavailable.'}
                   </p>
                   {findings?.warnings.map((warning) => (
                     <p key={warning} className="muted">
                       {warning}
                     </p>
                   ))}
-                  <details>
-                    <summary>Override client capabilities</summary>
+                  <details className="mt-2">
+                    <summary className="cursor-pointer">
+                      Override client capabilities
+                    </summary>
                     <Capabilities
                       catalog={catalog}
                       change={changeCatalog}
@@ -637,9 +680,11 @@ export function DeploymentWizard({
                       showOutputLimit={false}
                     />
                   </details>
-                </section>
-                <details className="border-t pt-3">
-                  <summary>Advanced</summary>
+                </details>
+                <details className="rounded-lg border border-[var(--border)] p-3">
+                  <summary className="cursor-pointer font-medium">
+                    Advanced
+                  </summary>
                   <div className="mt-3">
                     <Field
                       label="API model ID"

@@ -53,7 +53,9 @@ export function ModelCompanions({
     <>
       {schema.mmproj && (
         <FieldSet className="model-settings-group">
-          <FieldLegend>Multimodal</FieldLegend>
+          <FieldLegend className={allowProjectorPath ? 'sr-only' : undefined}>
+            Multimodal
+          </FieldLegend>
           <Field label="Projector">
             <NativeSelect
               value={projector}
@@ -78,7 +80,7 @@ export function ModelCompanions({
             </NativeSelect>
           </Field>
           {allowProjectorPath && (
-            <details className="mb-2">
+            <details>
               <summary>Use a projector file on this computer</summary>
               <Field label="Projector file path">
                 <Input

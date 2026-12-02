@@ -597,7 +597,7 @@ export type ModalState =
       row?: DeploymentSet;
       modelId?: string;
     }
-  | { type: 'connect' }
+  | { type: 'connect'; modelAlias?: string }
   | { type: 'source' }
   | LaunchModal
   | { type: 'stop'; kind: LaunchKind; row: LaunchTarget }

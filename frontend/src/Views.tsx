@@ -231,6 +231,7 @@ export function DeploymentDetail({
   host,
   inflight,
   actions,
+  connect,
   events,
   saved,
 }: {
@@ -240,6 +241,7 @@ export function DeploymentDetail({
   host: HostSnapshot;
   inflight: number;
   actions: Actions;
+  connect: (alias: string) => void;
   events: OperationEvent[];
   saved: () => void;
 }) {
@@ -353,6 +355,27 @@ export function DeploymentDetail({
       />
       {tab === 'Overview' && (
         <>
+          {visible(d) && (
+            <Card className="mb-5 gap-2 p-4">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-0">
+                <div className="min-w-0">
+                  <h2 className="font-semibold">Available to clients</h2>
+                  <p className="muted">
+                    {d.residency === 'on-demand'
+                      ? 'Connect now. Menagerie loads the model when a client sends its first request.'
+                      : 'Use the model ID and gateway address in your client.'}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => connect(d.alias)}
+                >
+                  Connect this model
+                </Button>
+              </CardContent>
+            </Card>
+          )}
           <div className="stats">
             <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
               <CardHeader className="p-0 pb-3">

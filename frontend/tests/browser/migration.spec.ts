@@ -216,6 +216,10 @@ test('deployment form keeps edits after a failed save and shares a selected runt
   if (await pick.count()) await pick.selectOption('pool:buffered-pair');
   await dialog.getByLabel('Context per request').fill('32768');
   await dialog
+    .locator('summary')
+    .filter({ hasText: 'Modalities and capabilities' })
+    .click();
+  await dialog
     .getByText('Override client capabilities', { exact: true })
     .click();
   const tools = dialog.getByRole('button', { name: 'Tools', exact: true });
@@ -535,6 +539,10 @@ test('wizard select and switch drafts are discarded without writes; outside dism
     .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
+  await dialog
+    .locator('summary')
+    .filter({ hasText: 'Modalities and capabilities' })
+    .click();
   await dialog
     .getByText('Override client capabilities', { exact: true })
     .click();

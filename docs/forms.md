@@ -39,13 +39,12 @@ runtime, one device, and one shared serving port. The wizard fields are:
 **Deploy model** opens one form for an installed model. The name is suggested
 from the model, and the API model ID follows the name unless overridden in
 **Advanced**. Context is entered in tokens per request; leave it blank to use
-the engine default. Common sampling controls appear when the runtime supports
-them. Select a downloaded or local projector for a multimodal deployment.
+the engine default. Common sampling controls are together under **Generation**, with the engine defaults unchanged unless you override them. Select a downloaded or local projector for a multimodal deployment.
 The capability summary is evidence-based, not an inference test.
 
 The form has one **Deploy model** action. **Available to clients** is selected
 by default; clear it to save a disabled deployment. Saving closes the form
-and opens the deployment. Use **Load model** there for the separate launch
+and opens the deployment. **Connect this model** opens the client instructions with the right model ID selected. On-demand deployments do not need to be loaded first. Use **Load model** there for the separate launch
 review. Chat templates, request concurrency, and detailed engine controls are
 under **Advanced**.
 

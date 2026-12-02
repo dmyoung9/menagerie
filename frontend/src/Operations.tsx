@@ -221,15 +221,20 @@ export function LaunchReview({
 export function Connect({
   endpoint,
   deployments,
+  modelAlias,
   close,
 }: {
   endpoint: string;
   deployments: Deployment[];
+  modelAlias?: string;
   close: () => void;
 }) {
   const [tab, setTab] = useState('Example request'),
     [alias, setAlias] = useState(
-      deployments.find((d) => d.lifecycle?.serving)?.alias || '',
+      deployments.find((d) => d.lifecycle?.serving && d.alias === modelAlias)
+        ?.alias ||
+        deployments.find((d) => d.lifecycle?.serving)?.alias ||
+        '',
     ),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');

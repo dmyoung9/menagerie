@@ -1263,3 +1263,24 @@ meter::-moz-meter-bar {
     grid-column: auto;
   }
 }
+
+/* The deployment form has its own stack. Do not add the generic details
+   margins on top of the fieldset gaps. */
+.deployment-create > fieldset {
+  gap: 0.75rem;
+}
+
+.deployment-create > fieldset > details,
+.deployment-create .deployment-projector details {
+  margin-block: 0;
+}
+
+.deployment-create > fieldset > section > [data-slot='field'],
+.deployment-create .deployment-projector [data-slot='field'] {
+  margin-bottom: 0;
+}
+
+.deployment-create .deployment-projector .model-settings-group {
+  gap: 0.625rem;
+  margin-block: 0;
+}

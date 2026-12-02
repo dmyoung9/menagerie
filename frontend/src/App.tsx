@@ -1096,6 +1096,9 @@ export default function App() {
                         host={host}
                         inflight={selected.inflight || 0}
                         actions={actions}
+                        connect={(modelAlias) =>
+                          open({ type: 'connect', modelAlias })
+                        }
                         events={events}
                         saved={() =>
                           void refreshSlices(affectedSlices('deployments'))
@@ -1317,7 +1320,12 @@ export default function App() {
         />
       )}
       {modal?.type === 'connect' && (
-        <Connect endpoint={endpoint} deployments={deployments} close={close} />
+        <Connect
+          endpoint={endpoint}
+          deployments={deployments}
+          modelAlias={modal.modelAlias}
+          close={close}
+        />
       )}
       {modal?.type === 'source' && (
         <SourceBuild
