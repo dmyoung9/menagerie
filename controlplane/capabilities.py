@@ -90,6 +90,17 @@ def structured(metadata):
             **evidence,
         )
         findings["reasoning_mechanism"] = finding("template-argument", **evidence)
+    # A multimodal branch in executable template syntax is evidence, unlike
+    # incidental mention of an image in the template's prose or comments.
+    if re.search(
+        r"""(?:type\s*(?:==|in)\s*['"]image(?:_url)?['"]|['"]image(?:_url)?['"]\s*(?:==|in)\s*[^\n]*\btype\b)""",
+        expressions,
+    ):
+        findings["input_image"] = finding(
+            True,
+            source="tokenizer",
+            detail="Chat template handles image content; projector and inference unverified",
+        )
     # A marker proves a template format, not that generated reasoning is separated.
     if re.search(r"\btools\b", template):
         findings["tools"] = finding(True, **evidence)
@@ -201,6 +212,14 @@ def effective(
             "tools",
         ):
             deployed[key] = selected[key]
+            if not deployed[key]["evidence"]:
+                deployed[key]["evidence"] = [
+                    {
+                        "source": template_source,
+                        "confidence": "low",
+                        "detail": "No evidence for this capability in the selected template",
+                    }
+                ]
             for evidence in deployed[key]["evidence"]:
                 evidence["source"] = template_source
                 evidence["detail"] = (

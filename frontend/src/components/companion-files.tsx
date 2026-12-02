@@ -22,9 +22,11 @@ const filesDecoder = d.array(
 export function CompanionFiles({
   model,
   selected,
+  label = 'Choose another file',
 }: {
   model?: Artifact;
   selected: (path: string) => void;
+  label?: string;
 }) {
   const [screen, setScreen] = useState<'files' | 'download' | null>(null);
   const [files, setFiles] = useState<ReturnType<typeof filesDecoder>>([]);
@@ -63,7 +65,7 @@ export function CompanionFiles({
         variant="outline"
         onClick={() => setScreen('files')}
       >
-        Choose another file
+        {label}
       </Button>
       {model?.repo && (
         <Button

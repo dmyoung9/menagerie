@@ -122,6 +122,13 @@ function WizardHarness() {
                 flags: ['models-preset'],
                 formats: ['gguf'],
                 schema: {
+                  temp: {
+                    type: 'number',
+                    label: 'Temperature',
+                    default: 0.8,
+                    min: 0,
+                    max: 2,
+                  },
                   'gpu-layers': {
                     type: 'string',
                     default: 'all',
@@ -146,8 +153,6 @@ function WizardHarness() {
         }}
         close={() => {}}
         created={() => {}}
-        newPool={() => {}}
-        onConnect={() => {}}
       />
     </>
   );

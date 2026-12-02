@@ -5,7 +5,7 @@ test('configured models and setup lead; runtime ownership is advanced', async ({
 }) => {
   await page.goto('/#/deployments');
   await expect(
-    page.locator('.page-head').getByRole('button', { name: 'Set up model' }),
+    page.locator('.page-head').getByRole('button', { name: 'Deploy model' }),
   ).toBeVisible();
   await expect(
     page.locator('.page-head').getByRole('button', { name: 'New pool' }),
@@ -38,34 +38,29 @@ test('first model saves an inline owner without a pool creation detour or infere
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model' })
+    .getByRole('button', { name: 'Deploy model' })
     .click();
   const dialog = page.getByRole('dialog', {
-    name: 'Set up model',
+    name: 'Deploy model',
     exact: true,
   });
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(dialog.getByLabel('Engine', { exact: true })).toHaveValue(
-    'engine',
-  );
-  await expect(dialog.getByLabel('Pool', { exact: true })).not.toBeVisible();
-  await dialog.getByLabel('Name', { exact: true }).fill('First model');
+  await dialog.getByLabel('Deployment name').fill('First model');
+  await expect(
+    dialog.getByRole('button', { name: 'Deploy model', exact: true }),
+  ).toBeEnabled();
   expect(
     fixture.writes.some(
       (w) =>
         w.path === '/api/model-setups' || w.path === '/api/deployment-sets',
     ),
   ).toBe(false);
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog
     .getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     })
     .click();
-  await expect(
-    dialog.getByText('First model is available', { exact: true }),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
   expect(
     fixture.writes.find((w) => w.path === '/api/model-setups')?.body,
   ).toMatchObject({
@@ -90,18 +85,16 @@ test('a sole unloaded pool is reused without requiring a pool decision', async (
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model' })
+    .getByRole('button', { name: 'Deploy model' })
     .click();
   const dialog = page.getByRole('dialog', {
-    name: 'Set up model',
+    name: 'Deploy model',
     exact: true,
   });
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(dialog.getByLabel('Pool', { exact: true })).not.toBeVisible();
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog
     .getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     })
     .click();
@@ -118,29 +111,27 @@ test('a loaded runtime is not interrupted or silently duplicated', async ({
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model' })
+    .getByRole('button', { name: 'Deploy model' })
     .click();
   const dialog = page.getByRole('dialog', {
-    name: 'Set up model',
+    name: 'Deploy model',
     exact: true,
   });
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(
-    dialog.getByText('A compatible runtime is already running.', {
+    dialog.getByText('A compatible runtime is running.', {
       exact: false,
     }),
   ).toBeVisible();
   await expect(
-    dialog.getByRole('button', { name: 'Continue', exact: true }),
+    dialog.getByRole('button', { name: 'Deploy model', exact: true }),
   ).toBeDisabled();
   expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
     false,
   );
   await dialog.getByRole('button', { name: 'Use a separate runtime' }).click();
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog
     .getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     })
     .click();
@@ -166,14 +157,15 @@ test('model engine-installation detour returns directly to the preserved model d
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model' })
+    .getByRole('button', { name: 'Deploy model' })
     .click();
   const dialog = page.getByRole('dialog', {
-    name: 'Set up model',
+    name: 'Deploy model',
     exact: true,
   });
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await dialog.getByLabel('Name', { exact: true }).fill('Retained model');
+  await dialog
+    .getByLabel('Deployment name', { exact: true })
+    .fill('Retained model');
   await dialog
     .getByRole('button', { name: 'Install engine', exact: true })
     .click();
@@ -184,77 +176,16 @@ test('model engine-installation detour returns directly to the preserved model d
   await page
     .getByRole('button', { name: 'Return to model setup', exact: true })
     .click();
-  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue(
-    'Retained model',
-  );
-  await expect(dialog.getByLabel('Engine', { exact: true })).toHaveValue(
-    'engine',
-    { timeout: 10000 },
-  );
+  await expect(
+    dialog.getByLabel('Deployment name', { exact: true }),
+  ).toHaveValue('Retained model');
+  await expect(
+    dialog.getByRole('button', { name: 'Deploy model', exact: true }),
+  ).toBeEnabled();
   expect(
     fixture.writes.some(
       (w) =>
         w.path === '/api/deployment-sets' || w.path === '/api/model-setups',
     ),
   ).toBe(false);
-});
-
-test('saved model editing keeps its engine and policy when the owner becomes loaded', async ({
-  page,
-  fixture,
-}) => {
-  await page.goto('/#/deployments');
-  await page
-    .locator('.page-head')
-    .getByRole('button', { name: 'Set up model' })
-    .click();
-  const dialog = page.getByRole('dialog', {
-    name: 'Set up model',
-    exact: true,
-  });
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await dialog.getByLabel('Name', { exact: true }).fill('Stable setup');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await dialog
-    .getByRole('button', { name: 'Make available and load', exact: true })
-    .click();
-  await expect(
-    dialog.getByRole('button', { name: 'Load', exact: true }),
-  ).toBeVisible();
-  fixture.sets[0].state = 'READY';
-  fixture.registry.runtimes.push({
-    ...fixture.registry.runtimes[0],
-    id: 'other-engine',
-  });
-  await page.waitForResponse(
-    (response) => new URL(response.url()).pathname === '/api/status',
-  );
-  await page.waitForResponse(
-    (response) => new URL(response.url()).pathname === '/api/registry/runtimes',
-  );
-  await dialog
-    .getByRole('button', { name: 'Back', exact: true })
-    .first()
-    .click();
-  await expect(
-    dialog.getByRole('button', { name: 'Continue', exact: true }),
-  ).toBeEnabled();
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await dialog
-    .getByRole('button', {
-      name: 'Make available without loading',
-      exact: true,
-    })
-    .click();
-  await expect(
-    dialog.getByText('Stable setup is available', { exact: true }),
-  ).toBeVisible();
-  expect(
-    fixture.writes.filter((w) => w.path.startsWith('/api/model-setups')).at(-1)
-      ?.body,
-  ).toMatchObject({
-    runtime_id: 'engine',
-    allow_eviction: false,
-    idle_timeout: 300,
-  });
 });

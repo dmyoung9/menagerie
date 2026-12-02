@@ -86,17 +86,24 @@ test('wizard preserves explicit edits on polling and schema refresh without seed
       },
     }),
   );
+  await page.route(/\/api\/runtimes\/.+\/capabilities$/, (route) =>
+    route.fulfill({ json: {} }),
+  );
+  await page.route('**/api/capabilities/preview', (route) =>
+    route.fulfill({
+      json: { model: {}, effective: {}, warnings: [], recommendations: [] },
+    }),
+  );
   await page.goto('/tests/effects.html?scenario=wizard');
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByText('Advanced', { exact: true }).click();
-  await page.getByText('Runtime options (JSON)', { exact: true }).click();
-  const input = page.getByRole('textbox', { name: 'Runtime options (JSON)' });
-  await input.fill('{"gpu-layers":"17"}');
+  const input = page.getByRole('spinbutton', { name: 'Temperature' });
+  await expect(input).toHaveValue('');
+  await input.fill('0.7');
+  await input.blur();
   await page.evaluate(() => window.dispatchEvent(new Event('poll-registry')));
   await expect(page.getByLabel('Registry snapshot')).toHaveText('1');
-  await expect(input).toHaveValue('{"gpu-layers":"17"}');
+  await expect(input).toHaveValue('0.7');
   await page.evaluate(() => window.dispatchEvent(new Event('change-schema')));
-  await expect(input).toHaveValue('{"gpu-layers":"17"}');
+  await expect(input).toHaveValue('0.7');
   await page.evaluate(() => window.dispatchEvent(new Event('replace-engine')));
-  await expect(input).toHaveValue('{}');
+  await expect(input).toHaveValue('');
 });

@@ -217,6 +217,7 @@ export function Dialog({
   editor = false,
   guardChanges = true,
   changed,
+  footer,
 }: {
   title: string;
   close: () => void;
@@ -226,6 +227,7 @@ export function Dialog({
   editor?: boolean;
   guardChanges?: boolean;
   changed?: boolean;
+  footer?: (dismiss: () => void) => ReactNode;
 }) {
   const dirty = useRef(false),
     [discard, setDiscard] = useState(false);
@@ -301,6 +303,7 @@ export function Dialog({
         <div className="dialog-body min-h-0 overflow-y-auto overscroll-contain p-5">
           {children}
         </div>
+        {footer?.(dismiss)}
         <AlertDialog open={discard} onOpenChange={setDiscard}>
           <AlertDialogContent>
             <AlertDialogHeader>

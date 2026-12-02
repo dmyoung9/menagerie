@@ -30,13 +30,12 @@ test('resource preview pairs stacked capacity and allocation selection without p
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model', exact: true })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await dialog
-    .getByLabel('Pool', { exact: true })
-    .selectOption({ label: 'Join pool: Seed pool' });
+  const selector = dialog.getByLabel('Runtime', { exact: true });
+  if (await selector.count()) await selector.selectOption('pool:seed-pool');
+  await dialog.getByText('Advanced', { exact: true }).click();
   const preview = dialog.getByRole('complementary', {
     name: 'Deployment resource preview',
   });

@@ -4,6 +4,7 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Field } from './ui';
+import { Input } from '@/components/ui/input';
 import { CompanionFiles } from '@/components/companion-files';
 import { DraftTokenRange } from './DraftTokenRange';
 import {
@@ -24,12 +25,14 @@ export function ModelCompanions({
   value,
   schema,
   change,
+  allowProjectorPath = false,
 }: {
   model?: Artifact;
   models: Artifact[];
   value: DeploymentDraft;
   schema: Record<string, RuntimeField>;
   change: (value: DeploymentDraft) => void;
+  allowProjectorPath?: boolean;
 }) {
   const { projectors, heads } = companionOptions(model, models);
   const config = value.config;
@@ -74,7 +77,27 @@ export function ModelCompanions({
               ))}
             </NativeSelect>
           </Field>
+          {allowProjectorPath && (
+            <details className="mb-2">
+              <summary>Use a projector file on this computer</summary>
+              <Field label="Projector file path">
+                <Input
+                  value={projector}
+                  placeholder="/path/to/mmproj.gguf"
+                  onChange={(event) => {
+                    const next = { ...config };
+                    if (event.target.value) next.mmproj = event.target.value;
+                    else delete next.mmproj;
+                    change({ ...value, config: next });
+                  }}
+                />
+              </Field>
+            </details>
+          )}
           <CompanionFiles
+            label={
+              allowProjectorPath ? 'Choose downloaded projector' : undefined
+            }
             model={model}
             selected={(path) =>
               change({ ...value, config: { ...config, mmproj: path } })

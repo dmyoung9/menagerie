@@ -1,6 +1,6 @@
 # Editing deployments
 
-Start with **Set up model** on Deployments or an installed model. The same wizard
+Start with **Deploy model** on Deployments or an installed model. The same form
 opens with the selected weights prefilled. Deployments lists configured models;
 Enabled and Disabled refer to each model's client availability, not its pool.
 **Load model** opens launch review for that model. Saving or visiting setup never
@@ -12,7 +12,7 @@ the one already serving the most configured models. If the options differ in
 those settings, choose a runtime in **Runtime settings**. If a compatible runtime
 is already running and none are available to reuse, setup asks before creating
 a separate runtime. You can unload the existing runtime first to reuse it.
-No runtime is stopped by the wizard. A new runtime is created atomically with
+The form never stops a running runtime. A new runtime is created atomically with
 the model when you save. Multiple installed engines require an explicit choice
 for a separate runtime. A suggested port avoids
 registered pool ports, but actual availability is checked during launch review.
@@ -32,39 +32,22 @@ runtime, one device, and one shared serving port. The wizard fields are:
   reserves 8001 and 8017.
 
 **Create pool** saves the empty pool. No members are created yet; models join through
-**Set up model**, using **Runtime settings** to select this pool.
+**Deploy model**. Add from the pool itself when you need to target that particular runtime.
 
 ## Setting up a model
 
-The **Set up model** wizard runs three steps — **Choose model**, **Review setup**,
-and **Make available**.
+**Deploy model** opens one form for an installed model. The name is suggested
+from the model, and the API model ID follows the name unless overridden in
+**Advanced**. Context is entered in tokens per request; leave it blank to use
+the engine default. Common sampling controls appear when the runtime supports
+them. Select a downloaded or local projector for a multimodal deployment.
+The capability summary is evidence-based, not an inference test.
 
-- **Choose model** selects installed weights.
-  If no models are installed, the step shows **Add your first model** with
-  **Discover models** and **Add from file**; the setup draft is retained through those
-  detours.
-- **Review setup** shows the display name (helper: "Used throughout Menagerie and in
-  connected clients."), API model, context capacity, and the proposed runtime setup.
-  Reusing a pool preserves its device and availability policy. A separate runtime
-  uses engine-default device visibility and unloads after five idle minutes.
-  **Runtime settings** exposes the pool choice and separate-runtime port.
-  If no compatible engine is installed, **Install engine** visits Engines and
-  retains the model draft for return; installation still requires an explicit action.
-- **Make available** offers:
-  - **Make available and load** — saves, enables, and proceeds through the required
-    launch review, which lists any deployments that would unload; it does not send an
-    inference test.
-  - **Make available without loading** — enables on-demand use without an immediate load.
-  - **More options → Save disabled** — saves the member disabled.
-- A load that requires unloading other work shows **Will unload** in the launch review
-  before proceeding. A failed load keeps the saved configuration for review, with
-  **View error**, **Edit setup**, and **Try again**.
-
-Completion distinguishes availability from measured inference. Loading completion is
-"{name} is loaded and available". The without-loading path shows "{name} is available"
-and loads on the first request. A saved-but-not-applied shared change shows "Setup saved.
-Changes are waiting to be applied." and a saved-disabled member shows "{name} is saved
-and disabled".
+The form has one **Deploy model** action. **Available to clients** is selected
+by default; clear it to save a disabled deployment. Saving closes the form
+and opens the deployment. Use **Load model** there for the separate launch
+review. Chat templates, request concurrency, and detailed engine controls are
+under **Advanced**.
 
 ## Member settings
 

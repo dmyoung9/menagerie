@@ -639,9 +639,12 @@ export default function App() {
         ? suspendedWizard
         : { type: 'pool-wizard' },
     );
-    if (engineDetour.target === 'model') setSuspendedWizard(null);
+    if (engineDetour.target === 'model') {
+      setSuspendedWizard(null);
+      void refreshSlices(['runtimes', 'deployments']);
+    }
     setEngineDetour(null);
-  }, [engineDetour, suspendedWizard]);
+  }, [engineDetour, refreshSlices, suspendedWizard]);
   useEffect(() => {
     if (
       engineDetour?.recipeId &&
@@ -808,7 +811,7 @@ export default function App() {
                       onClick={() => newDeployment()}
                     >
                       <Plus data-icon="inline-start" />
-                      Set up model
+                      Deploy model
                     </Button>
                   </>
                 )}
@@ -884,7 +887,7 @@ export default function App() {
                             }
                           >
                             {data.models?.length
-                              ? 'Set up model'
+                              ? 'Deploy model'
                               : 'Discover models'}
                           </Button>
                           {!data.models?.length && (
@@ -1170,7 +1173,7 @@ export default function App() {
                           type="button"
                           onClick={() => newDeployment()}
                         >
-                          Set up model
+                          Deploy model
                         </Button>
                       </Empty>
                     )}
@@ -1288,10 +1291,6 @@ export default function App() {
             go(local ? 'models' : 'models/discover');
             if (local) open({ type: 'local-model', path: '' });
           }}
-          newPool={() => {
-            if (modal?.type === 'wizard') setSuspendedWizard(modal);
-            open({ type: 'pool-wizard' });
-          }}
           installEngine={() => {
             if (modal?.type === 'wizard') setSuspendedWizard(modal);
             setEngineDetour({
@@ -1302,10 +1301,10 @@ export default function App() {
             go('settings/engines');
           }}
           created={(row) => {
-            void refreshSlices(affectedSlices('deployments'));
+            setSuspendedWizard(null);
+            completed('Deployment created', affectedSlices('deployments'));
             go('deployments/' + row.id);
           }}
-          onConnect={() => open({ type: 'connect' })}
         />
       )}
       {modal?.type === 'launch' && (
@@ -1688,7 +1687,7 @@ export default function App() {
                     type="button"
                     onClick={() => newDeployment(modal.value.id)}
                   >
-                    Set up model
+                    Deploy model
                   </Button>
                 </div>
               </>

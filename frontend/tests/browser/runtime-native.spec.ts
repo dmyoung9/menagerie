@@ -10,22 +10,18 @@ test('new deployments leave tuning and device placement to the engine', async ({
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model', exact: true })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
   // Step 0 pre-fills the only model; the runtime is the joined pool's.
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await dialog.getByLabel('Name', { exact: true }).fill('Automatic');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await dialog.getByLabel('Deployment name', { exact: true }).fill('Automatic');
   await dialog
     .getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     })
     .click();
-  await expect(
-    dialog.getByText('Automatic is available', { exact: true }),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
   const saved = deploymentDraft(
     fixture.writes.find((w) => w.path === '/api/model-setups')!.body,
   );
@@ -60,24 +56,22 @@ test('a native pool remains a pool even with one model and round-trips its polic
   await navigate(page, 'Deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model', exact: true })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   await dialog
-    .getByLabel('Pool', { exact: true })
-    .selectOption({ label: 'Join pool: Native pool' });
-  await dialog.getByLabel('Name', { exact: true }).fill('Native pool');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+    .getByLabel('Runtime', { exact: true })
+    .selectOption({ label: 'Native pool' });
+  await dialog
+    .getByLabel('Deployment name', { exact: true })
+    .fill('Native pool');
   await dialog
     .getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     })
     .click();
-  await expect(
-    dialog.getByText('Native pool is available', { exact: true }),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
   const pool = fixture.sets.find((g) => g.name === 'Native pool')!;
   expect(pool).not.toBeNull();
   expect(pool.multi_model).toBe(true);

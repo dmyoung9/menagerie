@@ -257,3 +257,32 @@ async def test_observed_preview_requires_matching_session_and_requested_configur
         )
         assert response.json()["effective"]["input_image"]["status"] == "unknown"
     assert store.get("deployment", "deployment") == deployment
+
+
+def test_image_branch_is_template_evidence_not_a_runtime_claim():
+    from controlplane.capabilities import effective, structured
+
+    template = "{% if part.type == 'image' %}<image>{% endif %}"
+    assert (
+        structured({"chat_template": template})["input_image"]["status"] == "supported"
+    )
+    assert (
+        structured({"chat_template": "{# if part.type == 'image' #}"})["input_image"][
+            "status"
+        ]
+        == "unknown"
+    )
+    artifact = {"metadata": {"chat_template": template}}
+    runtime = {"engine": "llama.cpp", "capabilities": {"flags": ["mmproj"]}}
+    assert (
+        effective(artifact, runtime, {"config": {}})["effective"]["input_image"][
+            "status"
+        ]
+        == "unsupported"
+    )
+    assert (
+        effective(artifact, runtime, {"config": {"mmproj": "/fixture/projector.gguf"}})[
+            "effective"
+        ]["input_image"]["status"]
+        == "unknown"
+    )

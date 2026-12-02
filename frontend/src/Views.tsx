@@ -799,7 +799,7 @@ export function ModelLibrary({
                     models.length === 1 ? create(m.id) : setSelected(m.id)
                   }
                 >
-                  {models.length === 1 ? 'Set up model' : 'Choose variant'}
+                  {models.length === 1 ? 'Deploy model' : 'Choose variant'}
                 </Button>
                 <Button
                   variant="outline"
@@ -1089,7 +1089,7 @@ export function ModelLibrary({
                 create(current.id);
               }}
             >
-              Set up model
+              Deploy model
             </Button>
           </div>
           {referenced && (

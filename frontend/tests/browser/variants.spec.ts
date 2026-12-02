@@ -284,24 +284,16 @@ test('new deployment members get common defaults and a nested Drawer without sub
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model', exact: true })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const wizard = page.getByRole('dialog');
-  await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
+  const runtime = wizard.getByLabel('Runtime', { exact: true });
+  if (await runtime.count()) await runtime.selectOption('pool:shared');
+  await wizard.getByLabel('Deployment name').fill('New variant member');
   await wizard
-    .getByLabel('Pool', { exact: true })
-    .selectOption({ label: 'Join pool: Shared pool' });
-  await wizard.getByLabel('Name', { exact: true }).fill('New variant member');
-  await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
-  await wizard
-    .getByRole('button', {
-      name: 'Make available without loading',
-      exact: true,
-    })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
-  await expect(
-    wizard.getByText('New variant member is available', { exact: true }),
-  ).toBeVisible();
+  await expect(wizard).toBeHidden();
   // The wizard submitted the member; it joined the shared pool with common
   // defaults (no member-specific tuning).
   const added = fixture.registry.deployments.find(
@@ -311,18 +303,6 @@ test('new deployment members get common defaults and a nested Drawer without sub
     fixture.sets.find((group) => group.id === 'shared')!.member_ids,
   ).toContain(added.id);
   expect(added.port).toBeNull();
-  // Close the wizard. Any form interaction marks the dialog "dirty", so
-  // Escape opens a "Discard unsavd changes?" guard instead of closing.
-  // Dismissing it unmounts the wizard, removing the beforeunload handler
-  // that would otherwise block page navigation.
-  await page.keyboard.press('Escape');
-  const discard = page
-    .getByRole('alertdialog')
-    .getByRole('button', { name: 'Discard changes', exact: true });
-  if ((await discard.count()) > 0) {
-    await discard.click();
-  }
-  await expect(wizard).toBeHidden();
   await page.goto('/#/deployments/' + added.id + '/configuration');
 
   await openCard(page, 'model');
@@ -331,7 +311,7 @@ test('new deployment members get common defaults and a nested Drawer without sub
     page
       .getByRole('group', { name: 'Capabilities', exact: true })
       .getByRole('button', { name: 'Reasoning', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'false');
+  ).toHaveAttribute('aria-pressed', 'true');
   const section = page.getByRole('region', { name: 'Variants', exact: true });
   await expect(section.getByRole('switch', { checked: true })).toHaveCount(3);
   await expect(

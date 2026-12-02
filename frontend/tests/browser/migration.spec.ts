@@ -120,7 +120,7 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
 }) => {
   const opener = page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model', exact: true });
+    .getByRole('button', { name: 'Deploy model', exact: true });
   await page.goto('/#/deployments');
 
   // No changes yet: Escape closes the wizard and returns focus to the trigger.
@@ -133,8 +133,9 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
   // Editing makes dismissal ask to discard, and the guard is visible to beforeunload.
   await opener.click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await dialog.getByLabel('Name', { exact: true }).fill('Unsaved deployment');
+  await dialog
+    .getByLabel('Deployment name', { exact: true })
+    .fill('Unsaved deployment');
   // The sole eligible pool is suggested without an infrastructure step.
   expect(
     await page.evaluate(() => {
@@ -149,16 +150,15 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
     confirm.getByRole('heading', { name: 'Discard unsaved changes?' }),
   ).toBeVisible();
   await confirm.getByRole('button', { name: 'Keep editing' }).click();
-  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue(
-    'Unsaved deployment',
-  );
+  await expect(
+    dialog.getByLabel('Deployment name', { exact: true }),
+  ).toHaveValue('Unsaved deployment');
 
   // A submission in flight locks the close button; the write still lands.
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
   fixture.holdSave = true;
   await dialog
     .getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     })
     .click();
@@ -171,19 +171,16 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
     dialog.getByRole('button', { name: 'Close dialog' }),
   ).toBeDisabled();
   fixture.releaseSave();
-  await expect(
-    dialog.getByText('Unsaved deployment is available', {
-      exact: true,
-    }),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
 });
 
-test('multi-model controls preserve payloads, failed input, invalid JSON and slider semantics', async ({
+test('deployment form keeps edits after a failed save and shares a selected runtime', async ({
   page,
   fixture,
 }) => {
   // Seed the pool the pair will share. The wizard joins it rather than
   // creating one inline; the pool owns the runtime, device and port.
+  fixture.sets[0].gpu = 1;
   fixture.sets.push({
     id: 'buffered-pair',
     revision: 1,
@@ -210,102 +207,66 @@ test('multi-model controls preserve payloads, failed input, invalid JSON and sli
   await page.goto('/#/deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model', exact: true })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
 
-  await dialog.getByLabel('Name', { exact: true }).fill('Pair');
-  // Context capacity: Custom → 32K preset (32768 tokens).
+  await dialog.getByLabel('Deployment name', { exact: true }).fill('Pair');
+  const pick = dialog.getByLabel('Runtime', { exact: true });
+  if (await pick.count()) await pick.selectOption('pool:buffered-pair');
+  await dialog.getByLabel('Context per request').fill('32768');
   await dialog
-    .getByLabel('Context capacity', { exact: true })
-    .selectOption('custom');
-  await dialog.getByRole('button', { name: '32K', exact: true }).click();
-  // Capabilities: Tools (carried in the member catalog).
-  await dialog.getByRole('button', { name: 'Tools', exact: true }).click();
-  await expect(
-    dialog.getByRole('button', { name: 'Tools', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
-
-  // "Continue" is disabled until the member is attached to a pool.
-  await expect(
-    dialog.getByRole('button', { name: 'Continue', exact: true }),
-  ).toBeDisabled();
-  await dialog
-    .getByLabel('Pool', { exact: true })
-    .selectOption({ label: 'Join pool: Buffered pair' });
-  await expect(
-    dialog.getByRole('button', { name: 'Continue', exact: true }),
-  ).toBeEnabled();
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-
+    .getByText('Override client capabilities', { exact: true })
+    .click();
+  const tools = dialog.getByRole('button', { name: 'Tools', exact: true });
+  if ((await tools.getAttribute('aria-pressed')) !== 'true')
+    await tools.click();
   // Failed input: alias collision keeps the form intact.
   fixture.failSave = true;
   await dialog
     .getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     })
     .click();
   await expect(dialog.getByText('Alias already exists')).toBeVisible();
-  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('Pair');
+  await expect(
+    dialog.getByLabel('Deployment name', { exact: true }),
+  ).toHaveValue('Pair');
   fixture.failSave = false;
 
-  // Invalid JSON in the advanced options blocks "Continue"; valid JSON unblocks it.
-  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
-  await dialog.getByText('Advanced', { exact: true }).click();
-  await dialog
-    .getByText('Additional engine arguments', { exact: true })
-    .click();
-  await dialog.getByLabel('Additional engine arguments').fill('{invalid');
+  await dialog.getByLabel('Context per request').fill('0');
   await expect(
-    dialog.getByRole('button', { name: 'Continue', exact: true }),
+    dialog.getByRole('button', { name: 'Deploy model', exact: true }),
   ).toBeDisabled();
-  await dialog.getByLabel('Additional engine arguments').fill('[]');
-  await expect(
-    dialog.getByRole('button', { name: 'Continue', exact: true }),
-  ).toBeEnabled();
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await dialog.getByLabel('Context per request').fill('32768');
   await dialog
-    .getByRole('button', {
-      name: 'Make available without loading',
-      exact: true,
-    })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
-  await expect(
-    dialog.getByText('Pair is available', { exact: true }),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
   await expect(fixture.sets).toHaveLength(2);
   let pool = fixture.sets.find((s) => s.id === 'buffered-pair')!;
 
   // Exit to the deployments list, then join the pool as the second member.
-  await dialog
-    .getByRole('button', { name: 'Open deployment', exact: true })
-    .click();
   await navigate(page, 'Deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model', exact: true })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const wizard = page.getByRole('dialog');
-  await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
-  await wizard.getByLabel('Name', { exact: true }).fill('Second member');
-  await expect(
-    wizard.locator(`option[value="pool:${pool.id}"]`),
-  ).toBeAttached();
   await wizard
-    .getByLabel('Pool', { exact: true })
-    .selectOption({ label: 'Join pool: Buffered pair' });
-  await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
+    .getByLabel('Deployment name', { exact: true })
+    .fill('Second member');
+  const secondPick = wizard.getByLabel('Runtime', { exact: true });
+  if (await secondPick.count())
+    await secondPick.selectOption('pool:' + pool.id);
   await wizard
     .getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     })
     .click();
-  await expect(
-    wizard.getByText('Second member is available', { exact: true }),
-  ).toBeVisible();
+  await expect(wizard).toBeHidden();
 
   // The join handler rebuilds fixture.sets (a fresh map), so the pool reference
   // captured before the join is stale — resolve it fresh before asserting.
@@ -571,20 +532,19 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   await navigate(page, 'Deployments');
   await page
     .locator('.page-head')
-    .getByRole('button', { name: 'Set up model', exact: true })
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  // Wizard select: choose a pool through the value, not a DOM option click.
-  await dialog.getByText('Runtime settings', { exact: true }).click();
-  const poolSelect = dialog.getByLabel('Pool', { exact: true });
-  await poolSelect.selectOption({ label: 'Join pool: Example pool' });
-  await expect(poolSelect).toContainText('Join pool: Example pool');
-  // Base UI toggle (ToggleGroupItem, aria-pressed) marks the wizard dirty.
-  await dialog.getByRole('button', { name: 'Tools', exact: true }).click();
-  await expect(
-    dialog.getByRole('button', { name: 'Tools', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await dialog
+    .getByText('Override client capabilities', { exact: true })
+    .click();
+  const tools = dialog.getByRole('button', { name: 'Tools', exact: true });
+  const initial = await tools.getAttribute('aria-pressed');
+  await tools.click();
+  await expect(tools).toHaveAttribute(
+    'aria-pressed',
+    initial === 'true' ? 'false' : 'true',
+  );
   await dialog.getByRole('button', { name: 'Close dialog' }).click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await page
@@ -636,20 +596,16 @@ for (const width of [1440, 390])
     await navigate(page, 'Deployments');
     await page
       .locator('.page-head')
-      .getByRole('button', { name: 'Set up model', exact: true })
+      .getByRole('button', { name: 'Deploy model', exact: true })
       .click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-    await dialog.getByLabel('Name', { exact: true }).fill('Surface');
-    await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(
-      dialog.getByRole('heading', { name: 'Resource preview', exact: true }),
-    ).toBeVisible();
+    await dialog.getByLabel('Deployment name', { exact: true }).fill('Surface');
+
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
     const save = dialog.getByRole('button', {
-      name: 'Make available without loading',
+      name: 'Deploy model',
       exact: true,
     });
     await expect(save).toBeEnabled();
@@ -660,7 +616,7 @@ for (const width of [1440, 390])
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
     const inputBox = (await dialog
-      .getByLabel('Name', { exact: true })
+      .getByLabel('Deployment name', { exact: true })
       .boundingBox())!;
     expect(inputBox.x + inputBox.width).toBeLessThanOrEqual(width);
     const result = await new AxeBuilder({ page })

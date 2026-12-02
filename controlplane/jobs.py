@@ -737,6 +737,8 @@ class Jobs:
         )
         if snapshot:
             artifact["name"] = repo
+        elif not split:
+            artifact["name"] = names[0].rsplit("/", 1)[-1].removesuffix(".gguf")
         if split:
             artifact["name"] = group["name"].split("/")[-1]
             artifact["size_bytes"] = sum(p.stat().st_size for p in paths)
