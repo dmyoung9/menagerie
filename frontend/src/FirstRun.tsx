@@ -34,7 +34,7 @@ export function FirstRun({
     typeof host.ts !== 'number'
       ? 'Telemetry not yet available; waiting on the first sample.'
       : stale
-        ? 'Telemetry is stale; refresh before relying on these numbers'
+        ? 'Waiting for a new telemetry sample.'
         : 'Observed telemetry';
   return (
     <details className="mb-5" open={!deployments.length}>

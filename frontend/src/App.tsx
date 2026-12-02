@@ -70,17 +70,7 @@ import {
   SettingsPage,
 } from './Views';
 import { go, canNavigate } from './navigation';
-import {
-  api,
-  Dialog,
-  Empty,
-  Field,
-  Json,
-  message,
-  number,
-  telemetryStale,
-  Tabs,
-} from './ui';
+import { api, Dialog, Empty, Field, Json, message, number, Tabs } from './ui';
 import brandLogo from './assets/logo-mono.png';
 import type {
   AppStatus,
@@ -317,28 +307,66 @@ export default function App() {
     deployments: 0,
     jobs: 0,
   });
-  const fetchSlice = useCallback(async (key: SliceKey): Promise<void> => {
-    const spec = ENDPOINTS[key];
+  const inFlight = useRef<Partial<Record<SliceKey, AbortController>>>({});
+  const retries = useRef<Partial<Record<SliceKey, number>>>({});
+  const failures = useRef<Partial<Record<SliceKey, number>>>({});
+  const fetchSlice = useCallback(async function requestSlice(
+    key: SliceKey,
+    replace = true,
+  ): Promise<void> {
+    const current = inFlight.current[key];
+    if (current && !replace) return;
     const mySeq = ++seq.current[key];
-    setSlices((s) => ({ ...s, [key]: { ...s[key], loading: true } }));
+    current?.abort();
+    window.clearTimeout(retries.current[key]);
+    delete retries.current[key];
+
+    const controller = new AbortController();
+    inFlight.current[key] = controller;
+    const deadline = window.setTimeout(() => controller.abort(), 8000);
+    const spec = ENDPOINTS[key];
     try {
-      const value = await readApi(spec.path, spec.decode);
+      const value = await readApi(spec.path, spec.decode, undefined, (path) =>
+        api(path, undefined, controller.signal),
+      );
       if (mySeq !== seq.current[key]) return;
-      setSlices((s) => ({
-        ...s,
-        [key]: {
-          data: value as SliceDataValue,
-          loading: false,
-          error: null,
-          updatedAt: Date.now(),
-        },
-      }));
+      delete failures.current[key];
+      setSlices((s) => {
+        let payload = value as SliceDataValue;
+        if (key === 'status' && value && s.status.data?.host) {
+          const fetched = value as AppStatus;
+          const previous = s.status.data.host;
+          if ((previous.ts ?? 0) > (fetched.host.ts ?? 0))
+            payload = { ...fetched, host: previous };
+        }
+        return {
+          ...s,
+          [key]: {
+            data: payload,
+            loading: false,
+            error: null,
+            updatedAt: Date.now(),
+          },
+        };
+      });
     } catch (e) {
       if (mySeq !== seq.current[key]) return;
+      const attempt = Math.min(4, (failures.current[key] || 0) + 1);
+      failures.current[key] = attempt;
+      retries.current[key] = window.setTimeout(
+        () => {
+          delete retries.current[key];
+          void requestSlice(key, false);
+        },
+        Math.min(5000, 500 * 2 ** (attempt - 1)),
+      );
       setSlices((s) => ({
         ...s,
         [key]: { ...s[key], loading: false, error: message(e) },
       }));
+    } finally {
+      window.clearTimeout(deadline);
+      if (inFlight.current[key] === controller) delete inFlight.current[key];
     }
   }, []);
   const refresh = useCallback(async (): Promise<void> => {
@@ -346,11 +374,19 @@ export default function App() {
   }, [fetchSlice]);
   useEffect(() => {
     let alive = true;
-    const poll = () => {
-      void refresh();
+    const poll = (urgent = false) => {
+      for (const key of SLICE_KEYS)
+        if (urgent || retries.current[key] === undefined)
+          void fetchSlice(key, false);
     };
-    void poll();
-    const timer = setInterval(poll, 5000);
+    const wake = () => {
+      if (document.visibilityState !== 'hidden') poll(true);
+    };
+    poll(true);
+    const timer = window.setInterval(() => poll(), 5000);
+    window.addEventListener('online', wake);
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
     readApi('/api/integration/opencode', contracts.integration)
       .then((r) => {
         if (alive && r.endpoint) setEndpoint(r.endpoint);
@@ -358,11 +394,27 @@ export default function App() {
       .catch(() => {});
     readApi('/api/history/metrics?hours=1', array(contracts.host))
       .then((r) => {
-        if (alive) setSamples(r);
+        if (alive)
+          setSamples((current) =>
+            [
+              ...new Map(
+                [...r, ...current].map((sample) => [sample.ts, sample]),
+              ).values(),
+            ]
+              .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
+              .slice(-500),
+          );
       })
       .catch(() => {});
+    const sequences = seq.current;
+    const controllers = inFlight.current;
+    const retryIds = retries.current;
+    const failureCounts = failures.current;
     const stream = new EventSource('/api/events/stream');
-    stream.onopen = () => setConnection(true);
+    stream.onopen = () => {
+      setConnection(true);
+      poll(true);
+    };
     stream.onerror = () => setConnection(false);
     stream.addEventListener('telemetry', (e) => {
       try {
@@ -371,7 +423,8 @@ export default function App() {
         // Refresh the host sample inside the status slice; the registry data
         // (models, runtimes, ...) stays untouched by telemetry.
         setSlices((s) => {
-          if (!s.status.data) return s;
+          if (!s.status.data || (s.status.data.host.ts ?? 0) > (host.ts ?? 0))
+            return s;
           return {
             ...s,
             status: { ...s.status, data: { ...s.status.data, host } },
@@ -403,9 +456,20 @@ export default function App() {
     return () => {
       alive = false;
       clearInterval(timer);
+      window.removeEventListener('online', wake);
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', wake);
+      for (const key of SLICE_KEYS) {
+        sequences[key]++;
+        controllers[key]?.abort();
+        delete controllers[key];
+        window.clearTimeout(retryIds[key]);
+        delete retryIds[key];
+        delete failureCounts[key];
+      }
       stream.close();
     };
-  }, [refresh]);
+  }, [fetchSlice]);
   useEffect(() => {
     setQuery('');
     document.title =
@@ -430,13 +494,12 @@ export default function App() {
   // (used by the global "Retry"); the 5 s polling fallback covers the rest.
   const refreshSlices = useCallback(
     async (invalidates?: SliceKey[]): Promise<void> => {
-      await Promise.all((invalidates ?? SLICE_KEYS).map(fetchSlice));
+      await Promise.all(
+        (invalidates ?? SLICE_KEYS).map((key) => fetchSlice(key)),
+      );
     },
     [fetchSlice],
   );
-  const reload = () => {
-    void refreshSlices();
-  };
   const completed = (text = '', invalidates?: SliceKey[]) => {
     open(null);
     if (text) setNotice(text);
@@ -498,37 +561,38 @@ export default function App() {
     listed: modelStates.filter((model) => model.published).length,
     loaded: modelStates.filter((model) => model.memory === 'Loaded').length,
   };
-  // A slice is only "pending" before its first successful answer; once a slice
-  // has responded, refreshes keep its last-good data and must not re-gate the
-  // destination.
+  // Load errors stay with the missing data. A failed background read does
+  // not unmount a last-good page, discard its draft, or notify the whole app.
   const pageKeys: Record<string, SliceKey[]> = {
     overview: ['status', 'deployments'],
-    models: ['models', 'jobs'],
+    models:
+      route[1] === 'downloads'
+        ? ['jobs']
+        : ['repo', 'discover'].includes(route[1])
+          ? []
+          : ['models'],
     deployments: ['deployments', 'status'],
-    activity: ['jobs'],
-    settings: ['status'],
+    activity: route[1] === 'requests' ? [] : ['jobs'],
+    settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
   };
-  const pageName = navigation.find((n) => n.id === page)?.label || 'Workspace',
-    pagePending = pageKeys[page]
-      ? pageKeys[page].some(
-          (k) => slices[k].loading && slices[k].updatedAt === null,
-        )
-      : false,
-    fetchError = SLICE_KEYS.some((k) => slices[k].error)
-      ? 'Connection lost. Displayed data may be out of date.'
-      : '',
-    connLabel = fetchError
-      ? 'Reconnecting'
-      : connection
-        ? telemetryStale(host)
-          ? 'Samples stale'
-          : 'Connected'
-        : 'Events offline',
-    connectionIconClass = fetchError
-      ? ''
-      : connection && !telemetryStale(host)
-        ? 'online'
-        : 'caution';
+  const pageName = navigation.find((n) => n.id === page)?.label || 'Workspace';
+  const missing = (pageKeys[page] || []).filter(
+    (key) => slices[key].updatedAt === null,
+  );
+  const pagePending = missing.length > 0;
+  const pageRecovering = missing.some((key) => slices[key].error);
+  const connLabel = slices.status.error
+    ? 'Reconnecting'
+    : connection
+      ? 'Connected'
+      : status
+        ? 'Connected via polling'
+        : 'Connecting';
+  const connectionIconClass = slices.status.error
+    ? 'caution'
+    : status
+      ? 'online'
+      : '';
   const data: Registry = {
     models: slices.models.data,
     runtimes: slices.runtimes.data,
@@ -784,20 +848,6 @@ export default function App() {
           </a>
         </div>
         <div className="mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-20 sm:p-6 lg:p-10">
-          {fetchError && (
-            <Alert variant="destructive" className="mb-5" role="alert">
-              <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
-                {fetchError}
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => void reload()}
-                >
-                  Retry
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
           {(modal?.type === 'wizard' || suspendedWizard) && (
             <DeploymentWizard
               data={data}
@@ -917,6 +967,12 @@ export default function App() {
                   aria-label={`Loading ${pageName}`}
                   className="flex flex-col gap-5"
                 >
+                  {pageRecovering && (
+                    <p className="muted">
+                      Couldn’t load {pageName.toLowerCase()} yet. Retrying
+                      automatically.
+                    </p>
+                  )}
                   <Skeleton className="h-28 w-full" />
                   <Skeleton className="h-72 w-full" />
                   <span className="sr-only">Loading {pageName}…</span>

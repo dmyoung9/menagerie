@@ -31,17 +31,21 @@ test('Discover renders public Hugging Face results with null SDK fields', async 
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('malformed registry responses fail safely and retry restores the typed snapshot', async ({
+test('malformed registry responses recover automatically without showing an empty inventory', async ({
   page,
 }) => {
   await page.route('**/api/registry/models', (route) =>
     route.fulfill({ json: { not: 'an array' } }),
   );
   await page.goto('/#/models');
-  await expect(page.getByRole('alert')).toContainText('Connection lost');
+  await expect(
+    page.getByText('Couldn’t load models yet. Retrying automatically.'),
+  ).toBeVisible();
+  await expect(page.getByText('No models yet', { exact: true })).toHaveCount(0);
   await page.unroute('**/api/registry/models');
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.getByRole('alert')).toBeHidden();
+  await expect(
+    page.getByText('Couldn’t load models yet.', { exact: false }),
+  ).toBeHidden();
   await expect(
     page.getByRole('heading', { name: 'Example 27B', exact: false }),
   ).toBeVisible();

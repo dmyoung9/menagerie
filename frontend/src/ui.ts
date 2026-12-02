@@ -47,11 +47,17 @@ export function waitForToken(): Promise<void> {
   }
   return tokenPromise;
 }
-export async function api(path: string, body?: unknown): Promise<unknown> {
+export async function api(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<unknown> {
   const response = await fetch(
     path,
     body === undefined
-      ? {}
+      ? signal
+        ? { signal, cache: 'no-store' }
+        : {}
       : {
           method: 'POST',
           headers: {

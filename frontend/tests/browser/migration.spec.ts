@@ -12,7 +12,7 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
     page.getByText('Unload Example idle', { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('columnheader', { name: 'Availability', exact: true }),
+    page.getByRole('columnheader', { name: 'Client access', exact: true }),
   ).toBeVisible();
   expect(
     await page.locator('[data-slot="chart"] svg path').count(),
@@ -71,8 +71,7 @@ test('dialogs trap and restore focus; menus use keyboard navigation and fit the 
     name: 'Actions for Example idle',
     exact: true,
   });
-  await trigger.focus();
-  await page.keyboard.press('ArrowDown');
+  await trigger.press('ArrowDown');
   const menu = page.getByRole('menu');
   await expect(
     menu.getByRole('menuitem', { name: 'Edit settings', exact: true }),
@@ -494,7 +493,7 @@ test('engine-reset confirmation is cancellable and recovery retains its existing
   await expect(page.getByRole('button', { name: 'Save policy' })).toBeVisible();
 });
 
-test('empty installation and connection errors remain actionable', async ({
+test('a failed host read does not interrupt an independent Models page', async ({
   page,
   fixture,
 }) => {
@@ -516,12 +515,20 @@ test('empty installation and connection errors remain actionable', async ({
     }),
   );
   await page.reload();
-  await expect(page.getByRole('alert')).toContainText('Connection lost');
-  await page.unroute('**/api/status');
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.getByRole('alert')).toBeHidden();
   await expect(
     page.getByRole('heading', { name: 'No models yet' }),
+  ).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.goto('/#/overview');
+  await expect(
+    page.getByText('Couldn’t load overview yet. Retrying automatically.'),
+  ).toBeVisible();
+  await page.unroute('**/api/status');
+  await expect(
+    page.getByText('Couldn’t load overview yet.', { exact: false }),
+  ).toBeHidden();
+  await expect(
+    page.getByRole('heading', { name: 'Deployments', exact: true }),
   ).toBeVisible();
 });
 

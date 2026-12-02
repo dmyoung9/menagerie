@@ -245,3 +245,13 @@ ready router as evidence that its model weights are resident. If a native
 router has not reported residency, display it as unknown. A shared-runtime
 unload names the affected models before offering a graceful unload or immediate
 interruption. Disabling client access does not unload weights.
+
+### Automatic refresh
+
+Retry failed read-only inventory requests independently. Refresh promptly after
+reconnection or returning to the tab, without aborting a read just to start
+another background read. A write can invalidate and replace an older read.
+Never turn a background failure into a global toast or substitute an empty
+inventory for a response that never arrived. Explain an unavailable initial
+view inline and automatically replace it when the first valid data arrives.
+Measured telemetry carries its own sample timestamp.

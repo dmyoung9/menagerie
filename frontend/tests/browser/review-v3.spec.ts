@@ -102,7 +102,7 @@ test('interrupting requests requires an explicit unload action', async ({
   await page.getByText('Advanced: runtime pools', { exact: true }).click();
   await page.getByRole('button', { name: 'Unload', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('Active requests finish first');
+  await expect(dialog).toContainText('Waiting lets active requests finish');
   await dialog
     .getByRole('button', { name: 'Cancel requests and unload', exact: true })
     .click();
