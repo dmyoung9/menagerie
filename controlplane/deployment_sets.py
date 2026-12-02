@@ -70,6 +70,18 @@ def state(unit):
     return "STOPPED"
 
 
+def member_visible(deployment, unit, settings, *, unit_state=None):
+    """The one publication rule shared by the dashboard and gateway."""
+    return lifecycle.visible(
+        deployment
+        | {
+            "state": unit_state if unit_state is not None else state(unit),
+            "enabled": deployment["enabled"] and unit["enabled"],
+        },
+        settings,
+    )
+
+
 def describe(unit, settings, inflight=None, request_totals=None):
     value = state(unit)
     members = [
@@ -78,7 +90,7 @@ def describe(unit, settings, inflight=None, request_totals=None):
             "inflight": (inflight or {}).get(d["id"], 0),
             "historical_requests": (request_totals or {}).get(d["id"], 0),
             "lifecycle": lifecycle.describe(d, settings)
-            | {"serving": lifecycle.visible(d | {"state": value}, settings)},
+            | {"serving": member_visible(d, unit, settings, unit_state=value)},
         }
         for d in unit["members"]
     ]

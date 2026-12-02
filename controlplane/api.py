@@ -158,14 +158,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         result = []
         for unit in deployment_sets.units(store):
             for d in unit["members"]:
-                published = lifecycle.visible(
-                    d
-                    | {
-                        "state": deployment_sets.state(unit),
-                        "enabled": d["enabled"] and unit["enabled"],
-                    },
-                    settings,
-                )
+                published = deployment_sets.member_visible(d, unit, settings)
                 result.append(
                     model_setup.projection(store, d)
                     | {
@@ -2258,14 +2251,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         settings = manager.settings()
         for d in store.list("deployment"):
             unit = manager.unit(d["id"])
-            if not lifecycle.visible(
-                d
-                | {
-                    "state": deployment_sets.state(unit),
-                    "enabled": d["enabled"] and unit["enabled"],
-                },
-                settings,
-            ):
+            if not deployment_sets.member_visible(d, unit, settings):
                 continue
             # While a rename (or other change) is pending the runtime still
             # executes the applied configuration; advertise the served ID, not

@@ -1,3 +1,8 @@
+import {
+  clientModelId,
+  deploymentPresentation,
+  runtimeOwner,
+} from './deployment-presentation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -484,15 +489,15 @@ export default function App() {
   }));
   const running = deployments.filter((d) => d.state === 'READY');
   const pools = serving.filter((d): d is DeploymentSet => d.multi_model);
-  const modelRows = deployments.map((model) => {
-    const owner = pools.find((pool) => pool.member_ids.includes(model.id));
-    return {
-      ...model,
-      member_availability: model.member_availability ?? owner?.enabled,
-    };
-  });
-  const enabledModels = modelRows.filter((d) => d.enabled);
-  const disabledModels = modelRows.filter((d) => !d.enabled);
+  const enabledModels = deployments.filter((d) => d.enabled);
+  const disabledModels = deployments.filter((d) => !d.enabled);
+  const modelStates = deployments.map((model) =>
+    deploymentPresentation(model, runtimeOwner(model, pools)),
+  );
+  const modelCounts = {
+    listed: modelStates.filter((model) => model.published).length,
+    loaded: modelStates.filter((model) => model.memory === 'Loaded').length,
+  };
   // A slice is only "pending" before its first successful answer; once a slice
   // has responded, refreshes keep its last-good data and must not re-gate the
   // destination.
@@ -663,6 +668,18 @@ export default function App() {
     setDeploymentWorkspace(false);
     open({ type: 'wizard', modelId, poolId });
   };
+  const stopOwner =
+    modal?.type === 'stop' && 'artifact_id' in modal.row
+      ? runtimeOwner(modal.row, pools)
+      : undefined;
+  const stoppingModels =
+    modal?.type === 'stop'
+      ? stopOwner
+        ? deployments.filter((row) => stopOwner.member_ids.includes(row.id))
+        : 'members' in modal.row
+          ? modal.row.members
+          : [modal.row]
+      : [];
   const newPool = () => open({ type: 'pool-wizard' });
   const depView = route[1] === 'disabled' ? 'inactive' : route[1] || 'enabled',
     detail =
@@ -926,6 +943,10 @@ export default function App() {
                           {enabledModels.length ? (
                             <ConfiguredModels
                               rows={enabledModels}
+                              pools={pools}
+                              connect={(modelAlias) =>
+                                open({ type: 'connect', modelAlias })
+                              }
                               actions={actions}
                             />
                           ) : (
@@ -1192,6 +1213,25 @@ export default function App() {
                       )
                     ) : (
                       <>
+                        {deployments.length > 0 && (
+                          <p
+                            className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-sm muted"
+                            aria-label="Deployment summary"
+                          >
+                            <span>
+                              <strong className="text-foreground">
+                                {modelCounts.listed}
+                              </strong>{' '}
+                              listed for clients
+                            </span>
+                            <span>
+                              <strong className="text-foreground">
+                                {modelCounts.loaded}
+                              </strong>{' '}
+                              loaded in memory
+                            </span>
+                          </p>
+                        )}
                         <Tabs
                           items={[
                             `Enabled (${enabledModels.length})`,
@@ -1218,7 +1258,7 @@ export default function App() {
                           ? disabledModels
                           : enabledModels
                         ).filter((model) =>
-                          `${model.name} ${model.alias}`
+                          `${model.name} ${model.alias} ${clientModelId(model)}`
                             .toLowerCase()
                             .includes(query.toLowerCase()),
                         ).length ? (
@@ -1227,10 +1267,14 @@ export default function App() {
                               ? disabledModels
                               : enabledModels
                             ).filter((model) =>
-                              `${model.name} ${model.alias}`
+                              `${model.name} ${model.alias} ${clientModelId(model)}`
                                 .toLowerCase()
                                 .includes(query.toLowerCase()),
                             )}
+                            pools={pools}
+                            connect={(modelAlias) =>
+                              open({ type: 'connect', modelAlias })
+                            }
                             actions={actions}
                           />
                         ) : (
@@ -1565,16 +1609,28 @@ export default function App() {
             {modal.type === 'stop' && (
               <>
                 <p>
-                  Unloads every model in this deployment and discards its KV
-                  caches. Active requests finish first.{' '}
-                  {'members' in modal.row && modal.row.members.length > 1
-                    ? 'Sibling models remain available so dependent work can finish.'
-                    : 'New requests are paused while waiting.'}{' '}
-                  To interrupt generation, choose Cancel requests and unload.
+                  {stoppingModels.length > 1
+                    ? 'This stops one shared runtime and unloads these models:'
+                    : 'This unloads the model and frees its runtime memory.'}
                 </p>
-                {modal.row.residency === 'on-demand' && (
+                {stoppingModels.length > 1 && (
+                  <ul className="list-disc pl-5">
+                    {stoppingModels.map((model) => (
+                      <li key={model.id}>{model.name}</li>
+                    ))}
+                  </ul>
+                )}
+                <p className="muted">
+                  Waiting lets active requests finish before caches are
+                  discarded.{' '}
+                  {stoppingModels.length > 1
+                    ? 'Sibling models remain available during the wait so dependent work can finish.'
+                    : 'New requests are paused during the wait.'}
+                </p>
+                {(stopOwner || modal.row).residency === 'on-demand' && (
                   <p className="muted">
-                    It stays enabled. The next client request can load it again.
+                    Client settings do not change. Enabled on-demand models can
+                    load again on the next request.
                   </p>
                 )}
                 <div className="dialog-actions">
@@ -1626,9 +1682,13 @@ export default function App() {
             {modal.type === 'enable' && (
               <>
                 <p>
-                  {modal.enabled
-                    ? 'Enable this deployment for clients? It will not load immediately.'
-                    : 'Remove this deployment’s models from client discovery? Their configuration will be kept.'}
+                  {'multi_model' in modal.row && modal.row.multi_model
+                    ? modal.enabled
+                      ? 'Restore client access for enabled models in this runtime. Nothing loads immediately.'
+                      : 'Remove all models in this runtime from client discovery. This does not unload the runtime.'
+                    : modal.enabled
+                      ? 'Allow clients to use this model when its runtime and loading policy permit. Nothing loads immediately.'
+                      : 'Remove only this model from client discovery. Its settings and current memory allocation stay unchanged.'}
                 </p>
                 <div className="dialog-actions">
                   <Button variant="outline" type="button" onClick={close}>

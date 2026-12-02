@@ -8,7 +8,13 @@ for (const width of [1440, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/#/deployments');
     const pool = fixture.sets[0];
-    // Tabs follow each model's client availability.
+    fixture.registry.deployments.find(
+      (d) => d.id === 'ready',
+    )!.runtime_observation = {
+      residency: 'resident',
+      source: 'fixture',
+    };
+    // Tabs follow each model's enabled setting, not whether it is resident.
     await expect(
       page.getByRole('button', { name: 'Enabled (2)', exact: true }),
     ).toBeVisible();
@@ -32,7 +38,7 @@ for (const width of [1440, 320]) {
           has: page.getByRole('link', { name: 'Example ready', exact: true }),
         })
         .getByRole('cell')
-        .nth(1),
+        .nth(2),
     ).toHaveText('Loaded');
 
     // Detail, back and reload keep the member's row.

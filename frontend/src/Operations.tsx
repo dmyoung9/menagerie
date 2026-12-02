@@ -1,3 +1,4 @@
+import { clientModelId } from './deployment-presentation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   Table,
@@ -71,6 +72,15 @@ export function LaunchReview({
   return (
     <Dialog title="Review launch" close={close} busy={busy} wide>
       <h3>{modal.row.name}</h3>
+      {modal.kind === 'deployments' &&
+        modal.row.unit_id &&
+        modal.row.unit_id !== modal.row.id && (
+          <p className="muted">
+            Load this model into its shared runtime. The engine can replace
+            another resident model if it needs a slot. This does not disable any
+            model for clients.
+          </p>
+        )}
       {error && (
         <Alert variant="destructive" className="mb-5" role="alert">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
@@ -229,16 +239,15 @@ export function Connect({
   modelAlias?: string;
   close: () => void;
 }) {
+  const available = deployments.filter((d) => d.lifecycle?.serving);
+  const modelIds = available.map(clientModelId);
   const [tab, setTab] = useState('Example request'),
-    [alias, setAlias] = useState(
-      deployments.find((d) => d.lifecycle?.serving && d.alias === modelAlias)
-        ?.alias ||
-        deployments.find((d) => d.lifecycle?.serving)?.alias ||
-        '',
-    ),
+    [requestedId, setAlias] = useState(modelAlias || ''),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
-  const available = deployments.filter((d) => d.lifecycle?.serving);
+  const alias = modelIds.includes(requestedId)
+    ? requestedId
+    : modelIds[0] || '';
   const pluginCommand = `menagerie plugin install --gateway-port ${new URL(endpoint || 'http://127.0.0.1:8001/v1').port || '80'}`;
   const request = [
     `curl ${endpoint}/chat/completions`,
@@ -259,8 +268,8 @@ export function Connect({
             onChange={(e) => setAlias(e.target.value)}
           >
             {available.map((d) => (
-              <NativeSelectOption key={d.id} value={d.alias}>
-                {d.alias}
+              <NativeSelectOption key={d.id} value={clientModelId(d)}>
+                {clientModelId(d)}
               </NativeSelectOption>
             ))}
           </NativeSelect>

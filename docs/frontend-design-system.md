@@ -235,3 +235,13 @@ sampling controls directly on the page. Compatibility puts image input next to
 its projector, with the template in prompt formatting. These views never
 submit, load, or interrupt a deployment implicitly. Keep typed overrides absent
 until edited, and do not reset other sections on navigation.
+
+### Day-to-day deployment status
+
+Client publication is different from enablement, process health, and memory
+residency. Use the same publication rule for the gateway and dashboard. Keep
+the applied API model ID until a rename takes effect, and do not treat a
+ready router as evidence that its model weights are resident. If a native
+router has not reported residency, display it as unknown. A shared-runtime
+unload names the affected models before offering a graceful unload or immediate
+interruption. Disabling client access does not unload weights.

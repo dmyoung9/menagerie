@@ -1,3 +1,8 @@
+import {
+  clientModelId,
+  deploymentPresentation,
+  runtimeOwner,
+} from './deployment-presentation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,7 +44,6 @@ import {
   Status,
   Tabs,
   templateKindLabel,
-  visible,
   type Registry,
 } from './ui';
 import { ModelDetailHeader } from '@/components/model-detail-header';
@@ -278,6 +282,12 @@ export function DeploymentDetail({
     };
   }, [tab, d.id, logRun]);
   const process = host.deployments?.[d.id] || {};
+  const owner = runtimeOwner(d, data.serving || []);
+  const display = deploymentPresentation(d, owner);
+  const alias = clientModelId(d);
+  const ownerActive = Boolean(
+    owner && (active(owner) || owner.members.some(active)),
+  );
   return (
     <>
       <a className="back-link" href="#/deployments">
@@ -287,34 +297,36 @@ export function DeploymentDetail({
       <div className="page-head">
         <div>
           <h1>{d.name}</h1>
-          <Status value={state(d)} />
+          <Status value={display.memory} />
         </div>
         <div className="actions">
-          {d.enabled &&
-            !d.changes_pending &&
-            d.member_availability !== false &&
-            (!active(d) || Boolean(d.unit_id && d.unit_id !== d.id)) && (
-              <Button
-                variant="default"
-                type="button"
-                onClick={() => actions.load('deployments', d)}
-              >
-                Review and load
-              </Button>
-            )}
-          {(!d.unit_id || d.unit_id === d.id) &&
-            ['READY', 'DEGRADED', 'LOADING', 'STARTING', 'QUEUED'].includes(
-              d.state,
-            ) && (
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => actions.stop('deployments', d)}
-              >
-                Unload
-              </Button>
-            )}
-          {!d.changes_pending && d.member_availability !== false && (
+          {display.canLoad && (
+            <Button
+              type="button"
+              onClick={() => actions.load('deployments', d)}
+            >
+              Review and load
+            </Button>
+          )}
+          {owner && ownerActive && (
+            <Button
+              variant="outline"
+              type="button"
+              onClick={() => actions.stop('serving-deployments', owner)}
+            >
+              Unload shared runtime
+            </Button>
+          )}
+          {!display.shared && active(d) && d.state !== 'STOPPING' && (
+            <Button
+              variant="outline"
+              type="button"
+              onClick={() => actions.stop('deployments', d)}
+            >
+              Unload
+            </Button>
+          )}
+          {display.canToggle && (
             <Button
               variant={d.enabled ? 'outline' : 'default'}
               type="button"
@@ -325,14 +337,16 @@ export function DeploymentDetail({
           )}
         </div>
       </div>
-      {d.unit_id && d.unit_id !== d.id && (
-        <p>
-          Member of{' '}
-          <a href={`#/deployments/${d.unit_id}`}>
-            {data.serving?.find((s) => s.id === d.unit_id)?.name || 'its pool'}
+      {owner && (
+        <p className="muted mb-4">
+          Shares a runtime with {Math.max(0, owner.member_ids.length - 1)} other{' '}
+          {owner.member_ids.length === 2 ? 'model' : 'models'}.{' '}
+          <a
+            className="underline underline-offset-4"
+            href={`#/deployments/${owner.id}`}
+          >
+            Manage shared runtime
           </a>
-          , which owns the shared engine, device and serving port. It affects
-          every model in the pool.
         </p>
       )}
       {d.lifecycle?.failure && (
@@ -355,13 +369,13 @@ export function DeploymentDetail({
       />
       {tab === 'Overview' && (
         <>
-          {visible(d) && (
+          {display.published && (
             <Card className="mb-5 gap-2 p-4">
               <CardContent className="flex flex-wrap items-center justify-between gap-3 p-0">
                 <div className="min-w-0">
                   <h2 className="font-semibold">Available to clients</h2>
                   <p className="muted">
-                    {d.residency === 'on-demand'
+                    {display.clientHint
                       ? 'Connect now. Menagerie loads the model when a client sends its first request.'
                       : 'Use the model ID and gateway address in your client.'}
                   </p>
@@ -369,7 +383,7 @@ export function DeploymentDetail({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => connect(d.alias)}
+                  onClick={() => connect(alias)}
                 >
                   Connect this model
                 </Button>
@@ -382,7 +396,11 @@ export function DeploymentDetail({
                 <CardDescription>VRAM</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3 p-0">
-                <strong>{active(d) ? memory(process.gpu_mib) : 'N/A'}</strong>
+                <strong>
+                  {!active(d) || display.memory === 'Unloaded'
+                    ? 'N/A'
+                    : memory(process.gpu_mib)}
+                </strong>
               </CardContent>
             </Card>
             <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
@@ -413,11 +431,14 @@ export function DeploymentDetail({
                 <dl className="properties">
                   <dt>API model</dt>
                   <dd className="copy-value">
-                    <code>{d.alias}</code>
-                    <CopyButton value={d.alias} label="Copy API model" />
+                    <code>{alias}</code>
+                    <CopyButton value={alias} label="Copy API model" />
                   </dd>
                   <dt>Client discovery</dt>
-                  <dd>{visible(d) ? 'Available' : 'Not listed'}</dd>
+                  <dd>
+                    {display.clientLabel}
+                    {display.clientHint ? ' · ' + display.clientHint : ''}
+                  </dd>
                   <dt>Mode</dt>
                   <dd>{mode(d)}</dd>
                   {modelArtifact?.repo ? (
