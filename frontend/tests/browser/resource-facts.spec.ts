@@ -109,7 +109,7 @@ test('process ownership, RAM residency and per-GPU telemetry stay explicit', asy
     free_mib: 7168,
     utilization: 0,
   });
-  await page.goto('/#/overview');
+  await page.goto('/#/hardware');
   await expect(
     page.getByRole('heading', { name: 'GPU processes', exact: true }),
   ).toBeVisible();
@@ -268,7 +268,7 @@ test('resource views remain usable at 320px with reduced motion', async ({
 }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/#/overview');
+  await page.goto('/#/hardware');
   await expect(
     page.getByRole('heading', { name: 'Live resource trends' }),
   ).toBeVisible();

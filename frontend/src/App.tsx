@@ -33,12 +33,14 @@ import {
   Activity,
   ArrowUpRight,
   CpuAi,
+  CircuitBoard,
   Server,
   Plus,
   RefreshCw,
   Settings,
 } from 'lucide-react';
 import { ModelCatalog } from './ModelCatalog';
+import { ModelHome } from './ModelHome';
 import { useCatalogSearch } from './hooks/use-catalog-search';
 import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
@@ -93,6 +95,7 @@ const navigation = [
   { id: 'models', label: 'Models', icon: CpuAi },
   { id: 'deployments', label: 'Deployments', icon: Server },
   { id: 'activity', label: 'Activity', icon: RefreshCw },
+  { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 function MainNavigation({
@@ -550,7 +553,6 @@ export default function App() {
     members: [d],
     member_ids: [d.id],
   }));
-  const running = deployments.filter((d) => d.state === 'READY');
   const pools = serving.filter((d): d is DeploymentSet => d.multi_model);
   const enabledModels = deployments.filter((d) => d.enabled);
   const disabledModels = deployments.filter((d) => !d.enabled);
@@ -565,6 +567,7 @@ export default function App() {
   // not unmount a last-good page, discard its draft, or notify the whole app.
   const pageKeys: Record<string, SliceKey[]> = {
     overview: ['status', 'deployments'],
+    hardware: ['status', 'deployments'],
     models:
       route[1] === 'downloads'
         ? ['jobs']
@@ -904,15 +907,6 @@ export default function App() {
                         'Page not found'}
                     </h1>
                     <div className="actions">
-                      {page === 'overview' && (
-                        <Button
-                          variant="outline"
-                          type="button"
-                          onClick={() => open({ type: 'connect' })}
-                        >
-                          Connect client <ArrowUpRight size={16} />
-                        </Button>
-                      )}
                       {page === 'models' && (
                         <Button
                           variant="outline"
@@ -988,60 +982,48 @@ export default function App() {
                   )}
                   {page === 'overview' && (
                     <>
-                      <div className="section-heading">
-                        <h2>Deployments</h2>
-                        <a href="#/deployments">
-                          View all <ArrowUpRight size={14} />
-                        </a>
-                      </div>
-                      <Card className="mb-5 min-w-0 gap-0 p-0">
-                        <CardContent className="p-0">
-                          {enabledModels.length ? (
-                            <ConfiguredModels
-                              rows={enabledModels}
-                              pools={pools}
-                              connect={(modelAlias) =>
-                                open({ type: 'connect', modelAlias })
-                              }
-                              actions={actions}
+                      <ModelHome
+                        deployments={deployments}
+                        pools={pools}
+                        installed={
+                          slices.models.updatedAt === null
+                            ? null
+                            : data.models.length > 0
+                        }
+                        actions={actions}
+                        connect={(modelAlias) =>
+                          open({ type: 'connect', modelAlias })
+                        }
+                        addFile={() => open({ type: 'local-model', path: '' })}
+                        discover={() => go('models/discover')}
+                        deploy={() => newDeployment()}
+                      />
+                      <div className="mt-6">
+                        <div className="section-heading">
+                          <h2>Activity</h2>
+                          <a href="#/activity">
+                            View all <ArrowUpRight size={14} />
+                          </a>
+                        </div>
+                        <Card className="mb-5 min-w-0 gap-0 p-0">
+                          <CardContent className="p-0">
+                            <ActivityFeed
+                              events={events}
+                              jobs={jobs}
+                              limit={4}
+                              deployments={deployments}
                             />
-                          ) : (
-                            <Empty
-                              title={
-                                data.models?.length
-                                  ? 'Set up your first model'
-                                  : 'Add your first model'
-                              }
-                            >
-                              <Button
-                                variant="default"
-                                type="button"
-                                onClick={() =>
-                                  data.models?.length
-                                    ? newDeployment()
-                                    : go('models/discover')
-                                }
-                              >
-                                {data.models?.length
-                                  ? 'Deploy model'
-                                  : 'Discover models'}
-                              </Button>
-                              {!data.models?.length && (
-                                <Button
-                                  variant="outline"
-                                  type="button"
-                                  onClick={() =>
-                                    open({ type: 'local-model', path: '' })
-                                  }
-                                >
-                                  <Plus size={16} />
-                                  Add from File
-                                </Button>
-                              )}
-                            </Empty>
-                          )}
-                        </CardContent>
-                      </Card>
+                          </CardContent>
+                        </Card>
+                      </div>
+                    </>
+                  )}
+                  {page === 'hardware' && (
+                    <>
+                      <p className="muted mb-5">
+                        See what is using your machine, including processes
+                        outside Menagerie.
+                      </p>
                       <div className="stats">
                         {(host.gpus || []).map((g, index: number) => (
                           <Card
@@ -1078,20 +1060,6 @@ export default function App() {
                         ))}
                         <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
                           <CardHeader className="p-0 pb-3">
-                            <CardDescription>Available models</CardDescription>
-                          </CardHeader>
-                          <CardContent className="flex flex-col gap-3 p-0">
-                            <strong>
-                              {
-                                deployments.filter((d) => d.lifecycle?.serving)
-                                  .length
-                              }
-                            </strong>
-                            <small>{running.length} loaded</small>
-                          </CardContent>
-                        </Card>
-                        <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-                          <CardHeader className="p-0 pb-3">
                             <CardDescription>System RAM</CardDescription>
                           </CardHeader>
                           <CardContent className="flex flex-col gap-3 p-0">
@@ -1114,22 +1082,6 @@ export default function App() {
                         deployments={deployments}
                         settings={status?.settings || {}}
                       />
-                      <div className="section-heading">
-                        <h2>Activity</h2>
-                        <a href="#/activity">
-                          View all <ArrowUpRight size={14} />
-                        </a>
-                      </div>
-                      <Card className="mb-5 min-w-0 gap-0 p-0">
-                        <CardContent className="p-0">
-                          <ActivityFeed
-                            events={events}
-                            jobs={jobs}
-                            limit={4}
-                            deployments={deployments}
-                          />
-                        </CardContent>
-                      </Card>
                       <ProcessResources
                         host={host}
                         deployments={data.deployments || []}

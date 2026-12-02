@@ -255,3 +255,12 @@ Never turn a background failure into a global toast or substitute an empty
 inventory for a response that never arrived. Explain an unavailable initial
 view inline and automatically replace it when the first valid data arrives.
 Measured telemetry carries its own sample timestamp.
+
+### Model workspace and hardware
+
+Overview is where people decide what to do next. Distinguish first download,
+installed weights that need deployment, and models that are already available
+to clients. Keep diagnostics accessible directly from Overview and the main
+navigation, while putting utilization, processes, and time series on Hardware.
+Link load failures to the affected deployment instead of explaining them as a
+host-wide problem. The model-specific client shortcut must keep the active ID.

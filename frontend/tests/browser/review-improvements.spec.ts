@@ -209,6 +209,10 @@ test('settings expose policy directly and move sample data out of overview', asy
   await expect(
     page.locator('summary').filter({ hasText: /^(Samples|Hardware)$/ }),
   ).toHaveCount(0);
+  await expect(
+    page.getByRole('link', { name: 'View sample table' }),
+  ).toHaveCount(0);
+  await page.getByRole('link', { name: 'Hardware', exact: true }).click();
   await page.getByRole('link', { name: 'View sample table' }).first().click();
   await expect(
     page.getByRole('region', { name: 'Telemetry samples', exact: true }),

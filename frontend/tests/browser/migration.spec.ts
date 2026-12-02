@@ -12,7 +12,11 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
     page.getByText('Unload Example idle', { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('columnheader', { name: 'Client access', exact: true }),
+    page.getByRole('heading', { name: '2 models available to clients' }),
+  ).toBeVisible();
+  await navigate(page, 'Hardware');
+  await expect(
+    page.getByRole('heading', { name: 'Live resource trends' }),
   ).toBeVisible();
   expect(
     await page.locator('[data-slot="chart"] svg path').count(),
@@ -531,7 +535,7 @@ test('a failed host read does not interrupt an independent Models page', async (
     page.getByText('Couldn’t load overview yet.', { exact: false }),
   ).toBeHidden();
   await expect(
-    page.getByRole('heading', { name: 'Deployments', exact: true }),
+    page.getByRole('heading', { name: 'Find a model to run', exact: true }),
   ).toBeVisible();
 });
 

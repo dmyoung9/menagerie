@@ -1,32 +1,62 @@
 import { test, expect } from './fixtures';
 
-test('overview puts deployments before summary tiles without a first-response tour', async ({
+test('overview leads with client access and keeps detailed hardware one click away', async ({
   page,
 }) => {
   await page.goto('/');
   await expect(
+    page.getByRole('heading', { name: '2 models available to clients' }),
+  ).toBeVisible();
+  await expect(
     page.getByRole('heading', { name: 'Deployments', exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText('Get your first response', { exact: true }),
+    page.getByRole('heading', { name: 'Live resource trends' }),
   ).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Send test prompt' }),
   ).toHaveCount(0);
-  expect(
-    await page.locator('main').evaluate((main) => {
-      const heading = [...main.querySelectorAll('h2')].find(
-        (node) => node.textContent === 'Deployments',
-      );
-      const stats = main.querySelector('.stats');
-      return Boolean(
-        heading &&
-        stats &&
-        heading.compareDocumentPosition(stats) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-    }),
-  ).toBe(true);
+  await page.getByRole('link', { name: 'Hardware', exact: true }).click();
+  await expect(page).toHaveURL(/#\/hardware$/);
+  await expect(
+    page.getByRole('heading', { name: 'Live resource trends' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'GPU processes' }),
+  ).toBeVisible();
+});
+
+test('installed weights get a direct first deployment action, not another download prompt', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.deployments = [];
+  fixture.sets = [];
+  await page.goto('/');
+  await expect(
+    page.getByRole('heading', { name: 'Deploy your first model' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Discover models' }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Deploy model' }),
+  ).toBeVisible();
+});
+
+test('a failed model points to its own recovery instead of opening a global warning', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.deployments[1].state = 'FAILED';
+  await page.goto('/');
+  const attention = page.getByRole('region', {
+    name: 'Models that need attention',
+  });
+  await expect(attention).toContainText('Example idle didn’t load.');
+  await attention.getByRole('link', { name: 'View deployment' }).click();
+  await expect(page).toHaveURL(/\/deployments\/idle$/);
 });
 
 test('empty installation retains discover and local-model actions', async ({
