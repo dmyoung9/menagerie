@@ -9,10 +9,12 @@ export function EngineCatalog({
   runtimes,
   recommended,
   actions,
+  installQueued,
 }: {
   runtimes: Runtime[];
   recommended?: string;
   actions?: ReactNode;
+  installQueued?: (recipeId: string) => void;
 }) {
   const [engines, setEngines] = useState<EngineCatalogEntry[]>([]),
     [busy, setBusy] = useState(false),
@@ -40,6 +42,7 @@ export function EngineCatalog({
     try {
       await api('/api/engines/install', { recipe_id: recipe.id });
       setQueued((old) => [...old, recipe.id]);
+      installQueued?.(recipe.id);
       setNotice(
         'Installation queued. See Activity for progress; the engine appears here when ready.',
       );
@@ -67,7 +70,7 @@ export function EngineCatalog({
       </div>
       <p className="muted">
         Updates install alongside existing versions. Choose the new version in
-        your deployment when ready.
+        your pool when ready.
       </p>
       {notice && <p role="status">{notice}</p>}
       <div className="engine-list">

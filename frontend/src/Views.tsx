@@ -66,14 +66,13 @@ import type {
   Job,
   MetricSample,
   OperationEvent,
-  Profile,
   Runtime,
   TemplateAssetPublic,
   TemplateSelection,
   TemplateSource,
 } from './types';
 
-import { go } from './navigation';
+import { go, repoPath } from './navigation';
 import { readApi } from './ui';
 import * as contracts from './contracts';
 function InspectModel({ id }: { id: string }) {
@@ -107,7 +106,6 @@ function InspectModel({ id }: { id: string }) {
 }
 type Actions = DeploymentActions & {
   inspect: (title: string, value: unknown) => void;
-  revisions: (row: Profile) => void;
 };
 export function ActivityFeed({
   events,
@@ -246,6 +244,8 @@ export function DeploymentDetail({
   saved: () => void;
 }) {
   const profile = d.profile_snapshot;
+  const modelArtifact =
+    data.models?.find((m) => m.id === profile?.artifact_id) || undefined;
   const [logs, setLogs] = useState(''),
     [error, setError] = useState('');
   const logRun = new URLSearchParams(window.location.hash.split('?')[1]).get(
@@ -288,37 +288,51 @@ export function DeploymentDetail({
           <Status value={state(d)} />
         </div>
         <div className="actions">
-          {d.enabled && !active(d) && (
+          {d.enabled &&
+            !d.changes_pending &&
+            d.member_availability !== false &&
+            (!active(d) || Boolean(d.unit_id && d.unit_id !== d.id)) && (
+              <Button
+                variant="default"
+                type="button"
+                onClick={() => actions.load('deployments', d)}
+              >
+                Review and load
+              </Button>
+            )}
+          {(!d.unit_id || d.unit_id === d.id) &&
+            ['READY', 'DEGRADED', 'LOADING', 'STARTING', 'QUEUED'].includes(
+              d.state,
+            ) && (
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => actions.stop('deployments', d)}
+              >
+                Unload
+              </Button>
+            )}
+          {!d.changes_pending && d.member_availability !== false && (
             <Button
-              variant="default"
+              variant={d.enabled ? 'outline' : 'default'}
               type="button"
-              onClick={() => actions.load('deployments', d)}
+              onClick={() => actions.enable(d, !d.enabled)}
             >
-              Load now
-            </Button>
-          )}
-          {['READY', 'DEGRADED', 'LOADING', 'STARTING', 'QUEUED'].includes(
-            d.state,
-          ) && (
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => actions.stop('deployments', d)}
-            >
-              Unload
-            </Button>
-          )}
-          {!d.enabled && (
-            <Button
-              variant="default"
-              type="button"
-              onClick={() => actions.enable(d, true)}
-            >
-              Enable for clients
+              {d.enabled ? 'Disable for clients' : 'Enable for clients'}
             </Button>
           )}
         </div>
       </div>
+      {d.unit_id && d.unit_id !== d.id && (
+        <p>
+          Member of{' '}
+          <a href={`#/deployments/${d.unit_id}`}>
+            {data.serving?.find((s) => s.id === d.unit_id)?.name || 'its pool'}
+          </a>
+          , which owns the shared engine, device and serving port. It affects
+          every model in the pool.
+        </p>
+      )}
       {d.lifecycle?.failure && (
         <Alert variant="destructive" className="mb-5" role="alert">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
@@ -383,6 +397,31 @@ export function DeploymentDetail({
                   <dd>{visible(d) ? 'Available' : 'Not listed'}</dd>
                   <dt>Mode</dt>
                   <dd>{mode(d)}</dd>
+                  {modelArtifact?.repo ? (
+                    <>
+                      <dt>Model</dt>
+                      <dd className="copy-value">
+                        <code>{modelArtifact.repo || modelArtifact.name}</code>
+                        <button
+                          type="button"
+                          className="view-model"
+                          onClick={() =>
+                            go(
+                              repoPath(modelArtifact.repo || '', {
+                                revision:
+                                  modelArtifact.source_revision || undefined,
+                                returnTo:
+                                  window.location.hash.slice(2) ||
+                                  'deployments',
+                              }),
+                            )
+                          }
+                        >
+                          View model
+                        </button>
+                      </dd>
+                    </>
+                  ) : null}
                   {d.residency === 'on-demand' && (
                     <>
                       <dt>Unload after idle</dt>
@@ -458,6 +497,8 @@ export function ModelLibrary({
   inspect,
   addFromFile,
   discover,
+  removed,
+  detailsSuspended = false,
 }: {
   data: Registry;
   query: string;
@@ -466,6 +507,8 @@ export function ModelLibrary({
   inspect: (title: string, value: Artifact) => void;
   addFromFile: () => void;
   discover: () => void;
+  removed: () => void;
+  detailsSuspended?: boolean;
 }) {
   const [format, setFormat] = useState(''),
     [capability, setCapability] = useState(''),
@@ -473,6 +516,8 @@ export function ModelLibrary({
       () => window.location.hash.slice(2).split('/')[2] || '',
     );
   const { confirm, confirmation } = useConfirmation();
+  const [modelBusy, setModelBusy] = useState(false),
+    [modelError, setModelError] = useState('');
   const [modelDefault, setModelDefault] = useState<
       TemplateSelection | null | undefined
     >(undefined),
@@ -524,6 +569,28 @@ export function ModelLibrary({
     groups.set(key, [...(groups.get(key) || []), row]);
   }
   const current = data.models?.find((m) => m.id === selected);
+  const companionFiles = new Map<
+    string,
+    { name: string; size_bytes?: number | null; status: string }
+  >();
+  for (const file of current?.discovered_capabilities?.dependencies || []) {
+    companionFiles.set(file.name, {
+      name: file.name,
+      size_bytes: file.size,
+      status: 'candidate',
+    });
+  }
+  const projector = current?.metadata?.projector;
+  if (projector)
+    companionFiles.set(projector.name, {
+      name: projector.name,
+      status: 'downloaded',
+    });
+  for (const file of current?.companion_files || [])
+    companionFiles.set(file.name, file);
+  const referenced = data.deployments?.some(
+    (d) => d.profile_snapshot?.artifact_id === current?.id,
+  );
   const siblings = current
     ? (data.models || []).filter((m) =>
         current.repo
@@ -540,6 +607,7 @@ export function ModelLibrary({
       setTemplateContent('');
       setTemplateError('');
       setTemplateNotice('');
+      setModelError('');
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [current?.id],
@@ -559,6 +627,28 @@ export function ModelLibrary({
       </Empty>
     );
   const templates = current?.templates || [];
+  async function deleteModel() {
+    if (!current || modelBusy) return;
+    if (
+      !(await confirm(
+        `Delete “${current.name}” from Installed? Downloaded model and companion files and history will be kept. Models referenced by deployments or pending configuration cannot be deleted.`,
+        'Delete model',
+      ))
+    )
+      return;
+    setModelBusy(true);
+    setModelError('');
+    try {
+      await api(`/api/registry/models/${current.id}/delete`, {});
+      setSelected('');
+      go('models/installed');
+      removed();
+    } catch (e) {
+      setModelError(message(e));
+    } finally {
+      setModelBusy(false);
+    }
+  }
   async function applyModelDefault(
     source: TemplateSource,
     asset_id: string | null,
@@ -709,7 +799,7 @@ export function ModelLibrary({
                     models.length === 1 ? create(m.id) : setSelected(m.id)
                   }
                 >
-                  {models.length === 1 ? 'Create deployment' : 'Choose variant'}
+                  {models.length === 1 ? 'Set up model' : 'Choose variant'}
                 </Button>
                 <Button
                   variant="outline"
@@ -718,13 +808,29 @@ export function ModelLibrary({
                 >
                   Details
                 </Button>
+                {m.repo ? (
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    onClick={() =>
+                      go(
+                        repoPath(m.repo || m.name, {
+                          revision: m.source_revision || undefined,
+                          returnTo: 'models/installed',
+                        }),
+                      )
+                    }
+                  >
+                    Browse repository files
+                  </Button>
+                ) : null}
               </div>
             </ModelCard>
           );
         })}
       </div>
       {!rows.length && <Empty title="No matching models" />}
-      {current && (
+      {current && !detailsSuspended && (
         <Dialog
           title={current.repo || current.name}
           close={() => {
@@ -732,6 +838,7 @@ export function ModelLibrary({
             if (window.location.hash.split('/')[3]) go('models/installed');
           }}
           wide
+          busy={modelBusy}
         >
           <InstalledVariants
             models={siblings}
@@ -764,26 +871,31 @@ export function ModelLibrary({
           <section className="model-section">
             <h3>Capabilities</h3>
             <CapabilityBadges hints={current.discovered_capabilities} />
-            {!!current.discovered_capabilities?.dependencies?.length && (
+            {companionFiles.size > 0 && (
               <>
                 <h3>Companion files</h3>
+                <p className="muted">
+                  Files from the same repository revision. Downloaded does not
+                  imply selected or verified compatible.
+                </p>
                 <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>File</TableHead>
                       <TableHead>Type</TableHead>
+                      <TableHead>Size</TableHead>
                       <TableHead>Status</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {current.discovered_capabilities.dependencies.map((d) => (
+                    {[...companionFiles.values()].map((d) => (
                       <TableRow key={d.name}>
                         <TableCell>{d.name}</TableCell>
                         <TableCell>Projector</TableCell>
+                        <TableCell>{byteSize(d.size_bytes ?? null)}</TableCell>
                         <TableCell>
-                          {current.metadata?.projector?.name === d.name
-                            ? 'Downloaded'
-                            : 'Candidate'}
+                          {d.status.charAt(0).toUpperCase() +
+                            d.status.slice(1).replaceAll('_', ' ')}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -955,6 +1067,14 @@ export function ModelLibrary({
           </details>
           <div className="dialog-actions">
             <Button
+              variant="destructive"
+              type="button"
+              disabled={modelBusy || referenced}
+              onClick={() => void deleteModel()}
+            >
+              {modelBusy ? 'Deleting…' : 'Delete model'}
+            </Button>
+            <Button
               variant="outline"
               type="button"
               onClick={() => inspect(current.name, current)}
@@ -969,9 +1089,15 @@ export function ModelLibrary({
                 create(current.id);
               }}
             >
-              Create deployment
+              Set up model
             </Button>
           </div>
+          {referenced && (
+            <p className="muted">
+              Remove the deployments using this model before deleting it.
+            </p>
+          )}
+          {modelError && <p role="alert">{modelError}</p>}
         </Dialog>
       )}
     </>
@@ -1022,6 +1148,7 @@ export function SettingsPage({
   backup,
   install,
   pull,
+  engineQueued,
 }: {
   tab: string;
   data: Registry;
@@ -1032,6 +1159,7 @@ export function SettingsPage({
   backup: () => void;
   install: () => void;
   pull: () => void;
+  engineQueued?: (recipeId: string) => void;
 }) {
   const { confirm, confirmation } = useConfirmation();
   const [notice, setNotice] = useState(''),
@@ -1065,6 +1193,7 @@ export function SettingsPage({
         <>
           <EngineCatalog
             runtimes={data.runtimes || []}
+            installQueued={engineQueued}
             actions={
               <>
                 <Button

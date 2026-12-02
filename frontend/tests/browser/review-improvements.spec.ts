@@ -19,10 +19,16 @@ test('configuration is inline, guards navigation and saves with the expected rev
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(name).toHaveValue('Changed name');
   await expect(page).toHaveURL(/\/configuration$/);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
+  await page
+    .getByRole('button', {
+      name: 'Rename and update API model ID',
+      exact: true,
+    })
+    .click();
   await expect
     .poll(() =>
-      fixture.writes.some((w) => w.path === '/api/deployments?expected=1'),
+      fixture.writes.some((w) => w.path === '/api/model-setups?expected=1'),
     )
     .toBe(true);
   await expect(
@@ -109,6 +115,88 @@ test('installed variants show installed chips, file details and accessible capab
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze();
   expect(results.violations).toEqual([]);
+});
+
+test('installed model details show acquired companions and confirmed deletion', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.deployments = [];
+  fixture.registry.models[0].companion_files = [
+    { name: 'example.mmproj', size_bytes: 1024, status: 'downloaded' },
+  ];
+  let deletes = 0;
+  await page.route('**/api/registry/models/model/delete', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    deletes++;
+    fixture.registry.models = [];
+    await route.fulfill({
+      json: { deleted: 'model', disk_files_preserved: true },
+    });
+  });
+  await page.goto('/#/models/installed/model');
+  const dialog = page.getByRole('dialog');
+  const companion = dialog
+    .getByRole('row')
+    .filter({ hasText: 'example.mmproj' });
+  await expect(companion).toContainText('Downloaded');
+  await dialog
+    .getByRole('button', { name: 'Delete model', exact: true })
+    .click();
+  const confirmation = page.getByRole('alertdialog');
+  await expect(confirmation).toContainText(
+    'Downloaded model and companion files and history will be kept',
+  );
+  await confirmation
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .click();
+  expect(deletes).toBe(0);
+  await dialog
+    .getByRole('button', { name: 'Delete model', exact: true })
+    .click();
+  await confirmation
+    .getByRole('button', { name: 'Delete model', exact: true })
+    .click();
+  await expect(page.getByText('No models yet', { exact: true })).toBeVisible();
+  expect(deletes).toBe(1);
+  await expect(page).toHaveURL(/#\/models\/installed$/);
+});
+
+test('installed model deletion preserves references and reports API rejection', async ({
+  page,
+  fixture,
+}) => {
+  await page.goto('/#/models/installed/model');
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByRole('button', { name: 'Delete model', exact: true }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByText(
+      'Remove the deployments using this model before deleting it.',
+    ),
+  ).toBeVisible();
+  fixture.registry.deployments = [];
+  await page.reload();
+  await page.route('**/api/registry/models/model/delete', (route) =>
+    route.fulfill({
+      status: 409,
+      json: { detail: 'Scheduled configuration still references this record' },
+    }),
+  );
+  await dialog
+    .getByRole('button', { name: 'Delete model', exact: true })
+    .click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete model', exact: true })
+    .click();
+  await expect(dialog.getByRole('alert')).toContainText(
+    'Scheduled configuration still references this record',
+  );
+  await expect(
+    dialog.getByRole('button', { name: 'Delete model', exact: true }),
+  ).toBeEnabled();
 });
 
 test('settings expose policy directly and move sample data out of overview', async ({

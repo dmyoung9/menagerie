@@ -105,6 +105,8 @@ function WizardHarness() {
     <>
       <output aria-label="Registry snapshot">{snapshot}</output>
       <DeploymentWizard
+        installEngine={() => undefined}
+        acquireModel={() => undefined}
         data={{
           models: [
             { id: 'model', revision: 1, name: 'Example', format: 'gguf' },
@@ -115,7 +117,9 @@ function WizardHarness() {
               revision: 1,
               name: 'Engine',
               engine: 'llama.cpp',
+              execution_kind: 'native',
               capabilities: {
+                flags: ['models-preset'],
                 formats: ['gguf'],
                 schema: {
                   'gpu-layers': {
@@ -137,13 +141,13 @@ function WizardHarness() {
             },
           ],
           deployments: [],
-          profiles: [],
           host: [],
           jobs: [],
         }}
         close={() => {}}
         created={() => {}}
-        setupEngine={() => {}}
+        newPool={() => {}}
+        onConnect={() => {}}
       />
     </>
   );

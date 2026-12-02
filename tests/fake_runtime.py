@@ -106,11 +106,14 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("model") not in models:
                 return self.send({"error": "unknown model"}, 404)
             loaded.add(body["model"])
+        if self.path == "/models/load":
+            return self.send({"success": True})
         if not body.get("stream"):
             return self.send(
                 {
                     "choices": [{"message": {"content": "fixture response"}}],
                     "usage": {"completion_tokens": 2},
+                    "timings": {"prompt_per_second": 100, "predicted_per_second": 40},
                 }
             )
         self.send_response(200)
@@ -121,7 +124,9 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             time.sleep(0.03)
         self.wfile.write(
-            b'data: {"usage":{"completion_tokens":3},"choices":[]}\n\ndata: [DONE]\n\n'
+            b'data: {"usage":{"completion_tokens":3},"choices":[],'
+            b'"timings":{"prompt_per_second":200,"predicted_per_second":50}}\n\n'
+            b"data: [DONE]\n\n"
         )
 
 
