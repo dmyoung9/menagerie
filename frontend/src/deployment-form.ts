@@ -36,6 +36,7 @@ export function detectedCapabilities(
   preview: CapabilityPreview | undefined,
   hasProjector: boolean,
   supportsProjector: boolean,
+  selectedDownloadedProjector = false,
 ): ModelCapabilities {
   const found = artifact?.discovered_capabilities;
   const model = preview?.model || found?.findings || {};
@@ -54,7 +55,8 @@ export function detectedCapabilities(
     ...modalities.filter((kind) => {
       const known = supports(
         'input_' + kind,
-        Boolean(found?.input?.includes(kind)),
+        Boolean(found?.input?.includes(kind)) ||
+          (kind === 'image' && selectedDownloadedProjector),
       );
       return kind === 'image'
         ? supportsProjector && hasProjector && known

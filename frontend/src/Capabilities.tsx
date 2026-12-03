@@ -61,11 +61,13 @@ export function Capabilities({
   change,
   valid,
   showOutputLimit = true,
+  imageInputUnavailable,
 }: {
   catalog: ModelCatalog;
   change: (catalog: ModelCatalog) => void;
   valid: (key: string, ok: boolean) => void;
   showOutputLimit?: boolean;
+  imageInputUnavailable?: string;
 }) {
   const model = catalog.model || {};
   const caps = {
@@ -126,7 +128,10 @@ export function Capabilities({
                 key={id}
                 value={id}
                 disabled={
-                  caps[direction].length === 1 && caps[direction].includes(id)
+                  (direction === 'input' &&
+                    id === 'image' &&
+                    Boolean(imageInputUnavailable)) ||
+                  (caps[direction].length === 1 && caps[direction].includes(id))
                 }
               >
                 <Icon />
@@ -134,6 +139,11 @@ export function Capabilities({
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
+          {direction === 'input' && imageInputUnavailable && (
+            <p className="text-xs text-muted-foreground">
+              {imageInputUnavailable}
+            </p>
+          )}
         </FieldSet>
       ))}
       <div className="capability-heading reasoning-heading">

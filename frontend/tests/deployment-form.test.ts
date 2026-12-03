@@ -59,3 +59,32 @@ test('vision needs a projector and a runtime that supports it', () => {
     tools: false,
   });
 });
+
+test('the explicitly downloaded projector enables unknown image support only as a default', () => {
+  const unknown = { ...artifact, discovered_capabilities: { input: ['text'] } };
+  const negative: CapabilityPreview = {
+    model: {},
+    effective: { input_image: { status: 'unsupported', evidence: [] } },
+    warnings: [],
+    recommendations: [],
+  };
+  assert.deepEqual(
+    detectedCapabilities(unknown, undefined, true, true, true).input,
+    ['text', 'image'],
+  );
+  assert.deepEqual(detectedCapabilities(unknown, undefined, true, true).input, [
+    'text',
+  ]);
+  assert.deepEqual(
+    detectedCapabilities(unknown, undefined, false, true, true).input,
+    ['text'],
+  );
+  assert.deepEqual(
+    detectedCapabilities(unknown, undefined, true, false, true).input,
+    ['text'],
+  );
+  assert.deepEqual(
+    detectedCapabilities(unknown, negative, true, true, true).input,
+    ['text'],
+  );
+});

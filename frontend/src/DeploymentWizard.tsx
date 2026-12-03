@@ -286,17 +286,28 @@ export function DeploymentWizard({
   }, [previewKey]);
   const evidencePending = Boolean(previewKey && evidence?.key !== previewKey);
   const findings = evidence?.key === previewKey ? evidence.value : undefined;
+  const selectedDownloadedProjector = Boolean(
+    projectorPath && downloadedProjector?.path === projectorPath,
+  );
   const detected = detectedCapabilities(
     artifact,
     findings,
     Boolean(config.mmproj),
     Boolean(schema.mmproj),
+    selectedDownloadedProjector,
   );
   const catalog: ModelCatalog = {
     ...manualCatalog,
     model: {
       ...manualCatalog.model,
-      capabilities: { ...detected, ...manualCaps },
+      capabilities: {
+        ...detected,
+        ...manualCaps,
+        input: (manualCaps.input ?? detected.input)?.filter(
+          (modality) =>
+            modality !== 'image' || Boolean(schema.mmproj && config.mmproj),
+        ),
+      },
     },
   };
   const changeCatalog = (next: ModelCatalog) => {
@@ -762,8 +773,12 @@ export function DeploymentWizard({
             {!workspace && projector && imageEvidence && (
               <Alert>
                 <AlertDescription>
-                  {projectorPath && downloadedProjector?.path === projectorPath
-                    ? `Image input will use ${downloadedProjector.name}. `
+                  {projectorPath
+                    ? catalog.model?.capabilities?.input?.includes('image')
+                      ? selectedDownloadedProjector && downloadedProjector
+                        ? `Image input is on with ${downloadedProjector.name}. `
+                        : 'Image input is on. '
+                      : 'A projector is selected, but image input is off. '
                     : 'This model has an image input option. '}
                   <button
                     type="button"
@@ -966,9 +981,12 @@ export function DeploymentWizard({
                     <p className="muted" role="status">
                       {evidencePending
                         ? 'Checking model and runtime evidence…'
-                        : findings
-                          ? 'Suggested from the model and engine metadata. Not verified by a request.'
-                          : 'Engine capability check unavailable. Using model metadata.'}
+                        : selectedDownloadedProjector &&
+                            detected.input?.includes('image')
+                          ? 'Image input is suggested because you downloaded a projector with these weights. Not verified by a request.'
+                          : findings
+                            ? 'Suggested from the model and engine metadata. Not verified by a request.'
+                            : 'Engine capability check unavailable. Using model metadata.'}
                     </p>
                     {findings?.warnings.map((warning) => (
                       <p key={warning} className="muted">
@@ -982,6 +1000,13 @@ export function DeploymentWizard({
                         setInvalid((v) => ({ ...v, [key]: !valid }))
                       }
                       showOutputLimit={false}
+                      imageInputUnavailable={
+                        !schema.mmproj
+                          ? 'The selected engine does not advertise projector support.'
+                          : !projectorPath
+                            ? 'Choose a projector to enable image input.'
+                            : undefined
+                      }
                     />
                   </SettingsSection>
                   <SettingsSection

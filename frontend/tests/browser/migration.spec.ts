@@ -668,6 +668,7 @@ test('an automatically suggested runtime can be changed and the selected downloa
     name: 'Mainline CUDA',
   });
   const model = fixture.registry.models[0];
+  model.discovered_capabilities = { input: ['text'] };
   model.metadata = {
     projector: {
       name: 'mmproj-fixture-Q8_0.gguf',
@@ -681,7 +682,7 @@ test('an automatically suggested runtime can be changed and the selected downloa
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Example engine');
   await expect(dialog).toContainText(
-    'Image input will use mmproj-fixture-Q8_0.gguf',
+    'Image input is on with mmproj-fixture-Q8_0.gguf',
   );
   await dialog.getByRole('button', { name: 'Change engine' }).click();
   const editor = page.getByRole('region', { name: 'Configure deployment' });
@@ -693,6 +694,13 @@ test('an automatically suggested runtime can be changed and the selected downloa
   await expect(editor.getByLabel('Projector', { exact: true })).toHaveValue(
     '/models/mmproj-fixture.gguf',
   );
+  const images = editor.getByRole('button', { name: 'Images', exact: true });
+  await expect(images).toHaveAttribute('aria-pressed', 'true');
+  const projector = editor.getByLabel('Projector', { exact: true });
+  await projector.selectOption('');
+  await expect(images).toHaveAttribute('aria-pressed', 'false');
+  await projector.selectOption('/models/mmproj-fixture.gguf');
+  await expect(images).toHaveAttribute('aria-pressed', 'true');
   await editor
     .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
@@ -702,4 +710,8 @@ test('an automatically suggested runtime can be changed and the selected downloa
   );
   expect(body.runtime_id).toBe('mainline');
   expect(recordValue(body.config).mmproj).toBe('/models/mmproj-fixture.gguf');
+  expect(
+    recordValue(recordValue(recordValue(body.catalog).model).capabilities)
+      .input,
+  ).toEqual(['text', 'image']);
 });
