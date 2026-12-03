@@ -1,8 +1,10 @@
 import asyncio
+import contextlib
 import json
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -109,6 +111,30 @@ def capture_request_timings(record, timings):
                 record[field] = rate
 
 
+def latest_request_throughput(store):
+    """Return only recent, measured timings; do not expose the request log."""
+    with store.connect() as c:
+        rows = c.execute(
+            """SELECT ts, deployment_id, data FROM requests
+               WHERE ts >= ? ORDER BY ts DESC LIMIT 300""",
+            (time.time() - 86400,),
+        )
+        for row in rows:
+            data = json.loads(row["data"])
+            if data.get("error") is not None:
+                continue
+            prefill = measured_token_rate(data.get("prefill_tok_s"))
+            generation = measured_token_rate(data.get("generation_tok_s"))
+            if prefill is not None or generation is not None:
+                return {
+                    "ts": row["ts"],
+                    "deployment_id": row["deployment_id"],
+                    "prefill_tok_s": prefill,
+                    "generation_tok_s": generation,
+                }
+    return None
+
+
 def create_app(state=None, dashboard_address=None, gateway_port=8001):
     store = Store(host.state_path(state))
     manager = Manager(store)
@@ -116,6 +142,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     jobs = Jobs(manager)
     csrf = secrets.token_urlsafe(32)
     runtime_schema_tasks = {}
+    current_stream_timings = {}
 
     @asynccontextmanager
     async def lifespan(app):
@@ -366,7 +393,20 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             settings = manager.settings()
         except Exception:
             settings = Settings().model_dump()
+        throughput = None
+        with contextlib.suppress(sqlite3.Error, ValueError):
+            throughput = latest_request_throughput(store)
         return {
+            "latest_request_throughput": throughput,
+            "current_request_throughput": max(
+                (
+                    sample
+                    for sample in current_stream_timings.values()
+                    if time.time() - sample["ts"] <= 5
+                ),
+                key=lambda sample: sample["ts"],
+                default=None,
+            ),
             "version": VERSION,
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"
@@ -2400,6 +2440,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             if finished:
                 return
             finished = True
+            current_stream_timings.pop(correlation, None)
             manager.release(d)
             record.update(latency=time.monotonic() - started, error=error)
             with store.connect() as c:
@@ -2435,6 +2476,13 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 {"error": {"message": str(exc), "type": "invalid_request_error"}}, 400
             )
         body["model"] = d["alias"]
+        add_stream_timings = (
+            bool(body.get("stream"))
+            and "timings_per_token" not in body
+            and manager.unit(d["id"]).get("engine_pool")
+        )
+        if add_stream_timings:
+            body["timings_per_token"] = True
         sending = asyncio.create_task(
             manager.client.send(
                 manager.client.build_request(
@@ -2511,15 +2559,23 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         async def relay():
             error = None
             pending = b""
+            passthrough_line = False
             try:
                 async for chunk in upstream.aiter_bytes():
+                    if passthrough_line:
+                        line, sep, chunk = chunk.partition(b"\n")
+                        yield line + sep
+                        if not sep:
+                            continue
+                        passthrough_line = False
                     pending += chunk
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
                         if line.startswith(b"data: ") and line[6:].strip() != b"[DONE]":
                             try:
                                 item = json.loads(line[6:])
-                                for choice in item.get("choices", []):
+                                choices = item.get("choices", [])
+                                for choice in choices:
                                     delta = choice.get("delta", {})
                                     if (
                                         any(
@@ -2537,12 +2593,47 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                     record["output_tokens"] = item["usage"].get(
                                         "completion_tokens"
                                     )
-                                capture_request_timings(record, item.get("timings"))
+                                timings = item.get("timings")
+                                intermediate = bool(choices) and all(
+                                    choice.get("finish_reason") is None
+                                    for choice in choices
+                                )
+                                if not add_stream_timings or not intermediate:
+                                    capture_request_timings(record, timings)
+                                if intermediate and isinstance(timings, dict):
+                                    generation = measured_token_rate(
+                                        timings.get("predicted_per_second")
+                                    )
+                                    prefill = measured_token_rate(
+                                        timings.get("prompt_per_second")
+                                    )
+                                    if generation is not None or prefill is not None:
+                                        current_stream_timings[correlation] = {
+                                            "ts": time.time(),
+                                            "deployment_id": d["id"],
+                                            "generation_tok_s": generation,
+                                            "prefill_tok_s": prefill,
+                                        }
+                                    if add_stream_timings:
+                                        item.pop("timings")
+                                        line = (
+                                            b"data: "
+                                            + encode(item).encode()
+                                            + (b"\r" if line.endswith(b"\r") else b"")
+                                        )
                             except ValueError:
                                 pass
+                        if add_stream_timings:
+                            yield line + b"\n"
                     if len(pending) > 1024 * 1024:
+                        if add_stream_timings:
+                            yield pending
+                            passthrough_line = True
                         pending = b""
-                    yield chunk
+                    if not add_stream_timings:
+                        yield chunk
+                if add_stream_timings and pending:
+                    yield pending
             except asyncio.CancelledError:
                 error = "client_cancelled"
                 raise

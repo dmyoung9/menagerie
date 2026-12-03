@@ -1,3 +1,4 @@
+import type { AppStatus } from '../../src/types';
 import type { Page } from '@playwright/test';
 import { test as base, expect } from './network';
 import type {
@@ -17,6 +18,8 @@ export type Fixture = {
     Pick<Registry, 'models' | 'runtimes' | 'deployments' | 'jobs'>
   >;
   host: HostSnapshot & { ts: number; gpus: GpuSnapshot[] };
+  latestThroughput?: AppStatus['latest_request_throughput'];
+  currentThroughput?: AppStatus['current_request_throughput'];
   writes: { path: string; body: unknown }[];
   sets: DeploymentSet[];
   unexpected: string[];
@@ -281,6 +284,8 @@ export const test = base.extend<{ fixture: Fixture }>({
             gateway_url: 'http://127.0.0.1:8001/v1',
             state_path: '/fixtures',
             host: fixture.host,
+            latest_request_throughput: fixture.latestThroughput,
+            current_request_throughput: fixture.currentThroughput,
             settings: {
               gpu_headroom_mib: 2048,
               ram_headroom_mib: 4096,

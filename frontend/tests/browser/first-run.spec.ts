@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures';
 
-test('overview leads with client access and keeps detailed hardware one click away', async ({
+test('overview keeps client access and detailed hardware one click away', async ({
   page,
 }) => {
   await page.goto('/');
@@ -10,6 +10,7 @@ test('overview leads with client access and keeps detailed hardware one click aw
   await expect(
     page.getByRole('heading', { name: 'Deployments', exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Right now' })).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Live resource trends' }),
   ).toHaveCount(0);
@@ -122,4 +123,58 @@ test('unloading another deployment still requires consent', async ({
   await expect(
     dialog.getByRole('button', { name: 'Load', exact: true }),
   ).toBeEnabled();
+});
+
+test('overview shows live host readings and distinguishes current throughput from the last response', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  fixture.registry.deployments[0].inflight = 1;
+  fixture.currentThroughput = {
+    deployment_id: 'ready',
+    ts: fixture.host.ts,
+    prefill_tok_s: 124.1,
+    generation_tok_s: 42.6,
+  };
+  fixture.latestThroughput = {
+    deployment_id: 'ready',
+    ts: fixture.host.ts - 10,
+    prefill_tok_s: 127.3,
+    generation_tok_s: 38.2,
+  };
+  await page.goto('/');
+  const live = page.getByRole('region', { name: 'Right now' });
+  await expect(live).toContainText('42.6 output tokens/s');
+  await expect(live).toContainText('Current response');
+  await expect(live).toContainText('1 active request');
+  await expect(live.getByRole('meter', { name: 'CPU load' })).toHaveAttribute(
+    'value',
+    '12',
+  );
+  await expect(live.getByRole('meter', { name: 'GPU load' })).toHaveAttribute(
+    'value',
+    '18',
+  );
+  await expect(live).toContainText('4.0 GiB / 16.0 GiB');
+  await expect(live).toContainText('8.6 GiB / 32.0 GiB');
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+
+  // Shared runtimes can be serving before a per-model live gauge is available.
+  delete fixture.currentThroughput;
+  fixture.host.ts += 1;
+  await expect(live).toContainText('Last measured response', {
+    timeout: 10000,
+  });
+  await expect(live).toContainText('38.2 output tokens/s');
+  await expect(live).toContainText('127.3 prompt tokens/s');
+
+  fixture.registry.deployments[0].inflight = 0;
+  fixture.host.stale = true;
+  fixture.host.ts += 1;
+  await expect(live).toContainText('No active requests', { timeout: 10000 });
+  await expect(live).toContainText('Last hardware readings');
+  await expect(live).toContainText('38.2 output tokens/s');
 });

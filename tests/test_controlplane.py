@@ -354,6 +354,13 @@ async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
                 {"ts": rows[1]["ts"], "prefill_tok_s": 200, "generation_tok_s": 50},
                 {"ts": rows[0]["ts"], "prefill_tok_s": 100, "generation_tok_s": 40},
             ]
+            status = (await c.get("/api/status")).json()
+            assert status["latest_request_throughput"] == {
+                "ts": now,
+                "deployment_id": "b",
+                "prefill_tok_s": None,
+                "generation_tok_s": 99,
+            }
             sibling = (await c.get("/api/deployments/b/throughput")).json()
             assert sibling == [
                 {"ts": now, "prefill_tok_s": None, "generation_tok_s": 99}

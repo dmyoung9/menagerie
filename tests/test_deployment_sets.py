@@ -740,3 +740,67 @@ async def test_pool_member_save_applies_explicit_nested_nulls(tmp_path):
             assert store.get("deployment", member_id)["template_override"] is None
     finally:
         await m.close()
+
+
+async def test_shared_stream_reports_live_throughput_without_changing_client_events(
+    tmp_path, monkeypatch
+):
+    app, store, m = await setup(tmp_path)
+    link(store, engine_pool=True, runtime_id="runtime", port=port())
+    continue_upstream = asyncio.Event()
+    sent_intermediate = asyncio.Event()
+    finish_stream = b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"timings":{"predicted_per_second":40}}\n\ndata: [DONE]\n\n'
+
+    class TimedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"test"},"finish_reason":null}],"tim'
+            yield b'ings":{"prompt_per_second":120,"predicted_per_second":42.6}}\r\n\r\n'
+            sent_intermediate.set()
+            await continue_upstream.wait()
+            yield finish_stream
+
+    deployment = store.get("deployment", "a")
+
+    async def acquire(alias):
+        assert alias == "a"
+        m.inflight["a"] = 1
+        return deployment
+
+    async def upstream(request, *, stream):
+        assert stream
+        assert b'"timings_per_token":true' in request.content
+        return httpx.Response(200, stream=TimedStream())
+
+    monkeypatch.setattr(m, "acquire", acquire)
+    monkeypatch.setattr(m.client, "send", upstream)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            async with asyncio.TaskGroup() as tasks:
+                response = tasks.create_task(
+                    client.post(
+                        "/v1/chat/completions",
+                        json={"model": "a", "messages": [], "stream": True},
+                    )
+                )
+                try:
+                    await asyncio.wait_for(sent_intermediate.wait(), 3)
+                    current = (await client.get("/api/status")).json()[
+                        "current_request_throughput"
+                    ]
+                    assert current["deployment_id"] == "a"
+                    assert current["generation_tok_s"] == 42.6
+                    assert current["prefill_tok_s"] == 120
+                finally:
+                    continue_upstream.set()
+            assert response.result().status_code == 200
+            assert response.result().content == (
+                b'data: {"choices":[{"delta":{"content":"test"},"finish_reason":null}]}\r\n\r\n'
+                + finish_stream
+            )
+            completed = (await client.get("/api/status")).json()
+            assert completed["current_request_throughput"] is None
+            assert completed["latest_request_throughput"]["generation_tok_s"] == 40
+    finally:
+        await m.close()

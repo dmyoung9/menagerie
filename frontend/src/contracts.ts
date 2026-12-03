@@ -484,10 +484,24 @@ export const settings = d.object<T.HostSettings>({
   history_quota_mib: d.number,
   expose_on_demand: d.boolean,
 });
+const requestThroughputFields = {
+  ts: d.number,
+  prefill_tok_s: d.nullable(d.number),
+  generation_tok_s: d.nullable(d.number),
+};
+export const requestThroughput = d.object<T.RequestThroughput>(
+  requestThroughputFields,
+);
+const modelRequestThroughput = d.object<T.ModelRequestThroughput>({
+  ...requestThroughputFields,
+  deployment_id: d.string,
+});
 export const status = d.object<T.AppStatus>({
   version: d.string,
   csrf_token: d.string,
   host,
+  latest_request_throughput: opt(d.nullable(modelRequestThroughput)),
+  current_request_throughput: opt(d.nullable(modelRequestThroughput)),
   collector: opt(
     d.object<T.CollectorHealth>({
       consecutive_errors: d.number,
@@ -788,11 +802,6 @@ export const historyRequest = d.object<T.HistoryRequest>({
     output_tokens: maybeNumber,
     error: maybeString,
   }),
-});
-export const requestThroughput = d.object<T.RequestThroughput>({
-  ts: d.number,
-  prefill_tok_s: d.nullable(d.number),
-  generation_tok_s: d.nullable(d.number),
 });
 export const historyActivation = d.object<T.HistoryActivation>({
   id: d.string,

@@ -412,6 +412,8 @@ export type AppStatus = {
   csrf_token: string;
   host: HostSnapshot;
   collector?: CollectorHealth;
+  latest_request_throughput?: ModelRequestThroughput | null;
+  current_request_throughput?: ModelRequestThroughput | null;
   deployments: Deployment[];
   serving_deployments?: ServingDeployment[];
   settings: HostSettings;
@@ -705,6 +707,9 @@ export type HistoryRequest = {
     output_tokens?: number | null;
     error?: string | null;
   } & UnknownRecord;
+};
+export type ModelRequestThroughput = RequestThroughput & {
+  deployment_id: string;
 };
 export type RequestThroughput = {
   ts: number;

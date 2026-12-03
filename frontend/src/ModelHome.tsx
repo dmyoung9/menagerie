@@ -1,7 +1,6 @@
 import {
   ArrowRight,
   ArrowUpRight,
-  CircuitBoard,
   Compass,
   FolderOpen,
   Link2,
@@ -208,28 +207,6 @@ export function ModelHome({
           )}
         </section>
       )}
-
-      <a
-        href="#/hardware"
-        className="group flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card p-4 hover:bg-accent"
-      >
-        <div className="flex items-center gap-3">
-          <CircuitBoard
-            aria-hidden="true"
-            className="size-5 text-muted-foreground"
-          />
-          <div>
-            <span className="font-medium">Hardware</span>
-            <p className="text-xs text-muted-foreground">
-              GPU memory, processes, and live resource trends.
-            </p>
-          </div>
-        </div>
-        <ArrowRight
-          aria-hidden="true"
-          className="size-4 text-muted-foreground"
-        />
-      </a>
     </div>
   );
 }

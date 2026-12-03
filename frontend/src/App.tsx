@@ -41,6 +41,7 @@ import {
 } from 'lucide-react';
 import { ModelCatalog } from './ModelCatalog';
 import { ModelHome } from './ModelHome';
+import { OverviewLive } from './OverviewLive';
 import { useCatalogSearch } from './hooks/use-catalog-search';
 import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
@@ -982,6 +983,12 @@ export default function App() {
                   )}
                   {page === 'overview' && (
                     <>
+                      {status && (
+                        <OverviewLive
+                          status={status}
+                          metricsDelayed={Boolean(slices.status.error)}
+                        />
+                      )}
                       <ModelHome
                         deployments={deployments}
                         pools={pools}
