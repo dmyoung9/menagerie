@@ -1,8 +1,11 @@
 import { Download, Package } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { OperationProgress } from './operation-progress';
 import { date } from '@/ui';
+import { repoPath } from '@/navigation';
+import { downloadActive, modelDownloads } from '@/lib/model-downloads';
 import type { Artifact, Deployment, Job } from '@/types';
 
 function resultField(job: Job, key: 'id' | 'repo' | 'name') {
@@ -17,27 +20,43 @@ export function Downloads({
   deployments,
   deploy,
   discover,
+  retry,
 }: {
   jobs: Job[];
   models: Artifact[];
   deployments: Deployment[];
   deploy: (modelId: string) => void;
   discover: () => void;
+  retry: (id: string) => Promise<void>;
 }) {
-  const downloads = jobs
-    .filter(
-      (job) =>
-        job.operation === 'download' ||
-        job.operation === 'download_files' ||
-        (!job.operation && job.name.startsWith('Download ')),
-    )
-    .sort((a, b) => b.created_at - a.created_at);
-  const active = (job: Job) => ['RUNNING', 'QUEUED'].includes(job.state);
+  const downloads = modelDownloads(jobs);
+  const retried = new Set(downloads.map((job) => job.retry_of));
+  const outstanding = useRef(new Set<string>());
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  async function retryDownload(id: string) {
+    if (outstanding.current.has(id)) return;
+    outstanding.current.add(id);
+    setBusy((prior) => ({ ...prior, [id]: true }));
+    setErrors((prior) => ({ ...prior, [id]: '' }));
+    try {
+      await retry(id);
+    } catch (error) {
+      setErrors((prior) => ({
+        ...prior,
+        [id]:
+          error instanceof Error ? error.message : 'Could not queue the retry.',
+      }));
+    } finally {
+      outstanding.current.delete(id);
+      setBusy((prior) => ({ ...prior, [id]: false }));
+    }
+  }
   const groups = [
-    { title: 'In progress', jobs: downloads.filter(active) },
+    { title: 'In progress', jobs: downloads.filter(downloadActive) },
     {
       title: 'Recent downloads',
-      jobs: downloads.filter((job) => !active(job)),
+      jobs: downloads.filter((job) => !downloadActive(job)),
     },
   ];
   return (
@@ -81,6 +100,20 @@ export function Downloads({
                   'failed' in job.result &&
                   typeof job.result.failed === 'number' &&
                   job.result.failed > 0;
+                const failed = job.state === 'FAILED';
+                const selection = job.download_selection;
+                const canRetry =
+                  failed &&
+                  !retried.has(job.id) &&
+                  Boolean(
+                    selection &&
+                    /^[a-f0-9]{40}$/.test(selection.source_revision),
+                  );
+                const returnToRepo =
+                  (failed || Boolean(partial)) &&
+                  !retried.has(job.id) &&
+                  !canRetry &&
+                  repo;
                 return (
                   <li key={job.id} className="min-w-0">
                     <Card>
@@ -93,10 +126,24 @@ export function Downloads({
                           <h3 className="font-semibold">{repo || job.name}</h3>
                           {filename && (
                             <p className="mt-0.5 text-sm text-muted-foreground">
-                              {filename}
+                              {filename === '__safetensors__'
+                                ? 'Safetensors snapshot'
+                                : filename}
                             </p>
                           )}
-                          {active(job) || job.error ? (
+                          {selection?.projector && (
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              Image projector: {selection.projector}
+                            </p>
+                          )}
+                          {failed && job.error && (
+                            <p className="mt-1 text-sm font-medium">
+                              {retried.has(job.id)
+                                ? 'Previous attempt failed'
+                                : 'Download failed'}
+                            </p>
+                          )}
+                          {downloadActive(job) || job.error ? (
                             <OperationProgress job={job} />
                           ) : (
                             <p className="mt-1 text-sm text-muted-foreground">
@@ -118,6 +165,34 @@ export function Downloads({
                             </p>
                           )}
                         </div>
+                        {errors[job.id] && (
+                          <p
+                            role="alert"
+                            className="error-text w-full break-words"
+                          >
+                            Could not retry. {errors[job.id]}
+                          </p>
+                        )}
+                        {canRetry && (
+                          <Button
+                            size="sm"
+                            disabled={busy[job.id]}
+                            onClick={() => void retryDownload(job.id)}
+                          >
+                            {busy[job.id] ? 'Queuing…' : 'Retry download'}
+                          </Button>
+                        )}
+                        {returnToRepo && (
+                          <a
+                            href={`#/${repoPath(repo.split('/').map(encodeURIComponent).join('/'), { returnTo: 'models/downloads' })}`}
+                            className={buttonVariants({
+                              variant: 'outline',
+                              size: 'sm',
+                            })}
+                          >
+                            Choose files again
+                          </a>
+                        )}
                         {model && (
                           <div className="flex flex-wrap items-center gap-2">
                             <a

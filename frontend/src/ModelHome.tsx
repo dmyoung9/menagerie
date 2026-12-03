@@ -13,12 +13,18 @@ import {
   deploymentPresentation,
   runtimeOwner,
 } from './deployment-presentation';
-import type { Deployment, DeploymentActions, ServingDeployment } from './types';
+import type {
+  Deployment,
+  DeploymentActions,
+  Job,
+  ServingDeployment,
+} from './types';
 
 export function ModelHome({
   deployments,
   pools,
   installed,
+  pendingDownload,
   actions,
   connect,
   addFile,
@@ -28,6 +34,7 @@ export function ModelHome({
   deployments: Deployment[];
   pools: ServingDeployment[];
   installed: boolean | null;
+  pendingDownload?: Job;
   actions: DeploymentActions;
   connect: (id?: string) => void;
   addFile: () => void;
@@ -47,18 +54,24 @@ export function ModelHome({
   );
   const available = listed.length > 0;
   const needsModel = deployments.length === 0 && installed === false;
+  const firstDownload = needsModel ? pendingDownload : undefined;
+  const firstDownloadFailed = firstDownload?.state === 'FAILED';
   const needsDeployment = deployments.length === 0 && installed === true;
   const primaryLoad =
     !available && entries.find(({ view }) => view.canLoad)?.model;
   const title = available
     ? `${listed.length} model${listed.length === 1 ? '' : 's'} available to clients`
-    : needsModel
-      ? 'Find a model to run'
-      : needsDeployment
-        ? 'Deploy your first model'
-        : deployments.length
-          ? 'Get a model ready for clients'
-          : 'Finding your models…';
+    : firstDownload
+      ? firstDownloadFailed
+        ? 'Your model didn’t finish downloading'
+        : 'Your model is downloading'
+      : needsModel
+        ? 'Find a model to run'
+        : needsDeployment
+          ? 'Deploy your first model'
+          : deployments.length
+            ? 'Get a model ready for clients'
+            : 'Finding your models…';
   return (
     <div className="space-y-6">
       <section
@@ -81,13 +94,15 @@ export function ModelHome({
             <p className="mt-3 text-sm text-muted-foreground">
               {available
                 ? 'Connect an app to use your models. On-demand models don’t have to be loaded ahead of time.'
-                : needsModel
-                  ? 'Browse Hugging Face or add a model file you already have. It stays local when you run it.'
-                  : needsDeployment
-                    ? 'Your weights are installed. Deploy a model to make it accessible to your apps.'
-                    : deployments.length
-                      ? 'Review a model to load it, or check which deployments are disabled.'
-                      : 'The dashboard will show what you can do as soon as the inventory arrives.'}
+                : firstDownload
+                  ? firstDownload.repo || firstDownload.name
+                  : needsModel
+                    ? 'Browse Hugging Face or add a model file you already have. It stays local when you run it.'
+                    : needsDeployment
+                      ? 'Your weights are installed. Deploy a model to make it accessible to your apps.'
+                      : deployments.length
+                        ? 'Review a model to load it, or check which deployments are disabled.'
+                        : 'The dashboard will show what you can do as soon as the inventory arrives.'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -96,9 +111,18 @@ export function ModelHome({
                 <Link2 data-icon="inline-start" /> Connect client
               </Button>
             )}
+            {firstDownload && (
+              <a href="#/models/downloads" className={buttonVariants()}>
+                {firstDownloadFailed ? 'Resume setup' : 'View download'}
+                <ArrowRight data-icon="inline-end" />
+              </a>
+            )}
             {needsModel && (
               <>
-                <Button onClick={discover}>
+                <Button
+                  variant={firstDownload ? 'outline' : 'default'}
+                  onClick={discover}
+                >
                   <Compass data-icon="inline-start" /> Discover models
                 </Button>
                 <Button variant="outline" onClick={addFile}>

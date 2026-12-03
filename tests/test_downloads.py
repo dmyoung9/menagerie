@@ -1,7 +1,9 @@
+import asyncio
 import hashlib
 import struct
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from controlplane import jobs as jobs_module
@@ -146,3 +148,70 @@ async def test_interrupted_download_can_be_retried_without_partial_registration(
     artifact = await jobs.download("retry", "org/model-GGUF", "a" * 40, names[0])
     assert len(store.list("artifact")) == 1
     assert artifact["size_bytes"] == len(weights) * 2
+
+
+@pytest.mark.asyncio
+async def test_retry_reuses_pinned_download_payload_and_does_not_duplicate(
+    tmp_path, monkeypatch
+):
+    from controlplane.api import create_app
+
+    app = create_app(tmp_path)
+    manager = app.state.manager
+    store = app.state.store
+    selection = {
+        "repo": "example/vision",
+        "revision": "e" * 40,
+        "filename": "weights/model-Q4.gguf",
+        "projector": "vision/mmproj-Q8.gguf",
+    }
+    calls = []
+
+    async def download(self, ident, repo, revision, filename, projector):
+        calls.append((repo, revision, filename, projector))
+        if len(calls) == 1:
+            raise OSError("Connection interrupted")
+        return {"id": "installed-vision"}
+
+    monkeypatch.setattr(Jobs, "download", download)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        headers = {"X-Menagerie-Token": token}
+        response = await client.post("/api/downloads", json=selection, headers=headers)
+        assert response.status_code == 200
+        original = response.json()
+        await asyncio.gather(*manager.tasks)
+        assert store.get("job", original["id"])["state"] == "FAILED"
+
+        path = f"/api/downloads/{original['id']}/retry"
+        assert (await client.post(path, json={})).status_code == 403
+        retry = await client.post(path, json={}, headers=headers)
+        assert retry.status_code == 200
+        attempt = retry.json()
+        assert attempt["retry_of"] == original["id"]
+        assert attempt["download_selection"] == original["download_selection"]
+        repeated = await client.post(path, json={}, headers=headers)
+        assert repeated.json()["id"] == attempt["id"]
+        await asyncio.gather(*manager.tasks)
+        assert store.get("job", attempt["id"])["result"] == {"id": "installed-vision"}
+        assert calls == [tuple(selection.values())] * 2
+
+        completed_path = f"/api/downloads/{attempt['id']}/retry"
+        assert (
+            await client.post(completed_path, json={}, headers=headers)
+        ).status_code == 409
+        store.put(
+            "job",
+            {
+                "id": "legacy",
+                "operation": "download",
+                "state": "FAILED",
+                "repo": "example/vision",
+                "filename": "weights/model-Q4.gguf",
+            },
+        )
+        assert (
+            await client.post("/api/downloads/legacy/retry", json={}, headers=headers)
+        ).status_code == 409

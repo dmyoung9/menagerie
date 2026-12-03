@@ -549,6 +549,13 @@ export const job = d.object<T.Job>({
   model_id: opt(d.string),
   repo: opt(d.string),
   filename: opt(d.string),
+  download_selection: opt(
+    d.object({
+      source_revision: d.string,
+      projector: opt(d.string),
+    }),
+  ),
+  retry_of: opt(d.string),
   result: opt(d.unknown),
   ended_at: opt(d.number),
   id: d.string,

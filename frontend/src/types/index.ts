@@ -449,6 +449,8 @@ export type Job = {
   model_id?: string;
   repo?: string;
   filename?: string;
+  download_selection?: { source_revision: string; projector?: string };
+  retry_of?: string;
   result?: unknown;
   ended_at?: number;
   id: string;

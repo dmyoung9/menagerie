@@ -44,6 +44,7 @@ from .schema import (
     CapabilityPreview,
     Deployment,
     DeploymentSet,
+    ModelDownload,
     ResourcePreview,
     Runtime,
     Settings,
@@ -2186,21 +2187,51 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "content": await jobs.hf_readme(repo, revision),
         }
 
-    @app.post("/api/downloads")
-    async def download(request: Request):
-        body = await request.json()
+    def submit_model_download(repo, filename, selection, **context):
         return jobs.submit(
-            "Download " + body["repo"] + " · " + body["filename"],
+            f"Download {repo} · {filename}",
             lambda job: jobs.download(
                 job,
-                body["repo"],
-                body["revision"],
-                body["filename"],
-                body.get("projector"),
+                repo,
+                selection["source_revision"],
+                filename,
+                selection.get("projector"),
             ),
             operation="download",
-            repo=body["repo"],
-            filename=body["filename"],
+            repo=repo,
+            filename=filename,
+            download_selection=selection,
+            **context,
+        )
+
+    @app.post("/api/downloads")
+    async def download(body: ModelDownload):
+        selection = {"source_revision": body.revision}
+        if body.projector:
+            selection["projector"] = body.projector
+        return submit_model_download(body.repo, body.filename, selection)
+
+    @app.post("/api/downloads/{ident}/retry")
+    async def retry_download(ident: str):
+        original = store.get("job", ident)
+        selection = original.get("download_selection") or {}
+        if (
+            original.get("operation") != "download"
+            or original["state"] != "FAILED"
+            or not original.get("repo")
+            or not original.get("filename")
+            or not re.fullmatch(
+                r"[a-f0-9]{40}", str(selection.get("source_revision", ""))
+            )
+        ):
+            raise HTTPException(409, "This download cannot be retried from history")
+        # No awaits between checking history and submitting: repeat clicks
+        # (including from another tab) reuse the same retry job.
+        for row in store.list("job"):
+            if row.get("retry_of") == ident:
+                return row
+        return submit_model_download(
+            original["repo"], original["filename"], selection, retry_of=ident
         )
 
     @app.post("/api/downloads/manifest")

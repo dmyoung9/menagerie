@@ -250,5 +250,12 @@ class ResourceDraft(BaseModel):
     configuration: dict
 
 
+class ModelDownload(BaseModel):
+    repo: str = Field(min_length=1)
+    revision: str = Field(pattern=r"^[a-f0-9]{40}$")
+    filename: str = Field(min_length=1)
+    projector: str | None = None
+
+
 class ResourcePreview(BaseModel):
     members: list[ResourceDraft] = Field(max_length=64)

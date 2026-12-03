@@ -52,6 +52,7 @@ import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
 import { Downloads } from '@/components/downloads';
+import { pendingFirstDownload } from '@/lib/model-downloads';
 import { ProcessResources } from '@/components/process-resources';
 import { TelemetrySeries } from '@/components/charts/telemetry-series';
 import { Editor } from './Editors';
@@ -1008,6 +1009,7 @@ export default function App() {
                       <ModelHome
                         deployments={deployments}
                         pools={pools}
+                        pendingDownload={pendingFirstDownload(jobs)}
                         installed={
                           slices.models.updatedAt === null
                             ? null
@@ -1168,6 +1170,13 @@ export default function App() {
                           deployments={data.deployments}
                           deploy={newDeployment}
                           discover={() => go('models/discover')}
+                          retry={async (id) => {
+                            await api(
+                              `/api/downloads/${encodeURIComponent(id)}/retry`,
+                              {},
+                            );
+                            await refreshSlices(['jobs']);
+                          }}
                         />
                       ) : (
                         <ModelCatalog
