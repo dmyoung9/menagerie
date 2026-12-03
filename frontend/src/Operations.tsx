@@ -1,4 +1,3 @@
-import { clientModelId } from './deployment-presentation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   Table,
@@ -30,7 +29,7 @@ import type {
   LaunchModal,
   LaunchPlan,
 } from './types';
-import { api, CopyButton, Dialog, Field, Json, message, Tabs } from './ui';
+import { api, Dialog, Field, Json, message } from './ui';
 
 export function LaunchReview({
   modal,
@@ -223,133 +222,6 @@ export function LaunchReview({
             </Button>
           </div>
         </>
-      )}
-    </Dialog>
-  );
-}
-
-export function Connect({
-  endpoint,
-  deployments,
-  modelAlias,
-  close,
-}: {
-  endpoint: string;
-  deployments: Deployment[];
-  modelAlias?: string;
-  close: () => void;
-}) {
-  const available = deployments.filter((d) => d.lifecycle?.serving);
-  const modelIds = available.map(clientModelId);
-  const [tab, setTab] = useState('Example request'),
-    [requestedId, setAlias] = useState(modelAlias || ''),
-    [error, setError] = useState(''),
-    [notice, setNotice] = useState('');
-  const alias = modelIds.includes(requestedId)
-    ? requestedId
-    : modelIds[0] || '';
-  const pluginCommand = `menagerie plugin install --gateway-port ${new URL(endpoint || 'http://127.0.0.1:8001/v1').port || '80'}`;
-  const request = [
-    `curl ${endpoint}/chat/completions`,
-    `  -H 'Content-Type: application/json'`,
-    `  -d '${JSON.stringify({ model: alias, messages: [{ role: 'user', content: 'Hello' }], stream: true })}'`,
-  ].join(' \\\n');
-  return (
-    <Dialog title="Connect client" close={close} wide>
-      <div className="endpoint-field">
-        <span>Base URL</span>
-        <code>{endpoint || 'Loading…'}</code>
-        {endpoint && <CopyButton value={endpoint} label="Copy base URL" />}
-      </div>
-      <Field label="Model">
-        <div className="copy-value">
-          <NativeSelect
-            value={alias}
-            onChange={(e) => setAlias(e.target.value)}
-          >
-            {available.map((d) => (
-              <NativeSelectOption key={d.id} value={clientModelId(d)}>
-                {clientModelId(d)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          {alias && <CopyButton value={alias} label="Copy model" />}
-        </div>
-      </Field>
-      {!available.length && (
-        <p className="muted">No models are available to clients yet.</p>
-      )}
-      <p className="muted">
-        Use this endpoint on the machine running Menagerie. Inference is
-        loopback-only.
-      </p>
-      <Tabs
-        items={['Example request', 'OpenCode']}
-        value={tab}
-        onChange={setTab}
-      />
-      {tab === 'Example request' && alias && (
-        <div className="code-block">
-          <CopyButton value={request} label="Copy example request" />
-          <pre>{request}</pre>
-        </div>
-      )}
-      {tab === 'OpenCode' && (
-        <>
-          <p>
-            Install Menagerie's bundled discovery plugin on the machine running
-            OpenCode:
-          </p>
-          <div className="code-block">
-            <CopyButton
-              value={pluginCommand}
-              label="Copy plugin install command"
-            />
-            <pre>{pluginCommand}</pre>
-          </div>
-          <p className="muted">
-            For source installations use .venv/bin/menagerie. Then restart the
-            owning OpenCode server and reconnect OpenChamber. Existing client
-            settings and model defaults are preserved.
-          </p>
-          <p>
-            Without the plugin, export a static provider fragment to merge into
-            your configuration:
-          </p>
-          <Button
-            variant="outline"
-            type="button"
-            onClick={async () => {
-              try {
-                const r = await readApi(
-                  '/api/integration/opencode/export',
-                  contracts.backup,
-                  {},
-                );
-                setNotice('Saved to ' + r.path);
-                setError('');
-              } catch (e) {
-                setError(message(e));
-              }
-            }}
-          >
-            Export configuration
-          </Button>
-          <p className="muted">
-            Do not combine static model overrides with discovery unless
-            intentional.
-          </p>
-        </>
-      )}
-      {notice && (
-        <p role="status" className="muted path">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="error-text">
-          {error}
-        </p>
       )}
     </Dialog>
   );

@@ -50,14 +50,15 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
 });
 
 test('dialogs trap and restore focus', async ({ page }) => {
-  await page.goto('/#/overview');
-  const connect = page.getByRole('button', { name: 'Connect client' });
-  await connect.click();
+  await page.goto('/#/models');
+  const trigger = page.getByRole('button', {
+    name: 'Add from File',
+    exact: true,
+  });
+  await trigger.first().focus();
+  await trigger.first().press('Enter');
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'OpenCode', exact: true }).click();
-  await expect(
-    dialog.getByText('menagerie plugin install', { exact: false }),
-  ).toBeVisible();
+  await expect(dialog).toBeVisible();
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press('Tab');
     await expect
@@ -66,7 +67,7 @@ test('dialogs trap and restore focus', async ({ page }) => {
   }
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(connect).toBeFocused();
+  await expect(trigger.first()).toBeFocused();
 });
 
 test('deployment menus support keyboard focus, stay on screen and open configuration', async ({
@@ -544,8 +545,12 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   fixture,
 }) => {
   // Outside-click dismissal of an unrelated dialog.
-  await page.goto('/#/overview');
-  await page.getByRole('button', { name: 'Connect client' }).click();
+  await page.goto('/#/models');
+  await page
+    .getByRole('button', { name: 'Add from File', exact: true })
+    .first()
+    .click();
+  await expect(page.getByRole('dialog')).toBeVisible();
   await page.mouse.click(1, 1);
   await expect(page.getByRole('dialog')).toBeHidden();
 

@@ -57,7 +57,16 @@ curl http://127.0.0.1:8001/v1/chat/completions \
   -d '{"model":"my-model","messages":[{"role":"user","content":"Hello!"}],"stream":true}'
 ```
 
-## OpenCode
+## Connections
+
+Open **Connections** in the dashboard to copy the local API base URL and a model
+ID. You can also open it from a deployment with that model preselected.
+
+**Harness integrations** are separate from manual API setup. The OpenCode
+integration discovers your models automatically; you don't need to add IDs
+individually.
+
+### OpenCode
 
 ```sh
 menagerie plugin install

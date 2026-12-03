@@ -213,8 +213,12 @@ test('new deployment has a direct client handoff with the right model selected',
   await page
     .getByRole('button', { name: 'Connect this model', exact: true })
     .click();
-  const dialog = page.getByRole('dialog', { name: 'Connect client' });
-  await expect(dialog.getByRole('combobox')).toHaveValue(row.alias);
+  await expect(
+    page.getByRole('heading', { name: 'Connections' }),
+  ).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Model ID' })).toHaveValue(
+    row.alias,
+  );
   expect(
     fixture.writes.some(
       (w) =>

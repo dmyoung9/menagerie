@@ -35,6 +35,7 @@ import {
   CpuAi,
   CircuitBoard,
   Server,
+  Plug,
   Plus,
   RefreshCw,
   Settings,
@@ -58,7 +59,8 @@ import { PoolWizard } from './PoolWizard';
 import { applyConfiguration } from './configuration-apply';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import { editable } from './editor-state';
-import { Connect, LaunchReview, PolicyEditor, SourceBuild } from './Operations';
+import { Connections } from './Connections';
+import { LaunchReview, PolicyEditor, SourceBuild } from './Operations';
 import {
   DeploymentSetEditor,
   MultiDeploymentDetail,
@@ -95,6 +97,7 @@ const navigation = [
   { id: 'overview', label: 'Overview', icon: Activity },
   { id: 'models', label: 'Models', icon: CpuAi },
   { id: 'deployments', label: 'Deployments', icon: Server },
+  { id: 'connections', label: 'Connections', icon: Plug },
   { id: 'activity', label: 'Activity', icon: RefreshCw },
   { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -300,8 +303,7 @@ export default function App() {
     [revisionConflict, setRevisionConflict] = useState(false),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
-  const [query, setQuery] = useState(''),
-    [endpoint, setEndpoint] = useState('');
+  const [query, setQuery] = useState('');
   // Per-slice sequence counters guard against stale responses: a refresh that
   // starts after one in-flight discards the older one's result.
   const seq = useRef<Record<SliceKey, number>>({
@@ -391,11 +393,6 @@ export default function App() {
     window.addEventListener('online', wake);
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);
-    readApi('/api/integration/opencode', contracts.integration)
-      .then((r) => {
-        if (alive && r.endpoint) setEndpoint(r.endpoint);
-      })
-      .catch(() => {});
     readApi('/api/history/metrics?hours=1', array(contracts.host))
       .then((r) => {
         if (alive)
@@ -486,7 +483,10 @@ export default function App() {
       setNotice('');
     }
   }, [notice]);
+  const modalOrigin = useRef<HTMLElement | null>(null);
   const open = (value: ModalState | null) => {
+    if (value && !modal && document.activeElement instanceof HTMLElement)
+      modalOrigin.current = document.activeElement;
     setModalError('');
     setRevisionConflict(false);
     setModal(value);
@@ -494,6 +494,16 @@ export default function App() {
   const close = () => {
     if (!busy) open(null);
   };
+  useEffect(() => {
+    if (modal || !modalOrigin.current) return;
+    const target = modalOrigin.current;
+    modalOrigin.current = null;
+    const frame = requestAnimationFrame(() => {
+      if (target.isConnected && document.activeElement === document.body)
+        target.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [modal]);
   // Refresh a subset of the registry slices. A missing set is a full refresh
   // (used by the global "Retry"); the 5 s polling fallback covers the rest.
   const refreshSlices = useCallback(
@@ -576,6 +586,7 @@ export default function App() {
           ? []
           : ['models'],
     deployments: ['deployments', 'status'],
+    connections: ['deployments', 'status'],
     activity: route[1] === 'requests' ? [] : ['jobs'],
     settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
   };
@@ -773,6 +784,11 @@ export default function App() {
     },
     [refreshSlices],
   );
+  const connect = (modelAlias?: string) =>
+    go(
+      'connections' +
+        (modelAlias ? '?model=' + encodeURIComponent(modelAlias) : ''),
+    );
   const activityTab = route[1] === 'requests' ? 'Requests' : 'Events';
   const settingsTab = ['engines', 'host', 'history', 'recovery'].includes(
     route[1],
@@ -998,9 +1014,7 @@ export default function App() {
                             : data.models.length > 0
                         }
                         actions={actions}
-                        connect={(modelAlias) =>
-                          open({ type: 'connect', modelAlias })
-                        }
+                        connect={connect}
                         addFile={() => open({ type: 'local-model', path: '' })}
                         discover={() => go('models/discover')}
                         deploy={() => newDeployment()}
@@ -1218,9 +1232,7 @@ export default function App() {
                             host={host}
                             inflight={selected.inflight || 0}
                             actions={actions}
-                            connect={(modelAlias) =>
-                              open({ type: 'connect', modelAlias })
-                            }
+                            connect={connect}
                             events={events}
                             saved={() =>
                               void refreshSlices(affectedSlices('deployments'))
@@ -1299,9 +1311,7 @@ export default function App() {
                                 .includes(query.toLowerCase()),
                             )}
                             pools={pools}
-                            connect={(modelAlias) =>
-                              open({ type: 'connect', modelAlias })
-                            }
+                            connect={connect}
                             actions={actions}
                           />
                         ) : (
@@ -1353,6 +1363,14 @@ export default function App() {
                         </details>
                       </>
                     ))}
+                  {page === 'connections' && (
+                    <Connections
+                      key={hashQuery.model ?? ''}
+                      endpoint={status?.gateway_url ?? ''}
+                      deployments={deployments}
+                      modelAlias={hashQuery.model}
+                    />
+                  )}
                   {page === 'activity' && (
                     <ActivityPage
                       tab={activityTab}
@@ -1430,14 +1448,6 @@ export default function App() {
           done={() => completed('', ['deployments', 'status', 'jobs'])}
         />
       )}
-      {modal?.type === 'connect' && (
-        <Connect
-          endpoint={endpoint}
-          deployments={deployments}
-          modelAlias={modal.modelAlias}
-          close={close}
-        />
-      )}
       {modal?.type === 'source' && (
         <SourceBuild
           close={close}
@@ -1490,7 +1500,6 @@ export default function App() {
         ![
           'wizard',
           'launch',
-          'connect',
           'source',
           'deployment-set',
           'pool-wizard',

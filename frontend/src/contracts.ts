@@ -811,9 +811,6 @@ export const historyActivation = d.object<T.HistoryActivation>({
 });
 export const logs = d.object<{ text: string }>({ text: d.string });
 export const backup = d.object<{ path: string }>({ path: d.string });
-export const integration = d.object<{ endpoint: string }>({
-  endpoint: d.string,
-});
 export const identity = d.object<{ id: string }>({ id: d.string });
 export const configurationSave = d.object<{
   id: string;

@@ -26,10 +26,15 @@ test('listed, resident, and disabled are independent; load and connection use th
     readyRow.getByRole('button', { name: 'Load model' }),
   ).toHaveCount(0);
   await readyRow.getByRole('button', { name: 'Connect', exact: true }).click();
-  const connect = page.getByRole('dialog', { name: 'Connect client' });
-  await expect(connect.getByRole('combobox')).toHaveValue('served-ready');
-  await expect(connect.getByText(/"model":"served-ready"/)).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('heading', { name: 'Connections' }),
+  ).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Model ID' })).toHaveValue(
+    'served-ready',
+  );
+  await page.getByText('Example request', { exact: true }).click();
+  await expect(page.getByText(/"model":"served-ready"/)).toBeVisible();
+  await page.goBack();
 
   await page.getByRole('button', { name: 'Disabled (1)' }).click();
   const inactiveRow = page
