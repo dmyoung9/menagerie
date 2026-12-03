@@ -5,12 +5,10 @@ import { OperationProgress } from './operation-progress';
 import { date } from '@/ui';
 import type { Artifact, Deployment, Job } from '@/types';
 
-function resultModel(job: Job, models: Artifact[]) {
-  const id =
-    job.result && typeof job.result === 'object' && 'id' in job.result
-      ? job.result.id
-      : undefined;
-  return models.find((model) => model.id === (id ?? job.model_id));
+function resultField(job: Job, key: 'id' | 'repo' | 'name') {
+  if (!job.result || typeof job.result !== 'object') return undefined;
+  const value = (job.result as Record<string, unknown>)[key];
+  return typeof value === 'string' ? value : undefined;
 }
 
 export function Downloads({
@@ -63,8 +61,17 @@ export function Downloads({
             <h2 className="text-base font-semibold">{title}</h2>
             <ul className="flex min-w-0 flex-col gap-2">
               {rows.map((job) => {
+                const resultId = resultField(job, 'id') ?? job.model_id;
                 const model =
-                  job.state === 'SUCCEEDED' ? resultModel(job, models) : null;
+                  job.state === 'SUCCEEDED'
+                    ? models.find((m) => m.id === resultId)
+                    : undefined;
+                const repo = job.repo || resultField(job, 'repo');
+                const filename =
+                  job.filename ||
+                  (job.name === 'Download model'
+                    ? resultField(job, 'name')
+                    : undefined);
                 const serving = model
                   ? deployments.filter((d) => d.artifact_id === model.id)
                   : [];
@@ -83,12 +90,10 @@ export function Downloads({
                           aria-hidden
                         />
                         <div className="min-w-0 flex-[1_1_16rem] [overflow-wrap:anywhere]">
-                          <h3 className="font-semibold">
-                            {job.repo || job.name}
-                          </h3>
-                          {job.filename && (
+                          <h3 className="font-semibold">{repo || job.name}</h3>
+                          {filename && (
                             <p className="mt-0.5 text-sm text-muted-foreground">
-                              {job.filename}
+                              {filename}
                             </p>
                           )}
                           {active(job) || job.error ? (

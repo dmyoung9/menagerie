@@ -362,9 +362,10 @@ test('engine rows expose all source actions in the toolbar and downloads identif
   ];
   await page.goto('/#/models/downloads');
   await expect(
-    page.getByText('Download example/model · example.gguf', { exact: true }),
+    page.getByRole('heading', { name: 'example/model', exact: true }),
   ).toBeVisible();
-  await page.getByRole('link', { name: 'Model', exact: true }).click();
+  await expect(page.getByText('example.gguf', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'View model', exact: true }).click();
   await expect(
     page.getByRole('region', { name: 'Installed model details' }),
   ).toBeVisible();
