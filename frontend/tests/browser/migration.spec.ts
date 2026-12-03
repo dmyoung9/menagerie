@@ -655,3 +655,51 @@ for (const width of [1440, 390])
       fullPage: true,
     });
   });
+
+test('an automatically suggested runtime can be changed and the selected download projector carries through', async ({
+  page,
+  fixture,
+}) => {
+  const runtime = fixture.registry.runtimes[0];
+  runtime.capabilities!.schema!.mmproj = { type: 'path' };
+  fixture.registry.runtimes.push({
+    ...runtime,
+    id: 'mainline',
+    name: 'Mainline CUDA',
+  });
+  const model = fixture.registry.models[0];
+  model.metadata = {
+    projector: {
+      name: 'mmproj-fixture-Q8_0.gguf',
+      path: '/models/mmproj-fixture.gguf',
+    },
+  };
+  fixture.sets[0].member_ids = ['ready', 'idle', 'inactive'];
+  await page.goto('/#/models/installed/model');
+  await expect(page.getByText('Image projector downloaded')).toBeVisible();
+  await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Example engine');
+  await expect(dialog).toContainText(
+    'Image input will use mmproj-fixture-Q8_0.gguf',
+  );
+  await dialog.getByRole('button', { name: 'Change engine' }).click();
+  const editor = page.getByRole('region', { name: 'Configure deployment' });
+  await editor.getByLabel('Runtime', { exact: true }).selectOption('new');
+  await editor.getByLabel('Engine', { exact: true }).selectOption('mainline');
+  await editor
+    .getByRole('button', { name: 'Compatibility', exact: true })
+    .click();
+  await expect(editor.getByLabel('Projector', { exact: true })).toHaveValue(
+    '/models/mmproj-fixture.gguf',
+  );
+  await editor
+    .getByRole('button', { name: 'Deploy model', exact: true })
+    .click();
+  await expect(editor).toBeHidden();
+  const body = recordValue(
+    fixture.writes.find((w) => w.path === '/api/model-setups')!.body,
+  );
+  expect(body.runtime_id).toBe('mainline');
+  expect(recordValue(body.config).mmproj).toBe('/models/mmproj-fixture.gguf');
+});

@@ -983,6 +983,14 @@ export function ModelLibrary({
                       <CapabilityBadges
                         hints={current.discovered_capabilities}
                       />
+                      {projector && (
+                        <p className="mt-3 text-sm">
+                          <strong>Image projector downloaded</strong>
+                          <span className="block break-all text-muted-foreground">
+                            {projector.name} · ready to select for a deployment.
+                          </span>
+                        </p>
+                      )}
                     </CardContent>
                   </Card>
                   <Card>

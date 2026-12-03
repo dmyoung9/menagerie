@@ -75,6 +75,19 @@ export function VariantDialog({
     dimensions.every((d) => !!selection[d]) &&
     selected.complete &&
     selected.bytes !== null;
+  const selectedProjector =
+    selected?.format === 'GGUF'
+      ? data?.capabilities?.dependencies?.find(
+          (file) => file.name === projector,
+        )
+      : undefined;
+  const includedFiles = selected
+    ? [...selected.files, ...(selectedProjector ? [selectedProjector] : [])]
+    : [];
+  const totalBytes =
+    selected?.bytes != null
+      ? selected.bytes + (selectedProjector?.size ?? 0)
+      : null;
   const supplier = 'Hugging Face';
   const url = `https://huggingface.co/${name}`;
   useEffect(() => {
@@ -135,7 +148,7 @@ export function VariantDialog({
         repo: name,
         revision: data.revision,
         filename: selected.id,
-        ...(selected.format === 'GGUF' && projector ? { projector } : {}),
+        ...(selectedProjector ? { projector: selectedProjector.name } : {}),
       });
       queued();
       close();
@@ -222,6 +235,11 @@ export function VariantDialog({
                 <section className="model-section">
                   <h3>Detected capabilities</h3>
                   <CapabilityBadges hints={data.capabilities} />
+                  {Boolean(data.capabilities.dependencies?.length) && (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      This repository has projectors for image input.
+                    </p>
+                  )}
                 </section>
               )}
               {dimensions.map((d, index) => {
@@ -310,7 +328,7 @@ export function VariantDialog({
                 selected?.format === 'GGUF' &&
                 !!data.capabilities?.dependencies?.length && (
                   <label>
-                    Optional multimodal projector
+                    Image input projector
                     <NativeSelect
                       value={projector}
                       disabled={submitting}
@@ -326,9 +344,9 @@ export function VariantDialog({
                       ))}
                     </NativeSelect>
                     <small>
-                      Candidates only: confirm compatibility with these weights.
-                      The selected file is checked against its upstream checksum
-                      when available and must be enabled in deployment settings.
+                      Choose a projector to download alongside the weights for
+                      image input. The deployment will use it by default when
+                      its engine supports projectors.
                     </small>
                   </label>
                 )}
@@ -402,11 +420,11 @@ export function VariantDialog({
                         </p>
                         <details>
                           <summary>
-                            {selected.files.length} file
-                            {selected.files.length === 1 ? '' : 's'} included
+                            {includedFiles.length} file
+                            {includedFiles.length === 1 ? '' : 's'} included
                           </summary>
                           <ul>
-                            {selected.files.map((f) => (
+                            {includedFiles.map((f) => (
                               <li key={f.name}>
                                 <code>{f.name}</code>
                                 <span>{byteSize(f.size)}</span>
@@ -483,7 +501,7 @@ export function VariantDialog({
       </div>
       <div className="dialog-actions">
         <span className="mr-auto text-muted-foreground">
-          {selected ? byteSize(selected.bytes) : 'Choose your variant'}
+          {selected ? byteSize(totalBytes) : 'Choose your variant'}
         </span>
         <Button
           variant="outline"

@@ -133,6 +133,7 @@ export function DeploymentWizard({
   const [customAlias, setCustomAlias] = useState<string | null>(null);
   const [runtimeId, setRuntimeId] = useState('');
   const [placement, setPlacement] = useState('');
+  const [projectorChoice, setProjectorChoice] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [context, setContext] = useState('');
   const [parallel, setParallel] = useState('');
@@ -218,8 +219,13 @@ export function DeploymentWizard({
     runtime &&
     (owner || (choice === 'new' && options.port !== undefined)),
   );
+  const downloadedProjector = artifact?.metadata?.projector;
+  const projectorPath = schema.mmproj
+    ? (projectorChoice ?? downloadedProjector?.path)
+    : undefined;
   const config: DeploymentDraft['config'] = {
     ...draft.config,
+    ...(projectorPath ? { mmproj: projectorPath } : {}),
     ...(context && schema[ctx] ? { [ctx]: total } : {}),
     ...(parallel && schema.parallel ? { parallel: concurrency } : {}),
   };
@@ -390,6 +396,7 @@ export function DeploymentWizard({
       context ||
       parallel ||
       customAlias ||
+      projectorChoice !== null ||
       template ||
       Object.keys(draft.config).length ||
       Object.keys(manualCaps).length ||
@@ -437,9 +444,19 @@ export function DeploymentWizard({
     <ModelCompanions
       model={artifact}
       models={data.models || []}
-      value={draft}
+      value={{
+        ...draft,
+        config: {
+          ...draft.config,
+          ...(projectorPath ? { mmproj: projectorPath } : {}),
+        },
+      }}
       schema={{ mmproj: schema.mmproj }}
-      change={(d) => setConfig(d.config)}
+      change={(d) =>
+        setProjectorChoice(
+          typeof d.config.mmproj === 'string' ? d.config.mmproj : '',
+        )
+      }
       allowProjectorPath
     />
   ) : null;
@@ -552,6 +569,7 @@ export function DeploymentWizard({
                         setCustomAlias(null);
                         setRuntimeId('');
                         setPlacement('');
+                        setProjectorChoice(null);
                         setTemplate(null);
                         setManualCaps({});
                         setManualCatalog({
@@ -633,32 +651,54 @@ export function DeploymentWizard({
                       </AlertDescription>
                     </Alert>
                   )}
-                {options.pools.length > 0 && !owner && choice !== 'new' && (
-                  <Field
-                    label="Runtime"
-                    hint="Choose a runtime when available options use different settings."
-                  >
-                    <NativeSelect
-                      value={choice}
-                      onChange={(e) => {
-                        setPlacement(e.target.value);
-                        resetEngine();
+                {!workspace && owner && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                    <span className="min-w-0 break-words">
+                      <span className="text-muted-foreground">Engine:</span>{' '}
+                      {runtime?.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="underline underline-offset-2"
+                      onClick={() => {
+                        setSection('Deployment');
+                        openWorkspace();
                       }}
                     >
-                      <NativeSelectOption value="">
-                        Choose a runtime
-                      </NativeSelectOption>
-                      {options.pools.map((p) => (
-                        <NativeSelectOption key={p.id} value={'pool:' + p.id}>
-                          {p.name}
-                        </NativeSelectOption>
-                      ))}
-                      <NativeSelectOption value="new">
-                        Separate runtime
-                      </NativeSelectOption>
-                    </NativeSelect>
-                  </Field>
+                      Change engine
+                    </button>
+                  </div>
                 )}
+                {options.pools.length > 0 &&
+                  (workspace || (!owner && choice !== 'new')) && (
+                    <Field
+                      label="Runtime"
+                      hint="Reuse a runtime or start a separate one to choose a different engine."
+                    >
+                      <NativeSelect
+                        value={choice}
+                        onChange={(e) => {
+                          setPlacement(e.target.value);
+                          resetEngine();
+                        }}
+                      >
+                        <NativeSelectOption value="">
+                          Choose a runtime
+                        </NativeSelectOption>
+                        {options.pools.map((p) => (
+                          <NativeSelectOption key={p.id} value={'pool:' + p.id}>
+                            {p.name}
+                            {p.runtime_id
+                              ? ` · ${options.engines.find((r) => r.id === p.runtime_id)?.name || 'llama.cpp'}`
+                              : ''}
+                          </NativeSelectOption>
+                        ))}
+                        <NativeSelectOption value="new">
+                          Separate runtime
+                        </NativeSelectOption>
+                      </NativeSelect>
+                    </Field>
+                  )}
                 {choice === 'new' && options.engines.length > 1 && (
                   <Field label="Engine">
                     <NativeSelect
@@ -722,7 +762,9 @@ export function DeploymentWizard({
             {!workspace && projector && imageEvidence && (
               <Alert>
                 <AlertDescription>
-                  This model supports image input.{' '}
+                  {projectorPath && downloadedProjector?.path === projectorPath
+                    ? `Image input will use ${downloadedProjector.name}. `
+                    : 'This model has an image input option. '}
                   <button
                     type="button"
                     className="underline underline-offset-2"
@@ -731,9 +773,9 @@ export function DeploymentWizard({
                       openWorkspace();
                     }}
                   >
-                    Choose a projector
-                  </button>{' '}
-                  to enable it.
+                    {projectorPath ? 'Change projector' : 'Choose a projector'}
+                  </button>
+                  {!projectorPath && ' to enable it.'}
                 </AlertDescription>
               </Alert>
             )}
