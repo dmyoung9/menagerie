@@ -52,8 +52,6 @@ export function OverviewLive({
   metricsDelayed: boolean;
 }) {
   const { host } = status;
-  const current = metricsDelayed ? null : status.current_request_throughput;
-  const sample = current ?? status.latest_request_throughput;
   const hostCurrent = Boolean(host.ts && !host.stale && !metricsDelayed);
   const active = status.deployments.filter(
     (model) => (model.inflight ?? 0) > 0,
@@ -62,9 +60,28 @@ export function OverviewLive({
     (count, model) => count + (model.inflight ?? 0),
     0,
   );
+  const reported = status.current_request_throughput;
+  const current =
+    !metricsDelayed &&
+    active.some((model) => model.id === reported?.deployment_id)
+      ? reported
+      : null;
+  const last = status.latest_request_throughput;
+  const sample = current ?? last;
   const measuredModel = status.deployments.find(
     (model) => model.id === sample?.deployment_id,
   );
+  const liveRate =
+    finite(current?.generation_tok_s) && current.generation_tok_s > 0
+      ? tokenRate(current.generation_tok_s)
+      : finite(current?.prefill_tok_s)
+        ? `${current.prefill_tok_s.toFixed(1)} prompt tokens/s`
+        : 'Live rate not reported';
+  const lastRate = finite(last?.generation_tok_s)
+    ? tokenRate(last.generation_tok_s)
+    : finite(last?.prefill_tok_s)
+      ? `${last.prefill_tok_s.toFixed(1)} prompt tokens/s`
+      : null;
   const ramUsed =
     finite(host.ram_total_mib) && finite(host.ram_available_mib)
       ? Math.max(0, host.ram_total_mib - host.ram_available_mib)
@@ -83,60 +100,56 @@ export function OverviewLive({
             Token throughput
           </h3>
           <p className="mt-1 font-heading text-xl font-semibold tabular-nums">
-            {sample?.generation_tok_s != null &&
-            (!current || sample.generation_tok_s > 0)
-              ? tokenRate(sample.generation_tok_s)
-              : sample?.prefill_tok_s != null
-                ? `${sample.prefill_tok_s.toFixed(1)} prompt tokens/s`
-                : 'No measurements yet'}
+            {metricsDelayed
+              ? 'Updating…'
+              : requestCount > 0
+                ? liveRate
+                : 'Idle'}
           </p>
-          <p className="mt-1 break-words text-xs text-muted-foreground">
-            {sample ? (
-              <>
-                {current ? 'Current response' : 'Last measured response'}
-                {measuredModel && (
-                  <>
-                    {' · '}
-                    <a
-                      className="underline underline-offset-2"
-                      href={`#/deployments/${measuredModel.id}`}
-                    >
-                      {measuredModel.name}
-                    </a>
-                  </>
-                )}
-                {!current && (
-                  <>
-                    {' · '}
-                    <time
-                      dateTime={new Date(sample.ts * 1000).toISOString()}
-                      title={timestamp(sample.ts)}
-                    >
-                      {new Date(sample.ts * 1000).toLocaleTimeString(
-                        undefined,
-                        { hour: 'numeric', minute: '2-digit' },
-                      )}
-                    </time>
-                  </>
-                )}
-              </>
-            ) : (
-              'Updates when an engine reports response timings.'
-            )}
-          </p>
-          {sample?.generation_tok_s != null &&
-            (!current || sample.generation_tok_s > 0) &&
-            sample.prefill_tok_s != null && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {sample.prefill_tok_s.toFixed(1)} prompt tokens/s
-              </p>
-            )}
           {!metricsDelayed && (
-            <p className="mt-2 break-words text-xs font-medium">
+            <p className="mt-1 break-words text-xs text-muted-foreground">
               {requestCount > 0
                 ? `${requestCount} active request${requestCount === 1 ? '' : 's'} · ${active.map((model) => model.name).join(', ')}`
                 : 'No active requests'}
               {status.queue > 0 && ` · ${status.queue} queued`}
+            </p>
+          )}
+          {current &&
+            finite(current.generation_tok_s) &&
+            current.generation_tok_s > 0 &&
+            finite(current.prefill_tok_s) && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {current.prefill_tok_s.toFixed(1)} prompt tokens/s
+              </p>
+            )}
+          {sample && (current || lastRate) && (
+            <p className="mt-2 break-words border-t pt-2 text-xs text-muted-foreground">
+              {current ? 'Current response' : `Last response: ${lastRate}`}
+              {measuredModel && (
+                <>
+                  {' · '}
+                  <a
+                    className="underline underline-offset-2"
+                    href={`#/deployments/${measuredModel.id}`}
+                  >
+                    {measuredModel.name}
+                  </a>
+                </>
+              )}
+              {!current && (
+                <>
+                  {' · '}
+                  <time
+                    dateTime={new Date(sample.ts * 1000).toISOString()}
+                    title={timestamp(sample.ts)}
+                  >
+                    {new Date(sample.ts * 1000).toLocaleTimeString(undefined, {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </time>
+                </>
+              )}
             </p>
           )}
         </div>

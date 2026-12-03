@@ -165,16 +165,26 @@ test('overview shows live host readings and distinguishes current throughput fro
   // Shared runtimes can be serving before a per-model live gauge is available.
   delete fixture.currentThroughput;
   fixture.host.ts += 1;
-  await expect(live).toContainText('Last measured response', {
+  await expect(live).toContainText('Live rate not reported', {
     timeout: 10000,
   });
-  await expect(live).toContainText('38.2 output tokens/s');
-  await expect(live).toContainText('127.3 prompt tokens/s');
+  await expect(live).toContainText('Last response: 38.2 output tokens/s');
+  await expect(live).not.toContainText('Current response');
 
   fixture.registry.deployments[0].inflight = 0;
+  // Even if a live timing outlives the request, it is not a current reading.
+  fixture.currentThroughput = {
+    deployment_id: 'ready',
+    ts: fixture.host.ts,
+    prefill_tok_s: 124.1,
+    generation_tok_s: 42.6,
+  };
   fixture.host.stale = true;
   fixture.host.ts += 1;
   await expect(live).toContainText('No active requests', { timeout: 10000 });
+  await expect(live.getByText('Idle', { exact: true })).toBeVisible();
   await expect(live).toContainText('Last hardware readings');
-  await expect(live).toContainText('38.2 output tokens/s');
+  await expect(live).toContainText('Last response: 38.2 output tokens/s');
+  await expect(live).not.toContainText('42.6 output tokens/s');
+  await expect(live).not.toContainText('Current response');
 });
