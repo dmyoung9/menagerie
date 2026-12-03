@@ -59,19 +59,25 @@ test('a native pool remains a pool even with one model and round-trips its polic
     .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog
-    .getByLabel('Runtime', { exact: true })
-    .selectOption({ label: 'Native pool' });
-  await dialog
-    .getByLabel('Deployment name', { exact: true })
-    .fill('Native pool');
-  await dialog
-    .getByRole('button', {
-      name: 'Deploy model',
-      exact: true,
-    })
+  const change = dialog.getByRole('button', { name: 'Change engine' });
+  if (await change.isVisible()) await change.click();
+  const runtime = page.getByLabel('Runtime', { exact: true });
+  const native = runtime.getByRole('option', {
+    name: 'Native pool · Example engine',
+    exact: true,
+  });
+  await expect(native).toBeAttached();
+  await runtime.selectOption({ label: 'Native pool · Example engine' });
+  await page.getByLabel('Deployment name', { exact: true }).fill('Native pool');
+  await page
+    .getByRole('button', { name: 'Deploy model', exact: true })
+    .last()
     .click();
-  await expect(dialog).toBeHidden();
+  await expect
+    .poll(
+      () => fixture.sets.find((g) => g.name === 'Native pool')?.members.length,
+    )
+    .toBe(1);
   const pool = fixture.sets.find((g) => g.name === 'Native pool')!;
   expect(pool).not.toBeNull();
   expect(pool.multi_model).toBe(true);

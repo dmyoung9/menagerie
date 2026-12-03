@@ -68,7 +68,7 @@ async def test_download_persists_one_artifact_for_the_complete_shard_set(
 ):
     store = Store(tmp_path / "state")
     jobs = Jobs(SimpleNamespace(store=store))
-    jobs.progress = lambda ident, text: None
+    jobs.progress = lambda ident, text, transfer=None: None
     weights = b"GGUF" + struct.pack("<IQQ", 3, 0, 0)
     digest = hashlib.sha256(weights).hexdigest()
     names = ["BF16/model-00001-of-00002.gguf", "BF16/model-00002-of-00002.gguf"]
@@ -111,7 +111,7 @@ async def test_interrupted_download_can_be_retried_without_partial_registration(
 ):
     store = Store(tmp_path / "state")
     jobs = Jobs(SimpleNamespace(store=store))
-    jobs.progress = lambda ident, text: None
+    jobs.progress = lambda ident, text, transfer=None: None
     weights = b"GGUF" + struct.pack("<IQQ", 3, 0, 0)
     names = ["model-00001-of-00002.gguf", "model-00002-of-00002.gguf"]
 

@@ -1148,13 +1148,25 @@ export default function App() {
                           removed={() => void refreshSlices(['models'])}
                         />
                       ) : modelTab === 'Downloads' ? (
-                        <Downloads jobs={jobs} models={data.models} />
+                        <Downloads
+                          jobs={jobs}
+                          models={data.models}
+                          deployments={data.deployments}
+                          deploy={newDeployment}
+                          discover={() => go('models/discover')}
+                        />
                       ) : (
                         <ModelCatalog
                           api={api}
                           catalog={catalog}
                           queued={() => {
                             void refreshSlices(['jobs']);
+                            toast.success('Download queued', {
+                              action: {
+                                label: 'View downloads',
+                                onClick: () => go('models/downloads'),
+                              },
+                            });
                           }}
                         />
                       )}

@@ -14,7 +14,10 @@ export function OperationProgress({ job }: { job: Job }) {
         <span
           title={`${download.done.toLocaleString()} / ${download.total?.toLocaleString() ?? '?'} bytes`}
         >
-          Downloading · {fraction}
+          {job.progress?.startsWith('Downloading ')
+            ? job.progress
+            : 'Downloading'}{' '}
+          · {fraction}
         </span>
         {download.percent !== null && (
           <span>{Math.floor(download.percent)}%</span>
@@ -27,8 +30,8 @@ export function OperationProgress({ job }: { job: Job }) {
       />
       <span className="text-muted-foreground tabular-nums">
         {download.rate === null
-          ? 'Rate unavailable · ETA estimating…'
-          : `${memoryTick(download.rate / 1048576, 1)}/s · ${download.total === null ? 'ETA estimating…' : duration((download.total - download.done) / download.rate) + ' remaining'}`}
+          ? 'Estimating time remaining…'
+          : `${memoryTick(download.rate / 1048576, 1)}/s · ${download.total === null ? 'Time remaining unknown' : duration((download.total - download.done) / download.rate) + ' remaining'}`}
       </span>
     </div>
   );

@@ -57,6 +57,8 @@ for (const width of [1440, 390])
         await expect(download).toBeEnabled();
         await download.click();
         await expect(dialog).toBeHidden();
+        await page.getByRole('button', { name: 'View downloads' }).click();
+        await expect(page).toHaveURL(/#\/models\/downloads$/);
         expect(
           fixture.writes.find((entry) => entry.path === '/api/downloads')?.body,
         ).toMatchObject({

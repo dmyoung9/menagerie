@@ -43,7 +43,7 @@ def downloaded_file_id(repo: str, revision: str, name: str) -> str:
     return f"{DF_ID_PREFIX}{identity([repo, revision, name])[:20]}"
 
 
-def _download_progress(owner, ident):
+def _download_progress(owner, ident, *, report=None):
     """tqdm class reporting progress to a job.
 
     Returns a class (tqdm subclass) whose update() throttles job progress
@@ -60,17 +60,18 @@ def _download_progress(owner, ident):
         def update(self, n=1):
             result = super().update(n)
             if time.monotonic() - self.last_report > 1:
-                owner.progress(
-                    ident,
-                    "Downloading",
-                    transfer={
-                        "done_bytes": self.n,
-                        "total_bytes": self.total,
-                        "rate_bytes_per_second": self.format_dict.get("rate"),
-                    }
-                    if self.unit == "B"
-                    else None,
-                )
+                transfer = {
+                    "done_bytes": self.n,
+                    "total_bytes": self.total,
+                    "rate_bytes_per_second": self.format_dict.get("rate"),
+                }
+                if report is not None:
+                    if self.unit == "B":
+                        report(transfer)
+                else:
+                    owner.progress(
+                        ident, "Downloading", transfer if self.unit == "B" else None
+                    )
                 self.last_report = time.monotonic()
             return result
 
@@ -402,15 +403,8 @@ class Jobs:
 
         async def attach_projector(artifact):
             if companion:
-                self.progress(ident, f"Downloading selected projector: {projector}")
-                path = await asyncio.to_thread(
-                    hf_hub_download,
-                    repo_id=repo,
-                    filename=projector,
-                    revision=revision,
-                    cache_dir=str(destination / "hf"),
-                    tqdm_class=Progress,
-                )
+                path = await fetch_gguf(companion, "Downloading image projector")
+                self.progress(ident, "Verifying image projector")
                 digest = await asyncio.to_thread(adapters.file_hash, path)
                 if companion["sha256"] and digest != companion["sha256"]:
                     raise ValueError("Projector checksum mismatch")
@@ -481,21 +475,43 @@ class Jobs:
             < size + (companion["size"] if companion else 0) + 1024**3
         ):
             raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
+        total_bytes = size + (companion["size"] if companion else 0)
+        completed_bytes = 0
+
+        async def fetch_gguf(file, stage):
+            nonlocal completed_bytes
+            offset = completed_bytes
+
+            def report(transfer):
+                done = min(file["size"], max(0, transfer["done_bytes"]))
+                self.progress(
+                    ident,
+                    stage,
+                    transfer={
+                        "done_bytes": offset + done,
+                        "total_bytes": total_bytes,
+                        "rate_bytes_per_second": transfer["rate_bytes_per_second"],
+                    },
+                )
+
+            report({"done_bytes": 0, "rate_bytes_per_second": None})
+            path = await asyncio.to_thread(
+                hf_hub_download,
+                repo_id=repo,
+                filename=file["name"],
+                revision=revision,
+                cache_dir=str(destination / "hf"),
+                tqdm_class=_download_progress(self, ident, report=report),
+            )
+            completed_bytes += file["size"]
+            return path
+
         if len(shards) > 1:
             paths = []
             for position, shard in enumerate(shards, 1):
-                self.progress(
-                    ident,
-                    f"Downloading {shard['name']} ({position}/{len(shards)})",
-                )
                 paths.append(
-                    await asyncio.to_thread(
-                        hf_hub_download,
-                        repo_id=repo,
-                        filename=shard["name"],
-                        revision=revision,
-                        cache_dir=str(destination / "hf"),
-                        tqdm_class=Progress,
+                    await fetch_gguf(
+                        shard, f"Downloading model weights ({position}/{len(shards)})"
                     )
                 )
             self.progress(ident, f"Verifying checksums for {len(shards)} shards")
@@ -526,18 +542,7 @@ class Jobs:
             artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
             return await attach_projector(artifact)
         file = shards[0]
-        self.progress(
-            ident,
-            f"Downloading {filename}",
-        )
-        path = await asyncio.to_thread(
-            hf_hub_download,
-            repo_id=repo,
-            filename=filename,
-            revision=revision,
-            cache_dir=str(destination / "hf"),
-            tqdm_class=Progress,
-        )
+        path = await fetch_gguf(file, "Downloading model weights")
         self.progress(ident, "Verifying SHA-256 and reading metadata")
         artifact = await asyncio.to_thread(adapters.inspect_artifact, path, True)
         if file["sha256"] and artifact["sha256"] != file["sha256"]:
