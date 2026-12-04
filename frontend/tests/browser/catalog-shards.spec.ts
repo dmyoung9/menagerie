@@ -78,3 +78,40 @@ for (const width of [1440, 390])
         ).toEqual([]);
       }
     });
+
+test('selects the recommended multimodal companion on the first download', async ({
+  page,
+  fixture,
+}) => {
+  const projector = 'mmproj-omni-Q8_0.gguf';
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'a'.repeat(40),
+        files: [
+          { name: 'fixture-Q4_K_M.gguf', size: 1024 },
+          { name: projector, size: 512 },
+        ],
+        capabilities: {
+          input: ['text', 'image', 'video', 'audio'],
+          output: ['text', 'audio'],
+          evidence: [],
+          dependencies: [{ name: projector, size: 512, suggested: true }],
+        },
+      },
+    }),
+  );
+  await page.goto('/#/models/discover');
+  await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
+  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Choose variant' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
+    projector,
+  );
+  await dialog.getByRole('button', { name: 'Download', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(
+    fixture.writes.find((entry) => entry.path === '/api/downloads')?.body,
+  ).toMatchObject({ projector });
+});

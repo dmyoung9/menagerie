@@ -103,6 +103,8 @@ export type DiscoveredCapabilities = {
   findings?: Record<string, Capability>;
   recommendations?: ParameterRecommendation[];
   input?: string[];
+  output?: string[];
+  decision_model?: boolean;
   tools?: boolean;
   reasoning?: boolean | { supported: boolean };
   reasoning_effort?: string[];
@@ -110,11 +112,11 @@ export type DiscoveredCapabilities = {
   evidence?: string[];
   note?: string;
   warnings?: string[];
-  dependencies?: { name: string; size?: number | null }[];
+  dependencies?: { name: string; size?: number | null; suggested?: boolean }[];
 };
 export type ArtifactMetadata = UnknownRecord & {
   config?: (UnknownRecord & { text_config?: UnknownRecord | null }) | null;
-  projector?: { name: string; path: string } | null;
+  projector?: { name: string; path: string; modalities?: string[] } | null;
 };
 export type TemplateKind = 'published' | 'embedded' | 'custom';
 export type TemplateSource = 'automatic' | TemplateKind;
@@ -631,12 +633,16 @@ export type CatalogFiles = {
   files: import('../variants').CatalogFile[];
   capabilities?: {
     input: string[];
+    output?: string[];
+    decision_model?: boolean;
     tools?: boolean;
     reasoning?: boolean | { supported: boolean };
     evidence: string[];
     note?: string;
     warnings?: string[];
-    dependencies: import('../variants').CatalogFile[];
+    dependencies: (import('../variants').CatalogFile & {
+      suggested?: boolean;
+    })[];
   };
 };
 export type CatalogRevision = { name: string; kind: string };

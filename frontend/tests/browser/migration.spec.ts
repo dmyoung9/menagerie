@@ -682,7 +682,7 @@ test('an automatically suggested runtime can be changed and the selected downloa
   };
   fixture.sets[0].member_ids = ['ready', 'idle', 'inactive'];
   await page.goto('/#/models/installed/model');
-  await expect(page.getByText('Image projector downloaded')).toBeVisible();
+  await expect(page.getByText('Multimodal projector downloaded')).toBeVisible();
   await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Example engine');

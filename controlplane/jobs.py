@@ -201,7 +201,12 @@ class Jobs:
 
         try:
             result = await asyncio.to_thread(inspect)
-            from .capabilities import inspect as inspect_capabilities
+            from .capabilities import (
+                inspect as inspect_capabilities,
+            )
+            from .capabilities import (
+                publisher_capabilities,
+            )
 
             async def read_file(filename):
                 file = next((f for f in result["files"] if f["name"] == filename), None)
@@ -226,7 +231,8 @@ class Jobs:
                 except (ValueError, OSError, httpx.HTTPError):
                     return None
 
-            small = {}
+            published = publisher_capabilities(repo)
+            small = {"discovery": {"findings": published}}
             warnings = []
             for filename, key in (
                 ("config.json", "config"),
@@ -260,12 +266,18 @@ class Jobs:
                         small["chat_template"] = value
             result["contents"] = contents
             result["capabilities"] = inspect_capabilities(small)
+            suggested_projector = f"mmproj-{repo.casefold().rsplit('/', 1)[-1].removesuffix('-gguf')}-q8_0.gguf"
             result["capabilities"]["dependencies"] = [
                 {
                     "name": f["name"],
                     "size": f["size"],
                     "status": "candidate",
                     "kind": "projector",
+                    **(
+                        {"suggested": True}
+                        if published and f["name"].casefold() == suggested_projector
+                        else {}
+                    ),
                 }
                 for f in result["files"]
                 if "mmproj" in f["name"].lower() and f["name"].lower().endswith(".gguf")
@@ -403,8 +415,8 @@ class Jobs:
 
         async def attach_projector(artifact):
             if companion:
-                path = await fetch_gguf(companion, "Downloading image projector")
-                self.progress(ident, "Verifying image projector")
+                path = await fetch_gguf(companion, "Downloading multimodal projector")
+                self.progress(ident, "Verifying multimodal projector")
                 digest = await asyncio.to_thread(adapters.file_hash, path)
                 if companion["sha256"] and digest != companion["sha256"]:
                     raise ValueError("Projector checksum mismatch")
@@ -413,6 +425,9 @@ class Jobs:
                     "path": str(path),
                     "sha256": digest,
                     "size": companion["size"],
+                    "modalities": await asyncio.to_thread(
+                        adapters.projector_modalities, path
+                    ),
                 }
             await self._persist_template_assets(artifact, repo, revision, metadata)
             return self.store.put("artifact", artifact)

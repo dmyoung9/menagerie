@@ -666,6 +666,23 @@ def inspect_artifact(path, checksum=False):
     }
 
 
+def projector_modalities(path):
+    """Read GGUF CLIP flags; names alone never prove audio or video support."""
+    try:
+        meta = gguf_metadata(Path(path))
+    except (ValueError, TypeError, OSError, EOFError):
+        return []
+    return [
+        modality
+        for key, modality in (
+            ("clip.has_vision_encoder", "input_image"),
+            ("clip.has_audio_encoder", "input_audio"),
+            ("clip.has_gen_audio_encoder", "output_audio"),
+        )
+        if meta.get(key) is True
+    ]
+
+
 def gguf_metadata(path):
     """Bounded GGUF header reader. Skip tokenizer arrays without materializing them."""
     with open(path, "rb") as f:

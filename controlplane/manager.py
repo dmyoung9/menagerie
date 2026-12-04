@@ -1318,6 +1318,9 @@ class Manager:
                         "loading": "loading",
                     }.get(state, "unknown"),
                     "memory": runtime_pool.memory_facts(model.get("memory")),
+                    "capabilities": runtime_protocol.media_capabilities(
+                        model.get("architecture"), resident=state == "loaded"
+                    ),
                     "source": "runtime /models",
                     "observed_at": time.time(),
                 }

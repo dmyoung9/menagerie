@@ -973,17 +973,32 @@ export function ModelLibrary({
                     <CardHeader>
                       <CardTitle>Capabilities</CardTitle>
                       <CardDescription>
-                        Detected from the model files. A deployment can override
-                        these.
+                        Model and publisher evidence. A deployment still needs
+                        the right companion and a compatible runtime.
                       </CardDescription>
                     </CardHeader>
                     <CardContent>
                       <CapabilityBadges
                         hints={current.discovered_capabilities}
                       />
+                      {current.discovered_capabilities?.decision_model && (
+                        <p className="mt-3 text-sm text-muted-foreground">
+                          Typed decisions use <code>/v1/systemone</code>, not
+                          chat completions.
+                        </p>
+                      )}
+                      {current.discovered_capabilities?.output?.includes(
+                        'audio',
+                      ) && (
+                        <p className="mt-3 text-sm text-muted-foreground">
+                          For native speech streaming, use{' '}
+                          <code>/v1/realtime</code> with a compatible llama.cpp
+                          deployment.
+                        </p>
+                      )}
                       {projector && (
                         <p className="mt-3 text-sm">
-                          <strong>Image projector downloaded</strong>
+                          <strong>Multimodal projector downloaded</strong>
                           <span className="block break-all text-muted-foreground">
                             {projector.name} · ready to select for a deployment.
                           </span>

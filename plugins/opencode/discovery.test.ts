@@ -43,6 +43,17 @@ test('declared identity, limits and capabilities survive the SDK schema', () => 
   assert.deepEqual(inventory({ data: [] }), []);
 });
 
+test('does not expose typed-only System One models as chat models', () => {
+  const row = payload().data[0];
+  const decision = {
+    ...row,
+    id: 'decision',
+    architecture: { output_modalities: ['decisions'] },
+  };
+  const models = inventory({ data: [row, decision] });
+  assert.deepEqual(models.map((model) => model.modelID), ['model-a']);
+});
+
 test('explicit reasoning variants and multimodal declarations survive SDK discovery', () => {
   const source = payload();
   const row = source.data[0];

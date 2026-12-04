@@ -144,3 +144,26 @@ def observation(store, deployment):
         if record.get("session_id") == deployment.get("session_id")
         else None
     )
+
+
+def media_capabilities(architecture, *, resident=True):
+    """Read engine-native architecture metadata, not naming conventions."""
+    if not isinstance(architecture, dict):
+        return {}
+    discovered = {}
+    for direction in ("input", "output"):
+        values = architecture.get(direction + "_modalities")
+        if isinstance(values, list):
+            for modality in ("image", "audio", "video"):
+                # The native router cannot infer absent video when unloaded.
+                if not (
+                    direction == "input"
+                    and modality == "video"
+                    and not resident
+                    and modality not in values
+                ):
+                    discovered[direction + "_" + modality] = modality in values
+            if direction == "output":
+                discovered["decisions"] = "decisions" in values
+                discovered["output_text"] = "text" in values
+    return discovered

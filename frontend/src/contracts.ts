@@ -144,14 +144,21 @@ export const modelCatalog = d.object<T.ModelCatalog>({
     }),
   ),
 });
-const dependency = d.object<{ name: string; size?: number | null }>({
+const dependency = d.object<{
+  name: string;
+  size?: number | null;
+  suggested?: boolean;
+}>({
   name: d.string,
   size: maybeNumber,
+  suggested: opt(d.boolean),
 });
 export const discoveredCapabilities = d.object<T.DiscoveredCapabilities>({
   findings: opt(d.record(capability)),
   recommendations: opt(d.array(parameterRecommendation)),
   input: opt(stringArray),
+  output: opt(stringArray),
+  decision_model: opt(d.boolean),
   tools: opt(d.boolean),
   reasoning: opt(reasoning),
   reasoning_effort: opt(stringArray),
@@ -173,10 +180,11 @@ const metadata: d.Decoder<T.ArtifactMetadata> = (value, path) => {
     result.config = config;
   }
   if (result.projector !== undefined && result.projector !== null)
-    result.projector = d.object({ name: d.string, path: d.string })(
-      result.projector,
-      `${path}.projector`,
-    );
+    result.projector = d.object({
+      name: d.string,
+      path: d.string,
+      modalities: opt(stringArray),
+    })(result.projector, `${path}.projector`);
   return result as T.ArtifactMetadata;
 };
 const templateKind = d.oneOf('published', 'embedded', 'custom');
@@ -745,12 +753,21 @@ export const catalogFiles = d.object<T.CatalogFiles>({
   capabilities: opt(
     d.object({
       input: stringArray,
+      output: opt(stringArray),
+      decision_model: opt(d.boolean),
       tools: opt(d.boolean),
       reasoning: opt(reasoning),
       evidence: stringArray,
       note: opt(d.string),
       warnings: opt(stringArray),
-      dependencies: d.array(catalogFile),
+      dependencies: d.array(
+        d.object({
+          name: d.string,
+          size: d.nullable(d.number),
+          sha256: maybeString,
+          suggested: opt(d.boolean),
+        }),
+      ),
     }),
   ),
 });

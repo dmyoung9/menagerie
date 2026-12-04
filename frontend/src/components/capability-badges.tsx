@@ -1,4 +1,13 @@
-import { Brain, Eye, FileText, Wrench, AudioLines, Video } from 'lucide-react';
+import {
+  Brain,
+  Eye,
+  FileText,
+  Wrench,
+  AudioLines,
+  Video,
+  ListChecks,
+  Volume2,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import type { DiscoveredCapabilities } from '@/types';
 
@@ -9,6 +18,8 @@ const capabilityIcons = {
   video: Video,
   reasoning: Brain,
   tools: Wrench,
+  'speech output': Volume2,
+  'typed decisions': ListChecks,
 };
 export function CapabilityBadge({
   name,
@@ -39,6 +50,8 @@ export function CapabilityBadges({
   const names = [
     ...new Set([
       ...(hints?.input || []),
+      ...(hints?.output?.includes('audio') ? ['speech output'] : []),
+      ...(hints?.decision_model ? ['typed decisions'] : []),
       ...(reasoning ? ['reasoning'] : []),
       ...(hints?.tools ? ['tools'] : []),
     ]),

@@ -37,6 +37,38 @@ def template_text(metadata):
     return ""
 
 
+# Official publisher facts, not a name pattern. The model card describes
+# checkpoint potential; only a configured runtime can confirm effective I/O.
+LFM3_PUBLISHER = {
+    "liquidai/lfm3-vl-2b": (("image", "video"), (), False),
+    "liquidai/lfm3-omni-2b": (("image", "video", "audio"), ("audio",), False),
+    "liquidai/lfm3-audio-2b": (("audio",), ("audio",), False),
+    "liquidai/d1-2b": (("image", "video"), (), True),
+    "liquidai/d1-omni-2b": (("image", "video", "audio"), (), True),
+}
+
+
+def publisher_capabilities(repo):
+    name = repo.casefold().removesuffix("-gguf")
+    model = LFM3_PUBLISHER.get(name)
+    if model is None:
+        return {}
+    inputs, outputs, decision = model
+    known = {f"input_{item}": True for item in inputs} | {
+        f"output_{item}": True for item in outputs
+    }
+    if decision:
+        known["decisions"] = True
+    return {
+        key: finding(
+            value,
+            source="artifact",
+            detail="Liquid AI model family documentation; runtime not verified",
+        )
+        for key, value in known.items()
+    }
+
+
 def structured(metadata):
     """Conservative model findings. No model-name heuristics or absence-as-denial."""
     template = re.sub(r"{#.*?#}", "", template_text(metadata), flags=re.DOTALL)
@@ -67,6 +99,7 @@ def structured(metadata):
             "reasoning_budget",
             "client_compatibility",
             "tools",
+            "decisions",
             "input_image",
             "input_audio",
             "input_video",
@@ -92,15 +125,17 @@ def structured(metadata):
         findings["reasoning_mechanism"] = finding("template-argument", **evidence)
     # A multimodal branch in executable template syntax is evidence, unlike
     # incidental mention of an image in the template's prose or comments.
-    if re.search(
-        r"""(?:type\s*(?:==|in)\s*['"]image(?:_url)?['"]|['"]image(?:_url)?['"]\s*(?:==|in)\s*[^\n]*\btype\b)""",
-        expressions,
-    ):
-        findings["input_image"] = finding(
-            True,
-            source="tokenizer",
-            detail="Chat template handles image content; projector and inference unverified",
-        )
+    for modality in ("image", "audio", "video"):
+        item_type = rf"(?:input_)?{modality}(?:_url)?"
+        if re.search(
+            rf"""(?:type['"\]]*\s*==\s*['"]{item_type}['"]|['"]{item_type}['"]\s*==\s*[^\n]*\btype\b)""",
+            expressions,
+        ):
+            findings["input_" + modality] = finding(
+                True,
+                source="tokenizer",
+                detail=f"Chat template branches on {modality} input",
+            )
     # A marker proves a template format, not that generated reasoning is separated.
     if re.search(r"\btools\b", template):
         findings["tools"] = finding(True, **evidence)
@@ -113,6 +148,23 @@ def structured(metadata):
             findings["input_" + modality] = finding(
                 True, source="artifact", detail=name + "_config"
             )
+    arch = metadata.get("general.architecture")
+    native_decision = (
+        metadata.get(f"{arch}.decision.type") if isinstance(arch, str) else None
+    )
+    if isinstance(native_decision, str) and native_decision not in {"", "none"}:
+        findings["decisions"] = finding(
+            native_decision, source="artifact", detail="GGUF native decision type"
+        )
+    projector = metadata.get("projector")
+    if isinstance(projector, dict) and isinstance(projector.get("modalities"), list):
+        for key in projector["modalities"]:
+            if key in {"input_image", "input_audio", "output_audio"}:
+                findings[key] = finding(
+                    True,
+                    source="artifact",
+                    detail="Downloaded projector GGUF metadata; runtime not verified",
+                )
     upstream = metadata.get("discovery")
     upstream = upstream if isinstance(upstream, dict) else {}
     # Retain collected structured publisher evidence, including disagreement.
@@ -237,41 +289,35 @@ def effective(
                     "detail": "Model evidence detected; effective support on the selected executable is not yet observed",
                 }
             )
-    # llama.cpp GGUF image input needs a projector. Other engines have their own
+    # llama.cpp GGUF media support requires its companion projector. Other engines have their own
     # artifact/lifecycle semantics; do not impose llama's requirement on them.
-    image = deployed["input_image"]
-    if (
-        runtime.get("engine") == "llama.cpp"
-        and model["input_image"]["status"] == "supported"
-    ):
+    if runtime.get("engine") == "llama.cpp":
         projector = profile.get("config", {}).get("mmproj")
-        if not projector:
-            image["status"] = "unsupported"
-            image.pop("value", None)
-            image["evidence"].append(
+        media = ("input_image", "input_audio", "input_video", "output_audio")
+        applicable = [key for key in media if model[key]["status"] == "supported"]
+        for key in applicable:
+            entry = deployed[key]
+            if not projector:
+                entry["status"] = "unsupported"
+                entry.pop("value", None)
+            entry["evidence"].append(
                 {
                     "source": "runtime",
-                    "confidence": "high",
-                    "detail": "Image input unavailable: select a projector and an executable advertising --mmproj",
-                }
-            )
-            warnings.append(
-                "Image-capable model requires a compatible projector and runtime support; launch remains available."
-            )
-        else:
-            image["status"] = "unknown"
-            image["evidence"].append(
-                {
-                    "source": "runtime",
-                    "confidence": "low",
-                    "detail": "Projector configured; "
+                    "confidence": "high" if not projector else "low",
+                    "detail": "Select a compatible multimodal projector"
+                    if not projector
+                    else "Projector configured; "
                     + (
                         "--mmproj advertised"
                         if "mmproj" in flags
                         else "--mmproj support unknown"
                     )
-                    + "; artifact compatibility and inference unverified",
+                    + "; inference not verified",
                 }
+            )
+        if applicable and not projector:
+            warnings.append(
+                "The model advertises media support but no projector is selected. A compatible projector is required."
             )
     if observation:
         for key, value in observation.get("capabilities", {}).items():
@@ -384,9 +430,19 @@ def inspect(metadata):
         evidence.append("chat template tools variable")
     upstream = metadata.get("discovery", {})
     upstream = upstream if isinstance(upstream, dict) else {}
+    detected = structured(metadata)
+    media = ("image", "audio", "video")
+    inputs += [
+        name for name in media if detected["input_" + name]["status"] == "supported"
+    ]
+    outputs = [] if detected["decisions"]["status"] == "supported" else ["text"]
+    outputs += [
+        name for name in media if detected["output_" + name]["status"] == "supported"
+    ]
     return {
         "input": list(dict.fromkeys(inputs + upstream.get("input", []))),
-        "output": ["text"],
+        "output": outputs,
+        "decision_model": detected["decisions"]["status"] == "supported",
         "tools": tools or upstream.get("tools", False),
         "reasoning": reasoning or upstream.get("reasoning", False),
         "thinking_toggle": toggle or upstream.get("thinking_toggle", False),
@@ -394,6 +450,6 @@ def inspect(metadata):
         "evidence": evidence + upstream.get("evidence", []),
         "dependencies": upstream.get("dependencies", []),
         "note": "Detected model hints, not proof of engine support. Confirm before advertising to clients.",
-        "findings": structured(metadata),
+        "findings": detected,
         "recommendations": recommendations(metadata),
     }

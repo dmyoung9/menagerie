@@ -56,16 +56,24 @@ export function detectedCapabilities(
       const known = supports(
         'input_' + kind,
         Boolean(found?.input?.includes(kind)) ||
-          (kind === 'image' && selectedDownloadedProjector),
+          (kind === 'image' &&
+            selectedDownloadedProjector &&
+            !artifact?.metadata?.projector?.modalities?.length),
       );
-      return kind === 'image'
-        ? supportsProjector && hasProjector && known
-        : known;
+      // Media findings still describe the model when the required projector
+      // hasn't been attached. Don't advertise them through this deployment.
+      return supportsProjector
+        ? hasProjector && known
+        : kind !== 'image' && known;
     }),
   ];
   const output = [
     'text',
-    ...modalities.filter((kind) => supports('output_' + kind)),
+    ...modalities.filter(
+      (kind) =>
+        supports('output_' + kind) &&
+        (kind !== 'audio' || !supportsProjector || hasProjector),
+    ),
   ];
   const templateSupport = (key: string, fallback: boolean) =>
     effective[key]?.evidence.some((e) =>

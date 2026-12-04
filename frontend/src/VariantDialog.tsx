@@ -65,7 +65,12 @@ export function VariantDialog({
   const [submitting, setSubmitting] = useState(false),
     [related, setRelated] = useState<CatalogModel[] | null>(null),
     [relatedBusy, setRelatedBusy] = useState(false);
-  const [projector, setProjector] = useState('');
+  const [projector, setProjector] = useState<string | null>(null);
+  const recommendations = (data?.capabilities?.dependencies ?? []).filter(
+    (file) => file.suggested && file.size,
+  );
+  const projectorChoice =
+    projector ?? (recommendations.length === 1 ? recommendations[0].name : '');
   const variants = useMemo(() => (data ? hfVariants(data.files) : []), [data]);
   const matches = candidates(variants, selection);
   const selected: Variant | undefined =
@@ -78,7 +83,7 @@ export function VariantDialog({
   const selectedProjector =
     selected?.format === 'GGUF'
       ? data?.capabilities?.dependencies?.find(
-          (file) => file.name === projector,
+          (file) => file.name === projectorChoice,
         )
       : undefined;
   const includedFiles = selected
@@ -97,7 +102,7 @@ export function VariantDialog({
     setData(null);
     setSelection({});
     setExact('');
-    setProjector('');
+    setProjector(null);
     (async () => {
       try {
         const next = await readApi(
@@ -237,7 +242,7 @@ export function VariantDialog({
                   <CapabilityBadges hints={data.capabilities} />
                   {Boolean(data.capabilities.dependencies?.length) && (
                     <p className="mt-2 text-sm text-muted-foreground">
-                      This repository has projectors for image input.
+                      This repository includes multimodal projectors.
                     </p>
                   )}
                 </section>
@@ -328,9 +333,9 @@ export function VariantDialog({
                 selected?.format === 'GGUF' &&
                 !!data.capabilities?.dependencies?.length && (
                   <label>
-                    Image input projector
+                    Multimodal projector
                     <NativeSelect
-                      value={projector}
+                      value={projectorChoice}
                       disabled={submitting}
                       onChange={(e) => setProjector(e.target.value)}
                     >
@@ -340,13 +345,14 @@ export function VariantDialog({
                       {data.capabilities.dependencies.map((d) => (
                         <NativeSelectOption key={d.name} value={d.name}>
                           {d.name} · {byteSize(d.size)}
+                          {d.suggested ? ' · Recommended' : ''}
                         </NativeSelectOption>
                       ))}
                     </NativeSelect>
                     <small>
-                      Choose a projector to download alongside the weights for
-                      image input. The deployment will use it by default when
-                      its engine supports projectors.
+                      Download the matching companion alongside the weights for
+                      the model’s image, audio, or video capabilities. Its
+                      actual media support depends on the model and engine.
                     </small>
                   </label>
                 )}

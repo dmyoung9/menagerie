@@ -13,7 +13,14 @@ from typing import get_args
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
@@ -2545,6 +2552,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     def catalog_rows():
         rows = []
         settings = manager.settings()
+        artifacts = {artifact["id"]: artifact for artifact in store.list("artifact")}
         for d in store.list("deployment"):
             unit = manager.unit(d["id"])
             if not deployment_sets.member_visible(d, unit, settings):
@@ -2556,12 +2564,30 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             catalog = normalize(d, served_alias)
             catalog["catalog_id"] = served_alias
             catalog["model"]["name"] = d["name"]
+            artifact = artifacts.get(d["profile_snapshot"]["artifact_id"], {})
+            metadata = artifact.get("metadata", {})
+            arch = metadata.get("general.architecture")
+            native_d1 = metadata.get(f"{arch}.decision.type") in (
+                "lfm3-d1",
+                "lfm3-d1-omni",
+            )
+            details = (runtime_protocol.observation(store, d) or {}).get(
+                "capabilities", {}
+            )
+            decision_only = (
+                details.get("decisions") is True and details.get("output_text") is False
+            ) or (native_d1 and details.get("output_text") is not True)
             rows.append(
                 {
                     "id": served_alias,
                     "object": "model",
                     "created": 0,
                     "owned_by": "menagerie",
+                    **(
+                        {"architecture": {"output_modalities": ["decisions"]}}
+                        if decision_only
+                        else {}
+                    ),
                     "menagerie": {
                         "catalog": catalog,
                         "deployment_id": d["id"],
@@ -2590,7 +2616,11 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     @app.get("/api/integration/opencode")
     async def opencode():
         return {
-            "catalog": catalog_rows(),
+            "catalog": [
+                row
+                for row in catalog_rows()
+                if row.get("architecture", {}).get("output_modalities") != ["decisions"]
+            ],
             "endpoint": gateway_url,
             "discovery": "Capability metadata is included in /v1/models. Refresh behavior depends on the client.",
             "reload_note": "Generated config may require client reload; dynamic discovery refreshes separately.",
@@ -2622,6 +2652,145 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 f'menagerie_deployment_requests_active{{deployment="{d["id"]}"}} {manager.inflight.get(d["id"], 0)}'
             )
         return PlainTextResponse("\n".join(lines) + "\n")
+
+    @app.post("/v1/systemone")
+    async def decision(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            return JSONResponse({"error": "Provide a valid JSON body."}, 400)
+        if not isinstance(body, dict) or not isinstance(body.get("questions"), dict):
+            return JSONResponse(
+                {"error": "Provide a model ID and a questions object."}, 400
+            )
+        if not isinstance(body.get("model"), str) or not body["model"]:
+            return JSONResponse(
+                {"error": "Provide the published decision model ID."}, 400
+            )
+        try:
+            deployment = await manager.acquire(body["model"])
+        except KeyError:
+            return JSONResponse({"error": "Unknown or disabled model ID."}, 404)
+        except (Conflict, TimeoutError) as exc:
+            return JSONResponse(
+                {"error": str(exc) or "Model load queue timed out"}, 503
+            )
+        try:
+            runtime = store.get("runtime", deployment["profile_snapshot"]["runtime_id"])
+            if runtime["engine"] != "llama.cpp":
+                return JSONResponse(
+                    {"error": "This runtime is not supported for System One."}, 501
+                )
+            port = manager.runtime_port(deployment)
+            upstream = await manager.client.post(
+                f"http://127.0.0.1:{port}/v1/systemone",
+                json=body | {"model": deployment["alias"]},
+            )
+            return JSONResponse(upstream.json(), status_code=upstream.status_code)
+        except (httpx.HTTPError, ValueError):
+            return JSONResponse(
+                {"error": "Decision runtime did not return a JSON response."}, 502
+            )
+        finally:
+            manager.release(deployment)
+
+    @app.websocket("/v1/realtime")
+    async def realtime(socket: WebSocket):
+        # Starlette HTTP middleware does not run for WebSocket connections.
+        # Keep this as loopback-only as the inference gateway is on the LAN.
+        address = (socket.scope.get("server") or (None, None))[0]
+        client = socket.client
+        origin = socket.headers.get("origin")
+        if (
+            address not in {"127.0.0.1", "::1"}
+            or not client
+            or client.host not in {"127.0.0.1", "::1"}
+        ):
+            await socket.close(code=1008, reason="Loopback inference only")
+            return
+        if origin and (
+            urlsplit(origin).scheme not in {"http", "https"}
+            or urlsplit(origin).netloc != socket.headers.get("host")
+        ):
+            await socket.close(code=1008, reason="Same-origin connection required")
+            return
+        alias = socket.query_params.get("model")
+        intent = socket.query_params.get("intent")
+        if not alias or intent not in {None, "transcription"}:
+            await socket.close(
+                code=1008, reason="Provide a model ID and optional transcription intent"
+            )
+            return
+        from urllib.parse import urlencode
+
+        from websockets.asyncio.client import connect
+        from websockets.exceptions import WebSocketException
+
+        await socket.accept()
+        deployment = None
+        try:
+            deployment = await manager.acquire(alias)
+            runtime = store.get("runtime", deployment["profile_snapshot"]["runtime_id"])
+            if runtime["engine"] != "llama.cpp":
+                await socket.close(
+                    code=1003, reason="Realtime requires a compatible llama.cpp runtime"
+                )
+                return
+            port = manager.runtime_port(deployment)
+            args = {"model": deployment["alias"]}
+            if intent:
+                args["intent"] = intent
+            async with connect(
+                f"ws://127.0.0.1:{port}/v1/realtime?{urlencode(args)}",
+                proxy=None,
+                open_timeout=45,
+                close_timeout=2,
+                max_size=2**21,
+                max_queue=8,
+            ) as upstream:
+
+                async def forward():
+                    while True:
+                        message = await socket.receive()
+                        if message["type"] == "websocket.disconnect":
+                            return
+                        value = message.get("text")
+                        if not isinstance(value, str) or len(value.encode()) > 2**21:
+                            await socket.close(
+                                code=1009, reason="Use bounded JSON audio events"
+                            )
+                            return
+                        await upstream.send(value)
+
+                async def receive():
+                    async for event in upstream:
+                        if isinstance(event, str):
+                            await socket.send_text(event)
+
+                tasks = {asyncio.create_task(forward()), asyncio.create_task(receive())}
+                try:
+                    done, _ = await asyncio.wait(
+                        tasks, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for task in done:
+                        task.result()
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                await socket.close()
+        except KeyError:
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                await socket.close(code=1008, reason="Unknown or disabled model ID")
+        except (Conflict, OSError, TimeoutError, WebSocketException):
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                await socket.close(code=1013, reason="Realtime runtime unavailable")
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if deployment is not None:
+                manager.release(deployment)
 
     @app.post("/v1/chat/completions")
     async def completion(request: Request):

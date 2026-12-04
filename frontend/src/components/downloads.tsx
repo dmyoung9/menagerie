@@ -133,7 +133,7 @@ export function Downloads({
                           )}
                           {selection?.projector && (
                             <p className="mt-0.5 text-xs text-muted-foreground">
-                              Image projector: {selection.projector}
+                              Multimodal projector: {selection.projector}
                             </p>
                           )}
                           {failed && job.error && (

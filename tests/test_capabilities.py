@@ -412,9 +412,9 @@ async def test_projector_is_explicit_pinned_and_checksummed(tmp_path, monkeypatc
         assert transfers == [
             ("Downloading model weights", 0, total),
             ("Downloading model weights", weights.stat().st_size // 2, total),
-            ("Downloading image projector", weights.stat().st_size, total),
+            ("Downloading multimodal projector", weights.stat().st_size, total),
             (
-                "Downloading image projector",
+                "Downloading multimodal projector",
                 weights.stat().st_size + projector.stat().st_size // 2,
                 total,
             ),
