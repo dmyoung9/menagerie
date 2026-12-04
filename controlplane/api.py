@@ -45,6 +45,7 @@ from .schema import (
     Deployment,
     DeploymentSet,
     ModelDownload,
+    MovePoolMember,
     ResourcePreview,
     Runtime,
     Settings,
@@ -59,7 +60,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # A pool save replaces the whole shared configuration. Every field must be
 # present so that an omitted device/port can never be mistaken for "unchanged".
 POOL_FIELDS = frozenset(
-    set(DeploymentSet.model_fields) - {"id", "member_ids", "members"}
+    set(DeploymentSet.model_fields)
+    - {"id", "member_ids", "members", "router_swap_limit"}
 )
 
 
@@ -810,6 +812,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         async with manager.lock:
             with store.transaction() as c:
                 data = body.model_dump(exclude={"members"})
+                if "router_swap_limit" not in body.model_fields_set:
+                    # Older clients must not unset a saved native swap limit.
+                    data.pop("router_swap_limit", None)
                 drafts = (
                     [m.model_dump(exclude_none=True) for m in body.members]
                     if body.members is not None
@@ -1009,6 +1014,79 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 )
             return deployment_sets.describe(
                 manager.unit(ident), manager.settings(), manager.inflight
+            )
+
+    @app.post("/api/deployment-sets/{ident}/members/{member_id}/move")
+    async def move_member(ident: str, member_id: str, body: MovePoolMember):
+        """Move one model without replacing its identifier, profile or history."""
+        if ident == body.destination_id:
+            raise ValueError("Choose a different destination pool")
+        async with manager.lock:
+            source = manager.unit(ident)
+            target = manager.unit(body.destination_id)
+            if (
+                not all(
+                    unit.get("engine_pool") and unit.get("multi_model")
+                    for unit in (source, target)
+                )
+                or source["id"] != ident
+                or target["id"] != body.destination_id
+            ):
+                raise Conflict("The source and destination must be native router pools")
+            if (
+                source["revision"] != body.source_revision
+                or target["revision"] != body.destination_revision
+            ):
+                raise Conflict("Pool configuration changed; review the move again")
+            if member_id not in source["member_ids"]:
+                raise Conflict("The model is no longer in the source pool")
+            if source["enabled"] != target["enabled"]:
+                raise Conflict("The pools must have the same client availability")
+            for unit in (source, target):
+                if model_setup.desired(store, unit["id"]):
+                    raise Conflict(
+                        "Apply or discard pending changes in both pools first"
+                    )
+                if (
+                    unit["id"] in manager.apply_holds
+                    or manager.unit_busy(unit)
+                    or any(d["state"] in ACTIVE for d in unit["members"])
+                ):
+                    raise Conflict("Unload both pools before moving the model")
+            member = next(d for d in source["members"] if d["id"] == member_id)
+            issues = pool_edit.eligible_for_pool(member, target, store)
+            if (member["runtime_id"], member["gpu"]) != (
+                target["runtime_id"],
+                target.get("gpu"),
+            ):
+                issues.append(
+                    "The model and destination must use the same engine and device"
+                )
+            if issues:
+                raise Conflict("; ".join(issues))
+            with store.transaction() as c:
+                old = store.get("deployment_set", ident, c)
+                destination = store.get("deployment_set", body.destination_id, c)
+                old["member_ids"] = [i for i in old["member_ids"] if i != member_id]
+                destination["member_ids"] = [*destination["member_ids"], member_id]
+                if body.router_swap_limit is not None:
+                    destination["router_swap_limit"] = body.router_swap_limit
+                # Saving the destination now sees a single owner, in the same
+                # transaction. An error restores both memberships.
+                store.put("deployment_set", old, expected=body.source_revision, c=c)
+                saved = save_set(destination, expected=body.destination_revision, c=c)
+                store.event(
+                    "deployment_member_moved",
+                    {
+                        "source": ident,
+                        "destination": saved["id"],
+                        "member_id": member_id,
+                    },
+                    member_id,
+                    c,
+                )
+            return deployment_sets.describe(
+                manager.unit(target["id"]), manager.settings(), manager.inflight
             )
 
     @app.post("/api/deployment-sets/{ident}/members/{member_id}/remove")

@@ -837,3 +837,89 @@ async def test_shared_stream_reports_live_throughput_without_changing_client_eve
             assert completed["latest_request_throughput"]["generation_tok_s"] == 40
     finally:
         await m.close()
+
+
+async def test_moves_existing_native_member_and_limits_only_router_residency(tmp_path):
+    app, store, manager = await setup(tmp_path)
+    for d in store.list("deployment"):
+        store.put(
+            "deployment", d | {"residency": "on-demand", "gpu": None, "port": None}
+        )
+    target = link(
+        store,
+        ids=("a",),
+        max_loaded=4,
+        engine_pool=True,
+        runtime_id="runtime",
+        gpu=None,
+        port=port(),
+        allow_eviction=False,
+    )
+    source = store.put(
+        "deployment_set", pool_body(id="source", member_ids=["b"], allow_eviction=True)
+    )
+    original = store.get("deployment", "b")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            headers = {
+                "X-Menagerie-Token": (await client.get("/api/status")).json()[
+                    "csrf_token"
+                ]
+            }
+            path = "/api/deployment-sets/source/members/b/move"
+            move = {
+                "destination_id": target["id"],
+                "source_revision": source["revision"],
+                "destination_revision": target["revision"],
+                "router_swap_limit": 1,
+            }
+            assert (
+                await client.post(
+                    path, headers=headers, json=move | {"source_revision": -1}
+                )
+            ).status_code == 409
+            manager.inflight["a"] = 1
+            assert (
+                await client.post(path, headers=headers, json=move)
+            ).status_code == 409
+            manager.inflight["a"] = 0
+
+            response = await client.post(path, headers=headers, json=move)
+            assert response.status_code == 200, response.text
+            assert response.json()["member_ids"] == ["a", "b"]
+            assert response.json()["allow_eviction"] is False
+            assert store.get("deployment_set", source["id"])["member_ids"] == []
+            moved = store.get("deployment", "b")
+            for key in ("id", "name", "alias", "profile_snapshot", "config"):
+                assert original[key] == moved[key]
+
+            # Older editors that don't send the new optional field preserve it.
+            target_pool = store.get("deployment_set", target["id"])
+            body = {
+                k: v
+                for k, v in target_pool.items()
+                if k in pool_body() or k in ("id", "member_ids")
+            }
+            saved = await client.post(
+                f"/api/deployment-sets?expected={target_pool['revision']}",
+                headers=headers,
+                json=body,
+            )
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["router_swap_limit"] == 1
+
+            for model in ("a", "b", "a"):
+                r = await client.post(
+                    "/v1/chat/completions",
+                    json={"model": model, "messages": [], "stream": True},
+                )
+                assert r.status_code == 200, r.text
+            a, b = [store.get("deployment", ident) for ident in ("a", "b")]
+            assert a["pid"] == b["pid"]
+            assert len(manager.processes) == 1
+            args = store.get("session", a["session_id"])["argv"]
+            assert args[args.index("--models-max") + 1] == "1"
+    finally:
+        await manager.close()

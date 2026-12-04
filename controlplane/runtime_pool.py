@@ -110,6 +110,9 @@ def launch_spec(unit, store, spec, settings, member_id):
     if member_id == owner["id"]:
         path.write_text(preset(unit, store), encoding="utf-8")
         path.chmod(0o600)
+    swap_limit = unit.get("router_swap_limit")
+    if swap_limit is None:
+        swap_limit = unit.get("max_loaded", 4) if unit["allow_eviction"] else 0
     spec["argv"] = [
         runtime["executable"],
         "--models-preset",
@@ -121,13 +124,13 @@ def launch_spec(unit, store, spec, settings, member_id):
         "--no-ui",
         "--metrics",
         "--models-max",
-        str(unit.get("max_loaded", 4) if unit["allow_eviction"] else 0),
+        str(swap_limit),
         "--models-autoload",
     ]
     if "models-memory-margin" in runtime.get("capabilities", {}).get("flags", []):
         spec["argv"] += [
             "--models-memory-margin",
-            str(settings["gpu_headroom_mib"] if unit["allow_eviction"] else 0),
+            str(settings["gpu_headroom_mib"] if swap_limit else 0),
         ]
     return spec
 

@@ -220,6 +220,9 @@ class DeploymentSet(DeploymentPolicy):
     gpu: int | None = Field(default=None, ge=0, le=31)
     port: int | None = Field(default=None, ge=1024, le=65535)
     max_loaded: int = Field(default=4, ge=1, le=128)
+    # Explicit native limit, independent of whether Menagerie may unload the
+    # whole router for another pool. None retains the legacy policy.
+    router_swap_limit: int | None = Field(default=None, ge=1, le=128)
     member_ids: list[str] = Field(default_factory=list)
     members: list[Deployment] | None = None
 
@@ -248,6 +251,13 @@ class ResourceDraft(BaseModel):
     name: str = "Draft model"
     gpu: int | None = Field(default=None, ge=0, le=31)
     configuration: dict
+
+
+class MovePoolMember(BaseModel):
+    destination_id: str
+    source_revision: int
+    destination_revision: int
+    router_swap_limit: int | None = Field(default=None, ge=1, le=128)
 
 
 class ModelDownload(BaseModel):
