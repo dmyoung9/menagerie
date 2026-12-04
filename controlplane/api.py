@@ -190,11 +190,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
 
-    def deployment_rows():
-        settings = manager.settings()
-        totals = store.request_totals()
+    def deployment_rows(units=None, settings=None, totals=None):
+        if units is None:
+            units = deployment_sets.units(store)
+        if settings is None:
+            settings = manager.settings()
+        if totals is None:
+            totals = store.request_totals()
         result = []
-        for unit in deployment_sets.units(store):
+        for unit in units:
             for d in unit["members"]:
                 published = deployment_sets.member_visible(d, unit, settings)
                 result.append(
@@ -214,13 +218,18 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 )
         return result
 
-    def serving_rows():
-        totals = store.request_totals()
+    def serving_rows(units=None, settings=None, totals=None):
+        if units is None:
+            units = deployment_sets.units(store)
+        if settings is None:
+            settings = manager.settings()
+        if totals is None:
+            totals = store.request_totals()
         rows = []
-        for unit in deployment_sets.units(store):
-            row = deployment_sets.describe(
-                unit, manager.settings(), manager.inflight, totals
-            ) | {"draining": bool(manager.draining.get(unit["id"]))}
+        for unit in units:
+            row = deployment_sets.describe(unit, settings, manager.inflight, totals) | {
+                "draining": bool(manager.draining.get(unit["id"]))
+            }
             proposal = model_setup.desired(store, unit["id"])
             if proposal:
                 pool = next(
@@ -437,6 +446,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         throughput = None
         with contextlib.suppress(sqlite3.Error, ValueError):
             throughput = latest_request_throughput(store)
+        units = deployment_sets.units(store)
+        totals = store.request_totals()
         return {
             "latest_request_throughput": throughput,
             "current_request_throughput": active_request_throughput(),
@@ -447,11 +458,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "csrf_token": csrf,
             "host": host_view(manager, settings.get("sample_seconds", 2)),
             "collector": manager.collector,
-            "deployments": [
-                d | {"inflight": manager.inflight.get(d["id"], 0)}
-                for d in deployment_rows()
-            ],
-            "serving_deployments": serving_rows(),
+            "deployments": deployment_rows(units, settings, totals),
+            "serving_deployments": serving_rows(units, settings, totals),
             "queue": manager.waiting,
             "settings": settings,
             "gateway": "/v1",

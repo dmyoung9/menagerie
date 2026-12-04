@@ -1,0 +1,92 @@
+import { expect, test } from './fixtures';
+
+test('overview first paint does not wait for inventory or history', async ({
+  page,
+}) => {
+  const paths: string[] = [];
+  page.on('request', (request) => paths.push(new URL(request.url()).pathname));
+  // An optional inventory read never blocks the useful live Overview.
+  let complete!: () => void;
+  const optionalRead = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  await page.route('**/api/registry/models', async (route) => {
+    await optionalRead;
+    await route.fallback();
+  });
+  await page.goto('/#/overview');
+  await expect(page.getByRole('heading', { name: 'Right now' })).toBeVisible();
+  expect(paths).not.toContain('/api/history/metrics');
+  expect(paths).not.toContain('/api/registry/deployments');
+  complete();
+  await page.goto('/#/hardware');
+  await expect(
+    page.getByRole('heading', { name: 'Live resource trends' }),
+  ).toBeVisible();
+  await expect
+    .poll(() => paths.filter((p) => p === '/api/history/metrics').length)
+    .toBe(1);
+});
+
+test('loading, true empty, and automatic recovery are distinct', async ({
+  page,
+}) => {
+  let reply: 'hold' | 'empty' | 'fail' = 'hold';
+  let resume!: () => void;
+  const held = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/api/registry/models', async (route) => {
+    if (reply === 'hold') await held;
+    if (reply === 'fail')
+      return route.fulfill({
+        status: 503,
+        json: { error: 'Temporary failure' },
+      });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/#/models');
+  const freshness = page.getByRole('status', { name: 'Data freshness' });
+  await expect(freshness).toContainText('Loading this view');
+  await expect(
+    page.getByRole('heading', { name: 'No models yet' }),
+  ).toHaveCount(0);
+  reply = 'empty';
+  resume();
+  await expect(
+    page.getByRole('heading', { name: 'No models yet' }),
+  ).toBeVisible();
+  await expect(freshness).toContainText('Up to date');
+
+  // Drive the same foreground wake as returning to a tab.
+  reply = 'fail';
+  await page.waitForTimeout(550);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(freshness).toContainText('Showing last update');
+  await expect(
+    page.getByRole('heading', { name: 'No models yet' }),
+  ).toBeVisible();
+  reply = 'empty';
+  await expect(freshness).toContainText('Up to date');
+});
+
+test('a telemetry refresh leaves the model workspace in place', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/overview');
+  const workspace = page.getByRole('region', { name: 'Your model workspace' });
+  const live = page.getByRole('region', { name: 'Right now' });
+  await expect(live).toContainText('Current hardware readings');
+  const before = await workspace.boundingBox();
+  fixture.host.stale = true;
+  fixture.host.ts += 3;
+  await expect(live).toContainText('Last hardware readings');
+  const after = await workspace.boundingBox();
+  expect(after?.y).toBe(before?.y);
+  fixture.host.stale = false;
+  fixture.host.ts += 3;
+  await expect(live).toContainText('Current hardware readings');
+  expect((await workspace.boundingBox())?.y).toBe(before?.y);
+});

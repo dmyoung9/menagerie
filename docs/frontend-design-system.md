@@ -98,6 +98,21 @@ are retained. Their palette now comes from semantic/chart tokens. MemoryChart
 remains a small, responsive SVG: introducing Recharts would add machinery
 without improving its existing time-series behavior.
 
+## Loading and freshness
+
+A failed first read is not an empty result. Keep the relevant section in its
+loading/recovery state until a current result arrives. After a successful read,
+retain the last good content through transient failures, with a visible
+recovering state. Stale measurements must not be described as live, and must
+not reset editors or move unrelated controls. Reserve space for labels and
+graphs that change with live readings.
+
+Use the status snapshot for deployment state rather than polling the same
+deployment data from a second endpoint. Keep live status, active-job progress,
+and inventory on separate refresh cadences. Fetch historical charts when their
+view is opened; live events and action-specific invalidation complement the
+periodic fallback.
+
 ## Verification
 
 Configuration has six domain cards: Model & runtime, Resources & context,

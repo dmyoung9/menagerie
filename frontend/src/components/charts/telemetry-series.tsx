@@ -12,7 +12,7 @@ import {
   watts,
 } from '@/lib/formatters';
 import { outputRate } from '@/lib/telemetry-series';
-import { readApi, message, number } from '@/ui';
+import { api, readApi, message, number } from '@/ui';
 import { array } from '@/decode';
 import { host as hostContract } from '@/contracts';
 import type { HostSnapshot, Deployment } from '@/types';
@@ -59,30 +59,51 @@ export function TelemetrySeries({
 }) {
   const [minutes, setMinutes] = useState(15),
     [deploymentId, setDeployment] = useState('');
-  const [history, setHistory] = useState<HostSnapshot[]>([]),
-    [error, setError] = useState('');
+  const [history, setHistory] = useState<{
+    hours: number;
+    rows: HostSnapshot[];
+  } | null>(null);
+  const [error, setError] = useState<{ hours: number; detail: string } | null>(
+    null,
+  );
+  const historyHours = Math.max(1, Math.ceil(minutes / 60));
   useEffect(() => {
-    let alive = true;
-    readApi(
-      `/api/history/metrics?hours=${Math.max(1, Math.ceil(minutes / 60))}`,
-      array(hostContract),
-    )
-      .then((rows) => {
-        if (alive) {
-          setHistory(rows);
-          setError('');
-        }
-      })
-      .catch((e) => {
-        if (alive) setError(message(e));
-      });
-    return () => {
-      alive = false;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async (attempt = 0) => {
+      try {
+        const rows = await readApi(
+          `/api/history/metrics?hours=${historyHours}`,
+          array(hostContract),
+          undefined,
+          (path) =>
+            api(
+              path,
+              undefined,
+              AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+            ),
+        );
+        if (controller.signal.aborted) return;
+        setHistory({ hours: historyHours, rows });
+        setError(null);
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        setError({ hours: historyHours, detail: message(e) });
+        timer = setTimeout(
+          () => void load(attempt + 1),
+          Math.min(8000, 1000 * 2 ** Math.min(attempt, 3)),
+        );
+      }
     };
-  }, [minutes]);
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [historyHours]);
   const merged = [
     ...new Map(
-      [...history, ...samples]
+      [...(history?.rows ?? []), ...samples]
         .filter((s) => s.ts != null)
         .map((s) => [s.ts!, s]),
     ).values(),
@@ -120,7 +141,15 @@ export function TelemetrySeries({
         <h2>Live resource trends</h2>
         <TimeWindow minutes={minutes} change={setMinutes} />
       </div>
-      {error && <p role="status">History unavailable: {error}</p>}
+      <p role="status" className="mb-3 min-h-5 text-xs text-muted-foreground">
+        {error?.hours === historyHours
+          ? 'History temporarily unavailable · retrying automatically'
+          : history?.hours !== historyHours
+            ? 'Loading recent measurements…'
+            : merged.length
+              ? 'Recorded history and live samples'
+              : 'No measured history yet'}
+      </p>
       <Card className="mb-5 min-w-0">
         <CardHeader>
           <CardTitle>GPU</CardTitle>

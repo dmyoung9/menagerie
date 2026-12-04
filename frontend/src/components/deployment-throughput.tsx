@@ -17,8 +17,10 @@ const positive = (value: number | null | undefined): value is number =>
 
 function DecodeTrend({
   snapshot,
+  delayed,
 }: {
   snapshot: DeploymentThroughput | undefined;
+  delayed: boolean;
 }) {
   const data = snapshot?.trend.filter((p) => positive(p.rate)) ?? [];
   const ceiling = Math.max(1, ...data.map((point) => point.rate));
@@ -37,7 +39,7 @@ function DecodeTrend({
   return (
     <div className="min-w-0 md:border-l md:pl-4">
       <p className="mb-1 text-xs font-medium text-muted-foreground">
-        Recent output speed
+        {delayed ? 'Last trend · reconnecting' : 'Recent output speed'}
       </p>
       {points.length ? (
         <>
@@ -93,7 +95,7 @@ function DecodeTrend({
           </div>
         </>
       ) : (
-        <p className="flex min-h-15 items-center text-xs text-muted-foreground">
+        <p className="flex min-h-[4.7rem] items-center text-xs text-muted-foreground">
           No decode readings in the last minute.
         </p>
       )}
@@ -184,7 +186,7 @@ export function DeploymentThroughputCard({
             <Badge variant={active ? 'secondary' : 'outline'}>{state}</Badge>
           </div>
           <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-            <div className="min-w-0">
+            <div className="min-h-[6.5rem] min-w-0">
               <p className="text-xs font-medium text-muted-foreground">
                 Live output speed
               </p>
@@ -238,7 +240,7 @@ export function DeploymentThroughputCard({
                 </div>
               )}
             </div>
-            <DecodeTrend snapshot={delayed ? undefined : snapshot} />
+            <DecodeTrend snapshot={snapshot} delayed={delayed} />
           </div>
           <div className="flex flex-wrap justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
             <span>

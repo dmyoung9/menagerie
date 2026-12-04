@@ -81,7 +81,6 @@ import brandLogo from './assets/logo-mono.png';
 import type {
   AppStatus,
   Artifact,
-  Deployment,
   DeploymentSet,
   EditableSource,
   HostSnapshot,
@@ -192,9 +191,9 @@ function useRoute() {
   return { route, hashQuery };
 }
 
-type SliceKey = 'status' | 'models' | 'runtimes' | 'deployments' | 'jobs';
+type SliceKey = 'status' | 'models' | 'runtimes' | 'jobs';
 
-/** The five inventory endpoints, fetched independently. A slice that errors or
+/** Dashboard sources, fetched independently. A slice that errors or
  * is slow keeps its last-good value and only its own error/loading state. */
 const ENDPOINTS: Record<
   SliceKey,
@@ -205,10 +204,6 @@ const ENDPOINTS: Record<
   runtimes: {
     path: '/api/registry/runtimes',
     decode: array(contracts.runtime),
-  },
-  deployments: {
-    path: '/api/registry/deployments',
-    decode: array(contracts.deployment),
   },
   jobs: { path: '/api/registry/jobs', decode: array(contracts.job) },
 };
@@ -232,7 +227,7 @@ const affectedSlices = (kind?: string): SliceKey[] => {
     case 'deployment_sets':
     case 'deployment-set':
     case 'pool-wizard':
-      return ['deployments', 'status'];
+      return ['status'];
     case 'settings':
     case 'policy':
       return ['status'];
@@ -251,7 +246,7 @@ const completedJobSlices = (job: Job): SliceKey[] => {
   ) {
     return ['models'];
   }
-  if (job.deployment_id !== undefined) return ['deployments', 'status'];
+  if (job.deployment_id !== undefined) return ['status'];
   const name = job.name || '';
   if (/^build runtime/i.test(name) || /^pull runtime/i.test(name)) {
     return ['runtimes'];
@@ -265,22 +260,19 @@ type SliceData = {
   status: AppStatus | null;
   models: Artifact[];
   runtimes: Runtime[];
-  deployments: Deployment[];
   jobs: Job[];
 };
 type Slice<T> = {
   data: T;
-  loading: boolean;
   error: string | null;
   updatedAt: number | null;
 };
 type Slices = { [K in keyof SliceData]: Slice<SliceData[K]> };
 /** The union of every slice's data shape; enough to type a decoupled fetch result. */
-type SliceDataValue =
-  AppStatus | null | Artifact[] | Runtime[] | Deployment[] | Job[];
+type SliceDataValue = AppStatus | null | Artifact[] | Runtime[] | Job[];
 
 function initSlice<T>(data: T): Slice<T> {
-  return { data, loading: true, error: null, updatedAt: null };
+  return { data, error: null, updatedAt: null };
 }
 
 export default function App() {
@@ -293,7 +285,6 @@ export default function App() {
       status: initSlice<AppStatus | null>(null),
       models: initSlice<Artifact[]>([]),
       runtimes: initSlice<Runtime[]>([]),
-      deployments: initSlice<Deployment[]>([]),
       jobs: initSlice<Job[]>([]),
     }),
     [samples, setSamples] = useState<MetricSample[]>([]),
@@ -311,12 +302,17 @@ export default function App() {
     status: 0,
     models: 0,
     runtimes: 0,
-    deployments: 0,
     jobs: 0,
   });
   const inFlight = useRef<Partial<Record<SliceKey, AbortController>>>({});
   const retries = useRef<Partial<Record<SliceKey, number>>>({});
   const failures = useRef<Partial<Record<SliceKey, number>>>({});
+  const started = useRef<Partial<Record<SliceKey, number>>>({});
+  const busyJobCount = useRef(0);
+  const currentPage = useRef(page);
+  useEffect(() => {
+    currentPage.current = page;
+  }, [page]);
   const fetchSlice = useCallback(async function requestSlice(
     key: SliceKey,
     replace = true,
@@ -324,6 +320,7 @@ export default function App() {
     const current = inFlight.current[key];
     if (current && !replace) return;
     const mySeq = ++seq.current[key];
+    started.current[key] = Date.now();
     current?.abort();
     window.clearTimeout(retries.current[key]);
     delete retries.current[key];
@@ -338,6 +335,10 @@ export default function App() {
       );
       if (mySeq !== seq.current[key]) return;
       delete failures.current[key];
+      if (key === 'jobs')
+        busyJobCount.current = (value as Job[]).filter((job) =>
+          BUSY_STATES.includes(job.state),
+        ).length;
       setSlices((s) => {
         let payload = value as SliceDataValue;
         if (key === 'status' && value && s.status.data?.host) {
@@ -350,7 +351,6 @@ export default function App() {
           ...s,
           [key]: {
             data: payload,
-            loading: false,
             error: null,
             updatedAt: Date.now(),
           },
@@ -369,7 +369,7 @@ export default function App() {
       );
       setSlices((s) => ({
         ...s,
-        [key]: { ...s[key], loading: false, error: message(e) },
+        [key]: { ...s[key], error: message(e) },
       }));
     } finally {
       window.clearTimeout(deadline);
@@ -380,34 +380,38 @@ export default function App() {
     await Promise.all(SLICE_KEYS.map((key) => fetchSlice(key)));
   }, [fetchSlice]);
   useEffect(() => {
-    let alive = true;
-    const poll = (urgent = false) => {
-      for (const key of SLICE_KEYS)
-        if (urgent || retries.current[key] === undefined)
-          void fetchSlice(key, false);
+    const due = (key: SliceKey, interval: number) => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - (started.current[key] ?? 0) < interval) return;
+      if (retries.current[key] === undefined) void fetchSlice(key, false);
+    };
+    // Operational readings are cheap and time-sensitive. The large inventory
+    // payloads only need a slower fallback; writes and job completions refresh
+    // the affected slices immediately.
+    const poll = () => {
+      due('status', 1800);
+      due(
+        'jobs',
+        busyJobCount.current || currentPage.current === 'activity'
+          ? 1800
+          : 9000,
+      );
+      due('models', 29000);
+      due('runtimes', 29000);
     };
     const wake = () => {
-      if (document.visibilityState !== 'hidden') poll(true);
+      if (document.visibilityState === 'hidden') return;
+      due('status', 500);
+      due('jobs', 500);
+      if (currentPage.current === 'models') due('models', 500);
+      if (currentPage.current === 'settings') due('runtimes', 500);
     };
-    poll(true);
-    const timer = window.setInterval(() => poll(), 5000);
+    void fetchSlice('status', false);
+    const warm = window.setTimeout(poll, 400);
+    const timer = window.setInterval(poll, 1000);
     window.addEventListener('online', wake);
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);
-    readApi('/api/history/metrics?hours=1', array(contracts.host))
-      .then((r) => {
-        if (alive)
-          setSamples((current) =>
-            [
-              ...new Map(
-                [...r, ...current].map((sample) => [sample.ts, sample]),
-              ).values(),
-            ]
-              .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
-              .slice(-500),
-          );
-      })
-      .catch(() => {});
     const sequences = seq.current;
     const controllers = inFlight.current;
     const retryIds = retries.current;
@@ -415,32 +419,41 @@ export default function App() {
     const stream = new EventSource('/api/events/stream');
     stream.onopen = () => {
       setConnection(true);
-      poll(true);
+      due('status', 1800);
     };
     stream.onerror = () => setConnection(false);
     stream.addEventListener('telemetry', (e) => {
       try {
         const value: unknown = JSON.parse((e as MessageEvent<string>).data);
         const host = contracts.host(value);
-        // Refresh the host sample inside the status slice; the registry data
-        // (models, runtimes, ...) stays untouched by telemetry.
         setSlices((s) => {
-          if (!s.status.data || (s.status.data.host.ts ?? 0) > (host.ts ?? 0))
+          if (!s.status.data) return s;
+          const previous = s.status.data.host;
+          if (
+            (previous.ts ?? 0) > (host.ts ?? 0) ||
+            (previous.ts === host.ts && previous.stale === host.stale)
+          )
             return s;
           return {
             ...s,
             status: { ...s.status, data: { ...s.status.data, host } },
           };
         });
-        setSamples((s) =>
-          [...s.filter((old) => old.ts !== host.ts), host]
-            .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
-            .slice(-500),
-        );
+        if (currentPage.current === 'hardware')
+          setSamples((s) =>
+            s.at(-1)?.ts === host.ts
+              ? s
+              : [...s.filter((old) => old.ts !== host.ts), host]
+                  .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
+                  .slice(-500),
+          );
       } catch {
         // Malformed telemetry: the next sample recovers; never mask registry data.
       }
     });
+    const seen = new Set<number>();
+    let batch: OperationEvent[] = [];
+    let frame = 0;
     stream.addEventListener('operation', (e) => {
       let event: OperationEvent;
       try {
@@ -449,15 +462,29 @@ export default function App() {
       } catch {
         return;
       }
-      setEvents((s) =>
-        s.some((old) => old.seq === event.seq)
-          ? s
-          : [event, ...s].slice(0, 200),
-      );
+      if (seen.has(event.seq)) return;
+      seen.add(event.seq);
+      if (seen.size > 600) seen.delete(seen.values().next().value!);
+      batch.push(event);
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const next = batch.reverse();
+          batch = [];
+          setEvents((s) => [...next, ...s].slice(0, 200));
+          if (
+            next.some(
+              (event) => event.kind === 'state' || event.kind === 'deployment',
+            )
+          )
+            due('status', 500);
+          if (next.some((event) => event.kind === 'job')) due('jobs', 500);
+        });
     });
     return () => {
-      alive = false;
+      clearTimeout(warm);
       clearInterval(timer);
+      cancelAnimationFrame(frame);
       window.removeEventListener('online', wake);
       window.removeEventListener('focus', wake);
       document.removeEventListener('visibilitychange', wake);
@@ -472,6 +499,17 @@ export default function App() {
       stream.close();
     };
   }, [fetchSlice]);
+  useEffect(() => {
+    if (page === 'models')
+      void fetchSlice(route[1] === 'downloads' ? 'jobs' : 'models', false);
+    if (page === 'settings' && (!route[1] || route[1] === 'engines'))
+      void fetchSlice('runtimes', false);
+    if (page === 'activity') void fetchSlice('jobs', false);
+    if (page === 'deployments' && route[2] === 'configuration') {
+      void fetchSlice('models', false);
+      void fetchSlice('runtimes', false);
+    }
+  }, [fetchSlice, page, route]);
   useEffect(() => {
     setQuery('');
     document.title =
@@ -547,7 +585,7 @@ export default function App() {
     }
   }
   const status = slices.status.data,
-    deployments = slices.deployments.data,
+    deployments = status?.deployments ?? [],
     jobs = slices.jobs.data,
     host: HostSnapshot = status?.host || { gpus: [] };
   const serving: ServingDeployment[] =
@@ -578,16 +616,19 @@ export default function App() {
   // Load errors stay with the missing data. A failed background read does
   // not unmount a last-good page, discard its draft, or notify the whole app.
   const pageKeys: Record<string, SliceKey[]> = {
-    overview: ['status', 'deployments'],
-    hardware: ['status', 'deployments'],
+    overview: ['status'],
+    hardware: ['status'],
     models:
       route[1] === 'downloads'
         ? ['jobs']
         : ['repo', 'discover'].includes(route[1])
           ? []
           : ['models'],
-    deployments: ['deployments', 'status'],
-    connections: ['deployments', 'status'],
+    deployments:
+      route[2] === 'configuration'
+        ? ['status', 'models', 'runtimes']
+        : ['status'],
+    connections: ['status'],
     activity: route[1] === 'requests' ? [] : ['jobs'],
     settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
   };
@@ -597,6 +638,19 @@ export default function App() {
   );
   const pagePending = missing.length > 0;
   const pageRecovering = missing.some((key) => slices[key].error);
+  const pageStale =
+    !pagePending && (pageKeys[page] || []).some((key) => slices[key].error);
+  const hardwareStale =
+    (page === 'overview' || page === 'hardware') && host.stale;
+  const syncMessage = pageRecovering
+    ? 'Reconnecting automatically'
+    : pagePending
+      ? 'Loading this view'
+      : pageStale
+        ? 'Showing last update · reconnecting'
+        : hardwareStale
+          ? 'Hardware readings are catching up'
+          : 'Up to date';
   const connLabel = slices.status.error
     ? 'Reconnecting'
     : connection
@@ -728,7 +782,7 @@ export default function App() {
     );
     if (engineDetour.target === 'model') {
       setSuspendedWizard(null);
-      void refreshSlices(['runtimes', 'deployments']);
+      void refreshSlices(['runtimes', 'status']);
     }
     setEngineDetour(null);
   }, [engineDetour, refreshSlices, suspendedWizard]);
@@ -973,6 +1027,21 @@ export default function App() {
                     </div>
                   </div>
                 )}
+              <div
+                className="mb-3 flex min-h-5 items-center gap-2 text-xs text-muted-foreground"
+                role="status"
+                aria-label="Data freshness"
+              >
+                <span
+                  aria-hidden="true"
+                  className={
+                    pageStale || pageRecovering || hardwareStale
+                      ? 'size-1.5 shrink-0 rounded-full bg-amber-400'
+                      : 'size-1.5 shrink-0 rounded-full bg-emerald-400'
+                  }
+                />
+                <span className="truncate">{syncMessage}</span>
+              </div>
               {pagePending ? (
                 <div
                   role="status"
@@ -1011,7 +1080,8 @@ export default function App() {
                         pools={pools}
                         pendingDownload={pendingFirstDownload(jobs)}
                         installed={
-                          slices.models.updatedAt === null
+                          slices.models.updatedAt === null ||
+                          slices.jobs.updatedAt === null
                             ? null
                             : data.models.length > 0
                         }
@@ -1111,7 +1181,7 @@ export default function App() {
                       />
                       <TelemetrySeries
                         temperatureLimit={status?.settings.temperature_limit}
-                        samples={samples}
+                        samples={host.ts ? [...samples, host] : samples}
                         deployments={data.deployments || []}
                         interval={status?.settings.sample_seconds || 2}
                       />
@@ -1365,9 +1435,7 @@ export default function App() {
                               data={data}
                               host={host}
                               actions={actions}
-                              changed={(text) =>
-                                completed(text, ['deployments', 'status'])
-                              }
+                              changed={(text) => completed(text, ['status'])}
                             />
                           ))}
                         </details>
@@ -1455,7 +1523,7 @@ export default function App() {
           deployments={deployments}
           host={host}
           close={close}
-          done={() => completed('', ['deployments', 'status', 'jobs'])}
+          done={() => completed('', ['status', 'jobs'])}
         />
       )}
       {modal?.type === 'source' && (
@@ -1700,7 +1768,7 @@ export default function App() {
                           }),
                         'Cancelling requests and unloading',
                         true,
-                        ['deployments', 'status'],
+                        ['status'],
                       )
                     }
                   >
@@ -1716,7 +1784,7 @@ export default function App() {
                           api(`/api/${modal.kind}/${modal.row.id}/stop`, {}),
                         'Unload queued',
                         true,
-                        ['deployments', 'status'],
+                        ['status'],
                       )
                     }
                   >
@@ -1755,7 +1823,7 @@ export default function App() {
                           ? 'Deployment enabled'
                           : 'Deployment disabled',
                         true,
-                        ['deployments', 'status'],
+                        ['status'],
                       )
                     }
                   >

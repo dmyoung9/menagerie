@@ -38,13 +38,15 @@ export function DeploymentMemoryPlacement({
   delayed: boolean;
 }) {
   const observation = deployment.runtime_observation;
-  const placement = delayed ? undefined : measuredMemoryPlacement(observation);
+  const placement = measuredMemoryPlacement(observation);
   const active = ['READY', 'DEGRADED', 'LOADING'].includes(deployment.state);
   const awaitingLoad =
     !active ||
     ['unloaded', 'sleeping', 'loading'].includes(observation?.residency ?? '');
   const state = delayed
-    ? 'Updating'
+    ? placement
+      ? 'Last reported'
+      : 'Updating'
     : placement
       ? 'Runtime reported'
       : awaitingLoad
@@ -73,7 +75,9 @@ export function DeploymentMemoryPlacement({
               <CardTitle>Memory placement</CardTitle>
               <CardDescription className="mt-1">
                 {placement
-                  ? 'Allocations by device after model load'
+                  ? delayed
+                    ? 'Last known allocations · reconnecting automatically'
+                    : 'Allocations by device after model load'
                   : delayed
                     ? 'Waiting for a current reading from the runtime.'
                     : awaitingLoad
@@ -81,7 +85,9 @@ export function DeploymentMemoryPlacement({
                       : 'This runtime session did not report a placement breakdown.'}
               </CardDescription>
             </div>
-            <Badge variant={placement ? 'secondary' : 'outline'}>{state}</Badge>
+            <Badge variant={placement && !delayed ? 'secondary' : 'outline'}>
+              {state}
+            </Badge>
           </div>
           {placement && (
             <>
