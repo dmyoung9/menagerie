@@ -1,5 +1,7 @@
 import {
   Fragment,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -37,7 +39,6 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { bytes } from '@/lib/formatters';
-import { SafeMarkdownArticle } from '@/components/safe-markdown';
 import {
   STATUS_FILTER_LABELS,
   buildGroupRows,
@@ -94,6 +95,12 @@ const STATUS_VARIANT: Record<
 function repositoryRepoPath(repo: string) {
   return 'models/repo/' + repo;
 }
+
+const SafeMarkdownArticle = lazy(() =>
+  import('@/components/safe-markdown').then(({ SafeMarkdownArticle }) => ({
+    default: SafeMarkdownArticle,
+  })),
+);
 
 export function RepositoryPage({
   repo,
@@ -846,11 +853,19 @@ export function RepositoryPage({
                 Loading model card…
               </p>
             ) : readme ? (
-              <SafeMarkdownArticle
-                markdown={readme.content}
-                repo={repo}
-                revision={resolvedRevision ?? (revision || 'main')}
-              />
+              <Suspense
+                fallback={
+                  <p className="p-4 text-sm text-muted-foreground">
+                    Loading model card…
+                  </p>
+                }
+              >
+                <SafeMarkdownArticle
+                  markdown={readme.content}
+                  repo={repo}
+                  revision={resolvedRevision ?? (revision || 'main')}
+                />
+              </Suspense>
             ) : readmeError ? (
               <Alert variant="destructive" className="p-3">
                 <AlertTitle>Could not load the model card.</AlertTitle>

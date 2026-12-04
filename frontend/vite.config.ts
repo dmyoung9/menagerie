@@ -18,11 +18,13 @@ export default defineConfig({
         warn(warning);
       },
       output: {
+        onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (id.includes('/node_modules/@base-ui/')) return 'base-ui';
           if (/\/node_modules\/(?:recharts|d3-[^/]+|victory-vendor)\//.test(id))
             return 'charts';
-          if (id.includes('/node_modules/')) return 'vendor';
+          // Leave other shared and dynamic dependencies to Rollup so the
+          // repository article parser never ships in the startup bundle.
         },
       },
     },
