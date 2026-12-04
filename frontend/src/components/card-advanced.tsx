@@ -11,6 +11,7 @@ export function CardAdvanced({
   hint,
   overrides = [],
   defaultOpen = false,
+  forceOpen = false,
   children,
 }: {
   title?: string;
@@ -18,6 +19,7 @@ export function CardAdvanced({
   /** Config keys explicitly set inside this disclosure. */
   overrides?: string[];
   defaultOpen?: boolean;
+  forceOpen?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -26,8 +28,14 @@ export function CardAdvanced({
       className="card-advanced"
       data-card-advanced={title}
       data-overrides={overrides.length}
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      open={open || forceOpen}
+      onToggle={(event) => {
+        if (forceOpen) {
+          if (!event.currentTarget.open) event.currentTarget.open = true;
+        } else {
+          setOpen(event.currentTarget.open);
+        }
+      }}
     >
       <summary className="card-advanced-summary">
         <ChevronRight aria-hidden className="card-advanced-chevron" />

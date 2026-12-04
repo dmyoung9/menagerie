@@ -515,7 +515,7 @@ export function ConfigurationFields({
             ...overrides(modelTuningKeys),
             ...(catalog.model?.capabilities ? ['client declarations'] : []),
           ]}
-          defaultOpen={Boolean(
+          forceOpen={Boolean(
             query &&
             matches(
               'capabilities evidence declarations mtp draft',
@@ -709,7 +709,7 @@ export function ConfigurationFields({
               ...attentionKeys,
               ...batchKeys,
             ])}
-            defaultOpen={Boolean(
+            forceOpen={Boolean(
               query &&
               matches(
                 'placement memory offload cache attention batching threads',
@@ -839,7 +839,7 @@ export function ConfigurationFields({
           <CardAdvanced
             title="Advanced sampling"
             overrides={overrides(advancedGenerationKeys)}
-            defaultOpen={Boolean(
+            forceOpen={Boolean(
               query &&
               matches(
                 'sampling top-p top-k min-p penalty reasoning budget',
@@ -1410,7 +1410,7 @@ export function Editor(props: EditorProps) {
           <CardAdvanced
             title="Advanced availability"
             overrides={['queue_timeout', 'port']}
-            defaultOpen={Boolean(
+            forceOpen={Boolean(
               q &&
               ['queue', 'timeout', 'port', 'private'].some((word) =>
                 q.includes(word),
