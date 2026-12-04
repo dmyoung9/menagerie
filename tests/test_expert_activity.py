@@ -231,3 +231,21 @@ def test_architecture_detection_requires_matching_runtime_and_routed_layers():
     assert not expert_activity.matches(
         sample | {"layers": [{"layer": n} for n in range(24)]}, expected
     )
+
+
+def test_late_status_read_does_not_reopen_or_discard_a_newer_window(monkeypatch):
+    now = 1796300001
+    monkeypatch.setattr(expert_activity.time, "time", lambda: now)
+    reports = expert_activity.WorkerReports()
+    prefix = "[52123] MENAGERIE_EXPERT_V1 "
+    data = capture()
+    reports.feed(prefix + json.dumps(data))
+    assert reports.for_model("a", 52123, resident=True, observed=1) == data
+    reports.for_model("a", None, resident=False, observed=3)
+    assert reports.for_model("a", 52123, resident=True, observed=2) is None
+    now += 2
+    fresh = data | {"captured_at": now}
+    reports.feed(prefix + json.dumps(fresh))
+    assert reports.for_model("a", 52123, resident=True, observed=4) == fresh
+    assert reports.for_model("a", None, resident=False, observed=3) is None
+    assert reports.for_model("a", 52123, resident=True, observed=5) == fresh

@@ -130,6 +130,7 @@ export function DeploymentLiveCards({
       <DeploymentExpertActivity
         deployment={expertDeployment}
         delayed={pushed ? false : delayed}
+        liveAllowed={source?.expert_live}
       />
     </>
   );

@@ -79,8 +79,12 @@ detectable. Samples contain no request content.
 
 Keep the polling endpoint as the fallback when push is unavailable. Hardware
 sampling, the registry and the operation stream stay on their own cadence.
-Push shortens transport delay but does not change model load time, native
-sampling cadence, or the conditions for attributing an expert sample.
+Push shortens transport delay but does not change model load time or native
+sampling cadence. Where expert capture is enabled, a new report can wake a
+targeted identity check before the general status poll. The app validates the
+router worker and configuration before sending any expert data. It coalesces
+these checks per router, only while a subscribed model is active. The fast
+path does not write the sample to disk; normal readiness remains the fallback.
 
 ### Desired changes and queued application
 

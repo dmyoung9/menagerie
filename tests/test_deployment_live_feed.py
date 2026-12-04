@@ -92,3 +92,91 @@ async def test_dashboard_stream_sends_fresh_scoped_snapshot_and_idle(tmp_path):
         await asyncio.wait_for(task, 3)
         assert manager.live_feed.count == 0
         await manager.close()
+
+
+async def test_report_driven_update_checks_current_worker_and_skips_idle_viewers(
+    tmp_path, monkeypatch
+):
+    import httpx
+
+    from controlplane.expert_activity import WorkerReports
+
+    app = create_app(tmp_path / "state")
+    manager = app.state.manager
+    reports = WorkerReports()
+    manager.expert_reports["owner"] = reports
+    started = time.time() - 0.01
+    manager.inflight.update(a=1, b=1)
+    manager.request_started_at.update(a=started, b=started)
+    sample = {
+        "captured_at": time.time(),
+        "sampled_steps": 1,
+        "experts_per_layer": 8,
+        "top_k": 2,
+        "layers": [{"layer": 3, "counts": [[2, 1], [6, 1]]}],
+    }
+    reports.feed("[52123] MENAGERIE_EXPERT_V1 " + json.dumps(sample))
+    calls = []
+
+    async def status(url, **_):
+        calls.append(url)
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "data": [
+                    {
+                        "id": "alias-a",
+                        "status": {"value": "loaded", "args": ["--port", "52123"]},
+                    },
+                    {
+                        "id": "alias-b",
+                        "status": {"value": "loaded", "args": ["--port", "52124"]},
+                    },
+                ]
+            },
+        )
+
+    monkeypatch.setattr(manager.client, "get", status)
+    wake = asyncio.Event()
+    task = asyncio.create_task(
+        manager._push_expert_samples(
+            "owner",
+            reports,
+            59217,
+            [("a", "alias-a", (3, 4, 8, 2)), ("b", "alias-b", (3, 4, 8, 2))],
+            wake,
+        )
+    )
+    try:
+        wake.set()
+        await asyncio.sleep(0.02)
+        assert not calls
+        with (
+            manager.live_feed.subscribe("a") as a,
+            manager.live_feed.subscribe("b") as b,
+        ):
+            wake.set()
+            await asyncio.wait_for(a.wake.wait(), 1)
+            assert not b.wake.is_set()
+            assert calls == ["http://127.0.0.1:59217/models"]
+            assert (
+                manager.live_feed.latest_observation("a", None)["expert_activity"]
+                == sample
+            )
+            assert manager.live_feed.latest_observation("b", None) is None
+            # A late readiness response must not overwrite a newer view.
+            manager.live_feed.observe("a", 0.0, "sleeping")
+            assert (
+                manager.live_feed.latest_observation("a", None)["residency"]
+                == "resident"
+            )
+            manager.live_feed.observe("a", time.monotonic(), "sleeping")
+            assert (
+                manager.live_feed.latest_observation("a", None)["expert_activity"]
+                is None
+            )
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await manager.close()

@@ -730,7 +730,11 @@ export type DeploymentThroughput = {
 export type DeploymentLive = {
   deployment_id: string;
   throughput: DeploymentThroughput;
-  observation: { residency: string | null; expert_activity: JsonValue } | null;
+  observation: {
+    residency: string | null;
+    expert_activity: JsonValue;
+    expert_live?: boolean;
+  } | null;
 };
 export type HistorySession = {
   id: string;

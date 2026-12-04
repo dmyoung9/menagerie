@@ -163,9 +163,11 @@ function RoutingMap({
 export function DeploymentExpertActivity({
   deployment,
   delayed,
+  liveAllowed = true,
 }: {
   deployment: Deployment;
   delayed: boolean;
+  liveAllowed?: boolean;
 }) {
   const [layer, selectLayer] = useState<number>();
   const report = deployment.runtime_observation;
@@ -175,6 +177,7 @@ export function DeploymentExpertActivity({
   if (!sample && !enabled) return null;
   const age = sample ? Date.now() / 1000 - sample.capturedAt : Infinity;
   const current =
+    liveAllowed &&
     !delayed &&
     (deployment.inflight ?? 0) > 0 &&
     report?.residency === 'resident' &&

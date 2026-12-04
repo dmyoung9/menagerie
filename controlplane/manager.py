@@ -67,6 +67,7 @@ class Manager:
         self.lock = asyncio.Lock()
         self.processes = {}
         self.inflight = {}
+        self.request_started_at = {}
         self.worker_placements = {}
         self.expert_reports = {}
         self.slot_samples = {}
@@ -384,7 +385,7 @@ class Manager:
                 ident,
                 c,
             )
-        self.live_feed.notify(ident, "observation")
+        self.live_feed.observe(ident, time.monotonic())
         if state == "READY":
             # The runtime has now picked up the stored configuration. Record
             # it as the *applied* reference so any pending desired/applied
@@ -1128,6 +1129,59 @@ class Manager:
             await asyncio.sleep(0.5)
         raise RuntimeError("Model readiness timed out")
 
+    async def _push_expert_samples(self, owner, reports, port, targets, wake):
+        """Validate incoming reports against current native identity, without disk writes."""
+        while True:
+            await wake.wait()
+            wake.clear()
+            viewers = [
+                (ident, alias, expected)
+                for ident, alias, expected in targets
+                if self.live_feed.watching(ident) and self.inflight.get(ident)
+            ]
+            if viewers:
+                began = time.monotonic()
+                try:
+                    response = await self.client.get(
+                        f"http://127.0.0.1:{port}/models", timeout=0.5
+                    )
+                    response.raise_for_status()
+                    native = {m["id"]: m for m in response.json()["data"]}
+                    for ident, alias, expected in viewers:
+                        if self.expert_reports.get(
+                            owner
+                        ) is not reports or not self.inflight.get(ident):
+                            continue
+                        model = native.get(alias, {})
+                        residency = model.get("status", {}).get("value")
+                        worker = memory_placement.prism_worker_port(model)
+                        sample = reports.for_model(
+                            alias,
+                            worker,
+                            resident=residency == "loaded",
+                            observed=began,
+                        )
+                        started_at = self.request_started_at.get(ident)
+                        if (
+                            expert_activity.matches(sample, expected)
+                            and started_at is not None
+                            and sample["captured_at"] >= started_at
+                        ):
+                            self.live_feed.observe(ident, began, "resident", sample)
+                except (
+                    httpx.HTTPError,
+                    ValueError,
+                    TypeError,
+                    KeyError,
+                    AttributeError,
+                ):
+                    # Report-driven validation is best effort; normal readiness
+                    # polling remains the source of record and recovers on error.
+                    pass
+                # One coalesced read per router at most every 600 ms, only
+                # after a verified report and while someone is watching.
+                await asyncio.sleep(0.6)
+
     async def capture_log(self, ident, proc, path):
         # Bound both disk and line buffers. Do not persist prompts or credential values deliberately.
         lines = expert_activity.RuntimeLines()
@@ -1135,10 +1189,44 @@ class Manager:
         reports = expert_activity.WorkerReports()
         self.worker_placements[ident] = placement
         self.expert_reports[ident] = reports
+        targets = []
+        probe = None
+        wake = asyncio.Event()
+        try:
+            unit = self.unit(ident)
+            if unit.get("engine_pool"):
+                runtime = self.store.get("runtime", unit["runtime_id"])
+                caps = runtime.get("capabilities", {})
+                if caps.get("mechanisms", {}).get("expert_activity"):
+                    for member in unit["members"]:
+                        profile = member["profile_snapshot"]
+                        if profile["config"].get(expert_activity.OPTION) is True:
+                            artifact = self.store.get(
+                                "artifact", profile["artifact_id"]
+                            )
+                            expected = expert_activity.layout(
+                                artifact, caps.get("flags", [])
+                            )
+                            if expected:
+                                targets.append(
+                                    (member["id"], member["alias"], expected)
+                                )
+                    if targets:
+                        probe = self.spawn(
+                            self._push_expert_samples(
+                                ident, reports, unit["port"], targets, wake
+                            )
+                        )
+        except (KeyError, TypeError, ValueError):
+            # The log still drains even if no fast-path target is available.
+            pass
 
         def record(line):
             line = redact(line.decode(errors="replace"))
+            previous = reports.serial
             if reports.feed(line):
+                if probe is not None and reports.serial != previous:
+                    wake.set()
                 return
             placement.feed(line)
             self.write_log(path, line)
@@ -1154,6 +1242,10 @@ class Manager:
                 self.worker_placements.pop(ident, None)
             if self.expert_reports.get(ident) is reports:
                 self.expert_reports.pop(ident, None)
+                for deployment, _, _ in targets:
+                    self.live_feed.observe(deployment, time.monotonic())
+            if probe is not None:
+                probe.cancel()
 
     def write_log(self, path, line):
         if path.exists() and path.stat().st_size > 4 * 1024 * 1024:
@@ -1188,6 +1280,7 @@ class Manager:
         )
 
     async def ready(self, d):
+        read_started = time.monotonic()
         try:
             port = self.runtime_port(d)
             response = await self.client.get(
@@ -1239,7 +1332,10 @@ class Manager:
                     is True
                 ):
                     activity = reports.for_model(
-                        d["alias"], port_number, resident=state == "loaded"
+                        d["alias"],
+                        port_number,
+                        resident=state == "loaded",
+                        observed=read_started,
                     )
                     if activity:
                         artifact = self.store.get(
@@ -1271,7 +1367,12 @@ class Manager:
                     },
                     historical=False,
                 )
-                self.live_feed.notify(d["id"], "observation")
+                self.live_feed.observe(
+                    d["id"],
+                    read_started,
+                    observation.get("residency"),
+                    observation.get("expert_activity"),
+                )
                 if saved.get("session_id"):
                     session = self.store.get("session", saved["session_id"])
                     self.store.put(
@@ -1487,6 +1588,8 @@ class Manager:
                             m["state"] == "READY" for m in unit["members"]
                         ):
                             d = self.store.get("deployment", d["id"])
+                            if not self.inflight.get(d["id"]):
+                                self.request_started_at[d["id"]] = time.time()
                             self.inflight[d["id"]] = self.inflight.get(d["id"], 0) + 1
                             self.live_feed.notify(d["id"], "activity")
                             self.last_use[d["id"]] = time.monotonic()
@@ -1498,6 +1601,7 @@ class Manager:
     def release(self, d):
         self.inflight[d["id"]] = max(0, self.inflight.get(d["id"], 1) - 1)
         if not self.inflight[d["id"]]:
+            self.request_started_at.pop(d["id"], None)
             self.slot_samples.pop(d["id"], None)
             self.slot_throughput.pop(d["id"], None)
             self.decode_trends.idle(d["id"])

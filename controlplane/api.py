@@ -1907,7 +1907,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 sub.notify("completion")
                 previous = None
                 last_sent = 0.0
-                last = observation = None
+                last = initial_observation = None
                 while not manager.stopping and not await request.is_disconnected():
                     try:
                         await asyncio.wait_for(sub.wake.wait(), timeout=2)
@@ -1921,11 +1921,26 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                 latest_request_throughput, store, ident
                             )
                         if "observation" in dirty:
-                            observation = await asyncio.to_thread(sample_observation)
+                            initial_observation = await asyncio.to_thread(
+                                sample_observation
+                            )
                     except (KeyError, sqlite3.Error):
                         # The polling fallback owns retry and stale display.
                         return
                     snapshot = throughput_snapshot(ident, last)
+                    observation = manager.live_feed.latest_observation(
+                        ident, initial_observation
+                    )
+                    if observation:
+                        sample = observation["expert_activity"]
+                        began = manager.request_started_at.get(ident)
+                        observation = observation | {
+                            "expert_live": bool(
+                                sample
+                                and began is not None
+                                and sample["captured_at"] >= began
+                            )
+                        }
                     meaningful = (
                         snapshot["inflight"],
                         snapshot["current"],

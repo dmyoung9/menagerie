@@ -511,6 +511,7 @@ export const deploymentLive = d.object<T.DeploymentLive>({
     d.object({
       residency: d.nullable(d.string),
       expert_activity: jsonValue,
+      expert_live: opt(d.boolean),
     }),
   ),
 });

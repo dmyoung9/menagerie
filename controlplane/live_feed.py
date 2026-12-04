@@ -25,6 +25,7 @@ class LiveFeed:
         self.limit = limit
         self.count = 0
         self.subscribers = defaultdict(set)
+        self.observations = {}
 
     @contextmanager
     def subscribe(self, ident):
@@ -42,6 +43,25 @@ class LiveFeed:
             group.remove(subscription)
             if not group:
                 self.subscribers.pop(ident)
+                self.observations.pop(ident, None)
+
+    def watching(self, ident):
+        return ident in self.subscribers
+
+    def latest_observation(self, ident, fallback):
+        saved = self.observations.get(ident)
+        return saved[1] if saved is not None else fallback
+
+    def observe(self, ident, read_started, residency=None, activity=None):
+        if not self.watching(ident):
+            return
+        old = self.observations.get(ident)
+        if old is None or read_started >= old[0]:
+            self.observations[ident] = (
+                read_started,
+                {"residency": residency, "expert_activity": activity},
+            )
+            self.notify(ident)
 
     def notify(self, ident, kind="rate"):
         for subscription in self.subscribers.get(ident, ()):

@@ -162,6 +162,7 @@ class WorkerReports:
     def __init__(self):
         self._reports = OrderedDict()
         self._workers = OrderedDict()
+        self.serial = 0
 
     def feed(self, line):
         if not (match := _MARKER.match(line)):
@@ -186,6 +187,7 @@ class WorkerReports:
             return True
         self._reports[port] = report
         self._reports.move_to_end(port)
+        self.serial += 1
         if len(self._reports) > 128:
             self._reports.popitem(last=False)
         return True
@@ -197,7 +199,7 @@ class WorkerReports:
         now = time.time() if now is None else now
         return report if 0 <= now - report["captured_at"] <= 8 else None
 
-    def for_model(self, alias, port, *, resident, now=None):
+    def for_model(self, alias, port, *, resident, now=None, observed=None):
         """Only surface reports from the current observed residency.
 
         A sleeping worker can wake on the same port. Keep a per-model time
@@ -205,14 +207,23 @@ class WorkerReports:
         """
         now = time.time() if now is None else now
         previous = self._workers.get(alias)
-        previous_port, cutoff = previous if previous is not None else (None, None)
+        previous_port, cutoff, prior = (
+            previous if previous is not None else (None, None, None)
+        )
+        if observed is not None and prior is not None and observed < prior:
+            # Concurrent /models reads may finish out of arrival order.
+            return None
         if not resident or port is None:
             if previous_port is not None:
                 self._reports.pop(previous_port, None)
             port, cutoff = None, now
         elif previous_port is not None and previous_port != port:
             self._reports.pop(previous_port, None)
-        self._workers[alias] = (port, cutoff)
+        self._workers[alias] = (
+            port,
+            cutoff,
+            observed if observed is not None else prior,
+        )
         self._workers.move_to_end(alias)
         if len(self._workers) > 128:
             self._workers.popitem(last=False)
