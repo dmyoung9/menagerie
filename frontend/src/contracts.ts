@@ -321,6 +321,7 @@ export const deployment: d.Decoder<T.Deployment> = (value, path) =>
     allow_eviction: opt(d.boolean),
     enabled: d.boolean,
     state: d.string,
+    session_id: opt(d.nullable(d.string)),
     gpu: opt(d.nullable(d.number)),
     queue_timeout: opt(d.number),
     revision: d.number,

@@ -277,6 +277,7 @@ export type Deployment = {
   allow_eviction?: boolean;
   enabled: boolean;
   state: string;
+  session_id?: string | null;
   gpu?: number | null;
   queue_timeout?: number;
   revision: number;

@@ -54,10 +54,10 @@ import { CapabilityBadges } from '@/components/capability-badges';
 import { EventFeed } from '@/components/event-feed';
 import { DeploymentConfiguration } from '@/components/deployment-configuration';
 import { DeploymentPerformance } from '@/components/deployment-performance';
+import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { RequestHistory } from '@/components/request-history';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
-import { memory } from '@/lib/formatters';
 import { EngineCatalog } from './EngineCatalog';
 import { byteSize, parameterSize, quantization } from './variants';
 import { useConfirmation } from '@/hooks/use-confirmation';
@@ -233,6 +233,7 @@ export function DeploymentDetail({
   tab,
   data,
   host,
+  metricsDelayed,
   inflight,
   actions,
   connect,
@@ -243,6 +244,7 @@ export function DeploymentDetail({
   tab: string;
   data: Registry;
   host: HostSnapshot;
+  metricsDelayed?: boolean;
   inflight: number;
   actions: Actions;
   connect: (alias: string) => void;
@@ -281,7 +283,6 @@ export function DeploymentDetail({
       clearInterval(timer);
     };
   }, [tab, d.id, logRun]);
-  const process = host.deployments?.[d.id] || {};
   const owner = runtimeOwner(d, data.serving || []);
   const display = deploymentPresentation(d, owner);
   const alias = clientModelId(d);
@@ -369,6 +370,12 @@ export function DeploymentDetail({
       />
       {tab === 'Overview' && (
         <>
+          <DeploymentLiveUsage
+            deployment={d}
+            pool={owner?.multi_model ? owner : undefined}
+            host={host}
+            delayed={metricsDelayed}
+          />
           {display.published && (
             <Card className="mb-5 gap-2 p-4">
               <CardContent className="flex flex-wrap items-center justify-between gap-3 p-0">
@@ -391,18 +398,6 @@ export function DeploymentDetail({
             </Card>
           )}
           <div className="stats">
-            <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-              <CardHeader className="p-0 pb-3">
-                <CardDescription>VRAM</CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3 p-0">
-                <strong>
-                  {!active(d) || display.memory === 'Unloaded'
-                    ? 'N/A'
-                    : memory(process.gpu_mib)}
-                </strong>
-              </CardContent>
-            </Card>
             <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
               <CardHeader className="p-0 pb-3">
                 <CardDescription>Context / request</CardDescription>

@@ -58,6 +58,7 @@ import { ResourceHistory } from '@/components/resource-history';
 import { EmbeddedEditor } from '@/components/embedded-editor';
 import { RequestHistory } from '@/components/request-history';
 import { DeploymentPerformance } from '@/components/deployment-performance';
+import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { go, repoPath } from './navigation';
 import { DraftFormProvider, useDraftForm } from './use-draft-form';
 import { editable } from './editor-state';
@@ -460,16 +461,6 @@ export function ConfiguredModels({
   );
 }
 
-function unitVram(
-  d: ServingDeployment,
-  host: HostSnapshot,
-): number | undefined {
-  const members = (d.members || [d]).filter(active);
-  const values = members.map((m) => host.deployments?.[m.id]?.gpu_mib);
-  return values.length && values.every((v: unknown) => typeof v === 'number')
-    ? values.reduce((a: number, b: number) => a + b, 0)
-    : undefined;
-}
 export function DeploymentSetEditor({
   initial,
   data,
@@ -918,6 +909,7 @@ export function MultiDeploymentDetail({
   tab,
   data,
   host,
+  metricsDelayed,
   actions,
   events,
   saved,
@@ -926,6 +918,7 @@ export function MultiDeploymentDetail({
   tab: string;
   data: Registry;
   host: HostSnapshot;
+  metricsDelayed?: boolean;
   actions: DeploymentActions;
   events: OperationEvent[];
   saved: () => void;
@@ -1052,6 +1045,7 @@ export function MultiDeploymentDetail({
       )}
       {tab === 'Models' && (
         <>
+          <DeploymentLiveUsage pool={d} host={host} delayed={metricsDelayed} />
           <div className="stats">
             <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
               <CardHeader className="p-0 pb-3">
@@ -1061,16 +1055,6 @@ export function MultiDeploymentDetail({
                 <strong>
                   {d.members.filter((m) => m.state === 'READY').length}{' '}
                   <small>/ {d.members.length}</small>
-                </strong>
-              </CardContent>
-            </Card>
-            <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-              <CardHeader className="p-0 pb-3">
-                <CardDescription>VRAM</CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3 p-0">
-                <strong>
-                  {gib(unitVram(d, host))} <small>GiB</small>
                 </strong>
               </CardContent>
             </Card>
@@ -1134,8 +1118,6 @@ export function MultiDeploymentDetail({
                           0,
                         )}
                       </dd>
-                      <dt>VRAM (GiB)</dt>
-                      <dd>{gib(host.deployments?.[m.id]?.gpu_mib)}</dd>
                     </dl>
                     <div className="card-actions">
                       <Button

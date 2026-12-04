@@ -175,3 +175,67 @@ test('native pool device visibility is edited once and saved for all members', a
   expect(new Set(saved.members.map((m) => m.alias)).size).toBe(2);
   expect(new Set(saved.members.map((m) => m.runtime_id)).size).toBe(1);
 });
+
+test('pool and model details show one shared process sample and label stale readings', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  fixture.registry.deployments[0].session_id = 'lead-run';
+  fixture.registry.deployments[1].state = 'READY';
+  fixture.host.deployments = {
+    ready: {
+      session_id: 'lead-run',
+      rss_mib: 8192,
+      gpu_mib: 12288,
+      cpu_percent: 550,
+    },
+    idle: { rss_mib: 1024, gpu_mib: 4096, cpu_percent: 17 },
+  };
+  await page.goto('/#/deployments/pool');
+  const shared = page.getByRole('region', { name: 'Shared router usage' });
+  await expect(shared).toBeVisible();
+  for (const value of ['8.0 GiB', '12.0 GiB', '550%', 'Live']) {
+    await expect(shared.getByText(value, { exact: true })).toBeVisible();
+  }
+  await expect(shared.getByText('4.0 GiB', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('VRAM (GiB)', { exact: true })).toHaveCount(0);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+
+  fixture.host.stale = true;
+  await page.goto('/#/deployments/idle');
+  await expect(shared.getByText('12.0 GiB', { exact: true })).toBeVisible();
+  await expect(shared).toContainText('Last readings');
+});
+
+test('standalone details do not report a prior process as current', async ({
+  page,
+  fixture,
+}) => {
+  fixture.sets = [];
+  fixture.registry.deployments[0].session_id = 'current-run';
+  fixture.host.deployments = {
+    ready: {
+      session_id: 'older-run',
+      rss_mib: 8192,
+      gpu_mib: 3072,
+      cpu_percent: 0,
+    },
+  };
+  await page.goto('/#/deployments/ready');
+  const usage = page.getByRole('region', { name: 'Deployment usage' });
+  await expect(usage).toContainText('No readings yet');
+  await expect(usage).not.toContainText('8.0 GiB');
+
+  fixture.host.deployments.ready.session_id = 'current-run';
+  await page.reload();
+  await expect(usage.getByText('0%', { exact: true })).toBeVisible();
+  await expect(usage.getByText('8.0 GiB', { exact: true })).toBeVisible();
+
+  fixture.registry.deployments[0].state = 'STOPPED';
+  await page.reload();
+  await expect(usage).toContainText('Not running');
+  await expect(usage).not.toContainText('8.0 GiB');
+});
