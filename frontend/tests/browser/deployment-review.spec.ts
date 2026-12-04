@@ -485,3 +485,41 @@ test('model rows show availability and keep settings and failure logs accessible
   await row.getByRole('link', { name: 'Example idle', exact: true }).click();
   await expect(page).toHaveURL(/\/deployments\/idle$/);
 });
+
+test('capability evidence arriving does not move the modality controls', async ({
+  page,
+}) => {
+  let releaseEvidence: () => void = () => {};
+  const evidence = new Promise<void>((resolve) => {
+    releaseEvidence = resolve;
+  });
+  await page.route('**/api/capabilities/preview', async (route) => {
+    await evidence;
+    await route.fulfill({
+      json: {
+        model: {},
+        effective: {},
+        recommendations: [],
+        warnings: ['New capability evidence arrived'],
+      },
+    });
+  });
+  await page.goto('/#/deployments/idle/configuration');
+  await openCard(page, 'model');
+  const input = page
+    .getByRole('group', { name: 'Input modalities', exact: true })
+    .getByRole('button', { name: 'Images', exact: true });
+  await expect(input).toBeVisible();
+  const position = () =>
+    input.evaluate(
+      (button) =>
+        button.getBoundingClientRect().top -
+        button.closest('[data-card-advanced]')!.getBoundingClientRect().top,
+    );
+  const before = await position();
+  releaseEvidence();
+  await expect(page.getByText('New capability evidence arrived')).toBeVisible();
+  expect(Math.abs((await position()) - before)).toBeLessThan(1);
+  await input.click();
+  await expect(input).toHaveAttribute('aria-pressed', 'true');
+});

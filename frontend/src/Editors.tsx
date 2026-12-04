@@ -537,7 +537,6 @@ export function ConfigurationFields({
             ),
           )}
         >
-          <CapabilityIntelligence preview={capabilityData} />
           {artifact && (
             <dl className="properties">
               <dt>Architecture</dt>
@@ -573,6 +572,8 @@ export function ConfigurationFields({
             valid={valid}
             showOutputLimit={false}
           />
+          {/* Keep asynchronous evidence below the controls it describes. */}
+          <CapabilityIntelligence preview={capabilityData} />
         </CardAdvanced>
         <p className="text-muted-foreground text-sm">
           Startup settings apply on the next load.
