@@ -2,7 +2,7 @@ import io
 import struct
 
 from controlplane import adapters, speculation
-from controlplane.api import capture_request_timings
+from controlplane.api import capture_request_timings, create_app
 from controlplane.companions import draft_matches
 
 
@@ -110,7 +110,6 @@ async def test_optional_head_download_keeps_target_identity_and_sha(
     import pytest
 
     from controlplane import jobs as module
-    from controlplane.api import create_app
 
     app = create_app(tmp_path / "state")
     jobs = module.Jobs(app.state.manager)
@@ -169,3 +168,67 @@ async def test_optional_head_download_keeps_target_identity_and_sha(
             )
     finally:
         await app.state.manager.close()
+
+
+async def test_picker_uses_gguf_headers_for_oddly_named_files(tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    import httpx
+
+    from controlplane import jobs as module
+
+    paths = {
+        "custom.gguf": gguf(
+            {"general.architecture": "gemma4", "general.file_type": 30}, []
+        ),
+        "vision-projector.gguf": gguf(
+            {"general.architecture": "clip", "clip.vision.projector_type": "gemma4"}, []
+        ),
+        "odd-projector.gguf": b"Could not read header",
+    }
+    fs = [
+        SimpleNamespace(
+            rfilename=name,
+            size=1024**2,
+            lfs=SimpleNamespace(sha256=hashlib.sha256(data).hexdigest()),
+        )
+        for name, data in paths.items()
+    ]
+    revision = "a" * 40
+    monkeypatch.setattr(
+        module,
+        "HfApi",
+        lambda: SimpleNamespace(
+            model_info=lambda *a, **k: SimpleNamespace(sha=revision, siblings=fs)
+        ),
+    )
+
+    def respond(request):
+        assert revision in request.url.path
+        assert request.headers["range"] == "bytes=0-65535"
+        data = paths[request.url.path.rsplit("/", 1)[-1]]
+        return httpx.Response(
+            206,
+            headers={"content-range": f"bytes 0-{len(data) - 1}/1048576"},
+            content=data,
+        )
+
+    app = create_app(tmp_path / "state")
+    manager = app.state.manager
+    await manager.client.aclose()
+    manager.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    try:
+        result = await module.Jobs(manager).hf_files("publisher/model")
+        inventory = {file["name"]: file for file in result["files"]}
+        assert inventory["custom.gguf"]["quantization"] == "IQ4_XS"
+        assert inventory["vision-projector.gguf"]["role"] == "projector"
+        assert inventory["odd-projector.gguf"]["role"] == "projector-candidate"
+        first, second = result["capabilities"]["dependencies"]
+        assert (first["status"], first["matched_weights"]) == (
+            "header-confirmed",
+            ["custom.gguf"],
+        )
+        assert second["kind"] == "projector-candidate"
+    finally:
+        await manager.close()

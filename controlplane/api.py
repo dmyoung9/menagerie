@@ -578,7 +578,10 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     and row.get("source_revision")
                     and file.get("repo") == row["repo"]
                     and file.get("source_revision") == row["source_revision"]
-                    and manifests.COMPANION.search(file["name"])
+                    and (
+                        file.get("role") == "projector"
+                        or manifests.COMPANION.search(file["name"])
+                    )
                     and file["name"].lower().endswith((".gguf", ".mmproj"))
                 ],
                 "templates": [

@@ -275,3 +275,18 @@ last measured response, if reported. Zero accepted is a valid measurement;
 missing timing data is not proof that speculation is off. See the
 [llama.cpp speculative decoding guide](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md)
 for method-specific requirements.
+
+### Files first in the variant picker
+
+The picker lists the actual downloadable GGUF builds in the resolved revision.
+Directory paths distinguish similarly named exports. A complete shard set is
+one selectable build; its incomplete namesakes remain visible but cannot be
+downloaded. Precision labels are aids, not filters on valid files. For a
+bounded subset of unfamiliar filenames, Menagerie reads the GGUF prefix to
+recover the file type or recognize a projector. It still lists unknown builds
+by exact path rather than requiring a recognized precision name.
+
+A nonstandard projector filename requires a recognized projector header before
+automatic association or attachment. Matching names in the headers are useful
+when file names differ. Unresolved companion candidates remain discoverable
+without being treated as confirmed matches.

@@ -110,6 +110,7 @@ class DownloadedFile(Record):
     source_revision: str
     name: str
     group_id: str | None = None
+    role: str | None = None
     size_bytes: int | None = None
     sha256: str | None = None
     status: AcquisitionStatus = "not_downloaded"

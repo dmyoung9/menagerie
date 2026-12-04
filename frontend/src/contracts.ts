@@ -759,6 +759,7 @@ export const catalogModel = d.object<T.CatalogModel>({
 });
 const catalogFile = d.object<import('./variants').CatalogFile>({
   role: opt(d.string),
+  quantization: opt(d.string),
   name: d.string,
   size: d.nullable(d.number),
   sha256: maybeString,

@@ -327,7 +327,53 @@ class Jobs:
                         small["chat_template"] = value
             result["contents"] = contents
             result["capabilities"] = inspect_capabilities(small)
-            from .companions import header_modalities, primary_weights, projectors
+            from .companions import (
+                alternate_projector_candidate,
+                file_type,
+                has_projector_header,
+                header_modalities,
+                inspectable_variant,
+                prefix_metadata,
+                primary_weights,
+                projectors,
+            )
+
+            probes = sorted(
+                (
+                    f
+                    for f in result["files"]
+                    if f["sha256"] and inspectable_variant(f["name"])
+                ),
+                key=lambda f: not alternate_projector_candidate(f["name"]),
+            )[:6]
+            header_names = {}
+            if probes:
+                base = f"https://huggingface.co/{quote(repo, safe='/')}/resolve/{result['revision']}"
+                headers = await asyncio.gather(
+                    *(
+                        prefix_metadata(
+                            self.manager.client,
+                            base + "/" + quote(f["name"], safe="/"),
+                            partial=True,
+                        )
+                        for f in probes
+                    )
+                )
+                for file, header in zip(probes, headers, strict=True):
+                    header_name = header.get("general.name")
+                    if isinstance(header_name, str) and 0 < len(header_name) < 160:
+                        header_names[file["name"]] = header_name
+                    if has_projector_header(header):
+                        file["role"] = "projector"
+                        file["modalities"] = adapters.projector_metadata_modalities(
+                            header
+                        )
+                    elif not header.get(
+                        "general.architecture"
+                    ) and alternate_projector_candidate(file["name"]):
+                        file["role"] = "projector-candidate"
+                    elif precision := file_type(header):
+                        file["quantization"] = precision
 
             suggested_projector = (
                 f"mmproj-{repo.rsplit('/', 1)[-1].casefold().removesuffix('-gguf')}-q8_0.gguf"
@@ -341,6 +387,7 @@ class Jobs:
                     for mode in ("image", "audio", "video")
                 ),
                 preferred=suggested_projector,
+                header_names=header_names,
             )
             # A GGUF conversion may omit all model/processor configuration.
             # For clearly associated files, read at most two small prefixes.
@@ -392,7 +439,7 @@ class Jobs:
                         + ["Associated projector GGUF metadata; runtime not verified"],
                     }
             from . import speculation
-            from .companions import draft_matches, is_draft_candidate, prefix_metadata
+            from .companions import draft_matches, is_draft_candidate
 
             # Filename identifies candidates to inspect, not compatibility. Keep
             # unconfirmed drafts out of the primary-weight picker.
@@ -411,6 +458,16 @@ class Jobs:
                     for file in scanned
                 )
             )
+            for file in result["files"]:
+                if file.get("role") == "projector-candidate":
+                    result["capabilities"]["dependencies"].append(
+                        {
+                            "name": file["name"],
+                            "size": file["size"],
+                            "kind": "projector-candidate",
+                            "status": "candidate",
+                        }
+                    )
             looks_like_draft = dict(
                 zip((f["name"] for f in scanned), headers, strict=True)
             )
@@ -550,7 +607,8 @@ class Jobs:
                 (
                     f
                     for f in metadata["files"]
-                    if f["name"] == projector and is_projector(f["name"])
+                    if f["name"] == projector
+                    and (is_projector(f["name"]) or f.get("role") == "projector")
                 ),
                 None,
             )
@@ -592,6 +650,15 @@ class Jobs:
                 digest = await asyncio.to_thread(adapters.file_hash, path)
                 if companion["sha256"] and digest != companion["sha256"]:
                     raise ValueError("Projector checksum mismatch")
+                if not is_projector(companion["name"]):
+                    from .companions import has_projector_header
+
+                    if not has_projector_header(
+                        await asyncio.to_thread(adapters.gguf_metadata, path)
+                    ):
+                        raise ValueError(
+                            "Downloaded file does not contain a verified projector header"
+                        )
                 artifact["metadata"]["projector"] = {
                     "name": projector,
                     "path": str(path),
@@ -824,6 +891,7 @@ class Jobs:
                 resolved,
                 name,
                 group_id=group_id,
+                role=file.get("role"),
                 size_bytes=file.get("size"),
                 status="downloading",
             )
@@ -936,6 +1004,24 @@ class Jobs:
             path = paths[0]
         artifact = await asyncio.to_thread(adapters.inspect_artifact, path, snapshot)
         if not snapshot:
+            from .companions import has_projector_header
+            from .speculation import mtp_role
+
+            header = artifact.get("metadata", {})
+            role = (
+                "projector"
+                if has_projector_header(header)
+                else "draft-head"
+                if mtp_role(header) == "detached-head"
+                else None
+            )
+            if role:
+                for row in rows:
+                    self._set_file(
+                        repo, revision, row["name"], status=row["status"], role=role
+                    )
+                return
+        if not snapshot:
             artifact["sha256"] = digests[0]
         artifact.update(
             id="artifact-" + artifact["sha256"][:20],
@@ -1014,6 +1100,7 @@ class Jobs:
                         "name": r["name"],
                         "size": r.get("size_bytes"),
                         "sha256": r.get("sha256"),
+                        "role": r.get("role"),
                     }
                     for r in rows
                 ],
@@ -1052,6 +1139,7 @@ class Jobs:
         if existing is not None:
             for key in (
                 "group_id",
+                "role",
                 "size_bytes",
                 "sha256",
                 "local_path",

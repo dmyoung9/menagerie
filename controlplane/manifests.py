@@ -52,15 +52,16 @@ from __future__ import annotations
 
 import re
 
+from .companions import is_projector
 from .schema import AcquisitionStatus, DownloadedFile
 
 # Split-GGUF shard naming, matching controlplane.jobs.SPLIT_GGUF.
 SPLIT_GGUF = re.compile(
     r"^(?P<stem>.+)-(?P<index>\d{5})-of-(?P<total>\d{5})\.gguf$", re.IGNORECASE
 )
-# File names that count as downloadable companions (projectors / drafting heads).
+
+# Legacy acquired records may predate role metadata.
 COMPANION = re.compile(r"mmproj", re.IGNORECASE)
-COMPANION_EXT = ".gguf"
 
 
 def downloaded_file_key(repo: str, revision: str, name: str) -> tuple[str, str, str]:
@@ -94,8 +95,9 @@ def build_manifest(
     }
 
 
-def detect_groups(files: list[dict], bundle_map: dict | None = list) -> list[dict]:
+def detect_groups(files: list[dict], bundle_map: dict | None = None) -> list[dict]:
     names = {f["name"] for f in files}
+    roles = {f["name"]: f.get("role") for f in files}
     groups: list[dict] = []
     consumed: set[str] = set()
     bundle_map = dict(bundle_map or {})
@@ -153,10 +155,12 @@ def detect_groups(files: list[dict], bundle_map: dict | None = list) -> list[dic
     for name in sorted(names):
         if name in consumed:
             continue
-        is_companion = (
-            name.lower().endswith(COMPANION_EXT)
-            and COMPANION.search(name.lower()) is not None
-        )
+        is_companion = is_projector(name) or roles.get(name) in {
+            "projector",
+            "projector-candidate",
+            "draft-head",
+            "draft-candidate",
+        }
         groups.append(
             {
                 "id": name,

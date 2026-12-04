@@ -122,3 +122,44 @@ async def test_projector_prefix_reads_only_partial_content():
         assert await header_modalities(client, "https://example.test/partial") == [
             "input_image"
         ]
+
+
+def test_quant_named_directories_are_not_separate_checkpoints():
+    a = "E2B/Q4_K_M/model.gguf"
+    b = "E2B/Q8_0/model.gguf"
+    files_ = files(a, b, "E2B/mmproj-F16.gguf")
+    result = projectors(files_, media_input=True)
+    assert result[0]["matched_weights"] == [a, b]
+    files_.append({"name": "E4B/Q8_0/model.gguf", "size": 100})
+    # Do not infer a match in mixed repositories merely from a generic path.
+    assert "matched_weights" not in projectors(files_, media_input=True)[0]
+
+
+def test_verified_projectors_can_match_header_names_without_similar_filenames():
+    from controlplane.manifests import detect_groups
+
+    entries = files("custom.gguf", "nightly.gguf", "images-sidecar.gguf")
+    entries[2]["role"] = "projector"
+    labels = {
+        "custom.gguf": "gemma-4-E2B-it",
+        "nightly.gguf": "gemma-4-E4B-it",
+        "images-sidecar.gguf": "gemma-4-E2B-it",
+    }
+    (selected,) = projectors(entries, media_input=False, header_names=labels)
+    assert selected["matched_weights"] == ["custom.gguf"]
+    assert selected["match_reason"] == "Model name matches in both GGUF headers"
+    assert [
+        group["name"]
+        for group in detect_groups(entries)
+        if group["kind"] == "companion"
+    ] == ["images-sidecar.gguf"]
+
+
+def test_mxfp4_moe_is_one_precision_of_same_target_not_another_model():
+    variants = [
+        "BF16/Qwen3.5-35B-A3B-BF16-00001-of-00002.gguf",
+        "Qwen3.5-35B-A3B-MXFP4_MOE.gguf",
+        "Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf",
+    ]
+    result = projectors(files(*variants, "mmproj-F16.gguf"), media_input=True)
+    assert result[0]["matched_weights"] == variants

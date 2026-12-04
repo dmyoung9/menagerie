@@ -35,11 +35,9 @@ for (const width of [1440, 390])
       await page.getByRole('button', { name: 'Choose variant' }).click();
       const dialog = page.getByRole('dialog');
       await expect(
-        dialog.getByRole('button', { name: 'BF16', exact: true }),
-      ).toHaveAttribute('aria-pressed', 'true');
-      await expect(
-        dialog.getByRole('button', { name: 'Q4_K', exact: true }),
-      ).toBeDisabled();
+        dialog.getByRole('radio', { name: /model-7B-BF16\.gguf/ }),
+      ).toBeChecked();
+      await expect(dialog.getByRole('radio')).toHaveCount(1);
       await expect(
         dialog.getByText(`${complete ? 2 : 1} of 2 shards`, { exact: true }),
       ).toBeVisible();
@@ -231,4 +229,69 @@ test('a draft head is optional and can be downloaded separately from the project
   )?.body;
   expect(body).toMatchObject({ filename: target, draft: head });
   expect(body).not.toHaveProperty('projector');
+});
+
+test('lists nonstandard and unknown quant builds by exact path, without inventing choices', async ({
+  page,
+  fixture,
+}) => {
+  const files = [
+    { name: 'Q4_K_M/model.gguf', size: 1024 },
+    { name: 'silver-build.gguf', size: 2048, quantization: 'IQ4_XS' },
+    { name: 'custom-artifact.gguf', size: 3072 },
+    { name: 'export/vision-projector.gguf', size: 512, role: 'projector' },
+  ];
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'a'.repeat(40),
+        files,
+        capabilities: {
+          input: ['text', 'image'],
+          evidence: [],
+          dependencies: [
+            {
+              name: files[3].name,
+              size: 512,
+              kind: 'projector',
+              status: 'header-confirmed',
+              matched_weights: [files[1].name],
+              match_reason: 'Matching model filename',
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('/#/models/discover');
+  await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
+  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Choose variant' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio')).toHaveCount(3);
+  await expect(
+    dialog.getByRole('radio', { name: /Q4_K_M\/model\.gguf/ }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole('radio', { name: /silver-build.*IQ4_XS.*GGUF header/ }),
+  ).toBeVisible();
+  const unknown = dialog.getByRole('radio', {
+    name: /custom-artifact.*Quant not identified/,
+  });
+  await unknown.check();
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
+  await dialog.getByRole('radio', { name: /silver-build/ }).check();
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
+    files[3].name,
+  );
+  expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+    true,
+  );
+  await dialog.getByRole('button', { name: 'Download', exact: true }).click();
+  const body = fixture.writes.find((w) => w.path === '/api/downloads')?.body;
+  expect(body).toMatchObject({
+    filename: files[1].name,
+    projector: files[3].name,
+  });
 });
