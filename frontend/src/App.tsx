@@ -289,7 +289,6 @@ export default function App() {
     }),
     [samples, setSamples] = useState<MetricSample[]>([]),
     [events, setEvents] = useState<OperationEvent[]>([]);
-  const [connection, setConnection] = useState(false);
   const [modal, setModal] = useState<ModalState | null>(null),
     [modalError, setModalError] = useState(''),
     [revisionConflict, setRevisionConflict] = useState(false),
@@ -344,9 +343,19 @@ export default function App() {
         if (key === 'status' && value && s.status.data?.host) {
           const fetched = value as AppStatus;
           const previous = s.status.data.host;
-          if ((previous.ts ?? 0) > (fetched.host.ts ?? 0))
+          if (
+            (previous.ts ?? 0) > (fetched.host.ts ?? 0) ||
+            (previous.ts === fetched.host.ts &&
+              previous.stale === fetched.host.stale)
+          )
             payload = { ...fetched, host: previous };
         }
+        if (
+          s[key].updatedAt !== null &&
+          !s[key].error &&
+          JSON.stringify(s[key].data) === JSON.stringify(payload)
+        )
+          return s;
         return {
           ...s,
           [key]: {
@@ -401,10 +410,11 @@ export default function App() {
     };
     const wake = () => {
       if (document.visibilityState === 'hidden') return;
-      due('status', 500);
-      due('jobs', 500);
-      if (currentPage.current === 'models') due('models', 500);
-      if (currentPage.current === 'settings') due('runtimes', 500);
+      void fetchSlice('status', false);
+      void fetchSlice('jobs', false);
+      if (currentPage.current === 'models') void fetchSlice('models', false);
+      if (currentPage.current === 'settings')
+        void fetchSlice('runtimes', false);
     };
     void fetchSlice('status', false);
     const warm = window.setTimeout(poll, 400);
@@ -417,11 +427,7 @@ export default function App() {
     const retryIds = retries.current;
     const failureCounts = failures.current;
     const stream = new EventSource('/api/events/stream');
-    stream.onopen = () => {
-      setConnection(true);
-      due('status', 1800);
-    };
-    stream.onerror = () => setConnection(false);
+    stream.onopen = () => due('status', 1800);
     stream.addEventListener('telemetry', (e) => {
       try {
         const value: unknown = JSON.parse((e as MessageEvent<string>).data);
@@ -653,11 +659,9 @@ export default function App() {
           : 'Up to date';
   const connLabel = slices.status.error
     ? 'Reconnecting'
-    : connection
+    : status
       ? 'Connected'
-      : status
-        ? 'Connected via polling'
-        : 'Connecting';
+      : 'Connecting';
   const connectionIconClass = slices.status.error
     ? 'caution'
     : status
@@ -799,6 +803,8 @@ export default function App() {
   }, [engineDetour, slices.runtimes.data, resumePool]);
   const [deploymentWorkspace, setDeploymentWorkspace] = useState(false);
   const newDeployment = (modelId?: string, poolId?: string) => {
+    if (slices.models.updatedAt === null) void fetchSlice('models', false);
+    if (slices.runtimes.updatedAt === null) void fetchSlice('runtimes', false);
     setDeploymentWorkspace(false);
     open({ type: 'wizard', modelId, poolId });
   };
@@ -923,48 +929,62 @@ export default function App() {
           </a>
         </div>
         <div className="mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-20 sm:p-6 lg:p-10">
-          {(modal?.type === 'wizard' || suspendedWizard) && (
-            <DeploymentWizard
-              data={data}
-              workspace={deploymentWorkspace}
-              openWorkspace={() => setDeploymentWorkspace(true)}
-              modelId={
-                modal?.type === 'wizard'
-                  ? modal.modelId
-                  : suspendedWizard?.modelId
-              }
-              poolId={
-                modal?.type === 'wizard'
-                  ? modal.poolId
-                  : suspendedWizard?.poolId
-              }
-              suspended={modal?.type !== 'wizard'}
-              close={() => {
-                setSuspendedWizard(null);
-                close();
-              }}
-              acquireModel={(local) => {
-                if (modal?.type === 'wizard') setSuspendedWizard(modal);
-                close();
-                go(local ? 'models' : 'models/discover');
-                if (local) open({ type: 'local-model', path: '' });
-              }}
-              installEngine={() => {
-                if (modal?.type === 'wizard') setSuspendedWizard(modal);
-                setEngineDetour({
-                  returnTo: window.location.hash.slice(2) || 'deployments',
-                  target: 'model',
-                });
-                close();
-                go('settings/engines');
-              }}
-              created={(row) => {
-                setSuspendedWizard(null);
-                completed('Deployment created', affectedSlices('deployments'));
-                go('deployments/' + row.id);
-              }}
-            />
-          )}
+          {modal?.type === 'wizard' &&
+            (slices.models.updatedAt === null ||
+              slices.runtimes.updatedAt === null) && (
+              <div role="status" className="mb-4 text-sm text-muted-foreground">
+                {slices.models.error || slices.runtimes.error
+                  ? 'Waiting for deployment inventory · retrying automatically'
+                  : 'Loading models and engines for deployment…'}
+              </div>
+            )}
+          {(modal?.type === 'wizard' || suspendedWizard) &&
+            slices.models.updatedAt !== null &&
+            slices.runtimes.updatedAt !== null && (
+              <DeploymentWizard
+                data={data}
+                workspace={deploymentWorkspace}
+                openWorkspace={() => setDeploymentWorkspace(true)}
+                modelId={
+                  modal?.type === 'wizard'
+                    ? modal.modelId
+                    : suspendedWizard?.modelId
+                }
+                poolId={
+                  modal?.type === 'wizard'
+                    ? modal.poolId
+                    : suspendedWizard?.poolId
+                }
+                suspended={modal?.type !== 'wizard'}
+                close={() => {
+                  setSuspendedWizard(null);
+                  close();
+                }}
+                acquireModel={(local) => {
+                  if (modal?.type === 'wizard') setSuspendedWizard(modal);
+                  close();
+                  go(local ? 'models' : 'models/discover');
+                  if (local) open({ type: 'local-model', path: '' });
+                }}
+                installEngine={() => {
+                  if (modal?.type === 'wizard') setSuspendedWizard(modal);
+                  setEngineDetour({
+                    returnTo: window.location.hash.slice(2) || 'deployments',
+                    target: 'model',
+                  });
+                  close();
+                  go('settings/engines');
+                }}
+                created={(row) => {
+                  setSuspendedWizard(null);
+                  completed(
+                    'Deployment created',
+                    affectedSlices('deployments'),
+                  );
+                  go('deployments/' + row.id);
+                }}
+              />
+            )}
           {!(modal?.type === 'wizard' && deploymentWorkspace) && (
             <>
               {!detail &&
