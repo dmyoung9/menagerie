@@ -6,6 +6,21 @@ import re
 import time
 from collections import OrderedDict
 
+OPTION = "menagerie-expert-activity"
+ALIASES_ENV = "MENAGERIE_EXPERT_ALIASES"
+
+
+def accepts(artifact):
+    """First capture ABI: the verified 40-layer, top-8 Qwen MoE family."""
+    arch = artifact.get("architecture")
+    meta = artifact.get("metadata", {})
+    return (
+        arch == "qwen35moe"
+        and meta.get(f"{arch}.block_count") == 41
+        and meta.get(f"{arch}.expert_count") == 256
+        and meta.get(f"{arch}.expert_used_count") == 8
+    )
+
 
 def _integer(value, minimum, maximum):
     return type(value) is int and minimum <= value <= maximum
@@ -175,7 +190,9 @@ class WorkerReports:
         self._workers.move_to_end(alias)
         if len(self._workers) > 128:
             self._workers.popitem(last=False)
-        sample = self.recent(port, now)
+        sample = self._reports.get(port)
         if sample is not None and (cutoff is None or sample["captured_at"] > cutoff):
+            # Keep the last recorded view stable while the same worker is
+            # resident. The UI determines whether this timestamp is still live.
             return sample
         return None

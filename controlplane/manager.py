@@ -1230,7 +1230,7 @@ class Manager:
                     and runtime.get("capabilities", {})
                     .get("mechanisms", {})
                     .get("expert_activity")
-                    and d["profile_snapshot"]["config"].get("menagerie-expert-activity")
+                    and d["profile_snapshot"]["config"].get(expert_activity.OPTION)
                     is True
                 ):
                     activity = reports.for_model(

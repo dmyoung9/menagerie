@@ -62,6 +62,8 @@ def test_sleep_on_same_port_requires_fresh_report(monkeypatch):
     new = before | {"captured_at": now}
     assert reports.feed(frame + json.dumps(new))
     assert reports.for_model("model-a", 52123, resident=True) == new
+    assert reports.recent(52123, now=now + 30) is None
+    assert reports.for_model("model-a", 52123, resident=True, now=now + 30) == new
 
 
 def test_return_to_model_on_new_port_never_pulls_old_worker_data(monkeypatch):
@@ -107,3 +109,96 @@ def test_runtime_log_framing_drops_oversized_telemetry_tail():
         b"keep this line"
     ]
     assert list(lines.finish()) == []
+
+
+def test_expert_option_requires_compatible_runtime_model_and_one_slot():
+    from controlplane import adapters, runtime_protocol
+
+    option = expert_activity.OPTION
+    flags = [option, "parallel", "models-preset", "models-autoload", "models-max"]
+    runtime = {
+        "engine": "llama.cpp",
+        "execution_kind": "native",
+        "capabilities": {"flags": flags, "formats": ["gguf"]},
+    }
+    model = {
+        "format": "gguf",
+        "architecture": "qwen35moe",
+        "metadata": {
+            "qwen35moe.block_count": 41,
+            "qwen35moe.expert_count": 256,
+            "qwen35moe.expert_used_count": 8,
+        },
+    }
+    profile = {"config": {option: True, "parallel": 1}, "raw_args": []}
+    assert runtime_protocol.mechanisms(runtime, flags)["expert_activity"]
+    assert not runtime_protocol.mechanisms(runtime, flags[1:])["expert_activity"]
+    assert not adapters.validate_profile(profile, model, runtime)
+    assert any(
+        "these weights" in error
+        for error in adapters.validate_profile(
+            profile, model | {"architecture": "dense"}, runtime
+        )
+    )
+    assert any(
+        "one parallel slot" in error
+        for error in adapters.validate_profile(
+            profile | {"config": {option: True, "parallel": 2}}, model, runtime
+        )
+    )
+    assert any(
+        "experimental CUDA runtime" in error
+        for error in adapters.validate_profile(
+            profile, model, runtime | {"execution_kind": "docker"}
+        )
+    )
+
+
+def test_router_config_arms_only_enabled_alias_and_never_passes_internal_option(
+    tmp_path,
+):
+    from controlplane import runtime_pool
+
+    class Store:
+        root = tmp_path
+
+        def get(self, kind, key):
+            if kind == "artifact":
+                return {"local_path": "/models/synthetic.gguf", "id": key}
+            return {
+                "execution_kind": "native",
+                "executable": "/bin/example",
+                "capabilities": {
+                    "mechanisms": {"router": True, "expert_activity": True}
+                },
+            }
+
+    def member(alias, enabled):
+        return {
+            "id": alias,
+            "alias": alias,
+            "profile_snapshot": {
+                "artifact_id": "weights",
+                "runtime_id": "experimental",
+                "config": {expert_activity.OPTION: enabled},
+            },
+        }
+
+    unit = {
+        "engine_pool": True,
+        "runtime_id": "experimental",
+        "port": 9000,
+        "residency": "on-demand",
+        "idle_timeout": 0,
+        "allow_eviction": True,
+        "members": [member("instrumented", True), member("ordinary", False)],
+    }
+    launch = runtime_pool.launch_spec(
+        unit, Store(), {"env": {}}, {"gpu_headroom_mib": 0}, "instrumented"
+    )
+    assert launch["env"][expert_activity.ALIASES_ENV] == "instrumented"
+    assert (
+        expert_activity.OPTION
+        not in (tmp_path / "deployments/instrumented/models.ini").read_text()
+    )
+    assert all(expert_activity.OPTION not in arg for arg in launch["argv"])

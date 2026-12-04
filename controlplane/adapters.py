@@ -12,10 +12,11 @@ from pathlib import Path
 
 import psutil
 
-from . import runtime_protocol, templates
+from . import expert_activity, runtime_protocol, templates
 from .schema import ParameterPresentation
 
 FIELDS = {
+    expert_activity.OPTION: {"type": "boolean", "label": "Sample expert activity"},
     "mmproj": {"type": "string", "label": "Multimodal projector path"},
     "ctx-size": {
         "type": "integer",
@@ -171,6 +172,10 @@ FIELDS = {
     },
 }
 OPTION_HELP = {
+    expert_activity.OPTION: (
+        "Show a sampled heatmap of expert selections during inference. "
+        "Off by default. Supports one slot on the experimental CUDA runtime."
+    ),
     "fit": "Let the engine adjust unspecified settings to available device memory. Explicit overrides still constrain fitting.",
     "fit-target": "Free memory to leave on each device, in MiB. A larger margin leaves more room for the desktop or other models; comma-separated values set different device margins.",
     "fit-ctx": "Smallest context automatic fitting may choose. Raise this when your workload needs a minimum usable context.",
@@ -754,11 +759,28 @@ def validate_profile(profile, artifact, runtime, selection=None):
                 errors.append(f"{k} is outside the typed range")
         if field.get("choices") and v not in field["choices"]:
             errors.append(f"Invalid {k}")
+    option = profile["config"].get(expert_activity.OPTION)
+    if option is not None and type(option) is not bool:
+        errors.append("Sample expert activity requires a boolean setting")
+    if option is True:
+        if not runtime_protocol.mechanisms(runtime, flags)["expert_activity"]:
+            errors.append(
+                "Sample expert activity requires the compatible experimental CUDA runtime"
+            )
+        if not expert_activity.accepts(artifact):
+            errors.append(
+                "This experimental runtime cannot sample experts for these weights"
+            )
+        if profile["config"].get("parallel") != 1:
+            errors.append("Sample expert activity requires exactly one parallel slot")
     for arg in profile["raw_args"]:
         if (
             "\x00" in arg
             or arg.startswith("-")
-            and arg.lstrip("-").split("=")[0] in OWNED | IGNORED
+            and arg.lstrip("-").split("=")[0]
+            in OWNED
+            | IGNORED
+            | {expert_activity.OPTION, "no-" + expert_activity.OPTION}
         ):
             errors.append("Advanced flags may not override supervisor-owned options")
     config = profile["config"]
@@ -959,7 +981,7 @@ def launch_spec(deployment, profile, artifact, runtime, workdir, store):
     if template_info and container:
         extra_mounts.append((template_info["native"], template_info["container"]))
     for key, value in sorted(profile["config"].items()):
-        if key == "metrics":
+        if key in {"metrics", expert_activity.OPTION}:
             continue
         if container and key in {
             "mmproj",

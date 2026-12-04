@@ -40,6 +40,37 @@ thread_local std::array<std::array<unsigned short,256>,max_layers> counts{};
 thread_local std::array<int,max_layers> layer_rows{};
 thread_local std::chrono::steady_clock::time_point last_emit {};
 const char * trace_path=nullptr;
+bool managed_capture=false;
+bool managed_worker() {
+    const char * allowed=std::getenv("MENAGERIE_EXPERT_ALIASES");
+    if (!allowed || !*allowed || !std::getenv("LLAMA_SERVER_ROUTER_PORT")) return false;
+    std::array<char, 65536> command{};
+    const int fd=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC);
+    if(fd<0) return false;
+    size_t length=0;
+    while(length<command.size()) {
+        const auto read_size=read(fd,command.data()+length,command.size()-length);
+        if(read_size<=0) break;
+        length+=size_t(read_size);
+    }
+    close(fd);
+    if(length==0 || length==command.size() || command[length-1]!=0) return false;
+    bool expect_alias=false;
+    for(size_t offset=0;offset<length;) {
+        std::string_view token(command.data()+offset);
+        offset+=token.size()+1;
+        if(!expect_alias) { expect_alias=token=="--alias"; continue; }
+        std::string_view aliases(allowed);
+        while(!aliases.empty()) {
+            size_t sep=aliases.find(',');
+            if(aliases.substr(0,sep)==token) return true;
+            if(sep==aliases.npos) break;
+            aliases.remove_prefix(sep+1);
+        }
+        return false;
+    }
+    return false;
+}
 std::string arm_path;
 
 template<class T> T library(const char * path,const char * symbol) {
@@ -86,7 +117,7 @@ void accumulate(int layer,const int32_t * ids,size_t width,void*) {
 }
 void flush_trace() {
     auto now=std::chrono::steady_clock::now();
-    if(!trace_path || completed_samples<1) return;
+    if((!trace_path && !managed_capture) || completed_samples<1) return;
     if(completed_samples<24 && now-last_emit<std::chrono::milliseconds(350)) return;
     int verified=0;
     for(size_t l=0;l<max_layers;++l) if(layer_rows[l]==completed_samples) ++verified;
@@ -95,7 +126,7 @@ void flush_trace() {
         if(completed_samples>=24) { counts={}; layer_rows={}; completed_samples=0; }
         return;
     }
-    const bool stderr_mode=std::getenv("M43_EXPERT_TO_STDERR")!=nullptr;
+    const bool stderr_mode=managed_capture || std::getenv("M43_EXPERT_TO_STDERR")!=nullptr;
     FILE * stream=stderr;
     if(!stderr_mode) {
         const int fd=open(trace_path,O_WRONLY|O_APPEND|O_CLOEXEC|O_NOFOLLOW);
@@ -106,8 +137,9 @@ void flush_trace() {
         flockfile(stream);
         std::fputs("MENAGERIE_EXPERT_V1 ",stream);
     }
-    std::fprintf(stream,"{\"captured_at\":%lld,\"sampled_steps\":%d,\"experts_per_layer\":256,\"top_k\":8,\"layers\":[",
-        static_cast<long long>(std::time(nullptr)),completed_samples);
+    std::fprintf(stream,"{\"captured_at\":%.3f,\"sampled_steps\":%d,\"experts_per_layer\":256,\"top_k\":8,\"layers\":[",
+        std::chrono::duration<double>(
+            std::chrono::system_clock::now().time_since_epoch()).count(),completed_samples);
     const char * lsep="";
     for(size_t l=0;l<max_layers;++l) {
         if(layer_rows[l]!=completed_samples) continue;
@@ -143,6 +175,26 @@ extern "C" bool ggml_backend_sched_alloc_graph(ggml_backend_sched_t scheduler,gg
     static auto original=next<decltype(&ggml_backend_sched_alloc_graph)>("ggml_backend_sched_alloc_graph");
     trace_path=std::getenv("M43_NATIVE_EXPERT_TRACE");
     if(trace_path && arm_path.empty()) arm_path=std::string(trace_path)+".armed";
+    static const bool managed_match=managed_worker();
+    if(managed_match && !memory) {
+        static const bool single_device=[] {
+            int count=0;
+            return cudaGetDeviceCount(&count)==cudaSuccess && count==1;
+        }();
+        if(single_device && cudaMallocHost(reinterpret_cast<void**>(&memory),
+                max_layers*max_top*sizeof(int32_t))==cudaSuccess) {
+            if(cudaMalloc(reinterpret_cast<void**>(&device_stage),
+                    max_layers*max_top*sizeof(int32_t))==cudaSuccess &&
+                    cudaMemset(device_stage,0xff,max_layers*max_top*sizeof(int32_t))==cudaSuccess) {
+                managed_capture=true;
+            } else {
+                if(device_stage) cudaFree(device_stage);
+                cudaFreeHost(memory);
+                device_stage=nullptr;
+                memory=nullptr;
+            }
+        }
+    }
     if(trace_path && !memory) m43_observe_moe_graph(nullptr,nullptr);
     return original(scheduler,graph);
 }
@@ -184,9 +236,9 @@ void ggml_cuda_op_topk_moe(ggml_backend_cuda_context & ctx,const ggml_tensor * l
 extern "C" enum ggml_status ggml_backend_sched_graph_compute_async(ggml_backend_sched_t scheduler,ggml_cgraph * graph) {
     static auto original=next<decltype(&ggml_backend_sched_graph_compute_async)>("ggml_backend_sched_graph_compute_async");
     // Classify every execution, not just the first use of a reused graph.
-    native_single=trace_path && decode_graph(graph);
+    native_single=(trace_path || managed_capture) && decode_graph(graph);
     const bool native_sample=native_single && (native_single_steps++ % 8 == 0) &&
-        !arm_path.empty() && access(arm_path.c_str(),F_OK)==0;
+        (managed_capture || (!arm_path.empty() && access(arm_path.c_str(),F_OK)==0));
     if (native_sample) pending_layers={};
     auto status=original(scheduler,graph);
     if(status!=GGML_STATUS_SUCCESS || (!callback && !native_sample) || copy_failures || !has_stream) return status;

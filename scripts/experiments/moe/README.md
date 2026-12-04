@@ -39,3 +39,27 @@ runtime log. This proof is not a supported or installed deployment path:
 production still needs a reviewed opt-in runtime/observer bootstrapping method
 and tests for partial sampling, cancellation, overlapping requests, and
 non-CUDA/unfused execution.
+
+
+## Version-locked opt-in runtime
+
+`build_expert_runtime.py` creates a separate local runtime launcher from the
+pinned Linux x86_64 CUDA distribution and source headers for b12973. It verifies
+the engine and key library hashes and compiles a shim against the pinned ABI.
+The output must be a new directory. It does not download, register or enable
+anything. Do not use this launcher as a general-purpose engine distribution.
+
+Once registered as a separate trusted native llama.cpp runtime, its probe
+exposes **Sample expert activity** for the matching Qwen GGUF and one explicit
+parallel slot. Applying the option uses the regular deployment review flow.
+Menagerie passes an allowlist of enabled model aliases to its own pool launcher;
+the probe checks the exact worker alias before any capture allocation. An empty
+allowlist launches stock with no shim. The setting never passes through as an
+unknown llama.cpp CLI flag. Model or build changes need new qualification.
+
+The receiver keeps only validated counts and the currently loaded worker's
+last sample. Disabled or other deployments do not show it. Samples do not go
+into the persisted runtime log or session history. Capture is supported only
+for the validated fused CUDA path with one visible device; an unsupported
+path can have no samples rather than estimated selections. Do not claim
+concurrent-slot, multi-device, CPU, or unfused capture support.

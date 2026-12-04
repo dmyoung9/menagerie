@@ -53,3 +53,37 @@ test('expert activity shows the compact heatmap and exact counts for the selecte
   await page.goto('/#/deployments/idle');
   await expect(card).toHaveCount(0); // No expert data from a sibling may appear.
 });
+
+test('only a compatible deployment can opt in, and saving preserves other settings', async ({
+  page,
+  fixture,
+}) => {
+  await page.goto('/#/deployments/idle/configuration');
+  const toggle = page.getByRole('checkbox', { name: 'Sample expert activity' });
+  await expect(toggle).toHaveCount(0);
+  fixture.registry.models[0].architecture = 'qwen35moe';
+  fixture.registry.models[0].metadata = {
+    'qwen35moe.block_count': 41,
+    'qwen35moe.expert_count': 256,
+    'qwen35moe.expert_used_count': 8,
+  };
+  fixture.registry.runtimes[0].capabilities!.schema![
+    'menagerie-expert-activity'
+  ] = { type: 'boolean', label: 'Sample expert activity' };
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  await page
+    .getByRole('button', { name: 'Apply and Reload', exact: true })
+    .click();
+  await expect
+    .poll(() =>
+      fixture.writes.some(
+        ({ body }) =>
+          JSON.stringify(body).includes('"menagerie-expert-activity":true') &&
+          JSON.stringify(body).includes('"ctx-size":8192'),
+      ),
+    )
+    .toBe(true);
+});

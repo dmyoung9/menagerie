@@ -5,6 +5,8 @@ Capabilities describe advertised mechanisms, not successful hardware acceptance.
 
 from dataclasses import dataclass
 
+from . import expert_activity
+
 
 @dataclass(frozen=True)
 class Protocol:
@@ -29,6 +31,12 @@ def mechanisms(runtime, flags):
         "fit": llama and "fit" in flags,
         "native_idle_sleep": llama and "sleep-idle-seconds" in flags,
         "router": llama and {"models-preset", "models-autoload", "models-max"} <= flags,
+        "expert_activity": (
+            llama
+            and runtime.get("execution_kind") == "native"
+            and expert_activity.OPTION in flags
+            and {"models-preset", "models-autoload", "models-max"} <= flags
+        ),
         "router_memory": llama and "models-memory-margin" in flags,
         "device_selection": "device" in flags,
         "evidence": "installed executable help; behavior requires launch verification",

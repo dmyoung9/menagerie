@@ -7,7 +7,7 @@ import configparser
 import io
 import json
 
-from . import templates
+from . import expert_activity, templates
 
 
 def validate(unit, store):
@@ -42,6 +42,16 @@ def validate(unit, store):
             errors.append(
                 "Runtime pools require named configuration options rather than raw arguments"
             )
+        if profile.get("config", {}).get(expert_activity.OPTION) is True:
+            runtime = store.get("runtime", profile["runtime_id"])
+            if (
+                not runtime.get("capabilities", {})
+                .get("mechanisms", {})
+                .get("expert_activity")
+            ):
+                errors.append(
+                    "Sample expert activity requires the compatible experimental CUDA runtime"
+                )
         shared = {
             "models-preset",
             "models-dir",
@@ -68,7 +78,11 @@ def preset(unit, store):
     for member in unit["members"]:
         profile = member["profile_snapshot"]
         artifact = store.get("artifact", profile["artifact_id"])
-        values = {"model": artifact["local_path"]} | profile["config"]
+        values = {"model": artifact["local_path"]} | {
+            key: value
+            for key, value in profile["config"].items()
+            if key != expert_activity.OPTION
+        }
         selection = templates.effective_selection(member, artifact, store)
         if selection.get("source") not in (None, "automatic") and selection.get(
             "asset"
@@ -115,6 +129,13 @@ def launch_spec(unit, store, spec, settings, member_id):
     cache.mkdir(exist_ok=True)
     # Presets supplement the default cache; a private cache preserves membership.
     spec["env"]["LLAMA_CACHE"] = str(cache)
+    aliases = [
+        member["alias"]
+        for member in unit["members"]
+        if member["profile_snapshot"]["config"].get(expert_activity.OPTION) is True
+    ]
+    if aliases:
+        spec["env"][expert_activity.ALIASES_ENV] = ",".join(aliases)
     path = folder / "models.ini"
     if member_id == owner["id"]:
         path.write_text(preset(unit, store), encoding="utf-8")

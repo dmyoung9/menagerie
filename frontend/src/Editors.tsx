@@ -73,6 +73,8 @@ import {
 import { capabilityPreview } from './contracts';
 import type { CapabilityPreview, TemplateSelection } from './types';
 
+const EXPERT_ACTIVITY = 'menagerie-expert-activity';
+
 const RESOURCE_PRIMARY = [
   'ctx-size',
   'max-model-len',
@@ -210,6 +212,14 @@ export function ConfigurationFields({
       : runtime?.capabilities?.schema),
   };
   const { context: modelContext, layers } = artifactLimits(artifact);
+  const expertModel =
+    artifact?.architecture === 'qwen35moe' &&
+    artifact.metadata?.['qwen35moe.block_count'] === 41 &&
+    artifact.metadata?.['qwen35moe.expert_count'] === 256 &&
+    artifact.metadata?.['qwen35moe.expert_used_count'] === 8;
+  const expertActivity =
+    (schema[EXPERT_ACTIVITY] && expertModel) ||
+    value.config[EXPERT_ACTIVITY] === true;
   for (const key of ['ctx-size', 'max-model-len'])
     if (schema[key] && modelContext)
       schema[key] = {
@@ -333,6 +343,7 @@ export function ConfigurationFields({
     ...MODEL_KEYS,
     ...RESOURCE_KEYS,
     ...GENERATION_KEYS,
+    EXPERT_ACTIVITY,
   ]);
   const otherKeys = Object.keys(schema).filter((key) => !groupedKeys.has(key));
 
@@ -784,6 +795,39 @@ export function ConfigurationFields({
       </SettingsSection>
 
       {forecast && <div className="configuration-card-wide">{forecast}</div>}
+
+      {expertActivity && (
+        <SettingsSection
+          name="expert-activity"
+          title="Expert activity"
+          description="See which experts this model selects."
+          hidden={!matches('Expert activity MoE heatmap routing CUDA')}
+        >
+          <label className="inline-flex w-fit cursor-pointer items-center gap-3 text-sm font-medium">
+            <Checkbox
+              aria-label="Sample expert activity"
+              checked={value.config[EXPERT_ACTIVITY] === true}
+              disabled={
+                value.config[EXPERT_ACTIVITY] !== true &&
+                (!expertModel ||
+                  !schema[EXPERT_ACTIVITY] ||
+                  value.config.parallel !== 1)
+              }
+              onCheckedChange={(checked) =>
+                setConfig(EXPERT_ACTIVITY, checked ? true : undefined)
+              }
+            />
+            Sample expert activity
+          </label>
+          <p className="text-muted-foreground text-sm">
+            {!expertModel || !schema[EXPERT_ACTIVITY]
+              ? 'This configuration cannot capture expert activity. Turn it off to apply.'
+              : value.config.parallel !== 1
+                ? 'Set Parallel slots to 1 to use expert sampling.'
+                : 'Adds a sampled heatmap to Deployment Details. It records counts, not prompts or tokens, and can slightly slow generation. Applies on the next load.'}
+          </p>
+        </SettingsSection>
+      )}
 
       <SettingsSection
         name="generation"
