@@ -20,3 +20,10 @@ cancellation, warm/idle transitions, parallel inference, any unfused/CPU
 routing path, and per-model isolation. Unsupported paths must report no data,
 not guesses. The UI requires whitelisted per-layer counts, which must not be
 presented as offload or cache placement. Do not retain prompts or token IDs.
+
+A batched readback variant stages routing IDs on device and enqueues one
+device-to-host transfer only for the sampled step. It was checked against
+immediate per-layer host readback and the uninstrumented executable in a
+short GPU decode experiment. The timing comparison is not an acceptance
+benchmark: repeat it at operating context sizes and under production
+concurrency, and verify behavior through the serving protocol before shipping.
