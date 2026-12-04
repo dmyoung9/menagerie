@@ -78,14 +78,54 @@ def sanitize(value):
 _MARKER = re.compile(r"^\[\s*(\d{1,5})\]\s+MENAGERIE_EXPERT_V1 ")
 
 
+_LOG_LIMIT = 16 * 1024
+_REPORT_LIMIT = 96 * 1024
+
+
+class RuntimeLines:
+    """Bound the log stream without leaking oversized telemetry fragments."""
+
+    def __init__(self):
+        self.pending = b""
+        self.discarding = False
+
+    def feed(self, chunk):
+        self.pending += chunk
+        while self.pending:
+            end = self.pending.find(b"\n")
+            if self.discarding:
+                self.pending = self.pending[end + 1 :] if end >= 0 else b""
+                self.discarding = end < 0
+                continue
+            tagged = _MARKER.match(self.pending[:64].decode(errors="replace"))
+            limit = _REPORT_LIMIT if tagged else _LOG_LIMIT
+            if end >= 0 and end <= limit:
+                line, self.pending = self.pending[:end], self.pending[end + 1 :]
+                yield line
+            elif len(self.pending) > limit:
+                if tagged:
+                    self.discarding = True
+                else:
+                    line, self.pending = self.pending[:limit], self.pending[limit:]
+                    yield line
+            else:
+                break
+
+    def finish(self):
+        if not self.discarding and self.pending:
+            yield self.pending
+        self.pending = b""
+
+
 class WorkerReports:
     def __init__(self):
         self._reports = OrderedDict()
+        self._workers = OrderedDict()
 
     def feed(self, line):
         if not (match := _MARKER.match(line)):
             return False
-        if len(line) > 16000:
+        if len(line) > _REPORT_LIMIT:
             return True
         port = int(match[1])
         if not 1 <= port <= 65535:
@@ -116,5 +156,26 @@ class WorkerReports:
         now = time.time() if now is None else now
         return report if 0 <= now - report["captured_at"] <= 8 else None
 
-    def clear(self, port):
-        self._reports.pop(port, None)
+    def for_model(self, alias, port, *, resident, now=None):
+        """Only surface reports from the current observed residency.
+
+        A sleeping worker can wake on the same port. Keep a per-model time
+        barrier through that transition, including for late log delivery.
+        """
+        now = time.time() if now is None else now
+        previous = self._workers.get(alias)
+        previous_port, cutoff = previous if previous is not None else (None, None)
+        if not resident or port is None:
+            if previous_port is not None:
+                self._reports.pop(previous_port, None)
+            port, cutoff = None, now
+        elif previous_port is not None and previous_port != port:
+            self._reports.pop(previous_port, None)
+        self._workers[alias] = (port, cutoff)
+        self._workers.move_to_end(alias)
+        if len(self._workers) > 128:
+            self._workers.popitem(last=False)
+        sample = self.recent(port, now)
+        if sample is not None and (cutoff is None or sample["captured_at"] > cutoff):
+            return sample
+        return None

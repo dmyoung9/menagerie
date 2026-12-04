@@ -1125,7 +1125,7 @@ class Manager:
 
     async def capture_log(self, ident, proc, path):
         # Bound both disk and line buffers. Do not persist prompts or credential values deliberately.
-        pending = b""
+        lines = expert_activity.RuntimeLines()
         placement = memory_placement.PrismPlacement()
         reports = expert_activity.WorkerReports()
         self.worker_placements[ident] = placement
@@ -1140,15 +1140,10 @@ class Manager:
 
         try:
             while chunk := await proc.stdout.read(8192):
-                pending += chunk
-                while b"\n" in pending or len(pending) > 16384:
-                    if b"\n" in pending:
-                        line, pending = pending.split(b"\n", 1)
-                    else:
-                        line, pending = pending[:16384], pending[16384:]
+                for line in lines.feed(chunk):
                     record(line)
-            if pending:
-                record(pending)
+            for line in lines.finish():
+                record(line)
         finally:
             if self.worker_placements.get(ident) is placement:
                 self.worker_placements.pop(ident, None)
@@ -1229,18 +1224,18 @@ class Manager:
                     "observed_at": time.time(),
                 }
                 port_number = memory_placement.prism_worker_port(model)
+                reports = self.expert_reports.get(unit["member_ids"][0])
                 if (
-                    observation["residency"] == "resident"
+                    reports is not None
                     and runtime.get("capabilities", {})
                     .get("mechanisms", {})
                     .get("expert_activity")
                     and d["profile_snapshot"]["config"].get("menagerie-expert-activity")
                     is True
                 ):
-                    activity = expert_activity.sanitize(model.get("expert_activity"))
-                    reports = self.expert_reports.get(unit["member_ids"][0])
-                    if activity is None and reports is not None:
-                        activity = reports.recent(port_number)
+                    activity = reports.for_model(
+                        d["alias"], port_number, resident=state == "loaded"
+                    )
                     if activity:
                         observation["expert_activity"] = activity
                 placement = self.worker_placements.get(unit["member_ids"][0])
@@ -1268,7 +1263,14 @@ class Manager:
                     session = self.store.get("session", saved["session_id"])
                     self.store.put(
                         "session",
-                        session | {"runtime_observation": observation},
+                        session
+                        | {
+                            "runtime_observation": {
+                                key: value
+                                for key, value in observation.items()
+                                if key != "expert_activity"
+                            }
+                        },
                         historical=False,
                     )
                 if (
