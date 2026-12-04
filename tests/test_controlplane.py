@@ -361,6 +361,28 @@ async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
                 "prefill_tok_s": None,
                 "generation_tok_s": 99,
             }
+            m.inflight["a"] = 1
+            m.inflight["b"] = 1
+            for ident, rate in (("a", 17), ("b", 73)):
+                m.slot_throughput[ident] = {
+                    "deployment_id": ident,
+                    "prefill_tok_s": None,
+                    "generation_tok_s": rate,
+                    "ts": now,
+                }
+                m.decode_trends.add(ident, now, rate, "slots")
+            scoped = (await c.get("/api/deployments/a/throughput/current")).json()
+            assert scoped["inflight"] == 1
+            assert scoped["current"]["generation_tok_s"] == 17
+            assert scoped["current"]["deployment_id"] == "a"
+            assert scoped["last"]["generation_tok_s"] == 40
+            assert scoped["trend"] == [{"ts": now, "rate": 17, "segment": 0}]
+            m.release({"id": "a"})
+            m.release({"id": "b"})
+            idle = (await c.get("/api/deployments/a/throughput/current")).json()
+            assert idle["inflight"] == 0 and idle["current"] is None
+            assert idle["last"] == scoped["last"]
+            assert idle["trend"] == scoped["trend"]
             sibling = (await c.get("/api/deployments/b/throughput")).json()
             assert sibling == [
                 {"ts": now, "prefill_tok_s": None, "generation_tok_s": 99}

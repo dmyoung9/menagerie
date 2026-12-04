@@ -497,6 +497,13 @@ const modelRequestThroughput = d.object<T.ModelRequestThroughput>({
   ...requestThroughputFields,
   deployment_id: d.string,
 });
+export const deploymentThroughput = d.object<T.DeploymentThroughput>({
+  inflight: d.number,
+  current: d.nullable(modelRequestThroughput),
+  last: d.nullable(modelRequestThroughput),
+  sampled_at: d.number,
+  trend: d.array(d.object({ ts: d.number, rate: d.number, segment: d.number })),
+});
 export const status = d.object<T.AppStatus>({
   version: d.string,
   csrf_token: d.string,

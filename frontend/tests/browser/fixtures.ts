@@ -318,6 +318,14 @@ export const test = base.extend<{ fixture: Fixture }>({
             { ...fixture.host, ts: fixture.host.ts - 60 },
             fixture.host,
           ]);
+        if (path.endsWith('/throughput/current'))
+          return send({
+            inflight: 0,
+            current: null,
+            last: null,
+            sampled_at: fixture.host.ts,
+            trend: [],
+          });
         if (path.endsWith('/performance') || path.endsWith('/throughput'))
           return send([]);
         if (path === '/api/settings' && body) return send(body);

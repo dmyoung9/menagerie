@@ -114,14 +114,22 @@ def capture_request_timings(record, timings):
                 record[field] = rate
 
 
-def latest_request_throughput(store):
+def latest_request_throughput(store, deployment_id=None):
     """Return only recent, measured timings; do not expose the request log."""
+    cutoff = time.time() - 86400
     with store.connect() as c:
-        rows = c.execute(
-            """SELECT ts, deployment_id, data FROM requests
-               WHERE ts >= ? ORDER BY ts DESC LIMIT 300""",
-            (time.time() - 86400,),
-        )
+        if deployment_id is None:
+            rows = c.execute(
+                """SELECT ts, deployment_id, data FROM requests
+                   WHERE ts >= ? ORDER BY ts DESC LIMIT 300""",
+                (cutoff,),
+            )
+        else:
+            rows = c.execute(
+                """SELECT ts, deployment_id, data FROM requests
+                   WHERE deployment_id = ? AND ts >= ? ORDER BY ts DESC LIMIT 300""",
+                (deployment_id, cutoff),
+            )
         for row in rows:
             data = json.loads(row["data"])
             if data.get("error") is not None:
@@ -387,6 +395,36 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         return preview(manager, [d.model_dump() for d in body.members])
 
+    def active_request_throughput(deployment_id=None):
+        now = time.time()
+
+        def current(sample):
+            ident = sample["deployment_id"]
+            return (
+                (deployment_id is None or deployment_id == ident)
+                and 0 <= now - sample["ts"] <= 5
+                and manager.inflight.get(ident, 0)
+            )
+
+        streams = [
+            sample for sample in current_stream_timings.values() if current(sample)
+        ]
+        slots = [
+            sample for sample in manager.slot_throughput.values() if current(sample)
+        ]
+        return next(
+            (
+                max(samples, key=lambda sample: sample["ts"])
+                for samples in (
+                    [s for s in streams if (s["generation_tok_s"] or 0) > 0],
+                    slots,
+                    streams,
+                )
+                if samples
+            ),
+            None,
+        )
+
     @app.get("/api/status")
     async def status():
         # A store lock must not take the health endpoint down: fall back to
@@ -399,33 +437,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         throughput = None
         with contextlib.suppress(sqlite3.Error, ValueError):
             throughput = latest_request_throughput(store)
-        now = time.time()
-        active_streams = [
-            sample
-            for sample in current_stream_timings.values()
-            if now - sample["ts"] <= 5
-            and manager.inflight.get(sample["deployment_id"], 0)
-        ]
-        live_slots = [
-            sample
-            for ident, sample in manager.slot_throughput.items()
-            if now - sample["ts"] <= 5 and manager.inflight.get(ident, 0)
-        ]
-        current = next(
-            (
-                max(samples, key=lambda sample: sample["ts"])
-                for samples in (
-                    [s for s in active_streams if (s["generation_tok_s"] or 0) > 0],
-                    live_slots,
-                    active_streams,
-                )
-                if samples
-            ),
-            None,
-        )
         return {
             "latest_request_throughput": throughput,
-            "current_request_throughput": current,
+            "current_request_throughput": active_request_throughput(),
             "version": VERSION,
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"
@@ -1847,6 +1861,18 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         return performance_samples(store, ident, max(1, min(hours, 2160)))
 
+    @app.get("/api/deployments/{ident}/throughput/current")
+    async def deployment_throughput_current(ident: str):
+        store.get("deployment", ident)
+        now = time.time()
+        return {
+            "inflight": manager.inflight.get(ident, 0),
+            "current": active_request_throughput(ident),
+            "last": latest_request_throughput(store, ident),
+            "sampled_at": now,
+            "trend": manager.decode_trends.recent(ident, now),
+        }
+
     @app.get("/api/deployments/{ident}/throughput")
     async def throughput(ident: str, hours: int = 24):
         store.get("deployment", ident)
@@ -2733,12 +2759,16 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                         timings.get("prompt_per_second")
                                     )
                                     if generation is not None or prefill is not None:
+                                        sample_ts = time.time()
                                         current_stream_timings[correlation] = {
-                                            "ts": time.time(),
+                                            "ts": sample_ts,
                                             "deployment_id": d["id"],
                                             "generation_tok_s": generation,
                                             "prefill_tok_s": prefill,
                                         }
+                                        manager.decode_trends.add(
+                                            d["id"], sample_ts, generation, "stream"
+                                        )
                                     if add_stream_timings:
                                         item.pop("timings")
                                         line = (

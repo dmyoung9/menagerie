@@ -23,6 +23,7 @@ from . import (
     runtime_protocol,
     telemetry,
     templates,
+    throughput,
 )
 from .schema import Settings
 from .store import encode, identity, uid
@@ -67,6 +68,7 @@ class Manager:
         self.worker_placements = {}
         self.slot_samples = {}
         self.slot_throughput = {}
+        self.decode_trends = throughput.DecodeTrends()
         self.draining = {}
         self.apply_holds = set()
         self.waiting = 0
@@ -1460,6 +1462,7 @@ class Manager:
         if not self.inflight[d["id"]]:
             self.slot_samples.pop(d["id"], None)
             self.slot_throughput.pop(d["id"], None)
+            self.decode_trends.idle(d["id"])
         self.last_use[d["id"]] = time.monotonic()
         self.request_changed.set()
 
@@ -1566,6 +1569,9 @@ class Manager:
                         "generation_tok_s": rate,
                         "prefill_tok_s": None,
                     }
+                    self.decode_trends.add(
+                        ident, self.slot_throughput[ident]["ts"], rate, "slots"
+                    )
 
         active = {d["id"] for d, _ in candidates}
         for samples in (self.slot_samples, self.slot_throughput):

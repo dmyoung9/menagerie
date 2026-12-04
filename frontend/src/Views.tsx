@@ -56,6 +56,7 @@ import { DeploymentConfiguration } from '@/components/deployment-configuration';
 import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { DeploymentMemoryPlacement } from '@/components/deployment-memory-placement';
+import { DeploymentThroughputCard } from '@/components/deployment-throughput';
 import { RequestHistory } from '@/components/request-history';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
@@ -235,7 +236,6 @@ export function DeploymentDetail({
   data,
   host,
   metricsDelayed,
-  inflight,
   actions,
   connect,
   events,
@@ -246,7 +246,6 @@ export function DeploymentDetail({
   data: Registry;
   host: HostSnapshot;
   metricsDelayed?: boolean;
-  inflight: number;
   actions: Actions;
   connect: (alias: string) => void;
   events: OperationEvent[];
@@ -371,16 +370,18 @@ export function DeploymentDetail({
       />
       {tab === 'Overview' && (
         <>
-          <DeploymentLiveUsage
-            deployment={d}
-            pool={owner?.multi_model ? owner : undefined}
-            host={host}
-            delayed={metricsDelayed}
-          />
+          <DeploymentThroughputCard deploymentId={d.id} />
           <DeploymentMemoryPlacement
             deployment={d}
             delayed={Boolean(metricsDelayed)}
           />
+          {!owner?.multi_model && (
+            <DeploymentLiveUsage
+              deployment={d}
+              host={host}
+              delayed={metricsDelayed}
+            />
+          )}
           {display.published && (
             <Card className="mb-5 gap-2 p-4">
               <CardContent className="flex flex-wrap items-center justify-between gap-3 p-0">
@@ -411,14 +412,6 @@ export function DeploymentDetail({
                 <strong>
                   {number(profile?.catalog?.model?.limit?.context, 0)}
                 </strong>
-              </CardContent>
-            </Card>
-            <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-              <CardHeader className="p-0 pb-3">
-                <CardDescription>Active requests</CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3 p-0">
-                <strong>{inflight}</strong>
               </CardContent>
             </Card>
           </div>

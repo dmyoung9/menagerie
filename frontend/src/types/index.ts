@@ -719,6 +719,13 @@ export type RequestThroughput = {
   prefill_tok_s: number | null;
   generation_tok_s: number | null;
 };
+export type DeploymentThroughput = {
+  inflight: number;
+  current: ModelRequestThroughput | null;
+  last: ModelRequestThroughput | null;
+  sampled_at: number;
+  trend: { ts: number; rate: number; segment: number }[];
+};
 export type HistorySession = {
   id: string;
   started_at: number;

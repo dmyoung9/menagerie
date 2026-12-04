@@ -209,9 +209,12 @@ test('pool and model details show one shared process sample and label stale read
   ).toBeLessThanOrEqual(320);
 
   fixture.host.stale = true;
-  await page.goto('/#/deployments/idle');
-  await expect(shared.getByText('12.0 GiB', { exact: true })).toBeVisible();
   await expect(shared).toContainText('Last readings', { timeout: 10000 });
+  await page.goto('/#/deployments/idle');
+  await expect(shared).toHaveCount(0);
+  await expect(
+    page.getByRole('region', { name: 'Token throughput' }),
+  ).toBeVisible();
 });
 
 test('standalone details do not report a prior process as current', async ({
@@ -300,4 +303,73 @@ test('device map only shows the current model’s measured allocations', async (
   member.runtime_observation = { residency: 'sleeping', source: 'runtime' };
   await page.reload();
   await expect(map.getByText('Model not loaded')).toBeVisible();
+});
+
+test('model throughput shows a scoped trend and clears the live speed when idle', async ({
+  page,
+}) => {
+  const now = Date.now() / 1000;
+  let running = true;
+  let unavailable = false;
+  const snapshot = (deployment_id: string, generation_tok_s: number) => ({
+    deployment_id,
+    generation_tok_s,
+    prefill_tok_s: 547.3,
+    ts: now,
+  });
+  await page.route('**/api/deployments/*/throughput/current', (route) => {
+    const id = route.request().url().split('/').at(-3)!;
+    const isTarget = id === 'ready';
+    if (unavailable && isTarget)
+      return route.fulfill({ status: 503, json: { error: 'Unreachable' } });
+    return route.fulfill({
+      status: 200,
+      json: {
+        inflight: isTarget && running ? 1 : 0,
+        current: isTarget && running ? snapshot(id, 6.5) : null,
+        last: snapshot(id, isTarget ? 40.7 : 99.9),
+        sampled_at: now,
+        trend: isTarget
+          ? [
+              { ts: now - 20, rate: 6.1, segment: 0 },
+              { ts: now - 18, rate: 6.3, segment: 0 },
+              { ts: now - 2, rate: 6.5, segment: 1 },
+            ]
+          : [],
+      },
+    });
+  });
+  await page.setViewportSize({ width: 360, height: 920 });
+  await page.goto('/#/deployments/ready');
+  const card = page.getByRole('region', { name: 'Token throughput' });
+  await expect(card.getByText('Generating', { exact: true })).toBeVisible();
+  await expect(card.getByText('6.5', { exact: true })).toBeVisible();
+  await expect(card).toContainText('547.3 prompt tok/s');
+  await expect(
+    card.getByRole('img', { name: /Measured decode rates/ }),
+  ).toBeVisible();
+  await expect(card.locator('polyline')).toHaveCount(1);
+  await expect(card.locator('circle')).toHaveCount(1);
+  await expect(
+    page.getByRole('region', { name: 'Shared router usage' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('region', { name: 'Memory placement' }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+
+  unavailable = true;
+  await expect(card.getByText('Updating', { exact: true })).toBeVisible();
+  await expect(card.getByText('6.5', { exact: true })).toHaveCount(0);
+  unavailable = false;
+  running = false;
+  await expect(card.getByText('Idle', { exact: true })).toBeVisible();
+  await expect(card).toContainText('Last measured response');
+  await expect(card).toContainText('40.7 output tok/s');
+  await expect(card.getByText('6.5', { exact: true })).toHaveCount(0);
+  await page.goto('/#/deployments/idle');
+  await expect(card).toContainText('99.9 output tok/s');
+  await expect(card).not.toContainText('40.7 output tok/s');
 });

@@ -50,6 +50,9 @@ export function DeploymentMemoryPlacement({
       : awaitingLoad
         ? 'Model not loaded'
         : 'Placement unavailable';
+  const devices = [...(placement?.devices ?? [])].sort(
+    (a, b) => Number(a.kind === 'host') - Number(b.kind === 'host'),
+  );
   const displayedKinds = kinds.filter(([key]) =>
     placement?.devices.some((device) => device[key] !== undefined),
   );
@@ -83,7 +86,7 @@ export function DeploymentMemoryPlacement({
           {placement && (
             <>
               <div className="grid gap-3 md:grid-cols-2">
-                {placement.devices.map((device, index) => {
+                {devices.map((device, index) => {
                   const total = displayedKinds.reduce(
                     (sum, [key]) => sum + (device[key] ?? 0),
                     0,
@@ -193,7 +196,7 @@ export function DeploymentMemoryPlacement({
           )}
           {!placement && !awaitingLoad && !delayed && (
             <p className="text-xs text-muted-foreground">
-              The usage totals above don’t show whether weights or cache are on
+              Process usage totals don’t show whether weights or cache are on
               the CPU.
             </p>
           )}

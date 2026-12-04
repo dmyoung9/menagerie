@@ -1241,7 +1241,6 @@ export default function App() {
                             data={data}
                             host={host}
                             metricsDelayed={Boolean(slices.status.error)}
-                            inflight={selected.inflight || 0}
                             actions={actions}
                             connect={connect}
                             events={events}
