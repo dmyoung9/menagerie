@@ -38,9 +38,11 @@ test('configuration is inline, guards navigation and saves with the expected rev
   await expect(confirm).toBeHidden();
 });
 
-test('requests are scoped to deployment; missing VRAM is N/A when unloaded', async ({
+test('requests are scoped to deployment; unloaded process usage is not reported', async ({
   page,
+  fixture,
 }) => {
+  fixture.sets = [];
   await page.route('**/api/history/requests?deployment_id=idle', (route) =>
     route.fulfill({
       json: [
@@ -59,7 +61,9 @@ test('requests are scoped to deployment; missing VRAM is N/A when unloaded', asy
     }),
   );
   await page.goto('/#/deployments/idle');
-  await expect(page.getByText('N/A', { exact: true })).toBeVisible();
+  const usage = page.getByRole('region', { name: 'Deployment usage' });
+  await expect(usage.getByText('Not running', { exact: true })).toBeVisible();
+  await expect(usage.getByText('—', { exact: true })).toHaveCount(3);
   await expect(
     page.getByRole('heading', { name: 'Performance', exact: true }),
   ).toBeVisible();

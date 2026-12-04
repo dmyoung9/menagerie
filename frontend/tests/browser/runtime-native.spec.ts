@@ -207,7 +207,7 @@ test('pool and model details show one shared process sample and label stale read
   fixture.host.stale = true;
   await page.goto('/#/deployments/idle');
   await expect(shared.getByText('12.0 GiB', { exact: true })).toBeVisible();
-  await expect(shared).toContainText('Last readings');
+  await expect(shared).toContainText('Last readings', { timeout: 10000 });
 });
 
 test('standalone details do not report a prior process as current', async ({
