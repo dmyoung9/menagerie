@@ -8,16 +8,19 @@ import './catalog.css';
 
 import type { useCatalogSearch } from './hooks/use-catalog-search';
 import type { api as request } from './ui';
+import type { HostSnapshot, HostSettings } from './types';
 import { readApi } from './ui';
 import { array } from './decode';
 import { catalogModel } from './contracts';
 import { go, repoPath } from '@/navigation';
 type Props = {
   api: typeof request;
+  host: HostSnapshot;
+  settings?: HostSettings;
   queued: () => void;
   catalog: ReturnType<typeof useCatalogSearch>;
 };
-export function ModelCatalog({ api, queued, catalog }: Props) {
+export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
   const {
     query,
     setQuery,
@@ -167,6 +170,8 @@ export function ModelCatalog({ api, queued, catalog }: Props) {
           key={model}
           source="hf"
           name={model}
+          host={host}
+          settings={settings}
           api={api}
           close={() => setModel(null)}
           queued={queued}

@@ -295,3 +295,88 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
     projector: files[3].name,
   });
 });
+
+test('recommends a build for the sampled GPU and lets you override it', async ({
+  page,
+  fixture,
+}) => {
+  const gib = 1024 ** 3;
+  const larger = 'model-Q6_K.gguf';
+  const picked = 'model-Q4_K_M.gguf';
+  const projector = 'mmproj-model.gguf';
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'a'.repeat(40),
+        files: [
+          { name: larger, size: 8 * gib },
+          { name: picked, size: 6 * gib },
+          { name: projector, size: gib, role: 'projector' },
+        ],
+        capabilities: {
+          input: ['text', 'image'],
+          evidence: [],
+          dependencies: [
+            { name: projector, size: gib, matched_weights: [larger, picked] },
+          ],
+        },
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/models/discover');
+  await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
+  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Choose variant' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio').first()).toHaveAccessibleName(
+    /Q4_K_M.*Recommended for this GPU/,
+  );
+  await expect(dialog.getByRole('radio', { name: /Q4_K_M/ })).toBeChecked();
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
+    projector,
+  );
+  await expect(
+    dialog.getByText(/Long contexts or added companions/),
+  ).toBeVisible();
+  expect(fixture.writes).toEqual([]);
+  if (process.env.MENAGERIE_PICKER_CAPTURE)
+    await dialog.screenshot({ path: process.env.MENAGERIE_PICKER_CAPTURE });
+  await dialog.getByRole('radio', { name: /Q6_K/ }).check();
+  await dialog.getByRole('button', { name: 'Download', exact: true }).click();
+  expect(
+    fixture.writes.find((entry) => entry.path === '/api/downloads')?.body,
+  ).toMatchObject({ filename: larger, projector });
+});
+
+test('does not preselect a build from stale hardware readings', async ({
+  page,
+  fixture,
+}) => {
+  fixture.host.stale = true;
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'a'.repeat(40),
+        files: [
+          { name: 'model-Q4_K_M.gguf', size: 6 * 1024 ** 3 },
+          { name: 'model-Q6_K.gguf', size: 8 * 1024 ** 3 },
+        ],
+      },
+    }),
+  );
+  await page.goto('/#/models/discover');
+  await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
+  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Choose variant' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio')).toHaveCount(2);
+  await expect(dialog.locator('input[type=radio]:checked')).toHaveCount(0);
+  await expect(
+    dialog.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole('radio', { name: /Q4_K_M/ }).check();
+  await expect(
+    dialog.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeEnabled();
+});

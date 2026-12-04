@@ -48,6 +48,19 @@ are in `frontend/src/contracts.ts`; domain types are in `frontend/src/types/`.
 Use the [frontend contributor reference](frontend-design-system.md) when changing
 components, styling, contracts, or accessibility behavior.
 
+### Discovery download suggestions
+
+The Hugging Face build picker can highlight a complete GGUF from the pinned
+manifest, ranked by weight file size (not by quality). It uses a fresh snapshot
+of free VRAM on one device at open, subtracts the configured GPU headroom plus
+a runtime cushion, and budgets for known projector files. It does not sum RAM
+or VRAM across devices, assume CPU offload, estimate a particular context size,
+or include unselected optional draft files. Unknown sizes or unresolved projector
+candidates do not produce fit claims. The picker remains fully manual when no
+credible suggestion is available. Once open, live telemetry does not move the
+suggestion or replace the selected file. This is download guidance only; runtime
+admission and placement remain separate.
+
 ### Serving deployment contracts
 
 `deployment` records retain per-model process/history identities; `deployment_set`

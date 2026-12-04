@@ -1258,6 +1258,8 @@ export default function App() {
                         />
                       ) : (
                         <ModelCatalog
+                          host={host}
+                          settings={status?.settings}
                           api={api}
                           catalog={catalog}
                           queued={() => {

@@ -140,6 +140,7 @@ export function FirstRun({
               source="hf"
               name="Qwen/Qwen2.5-0.5B-Instruct-GGUF"
               api={api}
+              host={host}
               close={() => setChoose(false)}
               queued={queued}
               openModel={() => {}}

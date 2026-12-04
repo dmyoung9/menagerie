@@ -12,14 +12,27 @@ import { Dialog } from '@/components/workspace';
 import { ArrowUpRight, Download, LoaderCircle } from 'lucide-react';
 import { byteSize, hfVariants } from './variants';
 import { Input } from '@/components/ui/input';
+import {
+  projectorForBuild,
+  recommendVariant,
+  variantBudget,
+} from './variant-fit';
 
-import type { CatalogFiles, CatalogRevision, CatalogModel } from './types';
+import type {
+  CatalogFiles,
+  CatalogRevision,
+  CatalogModel,
+  HostSnapshot,
+  HostSettings,
+} from './types';
 import type { api as request } from './ui';
 import { readApi } from './ui';
 import { array } from './decode';
 import { catalogFiles, catalogRevision, catalogModel } from './contracts';
 type Props = {
   source: 'hf';
+  host: HostSnapshot;
+  settings?: Pick<HostSettings, 'gpu_headroom_mib' | 'sample_seconds'>;
   name: string;
   api: typeof request;
   close: () => void;
@@ -28,6 +41,8 @@ type Props = {
 };
 export function VariantDialog({
   source,
+  host,
+  settings,
   name,
   api,
   close,
@@ -48,19 +63,36 @@ export function VariantDialog({
     [relatedBusy, setRelatedBusy] = useState(false);
   const [projector, setProjector] = useState<string | null>(null);
   const variants = useMemo(() => (data ? hfVariants(data.files) : []), [data]);
-  const selected =
-    variants.length === 1 ? variants[0] : variants.find((v) => v.id === exact);
-  const ready = !!selected && selected.complete && selected.bytes !== null;
-  const visible = variants.filter((variant) =>
-    [variant.id, variant.label, variant.quant, variant.suffix, variant.format]
-      .join(' ')
-      .toLowerCase()
-      .includes(filter.trim().toLowerCase()),
+  // Don't change the checked file or reorder rows during a live VRAM update.
+  const [budget] = useState(() =>
+    variantBudget(host, settings?.gpu_headroom_mib, settings?.sample_seconds),
   );
   const [draftChoice, setDraftChoice] = useState('');
   const dependencies = data?.capabilities?.dependencies ?? [];
   const projectors = dependencies.filter(
     (item) => !item.kind || item.kind === 'projector',
+  );
+  const fit =
+    budget && variants.length > 1 && variants.some((v) => v.format === 'GGUF')
+      ? recommendVariant(variants, dependencies, budget.bytes)
+      : null;
+  const suggestedId = fit?.candidate?.id;
+  const selected =
+    variants.length === 1
+      ? variants[0]
+      : variants.find((v) => v.id === (exact || suggestedId));
+  const ready = !!selected && selected.complete && selected.bytes !== null;
+  const ordered = suggestedId
+    ? [
+        ...variants.filter((v) => v.id === suggestedId),
+        ...variants.filter((v) => v.id !== suggestedId),
+      ]
+    : variants;
+  const visible = ordered.filter((variant) =>
+    [variant.id, variant.label, variant.quant, variant.suffix, variant.format]
+      .join(' ')
+      .toLowerCase()
+      .includes(filter.trim().toLowerCase()),
   );
   const drafts = dependencies.filter(
     (item) =>
@@ -79,21 +111,10 @@ export function VariantDialog({
   const selectedDraft = drafts.find((item) => item.name === draftChoice);
   const matchesVariant = (item: (typeof projectors)[number]) =>
     Boolean(selected && item.matched_weights?.includes(selected.id));
-  const associated = projectors.filter(
-    (item) => item.size && matchesVariant(item),
+  const { associated, recommended } = projectorForBuild(
+    projectors,
+    selected?.id,
   );
-  const preferred = projectors.filter(
-    (item) =>
-      item.size &&
-      item.suggested &&
-      (matchesVariant(item) || !item.matched_weights),
-  );
-  const recommended =
-    preferred.length === 1
-      ? preferred[0]
-      : associated.length === 1
-        ? associated[0]
-        : undefined;
   const projectorChoice = projector ?? recommended?.name ?? '';
   const selectedProjector =
     selected?.format === 'GGUF'
@@ -268,6 +289,17 @@ export function VariantDialog({
                   <FieldLegend>
                     Available builds · {variants.length}
                   </FieldLegend>
+                  {fit && budget && (
+                    <p className="mb-2 text-sm text-muted-foreground">
+                      {fit.candidate
+                        ? `Largest build within the ${byteSize(budget.bytes)} budget on ${budget.gpu}${fit.candidate.companionBytes ? ', allowing for a projector' : ''}.`
+                        : fit.evaluated
+                          ? `No complete build with known sizes meets the ${byteSize(budget.bytes)} budget on ${budget.gpu}. You can still choose one.`
+                          : 'Not enough file or companion information to recommend a build.'}{' '}
+                      Based on free VRAM when opened, with a memory cushion.
+                      Long contexts or added companions may need more memory.
+                    </p>
+                  )}
                   {variants.length > 6 && (
                     <Input
                       className="mb-2"
@@ -306,6 +338,13 @@ export function VariantDialog({
                           />
                           <span className="variant-build-name">
                             <strong>{variant.label}</strong>
+                            {variant.id === suggestedId && (
+                              <span className="mt-1 block">
+                                <Badge variant="secondary">
+                                  Recommended for this GPU
+                                </Badge>
+                              </span>
+                            )}
                             <small>
                               {variant.format} · {quant}
                               {variant.quantSource === 'header'

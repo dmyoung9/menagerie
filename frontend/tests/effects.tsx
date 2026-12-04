@@ -73,6 +73,7 @@ function VariantHarness() {
     <>
       <output aria-label="API calls">{calls.join(',')}</output>
       <VariantDialog
+        host={{}}
         source="hf"
         name="fixture/model"
         api={request}
