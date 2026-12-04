@@ -385,3 +385,88 @@ async def test_live_pool_throughput_uses_matching_active_slot_token_counts(
     finally:
         store.put("deployment", d | {"state": "STOPPED"})
         await manager.close()
+
+
+async def test_switch_between_different_runtime_builds_without_changing_model_ids(
+    tmp_path, monkeypatch
+):
+    """A compatible router is an optimization, not a prerequisite to switch."""
+    app = create_app(tmp_path / "state")
+    store, manager = app.state.store, app.state.manager
+    await seed(store, tmp_path)
+    manager.host = baseline()
+    base = store.get("runtime", "runtime")
+    store.put("runtime", base | {"id": "alternate-runtime", "name": "Alternate build"})
+    for alias, runtime, pool in (
+        ("a", "runtime", "first-router"),
+        ("b", "alternate-runtime", "second-router"),
+    ):
+        d = store.get("deployment", alias)
+        store.put(
+            "deployment",
+            d
+            | {
+                "runtime_id": runtime,
+                "residency": "on-demand",
+                "gpu": 0,
+                "port": None,
+                "allow_eviction": True,
+                "profile_snapshot": d["profile_snapshot"] | {"runtime_id": runtime},
+            },
+        )
+        store.put(
+            "deployment_set",
+            {
+                "id": pool,
+                "name": pool,
+                "member_ids": [alias],
+                "engine_pool": True,
+                "runtime_id": runtime,
+                "gpu": 0,
+                "port": port(),
+                "residency": "on-demand",
+                "max_loaded": 1,
+                "allow_eviction": True,
+                "enabled": True,
+                "priority": 50,
+                "idle_timeout": 300,
+                "queue_timeout": 15,
+            },
+        )
+
+    # This test exercises orchestration and rollback boundaries, not a real
+    # hardware capacity estimate or the compatibility of any named fork.
+    original_estimate = manager.estimate
+    monkeypatch.setattr(
+        manager,
+        "estimate",
+        lambda d: original_estimate(d) | {"peak_mib": None},
+    )
+    snapshots = []
+
+    def after_unload():
+        snapshots.append(set(manager.processes))
+        return baseline() | {"ts": time.time()}
+
+    monkeypatch.setattr("controlplane.telemetry.sample", after_unload)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            for active_model, previous in (("a", None), ("b", "a"), ("a", "b")):
+                if previous:
+                    manager.host["gpus"][0]["free_mib"] = 1800
+                    manager.host["deployments"] = {
+                        previous: {"gpu_mib": 6000, "gpu_by_device_mib": {"0": 6000}},
+                    }
+                response = await client.post(
+                    "/v1/chat/completions", json={"model": active_model, "messages": []}
+                )
+                assert response.status_code == 200, response.text
+                assert set(manager.processes) == {active_model}
+                assert store.get("deployment", active_model)["alias"] == active_model
+                if previous:
+                    assert store.get("deployment", previous)["state"] == "STOPPED"
+        assert snapshots == [set(), set()]
+    finally:
+        await manager.close()

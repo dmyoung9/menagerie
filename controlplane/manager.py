@@ -859,6 +859,32 @@ class Manager:
                 if d["state"] in ACTIVE:
                     stopped.append(i)
                     await self._stop(i, "Authorized deployment switch")
+            if stopped:
+                from .activity import pressure_conditions
+
+                # The launch safety gate must not reject the next runtime on
+                # the same measurements that prompted an authorized unload.
+                # The host monitor may not have sampled since then.
+                settings = self.settings()
+                if pressure_conditions(self.host, settings):
+                    sample = await asyncio.to_thread(telemetry.sample)
+                    if sample["ts"] >= self.host.get("ts", 0):
+                        fresh = {gpu["index"]: gpu for gpu in sample.get("gpus", [])}
+                        old = {gpu["index"]: gpu for gpu in self.host.get("gpus", [])}
+                        # Retain a known reading when the refreshed device
+                        # is missing or could not report free memory.
+                        sample["gpus"] = [
+                            {
+                                **old.get(index, {}),
+                                **{
+                                    key: value
+                                    for key, value in fresh.get(index, {}).items()
+                                    if value is not None
+                                },
+                            }
+                            for index in sorted(old.keys() | fresh.keys())
+                        ]
+                        self.host = sample
             # Commit lifecycle ownership before any launch side effect; no memory reservation.
             with self.store.transaction() as c:
                 for i in ids:
