@@ -399,17 +399,33 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         throughput = None
         with contextlib.suppress(sqlite3.Error, ValueError):
             throughput = latest_request_throughput(store)
+        now = time.time()
+        active_streams = [
+            sample
+            for sample in current_stream_timings.values()
+            if now - sample["ts"] <= 5
+            and manager.inflight.get(sample["deployment_id"], 0)
+        ]
+        live_slots = [
+            sample
+            for ident, sample in manager.slot_throughput.items()
+            if now - sample["ts"] <= 5 and manager.inflight.get(ident, 0)
+        ]
+        current = next(
+            (
+                max(samples, key=lambda sample: sample["ts"])
+                for samples in (
+                    [s for s in active_streams if (s["generation_tok_s"] or 0) > 0],
+                    live_slots,
+                    active_streams,
+                )
+                if samples
+            ),
+            None,
+        )
         return {
             "latest_request_throughput": throughput,
-            "current_request_throughput": max(
-                (
-                    sample
-                    for sample in current_stream_timings.values()
-                    if time.time() - sample["ts"] <= 5
-                ),
-                key=lambda sample: sample["ts"],
-                default=None,
-            ),
+            "current_request_throughput": current,
             "version": VERSION,
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"

@@ -91,6 +91,38 @@ def native_idle_sleep(deployment, runtime):
     )
 
 
+def active_slot_tokens(value):
+    """Only counters from active, identifiable llama.cpp generation slots."""
+    result = {}
+    if not isinstance(value, list):
+        return result
+    for slot in value:
+        if not isinstance(slot, dict) or slot.get("is_processing") is not True:
+            continue
+        ident, task = slot.get("id"), slot.get("id_task")
+        if type(ident) is not int or type(task) is not int or min(ident, task) < 0:
+            continue
+        progress = slot.get("next_token")
+        if isinstance(progress, list):
+            progress = progress[0] if len(progress) == 1 else None
+        decoded = progress.get("n_decoded") if isinstance(progress, dict) else None
+        if type(decoded) is int and 0 <= decoded < 2**53:
+            result[ident, task] = decoded
+    return result
+
+
+def slot_token_rate(previous, current, elapsed):
+    """A reset, new task or completed slot cannot contribute to the rate."""
+    if not 0 < elapsed <= 10:
+        return None
+    generated = sum(
+        now - previous[key]
+        for key, now in current.items()
+        if key in previous and now > previous[key]
+    )
+    return generated / elapsed if generated else None
+
+
 def observation(store, deployment):
     """Operational facts never advance editable configuration revisions."""
     if deployment.get("state") not in {"READY", "DEGRADED", "LOADING"}:

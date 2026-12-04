@@ -19,6 +19,7 @@ from . import (
     processes,
     resource_history,
     resources,
+    runtime_protocol,
     telemetry,
     templates,
 )
@@ -62,6 +63,8 @@ class Manager:
         self.lock = asyncio.Lock()
         self.processes = {}
         self.inflight = {}
+        self.slot_samples = {}
+        self.slot_throughput = {}
         self.draining = {}
         self.apply_holds = set()
         self.waiting = 0
@@ -1408,6 +1411,9 @@ class Manager:
 
     def release(self, d):
         self.inflight[d["id"]] = max(0, self.inflight.get(d["id"], 1) - 1)
+        if not self.inflight[d["id"]]:
+            self.slot_samples.pop(d["id"], None)
+            self.slot_throughput.pop(d["id"], None)
         self.last_use[d["id"]] = time.monotonic()
         self.request_changed.set()
 
@@ -1469,6 +1475,57 @@ class Manager:
                 self.store.event("collector_error", {"error": message})
             except Exception:
                 logger.warning("collector failure could not be persisted: %s", message)
+
+    async def sample_slot_throughput(self, live):
+        """Read live token counters only for active, already-resident members."""
+        candidates = []
+        for d in live:
+            if not self.inflight.get(d["id"]) or d["state"] != "READY":
+                continue
+            observation = runtime_protocol.observation(self.store, d) or {}
+            if observation.get("residency") != "resident":
+                continue
+            unit = self.unit(d["id"])
+            if unit.get("engine_pool"):
+                candidates.append((d, unit["port"]))
+
+        async def collect(d, port):
+            ident = d["id"]
+            previous = self.slot_samples.get(ident)
+            counters = {}
+            try:
+                response = await self.client.get(
+                    f"http://127.0.0.1:{port}/slots",
+                    params={"model": d["alias"]},
+                    timeout=0.75,
+                )
+                if response.status_code == 200:
+                    counters = runtime_protocol.active_slot_tokens(response.json())
+            except (httpx.HTTPError, ValueError):
+                pass
+            self.slot_throughput.pop(ident, None)
+            if not counters or not self.inflight.get(ident):
+                self.slot_samples.pop(ident, None)
+                return
+            now = time.monotonic()
+            self.slot_samples[ident] = (d["session_id"], now, counters)
+            if previous and previous[0] == d["session_id"]:
+                rate = runtime_protocol.slot_token_rate(
+                    previous[2], counters, now - previous[1]
+                )
+                if rate is not None:
+                    self.slot_throughput[ident] = {
+                        "ts": time.time(),
+                        "deployment_id": ident,
+                        "generation_tok_s": rate,
+                        "prefill_tok_s": None,
+                    }
+
+        active = {d["id"] for d, _ in candidates}
+        for samples in (self.slot_samples, self.slot_throughput):
+            for ident in samples.keys() - active:
+                samples.pop(ident, None)
+        await asyncio.gather(*(collect(d, port) for d, port in candidates))
 
     async def monitor(self):
         last_cleanup = 0
@@ -1568,6 +1625,7 @@ class Manager:
                                 )
                         except httpx.HTTPError:
                             pass
+                await self.sample_slot_throughput(self.store.list("deployment"))
                 if not self.lock.locked():
                     async with self.lock:
                         await self.unload_idle()

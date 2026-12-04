@@ -304,3 +304,84 @@ async def test_sleep_observation_never_wakes_model_or_changes_configuration_revi
         assert "not retained" not in str(observation)
     finally:
         await manager.close()
+
+
+async def test_live_pool_throughput_uses_matching_active_slot_token_counts(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path / "state")
+    store, manager = app.state.store, app.state.manager
+    await seed(store, tmp_path)
+    d = store.get("deployment", "a")
+    d = store.put("deployment", d | {"state": "READY", "session_id": "session"})
+    feed = store.put(
+        "runtime_observation",
+        {"id": "a", "session_id": "session", "facts": {"residency": "resident"}},
+    )
+    serving_port = port()
+    monkeypatch.setattr(
+        manager, "unit", lambda _: {"engine_pool": True, "port": serving_port}
+    )
+    tasks = [
+        {
+            "id": 0,
+            "id_task": 14,
+            "is_processing": True,
+            "next_token": [{"n_decoded": 40}],
+        },
+        {
+            "id": 1,
+            "id_task": 11,
+            "is_processing": False,
+            "next_token": [{"n_decoded": 500}],
+        },
+    ]
+    calls = []
+
+    async def upstream(url, *, params, timeout):
+        assert url == f"http://127.0.0.1:{serving_port}/slots"
+        assert params == {"model": "a"}
+        calls.append(url)
+        return httpx.Response(200, json=tasks)
+
+    monkeypatch.setattr(manager.client, "get", upstream)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+
+            async def current():
+                return (await client.get("/api/status")).json()[
+                    "current_request_throughput"
+                ]
+
+            await manager.sample_slot_throughput([d])
+            assert not calls  # Never poll an idle pool member.
+            manager.inflight["a"] = 1
+            await manager.sample_slot_throughput([d])
+            assert await current() is None
+
+            tasks[0]["next_token"][0]["n_decoded"] += 18
+            manager.slot_samples["a"] = ("session", time.monotonic() - 2, {(0, 14): 40})
+            await manager.sample_slot_throughput([d])
+            sample = await current()
+            assert sample["deployment_id"] == "a"
+            assert sample["generation_tok_s"] == pytest.approx(9, abs=0.5)
+            assert sample["prefill_tok_s"] is None
+
+            tasks[0]["id_task"] = 15  # The slot was reused, not the same request.
+            await manager.sample_slot_throughput([d])
+            assert await current() is None
+
+            manager.slot_throughput["a"] = sample
+            manager.release(d)
+            assert await current() is None
+            store.put(
+                "runtime_observation", feed | {"facts": {"residency": "unloaded"}}
+            )
+            manager.inflight["a"] = 1
+            await manager.sample_slot_throughput([d])
+            assert len(calls) == 3  # Do not probe unloaded members.
+    finally:
+        store.put("deployment", d | {"state": "STOPPED"})
+        await manager.close()
