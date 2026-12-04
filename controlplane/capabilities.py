@@ -69,6 +69,60 @@ def publisher_capabilities(repo):
     }
 
 
+# Hub task names describe the publisher's advertised I/O, not the supplied
+# files or installed engine. Broad tasks deliberately don't guess the media.
+HUB_TASK_IO = {
+    "image-text-to-text": (("text", "image"), ("text",)),
+    "image-to-text": (("image",), ("text",)),
+    "video-text-to-text": (("text", "video"), ("text",)),
+    "video-to-text": (("video",), ("text",)),
+    "automatic-speech-recognition": (("audio",), ("text",)),
+    "text-to-speech": (("text",), ("audio",)),
+    "text-to-audio": (("text",), ("audio",)),
+    "text-to-image": (("text",), ("image",)),
+    "text-to-video": (("text",), ("video",)),
+}
+
+
+def hub_task_io(task):
+    return HUB_TASK_IO.get(task, ((), ())) if isinstance(task, str) else ((), ())
+
+
+def processor_inputs(metadata):
+    """Inspect processor declarations without instantiating remote code."""
+    keys = (
+        ("image", "image_processor", "image_processor_type"),
+        ("video", "video_processor", "video_processor_type"),
+        ("audio", "audio_processor", "audio_processor_type"),
+    )
+    for file in (
+        "processor_config",
+        "preprocessor_config",
+        "video_preprocessor_config",
+    ):
+        config = metadata.get(file)
+        if not isinstance(config, dict):
+            continue
+        for mode, nested, type_key in keys:
+            preprocessor = config.get(nested)
+            class_name = config.get(type_key)
+            if (
+                isinstance(preprocessor, dict)
+                and preprocessor
+                or (isinstance(class_name, str) and class_name.strip())
+            ):
+                yield mode, f"{file}.json declares a {mode} processor"
+        # Common audio feature extractors declare their sampling rate.
+        feature = config.get("feature_extractor", config)
+        if isinstance(feature, dict) and (
+            type(feature.get("sampling_rate")) is int
+            and feature["sampling_rate"] > 0
+            and isinstance(feature.get("feature_extractor_type"), str)
+            and feature["feature_extractor_type"]
+        ):
+            yield "audio", f"{file}.json declares a sampled-audio feature extractor"
+
+
 def structured(metadata):
     """Conservative model findings. No model-name heuristics or absence-as-denial."""
     template = re.sub(r"{#.*?#}", "", template_text(metadata), flags=re.DOTALL)
@@ -148,6 +202,31 @@ def structured(metadata):
             findings["input_" + modality] = finding(
                 True, source="artifact", detail=name + "_config"
             )
+    for modality, detail in processor_inputs(metadata):
+        key = "input_" + modality
+        observed = findings[key]
+        detected = finding(True, source="artifact", detail=detail)
+        if observed["status"] == "unknown":
+            findings[key] = detected
+        else:
+            observed["evidence"].extend(detected["evidence"])
+    task = metadata.get("pipeline_tag")
+    task_inputs, task_outputs = hub_task_io(task)
+    for direction, modalities in (("input", task_inputs), ("output", task_outputs)):
+        for modality in modalities:
+            if modality == "text":
+                continue
+            key = f"{direction}_{modality}"
+            published = finding(
+                True,
+                source="artifact",
+                confidence="low",
+                detail=f"Hugging Face task: {task}; runtime not verified",
+            )
+            if findings[key]["status"] == "unknown":
+                findings[key] = published
+            else:
+                findings[key]["evidence"].extend(published["evidence"])
     arch = metadata.get("general.architecture")
     native_decision = (
         metadata.get(f"{arch}.decision.type") if isinstance(arch, str) else None
@@ -435,13 +514,20 @@ def inspect(metadata):
     inputs += [
         name for name in media if detected["input_" + name]["status"] == "supported"
     ]
-    outputs = [] if detected["decisions"]["status"] == "supported" else ["text"]
+    task_inputs, task_outputs = hub_task_io(metadata.get("pipeline_tag"))
+    if task_inputs and "text" not in task_inputs and not template:
+        inputs = [mode for mode in inputs if mode != "text"]
+    outputs = (
+        []
+        if detected["decisions"]["status"] == "supported"
+        else list(task_outputs or ("text",))
+    )
     outputs += [
         name for name in media if detected["output_" + name]["status"] == "supported"
     ]
     return {
         "input": list(dict.fromkeys(inputs + upstream.get("input", []))),
-        "output": outputs,
+        "output": list(dict.fromkeys(outputs)),
         "decision_model": detected["decisions"]["status"] == "supported",
         "tools": tools or upstream.get("tools", False),
         "reasoning": reasoning or upstream.get("reasoning", False),

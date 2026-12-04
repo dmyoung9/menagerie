@@ -96,7 +96,14 @@ test('selects the recommended multimodal companion on the first download', async
           input: ['text', 'image', 'video', 'audio'],
           output: ['text', 'audio'],
           evidence: [],
-          dependencies: [{ name: projector, size: 512, suggested: true }],
+          dependencies: [
+            {
+              name: projector,
+              size: 512,
+              matched_weights: ['fixture-Q4_K_M.gguf'],
+              match_reason: 'Matching model filename',
+            },
+          ],
         },
       },
     }),
@@ -114,4 +121,55 @@ test('selects the recommended multimodal companion on the first download', async
   expect(
     fixture.writes.find((entry) => entry.path === '/api/downloads')?.body,
   ).toMatchObject({ projector });
+});
+
+test('advertises published capabilities but never guesses between matching companions', async ({
+  page,
+}) => {
+  await page.route('**/api/catalog/hf?q=*', (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 'fixture/model',
+          tags: ['gguf'],
+          capabilities: {
+            input: ['text', 'image'],
+            output: ['audio'],
+            decision_model: false,
+          },
+        },
+      ],
+    }),
+  );
+  const variant = 'fixture-Q4_K_M.gguf';
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'a'.repeat(40),
+        files: [{ name: variant, size: 1024 }],
+        capabilities: {
+          input: ['text', 'image'],
+          output: ['audio'],
+          evidence: [],
+          dependencies: ['F16', 'Q8_0'].map((precision) => ({
+            name: `mmproj-fixture-${precision}.gguf`,
+            size: 512,
+            matched_weights: [variant],
+            match_reason: 'Matching model filename',
+          })),
+        },
+      },
+    }),
+  );
+  await page.goto('/#/models/discover');
+  await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
+  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await expect(page.getByText('Image input', { exact: true })).toBeVisible();
+  await expect(page.getByText('Audio output', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Choose variant' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
+  await expect(
+    dialog.getByText(/Several files match this variant/),
+  ).toBeVisible();
 });

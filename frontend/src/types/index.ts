@@ -626,6 +626,10 @@ export type CatalogModel = {
   downloads?: number | null;
   likes?: number | null;
   pipeline_tag?: string | null;
+  capabilities?: Pick<
+    DiscoveredCapabilities,
+    'input' | 'output' | 'decision_model'
+  >;
   gated?: boolean | string | null;
 };
 export type CatalogFiles = {
@@ -642,6 +646,9 @@ export type CatalogFiles = {
     warnings?: string[];
     dependencies: (import('../variants').CatalogFile & {
       suggested?: boolean;
+      matched_weights?: string[];
+      match_reason?: string;
+      modalities?: string[];
     })[];
   };
 };

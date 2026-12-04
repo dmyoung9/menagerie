@@ -349,6 +349,8 @@ async def test_hf_inspects_only_bounded_metadata_at_pinned_revision(
                 "size": 10**8,
                 "status": "candidate",
                 "kind": "projector",
+                "matched_weights": ["model.gguf"],
+                "match_reason": "Only model in a repository that advertises media input",
             }
         ]
         assert len(seen) == 2

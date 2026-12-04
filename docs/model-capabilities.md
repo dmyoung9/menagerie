@@ -235,3 +235,19 @@ Omni realtime client, request `output_modalities: ["text", "audio"]` with
 of full-duplex speech. See the
 [llama.cpp server protocol](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 for event shapes and System One's `questions` schema.
+
+### How Discovery associates a projector
+
+Discovery uses publisher task, processor, and template metadata instead of
+requiring a model card. For some GGUF conversions that omit that information it
+can read up to two associated projector prefixes, at most 64 KiB each, without
+downloading weights. Input and output labels describe evidence about a model
+or file, not a guarantee about an installed engine.
+
+The variant picker maps projectors to the selected GGUF family in the pinned
+repository revision, ignoring known quantization suffixes and shard numbers.
+A generic projector filename can be associated when there is one checkpoint
+family and independent media evidence. If multiple files match, the picker
+shows the choices without choosing a precision for the user, except where it
+has a model-specific recommendation. Users can always override or skip the
+association. Draft/head associations are not made by this projector matcher.

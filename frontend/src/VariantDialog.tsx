@@ -66,11 +66,6 @@ export function VariantDialog({
     [related, setRelated] = useState<CatalogModel[] | null>(null),
     [relatedBusy, setRelatedBusy] = useState(false);
   const [projector, setProjector] = useState<string | null>(null);
-  const recommendations = (data?.capabilities?.dependencies ?? []).filter(
-    (file) => file.suggested && file.size,
-  );
-  const projectorChoice =
-    projector ?? (recommendations.length === 1 ? recommendations[0].name : '');
   const variants = useMemo(() => (data ? hfVariants(data.files) : []), [data]);
   const matches = candidates(variants, selection);
   const selected: Variant | undefined =
@@ -80,11 +75,28 @@ export function VariantDialog({
     dimensions.every((d) => !!selection[d]) &&
     selected.complete &&
     selected.bytes !== null;
+  const projectors = data?.capabilities?.dependencies ?? [];
+  const matchesVariant = (item: (typeof projectors)[number]) =>
+    Boolean(selected && item.matched_weights?.includes(selected.id));
+  const associated = projectors.filter(
+    (item) => item.size && matchesVariant(item),
+  );
+  const preferred = projectors.filter(
+    (item) =>
+      item.size &&
+      item.suggested &&
+      (matchesVariant(item) || !item.matched_weights),
+  );
+  const recommended =
+    preferred.length === 1
+      ? preferred[0]
+      : associated.length === 1
+        ? associated[0]
+        : undefined;
+  const projectorChoice = projector ?? recommended?.name ?? '';
   const selectedProjector =
     selected?.format === 'GGUF'
-      ? data?.capabilities?.dependencies?.find(
-          (file) => file.name === projectorChoice,
-        )
+      ? projectors.find((file) => file.name === projectorChoice)
       : undefined;
   const includedFiles = selected
     ? [...selected.files, ...(selectedProjector ? [selectedProjector] : [])]
@@ -239,7 +251,7 @@ export function VariantDialog({
               {data.capabilities && (
                 <section className="model-section">
                   <h3>Detected capabilities</h3>
-                  <CapabilityBadges hints={data.capabilities} />
+                  <CapabilityBadges hints={data.capabilities} showLabels />
                   {Boolean(data.capabilities.dependencies?.length) && (
                     <p className="mt-2 text-sm text-muted-foreground">
                       This repository includes multimodal projectors.
@@ -280,6 +292,7 @@ export function VariantDialog({
                         if (next.length) {
                           setSelection(choose(variants, selection, d, next[0]));
                           setExact('');
+                          setProjector(null);
                         }
                       }}
                     >
@@ -312,7 +325,10 @@ export function VariantDialog({
                     <NativeSelect
                       value={exact}
                       disabled={submitting}
-                      onChange={(e) => setExact(e.target.value)}
+                      onChange={(e) => {
+                        setExact(e.target.value);
+                        setProjector(null);
+                      }}
                     >
                       <NativeSelectOption value="">
                         Choose the supplier variant…
@@ -342,17 +358,41 @@ export function VariantDialog({
                       <NativeSelectOption value="">
                         Do not download a projector
                       </NativeSelectOption>
-                      {data.capabilities.dependencies.map((d) => (
-                        <NativeSelectOption key={d.name} value={d.name}>
-                          {d.name} · {byteSize(d.size)}
-                          {d.suggested ? ' · Recommended' : ''}
-                        </NativeSelectOption>
-                      ))}
+                      {[...projectors]
+                        .sort(
+                          (a, b) =>
+                            Number(matchesVariant(b)) -
+                            Number(matchesVariant(a)),
+                        )
+                        .map((d) => (
+                          <NativeSelectOption key={d.name} value={d.name}>
+                            {d.name} · {byteSize(d.size)}
+                            {(d.modalities ?? [])
+                              .map(
+                                (mode) =>
+                                  ({
+                                    input_image: 'Image input',
+                                    input_audio: 'Audio input',
+                                    output_audio: 'Audio output',
+                                  })[mode],
+                              )
+                              .filter(Boolean)
+                              .map((mode) => ' · ' + mode)
+                              .join('')}
+                            {d.name === recommended?.name
+                              ? ' · Recommended'
+                              : matchesVariant(d)
+                                ? ' · Matching filename'
+                                : ''}
+                          </NativeSelectOption>
+                        ))}
                     </NativeSelect>
                     <small>
-                      Download the matching companion alongside the weights for
-                      the model’s image, audio, or video capabilities. Its
-                      actual media support depends on the model and engine.
+                      {recommended?.match_reason
+                        ? `${recommended.match_reason}. Runtime compatibility is not yet verified.`
+                        : associated.length > 1
+                          ? 'Several files match this variant. Choose which one to download.'
+                          : 'No clear match for this variant. You can choose a file manually or download weights only.'}
                     </small>
                   </label>
                 )}

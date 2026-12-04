@@ -18,7 +18,9 @@ const capabilityIcons = {
   video: Video,
   reasoning: Brain,
   tools: Wrench,
-  'speech output': Volume2,
+  'audio output': Volume2,
+  'image output': Eye,
+  'video output': Video,
   'typed decisions': ListChecks,
 };
 export function CapabilityBadge({
@@ -50,7 +52,9 @@ export function CapabilityBadges({
   const names = [
     ...new Set([
       ...(hints?.input || []),
-      ...(hints?.output?.includes('audio') ? ['speech output'] : []),
+      ...['audio', 'image', 'video']
+        .filter((mode) => hints?.output?.includes(mode))
+        .map((mode) => mode + ' output'),
       ...(hints?.decision_model ? ['typed decisions'] : []),
       ...(reasoning ? ['reasoning'] : []),
       ...(hints?.tools ? ['tools'] : []),

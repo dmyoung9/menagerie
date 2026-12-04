@@ -740,6 +740,13 @@ export const catalogModel = d.object<T.CatalogModel>({
   downloads: maybeNumber,
   likes: maybeNumber,
   pipeline_tag: maybeString,
+  capabilities: opt(
+    d.object({
+      input: stringArray,
+      output: stringArray,
+      decision_model: d.boolean,
+    }),
+  ),
   gated: opt(d.nullable(d.union(d.boolean, d.string))),
 });
 const catalogFile = d.object<import('./variants').CatalogFile>({
@@ -766,6 +773,9 @@ export const catalogFiles = d.object<T.CatalogFiles>({
           size: d.nullable(d.number),
           sha256: maybeString,
           suggested: opt(d.boolean),
+          matched_weights: opt(stringArray),
+          match_reason: opt(d.string),
+          modalities: opt(stringArray),
         }),
       ),
     }),

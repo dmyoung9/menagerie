@@ -672,6 +672,12 @@ def projector_modalities(path):
         meta = gguf_metadata(Path(path))
     except (ValueError, TypeError, OSError, EOFError):
         return []
+    return projector_metadata_modalities(meta)
+
+
+def projector_metadata_modalities(meta):
+    if meta.get("general.architecture") != "clip":
+        return []
     return [
         modality
         for key, modality in (
@@ -686,63 +692,66 @@ def projector_modalities(path):
 def gguf_metadata(path):
     """Bounded GGUF header reader. Skip tokenizer arrays without materializing them."""
     with open(path, "rb") as f:
+        return gguf_header(f)
 
-        def read(n):
-            if n > 64 * 1024 * 1024 or f.tell() + n > 128 * 1024 * 1024:
-                raise ValueError("GGUF metadata exceeds inspection limit")
-            value = f.read(n)
-            if len(value) != n:
-                raise ValueError("Truncated GGUF")
-            return value
 
-        def unpack(fmt):
-            return struct.unpack("<" + fmt, read(struct.calcsize("<" + fmt)))[0]
+def gguf_header(f, max_bytes=128 * 1024 * 1024):
+    def read(n):
+        if n > 64 * 1024 * 1024 or f.tell() + n > max_bytes:
+            raise ValueError("GGUF metadata exceeds inspection limit")
+        value = f.read(n)
+        if len(value) != n:
+            raise ValueError("Truncated GGUF")
+        return value
 
-        def string():
-            return read(unpack("Q")).decode("utf-8", errors="replace")
+    def unpack(fmt):
+        return struct.unpack("<" + fmt, read(struct.calcsize("<" + fmt)))[0]
 
-        def value(kind, keep=True, depth=0):
-            if depth > 2:
-                raise ValueError("Invalid nested GGUF metadata")
-            formats = {
-                0: "B",
-                1: "b",
-                2: "H",
-                3: "h",
-                4: "I",
-                5: "i",
-                6: "f",
-                7: "?",
-                10: "Q",
-                11: "q",
-                12: "d",
-            }
-            if kind in formats:
-                return unpack(formats[kind])
-            if kind == 8:
-                return string()
-            if kind == 9:
-                subtype, count = unpack("I"), unpack("Q")
-                if count > 2_000_000:
-                    raise ValueError("Oversized GGUF metadata array")
-                for _ in range(count):
-                    value(subtype, False, depth + 1)
-                return {"array_length": count}
-            raise ValueError(f"Unknown GGUF value type {kind}")
+    def string():
+        return read(unpack("Q")).decode("utf-8", errors="replace")
 
-        if read(4) != b"GGUF" or unpack("I") not in (2, 3):
-            raise ValueError("Unsupported GGUF header")
-        unpack("Q")
-        count = unpack("Q")
-        if count > 10000:
-            raise ValueError("Oversized GGUF metadata table")
-        result = {}
-        for _ in range(count):
-            key = string()
-            v = value(unpack("I"))
-            if not key.startswith("tokenizer.") or key == "tokenizer.chat_template":
-                result[key] = v
-        return result
+    def value(kind, keep=True, depth=0):
+        if depth > 2:
+            raise ValueError("Invalid nested GGUF metadata")
+        formats = {
+            0: "B",
+            1: "b",
+            2: "H",
+            3: "h",
+            4: "I",
+            5: "i",
+            6: "f",
+            7: "?",
+            10: "Q",
+            11: "q",
+            12: "d",
+        }
+        if kind in formats:
+            return unpack(formats[kind])
+        if kind == 8:
+            return string()
+        if kind == 9:
+            subtype, count = unpack("I"), unpack("Q")
+            if count > 2_000_000:
+                raise ValueError("Oversized GGUF metadata array")
+            for _ in range(count):
+                value(subtype, False, depth + 1)
+            return {"array_length": count}
+        raise ValueError(f"Unknown GGUF value type {kind}")
+
+    if read(4) != b"GGUF" or unpack("I") not in (2, 3):
+        raise ValueError("Unsupported GGUF header")
+    unpack("Q")
+    count = unpack("Q")
+    if count > 10000:
+        raise ValueError("Oversized GGUF metadata table")
+    result = {}
+    for _ in range(count):
+        key = string()
+        v = value(unpack("I"))
+        if not key.startswith("tokenizer.") or key == "tokenizer.chat_template":
+            result[key] = v
+    return result
 
 
 def validate_profile(profile, artifact, runtime, selection=None):

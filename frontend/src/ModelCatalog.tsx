@@ -81,6 +81,19 @@ export function ModelCatalog({ api, queued, catalog }: Props) {
         </p>
       )}
       {searched && !rows.length && <p>No matching models found.</p>}
+      {rows.some(
+        (row) =>
+          row.capabilities?.decision_model ||
+          [
+            ...(row.capabilities?.input || []),
+            ...(row.capabilities?.output || []),
+          ].some((mode) => ['audio', 'image', 'video'].includes(mode)),
+      ) && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          Capability labels come from the publisher. Check the variant for
+          compatible files.
+        </p>
+      )}
       <div className="catalog-grid">
         {rows.map((row) => {
           const name = row.id;
@@ -97,6 +110,16 @@ export function ModelCatalog({ api, queued, catalog }: Props) {
               tags.some((tag) => tag.toLowerCase() === t.toLowerCase()) ||
               new RegExp(`(?:^|[-_/])${t}(?:$|[-_/])`, 'i').test(name),
           );
+          const media = ['image', 'audio', 'video'];
+          const capabilities = [
+            ...media
+              .filter((mode) => row.capabilities?.input?.includes(mode))
+              .map((mode) => mode[0].toUpperCase() + mode.slice(1) + ' input'),
+            ...media
+              .filter((mode) => row.capabilities?.output?.includes(mode))
+              .map((mode) => mode[0].toUpperCase() + mode.slice(1) + ' output'),
+            ...(row.capabilities?.decision_model ? ['Typed decisions'] : []),
+          ];
           const params = parameterSize(name);
           return (
             <ModelCard
@@ -105,6 +128,7 @@ export function ModelCatalog({ api, queued, catalog }: Props) {
               url={`https://huggingface.co/${name}`}
               chips={[
                 'Hugging Face',
+                ...capabilities,
                 ...formats,
                 ...(params !== 'Unspecified' ? [params] : []),
                 ...(row.gated ? ['Gated'] : []),

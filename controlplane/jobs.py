@@ -171,10 +171,51 @@ class Jobs:
 
     async def hf_search(self, query):
         def search():
-            return [
-                {"id": m.id, "downloads": m.downloads, "gated": m.gated, "tags": m.tags}
-                for m in HfApi().list_models(search=query, limit=30, sort="downloads")
-            ]
+            from .capabilities import hub_task_io, publisher_capabilities
+
+            results = []
+            for model in HfApi().list_models(search=query, limit=30, sort="downloads"):
+                task = getattr(model, "pipeline_tag", None)
+                inputs, outputs = hub_task_io(task)
+                published = publisher_capabilities(model.id)
+                media = ("image", "audio", "video")
+                results.append(
+                    {
+                        "id": model.id,
+                        "downloads": model.downloads,
+                        "gated": model.gated,
+                        "tags": model.tags,
+                        "pipeline_tag": task,
+                        "capabilities": {
+                            "input": list(
+                                dict.fromkeys(
+                                    [
+                                        *inputs,
+                                        *(
+                                            m
+                                            for m in media
+                                            if "input_" + m in published
+                                        ),
+                                    ]
+                                )
+                            ),
+                            "output": list(
+                                dict.fromkeys(
+                                    [
+                                        *outputs,
+                                        *(
+                                            m
+                                            for m in media
+                                            if "output_" + m in published
+                                        ),
+                                    ]
+                                )
+                            ),
+                            "decision_model": "decisions" in published,
+                        },
+                    }
+                )
+            return results
 
         try:
             return await asyncio.to_thread(search)
@@ -189,6 +230,7 @@ class Jobs:
             return {
                 "repo": repo,
                 "revision": info.sha,
+                "pipeline_tag": getattr(info, "pipeline_tag", None),
                 "files": [
                     {
                         "name": f.rfilename,
@@ -216,7 +258,7 @@ class Jobs:
                     url = (
                         "https://huggingface.co/"
                         f"{quote(repo, safe='/')}/resolve/"
-                        f"{result['revision']}/{filename}"
+                        f"{result['revision']}/{quote(filename, safe='/')}"
                     )
                     async with self.manager.client.stream(
                         "GET", url, follow_redirects=True, timeout=10
@@ -232,16 +274,27 @@ class Jobs:
                     return None
 
             published = publisher_capabilities(repo)
-            small = {"discovery": {"findings": published}}
+            small = {
+                "discovery": {"findings": published},
+                "pipeline_tag": result.get("pipeline_tag"),
+            }
             warnings = []
-            for filename, key in (
+            file_names = {file["name"] for file in result["files"]}
+            configs = (
                 ("config.json", "config"),
                 ("tokenizer_config.json", "tokenizer_config"),
                 ("generation_config.json", "generation_config"),
-            ):
-                value = await read_file(filename)
+                ("processor_config.json", "processor_config"),
+                ("preprocessor_config.json", "preprocessor_config"),
+                ("video_preprocessor_config.json", "video_preprocessor_config"),
+            )
+            values = await asyncio.gather(
+                *(read_file(filename) for filename, _ in configs)
+            )
+            for (filename, key), value in zip(configs, values, strict=True):
                 if value is None:
-                    warnings.append(f"Could not inspect {filename}")
+                    if filename in file_names:
+                        warnings.append(f"Could not inspect {filename}")
                     continue
                 try:
                     small[key] = json.loads(value)
@@ -256,8 +309,16 @@ class Jobs:
                 for f in result["files"]
                 if f.get("name", "").lower().endswith(".jinja")
             ]
-            for filename in jinja_files:
-                value = await read_file(filename)
+            # Keep chat-template inspection bounded for repositories with
+            # many optional templates. Preserve the default before alternatives.
+            jinja_files.sort(key=lambda name: (name != "chat_template.jinja", name))
+            inspected_templates = jinja_files[:8]
+            template_values = await asyncio.gather(
+                *(read_file(filename) for filename in inspected_templates)
+            )
+            for filename, value in zip(
+                inspected_templates, template_values, strict=True
+            ):
                 if value is None:
                     warnings.append(f"Could not inspect {filename}")
                 else:
@@ -266,22 +327,70 @@ class Jobs:
                         small["chat_template"] = value
             result["contents"] = contents
             result["capabilities"] = inspect_capabilities(small)
-            suggested_projector = f"mmproj-{repo.casefold().rsplit('/', 1)[-1].removesuffix('-gguf')}-q8_0.gguf"
-            result["capabilities"]["dependencies"] = [
-                {
-                    "name": f["name"],
-                    "size": f["size"],
-                    "status": "candidate",
-                    "kind": "projector",
-                    **(
-                        {"suggested": True}
-                        if published and f["name"].casefold() == suggested_projector
-                        else {}
-                    ),
-                }
-                for f in result["files"]
-                if "mmproj" in f["name"].lower() and f["name"].lower().endswith(".gguf")
+            from .companions import header_modalities, primary_weights, projectors
+
+            suggested_projector = (
+                f"mmproj-{repo.rsplit('/', 1)[-1].casefold().removesuffix('-gguf')}-q8_0.gguf"
+                if published
+                else None
+            )
+            result["capabilities"]["dependencies"] = projectors(
+                result["files"],
+                media_input=any(
+                    mode in result["capabilities"]["input"]
+                    for mode in ("image", "audio", "video")
+                ),
+                preferred=suggested_projector,
+            )
+            # A GGUF conversion may omit all model/processor configuration.
+            # For clearly associated files, read at most two small prefixes.
+            # Don't promote the projector's media to a mixed repository.
+            capability = result["capabilities"]
+            associated = [
+                d for d in capability["dependencies"] if d.get("matched_weights")
             ]
+            primary_sets = {tuple(d["matched_weights"]) for d in associated}
+            has_media_hint = any(mode != "text" for mode in capability["input"])
+            if len(primary_sets) == 1 and not has_media_hint:
+                unique_primary = next(iter(primary_sets))
+                for companion, modalities in zip(
+                    associated[:2],
+                    await asyncio.gather(
+                        *(
+                            header_modalities(
+                                self.manager.client,
+                                f"https://huggingface.co/{quote(repo, safe='/')}/resolve/"
+                                f"{result['revision']}/{quote(d['name'], safe='/')}",
+                            )
+                            for d in associated[:2]
+                        )
+                    ),
+                    strict=True,
+                ):
+                    if modalities:
+                        companion["modalities"] = modalities
+                # Nothing here proves the caller selected the compatible
+                # engine, or that all modes (e.g. video) work.
+                if set(unique_primary) == set(primary_weights(result["files"])) and any(
+                    d.get("modalities") for d in associated
+                ):
+                    from .capabilities import finding
+
+                    for modality in dict.fromkeys(
+                        mode for d in associated for mode in d.get("modalities", [])
+                    ):
+                        capability["findings"][modality] = finding(
+                            True,
+                            source="artifact",
+                            detail="Associated projector GGUF metadata; runtime not verified",
+                        )
+                    small["discovery"]["findings"] = capability["findings"]
+                    # Reuse the usual capability projection, including evidence.
+                    result["capabilities"] = inspect_capabilities(small) | {
+                        "dependencies": capability["dependencies"],
+                        "evidence": capability["evidence"]
+                        + ["Associated projector GGUF metadata; runtime not verified"],
+                    }
             result["capabilities"]["warnings"] = warnings
             # Identify a conventional root snapshot from its index (or single
             # model.safetensors), never by bundling every weight in a repo.
@@ -391,15 +500,15 @@ class Jobs:
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError("Select a resolved 40-character model revision")
         metadata = await self.hf_files(repo, revision)
+        from .companions import is_projector
+
         companion = None
         if projector:
             companion = next(
                 (
                     f
                     for f in metadata["files"]
-                    if f["name"] == projector
-                    and "mmproj" in f["name"].lower()
-                    and f["name"].lower().endswith(".gguf")
+                    if f["name"] == projector and is_projector(f["name"])
                 ),
                 None,
             )
