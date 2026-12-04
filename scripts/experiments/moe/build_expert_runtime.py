@@ -51,6 +51,8 @@ if args == ["--help"]:
     code = subprocess.call([exe, *args], env=env)
     if not code:
         print("--menagerie-expert-activity  Menagerie per-model capture (Linux CUDA b12973)")
+        for flag in {qualified}:
+            print("--" + flag + "  Verified expert capture layout")
     raise SystemExit(code)
 if aliases and "--models-preset" in args:
     env["M43_CUDA_BACKEND"] = str(engine / "libggml-cuda.so")
@@ -71,6 +73,13 @@ def main():
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument(
         "--headers", type=Path, required=True, help="ggml/include from llama.cpp b12973"
+    )
+    parser.add_argument(
+        "--qualified-model",
+        choices=("lfm2moe", "gpt-oss"),
+        action="append",
+        default=[],
+        help="Advertise an additional layout only after target-GPU parity and capture checks.",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -104,7 +113,12 @@ def main():
     launcher = args.output / "llama-server-expert"
     launcher.write_text(
         LAUNCHER.format(
-            engine=str(engine), pins=json.dumps(PINNED), shim=file_hash(shim)
+            engine=str(engine),
+            pins=json.dumps(PINNED),
+            shim=file_hash(shim),
+            qualified=json.dumps(
+                sorted({"menagerie-expert-" + name for name in args.qualified_model})
+            ),
         ),
         encoding="utf-8",
     )

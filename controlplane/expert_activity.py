@@ -10,15 +10,41 @@ OPTION = "menagerie-expert-activity"
 ALIASES_ENV = "MENAGERIE_EXPERT_ALIASES"
 
 
-def accepts(artifact):
-    """First capture ABI: the verified 40-layer, top-8 Qwen MoE family."""
+# block_count, leading dense blocks, routed end (exclusive), experts, picks, opt-in capability
+_LAYOUTS = {
+    "qwen35moe": (41, 0, 40, 256, 8, None),
+    "lfm2moe": (24, 2, 24, 32, 4, "menagerie-expert-lfm2moe"),
+    "gpt-oss": (24, 0, 24, 32, 4, "menagerie-expert-gpt-oss"),
+}
+
+
+def layout(artifact, flags):
+    """Match the inspected GGUF header with the runtime's supported capture paths."""
     arch = artifact.get("architecture")
-    meta = artifact.get("metadata", {})
+    meta = artifact.get("metadata") or {}
+    if arch not in _LAYOUTS:
+        return None
+    blocks, first, end, experts, picks, capability = _LAYOUTS[arch]
+    if capability is not None and capability not in flags:
+        return None
+    if (
+        meta.get(f"{arch}.block_count") == blocks
+        and meta.get(f"{arch}.expert_count") == experts
+        and meta.get(f"{arch}.expert_used_count") == picks
+        and meta.get(f"{arch}.leading_dense_block_count", 0) == first
+    ):
+        return first, end, experts, picks
+    return None
+
+
+def matches(report, expected):
+    if not report or expected is None:
+        return False
+    first, end, experts, picks = expected
     return (
-        arch == "qwen35moe"
-        and meta.get(f"{arch}.block_count") == 41
-        and meta.get(f"{arch}.expert_count") == 256
-        and meta.get(f"{arch}.expert_used_count") == 8
+        report["experts_per_layer"] == experts
+        and report["top_k"] == picks
+        and [layer["layer"] for layer in report["layers"]] == list(range(first, end))
     )
 
 

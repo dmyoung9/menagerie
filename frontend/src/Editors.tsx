@@ -47,6 +47,7 @@ import { editable } from './editor-state';
 import { applyLabels, type ApplyMode } from './configuration-apply';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { artifactLimits } from './artifact-metadata';
+import { expertCaptureModel } from './expert-capture-model';
 import type {
   Deployment,
   DeploymentDraft,
@@ -212,11 +213,12 @@ export function ConfigurationFields({
       : runtime?.capabilities?.schema),
   };
   const { context: modelContext, layers } = artifactLimits(artifact);
-  const expertModel =
-    artifact?.architecture === 'qwen35moe' &&
-    artifact.metadata?.['qwen35moe.block_count'] === 41 &&
-    artifact.metadata?.['qwen35moe.expert_count'] === 256 &&
-    artifact.metadata?.['qwen35moe.expert_used_count'] === 8;
+  const expertModel = expertCaptureModel(
+    artifact,
+    probed?.key === runtimeKey
+      ? probed.capabilities.flags
+      : runtime?.capabilities?.flags,
+  );
   const expertActivity =
     (schema[EXPERT_ACTIVITY] && expertModel) ||
     value.config[EXPERT_ACTIVITY] === true;

@@ -767,7 +767,7 @@ def validate_profile(profile, artifact, runtime, selection=None):
             errors.append(
                 "Sample expert activity requires the compatible experimental CUDA runtime"
             )
-        if not expert_activity.accepts(artifact):
+        if expert_activity.layout(artifact, flags) is None:
             errors.append(
                 "This experimental runtime cannot sample experts for these weights"
             )

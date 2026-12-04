@@ -87,3 +87,40 @@ test('only a compatible deployment can opt in, and saving preserves other settin
     )
     .toBe(true);
 });
+
+test('a hybrid model omits its leading dense layers without renumbering routing', async ({
+  page,
+  fixture,
+}) => {
+  const deployment = fixture.registry.deployments[0];
+  deployment.runtime_observation = {
+    residency: 'resident',
+    source: 'runtime',
+    expert_activity: {
+      captured_at: Date.now() / 1000,
+      sampled_steps: 1,
+      experts_per_layer: 32,
+      top_k: 4,
+      layers: Array.from({ length: 22 }, (_, at) => ({
+        layer: at + 2,
+        counts: [
+          [2, 1],
+          [7, 1],
+          [11, 1],
+          [31, 1],
+        ],
+      })),
+    },
+  };
+  await page.goto('/#/deployments/ready');
+  const card = page.getByRole('region', { name: 'Expert activity' });
+  await expect(card).toContainText('22 routed layers observed');
+  await expect(card).toContainText('2 leading dense layers omitted');
+  const picker = card.getByLabel('Layer', { exact: true });
+  await expect(picker).toHaveValue('2');
+  await expect(
+    picker.getByRole('option', { name: 'Layer 0', exact: true }),
+  ).toHaveCount(0);
+  await picker.selectOption('23');
+  await expect(card.getByText('Most selected in layer 23')).toBeVisible();
+});

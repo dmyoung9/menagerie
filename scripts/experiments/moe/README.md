@@ -50,8 +50,11 @@ The output must be a new directory. It does not download, register or enable
 anything. Do not use this launcher as a general-purpose engine distribution.
 
 Once registered as a separate trusted native llama.cpp runtime, its probe
-exposes **Sample expert activity** for the matching Qwen GGUF and one explicit
-parallel slot. Applying the option uses the regular deployment review flow.
+exposes **Sample expert activity** for a qualified GGUF layout and one explicit
+parallel slot. Qwen's original layout is enabled by default. Additional layouts
+are opt-in at build time with `--qualified-model` only after target hardware
+verification. Menagerie requires the corresponding runtime capability and exact
+GGUF shape before exposing the option. Applying the option uses the regular deployment review flow.
 Menagerie passes an allowlist of enabled model aliases to its own pool launcher;
 the probe checks the exact worker alias before any capture allocation. An empty
 allowlist launches stock with no shim. The setting never passes through as an
@@ -63,3 +66,12 @@ into the persisted runtime log or session history. Capture is supported only
 for the validated fused CUDA path with one visible device; an unsupported
 path can have no samples rather than estimated selections. Do not claim
 concurrent-slot, multi-device, CPU, or unfused capture support.
+
+### Multi-architecture capture checks
+
+The detector matches a complete single-token graph before staging routing IDs
+and cross-checks layer IDs, expert count, and selections per token against the
+artifact's supported layout. Hybrid models retain actual layer numbers: the
+first two LiquidAI blocks are dense and excluded, not rows of zero selections.
+Do not advertise a layout that lacks complete CUDA snapshots or differs from
+the stock runtime on matched greedy and placement checks.

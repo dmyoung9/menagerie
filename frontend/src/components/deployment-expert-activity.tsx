@@ -207,8 +207,10 @@ export function DeploymentExpertActivity({
           {sample && selected ? (
             <>
               <p className="text-xs text-muted-foreground">
-                {sample.layers.length} layers observed · {sample.experts} routed
+                {sample.layers.length} routed layers observed · {sample.experts}{' '}
                 experts per layer · {sample.steps} sampled steps
+                {sample.layers[0].layer > 0 &&
+                  ` · ${sample.layers[0].layer} leading dense layers omitted`}
               </p>
               <RoutingMap
                 value={sample}

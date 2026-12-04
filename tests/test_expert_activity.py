@@ -202,3 +202,32 @@ def test_router_config_arms_only_enabled_alias_and_never_passes_internal_option(
         not in (tmp_path / "deployments/instrumented/models.ini").read_text()
     )
     assert all(expert_activity.OPTION not in arg for arg in launch["argv"])
+
+
+def test_architecture_detection_requires_matching_runtime_and_routed_layers():
+    artifact = {
+        "architecture": "lfm2moe",
+        "metadata": {
+            "lfm2moe.block_count": 24,
+            "lfm2moe.leading_dense_block_count": 2,
+            "lfm2moe.expert_count": 32,
+            "lfm2moe.expert_used_count": 4,
+        },
+    }
+    flag = "menagerie-expert-lfm2moe"
+    assert expert_activity.layout(artifact, ["menagerie-expert-activity"]) is None
+    expected = expert_activity.layout(artifact, [flag])
+    assert expected == (2, 24, 32, 4)
+    sample = {
+        "experts_per_layer": 32,
+        "top_k": 4,
+        "layers": [{"layer": n} for n in range(2, 24)],
+    }
+    assert expert_activity.matches(sample, expected)
+    assert not expert_activity.matches(
+        sample | {"layers": sample["layers"][1:]}, expected
+    )
+    assert not expert_activity.matches(sample | {"top_k": 8}, expected)
+    assert not expert_activity.matches(
+        sample | {"layers": [{"layer": n} for n in range(24)]}, expected
+    )

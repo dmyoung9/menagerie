@@ -19,24 +19,36 @@ struct ggml_backend_cuda_context;
 struct ggml_cuda_topk_moe_args;
 using capture_cb=void(*)(int,const int32_t*,size_t,void*);
 namespace {
-constexpr size_t max_layers=128, max_top=32;
+constexpr size_t max_layers=128, max_top=32, max_experts=256;
+struct RoutingLayout {
+    size_t first, last, experts, top;
+};
+constexpr std::array layouts {
+    RoutingLayout{0, 40, 256, 8}, // Qwen3.6-35B-A3B; trailing auxiliary block
+    RoutingLayout{2, 24, 32, 4},  // LFM2.5-8B-A1B; two leading dense layers
+    RoutingLayout{0, 24, 32, 4},  // gpt-oss-20b
+};
 thread_local int32_t * memory=nullptr;
 thread_local int32_t * device_stage=nullptr;
 thread_local cudaStream_t routing_stream=nullptr;
 thread_local bool has_stream=false;
 thread_local std::array<size_t,max_layers> widths {};
+thread_local std::array<size_t,max_layers> expert_widths {};
+thread_local const RoutingLayout * sampled_layout=nullptr;
+thread_local const ggml_cgraph * last_decode_graph=nullptr;
+thread_local const RoutingLayout * observed_layout=nullptr;
 thread_local capture_cb callback=nullptr;
 thread_local void * arg=nullptr;
 thread_local bool inside=false;
+thread_local bool stage_current_graph=false;
 thread_local cudaStream_t stream_seen=nullptr;
 thread_local bool saw_kernel=false;
 thread_local int copy_failures=0;
-thread_local bool native_single=false;
 thread_local int native_single_steps=0;
 thread_local int completed_samples=0;
-thread_local std::array<std::array<int,8>,max_layers> pending_ids{};
+thread_local std::array<std::array<int,max_top>,max_layers> pending_ids{};
 thread_local std::array<bool,max_layers> pending_layers{};
-thread_local std::array<std::array<unsigned short,256>,max_layers> counts{};
+thread_local std::array<std::array<unsigned short,max_experts>,max_layers> counts{};
 thread_local std::array<int,max_layers> layer_rows{};
 thread_local std::chrono::steady_clock::time_point last_emit {};
 const char * trace_path=nullptr;
@@ -96,19 +108,35 @@ int layer_id(const ggml_tensor * t) {
     }
     return -1;
 }
-bool decode_graph(ggml_cgraph * graph) {
+const RoutingLayout * decode_layout(ggml_cgraph * graph) {
+    std::array<const ggml_tensor *,max_layers> rows{};
     for(int i=0;i<ggml_graph_n_nodes(graph);++i) {
         const auto * t=ggml_graph_node(graph,i);
-        if(t->ne[1]==1 && layer_id(t)>=0 && t->type==GGML_TYPE_I32) return true;
+        if(!std::string_view(ggml_get_name(t)).starts_with("ffn_moe_topk-")) continue;
+        const int layer=layer_id(t);
+        if(layer<0 || rows[layer] || t->ne[1]!=1 || t->ne[2]!=1 ||
+                t->ne[3]!=1 || t->type!=GGML_TYPE_I32) return nullptr;
+        rows[layer]=t;
     }
-    return false;
+    for(const auto & layout : layouts) {
+        bool matches=true;
+        for(size_t layer=0;layer<rows.size() && matches;++layer) {
+            const auto * t=rows[layer];
+            if(layer<layout.first || layer>=layout.last) matches=t==nullptr;
+            else matches=t && t->ne[0]==int64_t(layout.top) && t->src[0] &&
+                t->src[0]->ne[0]==int64_t(layout.experts);
+        }
+        if(matches) return &layout;
+    }
+    return nullptr;
 }
-void accumulate(int layer,const int32_t * ids,size_t width,void*) {
-    if(layer<0 || size_t(layer)>=max_layers || width!=8) return;
-    std::array<bool,256> seen{};
+void accumulate(int layer,const int32_t * ids,size_t width,const RoutingLayout & layout) {
+    if(layer<0 || size_t(layer)<layout.first || size_t(layer)>=layout.last ||
+            width!=layout.top || expert_widths[layer]!=layout.experts) return;
+    std::array<bool,max_experts> seen{};
     for(size_t i=0;i<width;++i) {
         const int id=ids[i];
-        if(id<0 || id>=256 || seen[id]) return;
+        if(id<0 || size_t(id)>=layout.experts || seen[id]) return;
         seen[id]=true;
     }
     if(pending_layers[layer]) return;
@@ -119,12 +147,13 @@ void flush_trace() {
     auto now=std::chrono::steady_clock::now();
     if((!trace_path && !managed_capture) || completed_samples<1) return;
     if(completed_samples<24 && now-last_emit<std::chrono::milliseconds(350)) return;
-    int verified=0;
-    for(size_t l=0;l<max_layers;++l) if(layer_rows[l]==completed_samples) ++verified;
-    // This diagnostic is deliberately restricted to the measured Qwen architecture.
-    if(verified!=40) {
-        if(completed_samples>=24) { counts={}; layer_rows={}; completed_samples=0; }
-        return;
+    if(!sampled_layout) return;
+    const auto & layout=*sampled_layout;
+    for(size_t l=layout.first;l<layout.last;++l) {
+        if(layer_rows[l]!=completed_samples) {
+            counts={}; layer_rows={}; completed_samples=0;
+            return;
+        }
     }
     const bool stderr_mode=managed_capture || std::getenv("M43_EXPERT_TO_STDERR")!=nullptr;
     FILE * stream=stderr;
@@ -137,15 +166,14 @@ void flush_trace() {
         flockfile(stream);
         std::fputs("MENAGERIE_EXPERT_V1 ",stream);
     }
-    std::fprintf(stream,"{\"captured_at\":%.3f,\"sampled_steps\":%d,\"experts_per_layer\":256,\"top_k\":8,\"layers\":[",
+    std::fprintf(stream,"{\"captured_at\":%.3f,\"sampled_steps\":%d,\"experts_per_layer\":%zu,\"top_k\":%zu,\"layers\":[",
         std::chrono::duration<double>(
-            std::chrono::system_clock::now().time_since_epoch()).count(),completed_samples);
+            std::chrono::system_clock::now().time_since_epoch()).count(),completed_samples,layout.experts,layout.top);
     const char * lsep="";
-    for(size_t l=0;l<max_layers;++l) {
-        if(layer_rows[l]!=completed_samples) continue;
+    for(size_t l=layout.first;l<layout.last;++l) {
         std::fprintf(stream,"%s{\"layer\":%zu,\"counts\":[",lsep,l);
         const char * sep="";
-        for(size_t e=0;e<256;++e) {
+        for(size_t e=0;e<layout.experts;++e) {
             if(!counts[l][e]) continue;
             std::fprintf(stream,"%s[%zu,%hu]",sep,e,counts[l][e]);
             sep=",";
@@ -217,7 +245,7 @@ void ggml_cuda_op_topk_moe(ggml_backend_cuda_context & ctx,const ggml_tensor * l
         "_Z21ggml_cuda_op_topk_moeR25ggml_backend_cuda_contextPK11ggml_tensorPS1_S4_S3_S3_S3_RK23ggml_cuda_topk_moe_args");
     const int layer=layer_id(ids);
     const size_t n=weights->ne[1];
-    const bool observe=memory && layer>=0 && logits->ne[1]==1 && n>0 && n<=max_top &&
+    const bool observe=memory && stage_current_graph && layer>=0 && logits->ne[1]==1 && n>0 && n<=max_top &&
         ids->type==GGML_TYPE_I32 && ids->nb[0]==sizeof(int32_t);
     inside=observe; saw_kernel=false;
     original(ctx,logits,weights,ids,denom,scale,bias,args);
@@ -227,6 +255,7 @@ void ggml_cuda_op_topk_moe(ggml_backend_cuda_context & ctx,const ggml_tensor * l
         const auto rc=cudaMemcpyAsync(device_stage+size_t(layer)*max_top,ids->data,n*sizeof(int32_t),cudaMemcpyDeviceToDevice,stream_seen);
         if(rc==cudaSuccess) {
             widths[layer]=n;
+            expert_widths[layer]=logits->ne[0];
             routing_stream=stream_seen;
             has_stream=true;
         }
@@ -236,11 +265,24 @@ void ggml_cuda_op_topk_moe(ggml_backend_cuda_context & ctx,const ggml_tensor * l
 extern "C" enum ggml_status ggml_backend_sched_graph_compute_async(ggml_backend_sched_t scheduler,ggml_cgraph * graph) {
     static auto original=next<decltype(&ggml_backend_sched_graph_compute_async)>("ggml_backend_sched_graph_compute_async");
     // Classify every execution, not just the first use of a reused graph.
-    native_single=(trace_path || managed_capture) && decode_graph(graph);
-    const bool native_sample=native_single && (native_single_steps++ % 8 == 0) &&
+    const auto * layout=(trace_path || managed_capture) ? decode_layout(graph) : nullptr;
+    if(layout && (graph!=last_decode_graph || layout!=observed_layout)) {
+        widths={}; expert_widths={}; has_stream=false;
+        last_decode_graph=graph;
+        observed_layout=layout;
+    }
+    const bool native_sample=layout && (native_single_steps++ % 8 == 0) &&
         (managed_capture || (!arm_path.empty() && access(arm_path.c_str(),F_OK)==0));
-    if (native_sample) pending_layers={};
+    if(native_sample) {
+        if(sampled_layout!=layout) { counts={}; layer_rows={}; completed_samples=0; }
+        sampled_layout=layout;
+        pending_layers={};
+    }
+    // A cropped prefill can have one row on its last layer; it must not
+    // overwrite any staged rows from the fully eligible decode graph.
+    stage_current_graph=layout || callback;
     auto status=original(scheduler,graph);
+    stage_current_graph=false;
     if(status!=GGML_STATUS_SUCCESS || (!callback && !native_sample) || copy_failures || !has_stream) return status;
     // The stock compute graph, including all observed routing kernels, has
     // already been queued on the single CUDA stream used by this test.
@@ -251,13 +293,13 @@ extern "C" enum ggml_status ggml_backend_sched_graph_compute_async(ggml_backend_
     for(size_t layer=0;layer<widths.size();++layer) {
         if(!widths[layer]) continue;
         if(callback) callback(layer,memory+layer*max_top,widths[layer],arg);
-        else if(native_sample) accumulate(layer,memory+layer*max_top,widths[layer],nullptr);
+        else if(native_sample) accumulate(layer,memory+layer*max_top,widths[layer],*layout);
     }
     if(native_sample) {
         const auto accepted=std::count(pending_layers.begin(),pending_layers.end(),true);
-        if(accepted==40) {
+        if(size_t(accepted)==layout->last-layout->first) {
             for(size_t l=0;l<max_layers;++l) if(pending_layers[l]) {
-                for(int id:pending_ids[l]) ++counts[l][id];
+                for(size_t k=0;k<layout->top;++k) ++counts[l][pending_ids[l][k]];
                 ++layer_rows[l];
             }
             ++completed_samples;

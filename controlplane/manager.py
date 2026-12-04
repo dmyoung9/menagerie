@@ -1237,7 +1237,14 @@ class Manager:
                         d["alias"], port_number, resident=state == "loaded"
                     )
                     if activity:
-                        observation["expert_activity"] = activity
+                        artifact = self.store.get(
+                            "artifact", d["profile_snapshot"]["artifact_id"]
+                        )
+                        expected = expert_activity.layout(
+                            artifact, runtime.get("capabilities", {}).get("flags", [])
+                        )
+                        if expert_activity.matches(activity, expected):
+                            observation["expert_activity"] = activity
                 placement = self.worker_placements.get(unit["member_ids"][0])
                 if placement is not None and observation["residency"] == "resident":
                     if port_number in placement.loaded:
