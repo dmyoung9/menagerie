@@ -82,3 +82,36 @@ test('fit estimates and previous allocations are not live placement', () => {
     undefined,
   );
 });
+
+test('observed worker allocation separates model, draft, and pinned memory', () => {
+  const observation: NonNullable<Deployment['runtime_observation']> = {
+    residency: 'resident',
+    source: 'runtime',
+    placement: {
+      n_ctx: 232192,
+      gpu_layers: 48,
+      total_layers: 66,
+      devices: [
+        { kind: 'host', mapped_model: 40, kv: 10, pinned_compute: 12 },
+        {
+          kind: 'device',
+          name: 'CUDA0',
+          model: 51,
+          draft_kv: 9,
+          draft_compute: 11,
+        },
+      ],
+    },
+  };
+  const p = measuredMemoryPlacement(observation);
+  assert.deepEqual(p?.layers, { gpu: 48, total: 66 });
+  assert.equal(p?.devices[0].mappedWeightsBytes, 40);
+  assert.equal(p?.devices[0].pinnedComputeBytes, 12);
+  assert.equal(p?.devices[0].draftComputeBytes, undefined);
+  assert.equal(p?.devices[1].draftKvBytes, 9);
+  assert.equal(p?.devices[1].draftComputeBytes, 11);
+  assert.equal(
+    measuredMemoryPlacement({ ...observation, residency: 'sleeping' }),
+    undefined,
+  );
+});

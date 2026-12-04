@@ -243,3 +243,61 @@ test('standalone details do not report a prior process as current', async ({
   await expect(usage).toContainText('Not running');
   await expect(usage).not.toContainText('8.0 GiB');
 });
+
+test('device map only shows the current model’s measured allocations', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 360, height: 920 });
+  const member = fixture.registry.deployments[0];
+  member.runtime_observation = {
+    residency: 'resident',
+    source: 'runtime',
+    placement: {
+      n_ctx: 232192,
+      gpu_layers: 48,
+      total_layers: 66,
+      devices: [
+        {
+          kind: 'device',
+          name: 'CUDA0',
+          model: 5 * 1024 ** 3,
+          draft_compute: 907 * 1024 ** 2,
+        },
+        {
+          kind: 'host',
+          name: 'Host',
+          mapped_model: 2 * 1024 ** 3,
+          kv: 1020 * 1024 ** 2,
+        },
+      ],
+    },
+  };
+  await page.goto('/#/deployments/ready');
+  const map = page.getByRole('region', { name: 'Memory placement' });
+  await expect(map.getByText('48 of 66 layers on GPU')).toBeVisible();
+  await expect(
+    map.getByRole('heading', { name: 'GPU VRAM · CUDA0' }),
+  ).toBeVisible();
+  await expect(map.getByRole('heading', { name: 'System RAM' })).toBeVisible();
+  await expect(
+    map.getByText('Draft compute buffers', { exact: true }).first(),
+  ).toBeVisible();
+  await expect(map).toContainText('907 MiB');
+  await expect(map).toContainText('2.00 GiB');
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+
+  member.runtime_observation = {
+    residency: 'resident',
+    source: 'runtime',
+    memory: null,
+  };
+  await page.reload();
+  await expect(map.getByText('Placement unavailable')).toBeVisible();
+  await expect(map.getByText('48 of 66 layers on GPU')).toHaveCount(0);
+  member.runtime_observation = { residency: 'sleeping', source: 'runtime' };
+  await page.reload();
+  await expect(map.getByText('Model not loaded')).toBeVisible();
+});

@@ -55,6 +55,7 @@ import { EventFeed } from '@/components/event-feed';
 import { DeploymentConfiguration } from '@/components/deployment-configuration';
 import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
+import { DeploymentMemoryPlacement } from '@/components/deployment-memory-placement';
 import { RequestHistory } from '@/components/request-history';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
@@ -375,6 +376,10 @@ export function DeploymentDetail({
             pool={owner?.multi_model ? owner : undefined}
             host={host}
             delayed={metricsDelayed}
+          />
+          <DeploymentMemoryPlacement
+            deployment={d}
+            delayed={Boolean(metricsDelayed)}
           />
           {display.published && (
             <Card className="mb-5 gap-2 p-4">

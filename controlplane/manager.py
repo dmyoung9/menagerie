@@ -16,6 +16,7 @@ from . import (
     adapters,
     deployment_sets,
     host,
+    memory_placement,
     processes,
     resource_history,
     resources,
@@ -63,6 +64,7 @@ class Manager:
         self.lock = asyncio.Lock()
         self.processes = {}
         self.inflight = {}
+        self.worker_placements = {}
         self.slot_samples = {}
         self.slot_throughput = {}
         self.draining = {}
@@ -1120,16 +1122,28 @@ class Manager:
     async def capture_log(self, ident, proc, path):
         # Bound both disk and line buffers. Do not persist prompts or credential values deliberately.
         pending = b""
-        while chunk := await proc.stdout.read(8192):
-            pending += chunk
-            while b"\n" in pending or len(pending) > 16384:
-                if b"\n" in pending:
-                    line, pending = pending.split(b"\n", 1)
-                else:
-                    line, pending = pending[:16384], pending[16384:]
-                self.write_log(path, redact(line.decode(errors="replace")))
-        if pending:
-            self.write_log(path, redact(pending.decode(errors="replace")))
+        placement = memory_placement.PrismPlacement()
+        self.worker_placements[ident] = placement
+
+        def record(line):
+            line = redact(line.decode(errors="replace"))
+            placement.feed(line)
+            self.write_log(path, line)
+
+        try:
+            while chunk := await proc.stdout.read(8192):
+                pending += chunk
+                while b"\n" in pending or len(pending) > 16384:
+                    if b"\n" in pending:
+                        line, pending = pending.split(b"\n", 1)
+                    else:
+                        line, pending = pending[:16384], pending[16384:]
+                    record(line)
+            if pending:
+                record(pending)
+        finally:
+            if self.worker_placements.get(ident) is placement:
+                self.worker_placements.pop(ident, None)
 
     def write_log(self, path, line):
         if path.exists() and path.stat().st_size > 4 * 1024 * 1024:
@@ -1174,7 +1188,8 @@ class Manager:
             runtime = self.store.get("runtime", d["profile_snapshot"]["runtime_id"])
             protocol = adapters.runtime_protocol.PROTOCOLS[runtime["engine"]]
             observation = None
-            if self.unit(d["id"]).get("engine_pool"):
+            unit = self.unit(d["id"])
+            if unit.get("engine_pool"):
                 from . import runtime_pool
 
                 response = await self.client.get(
@@ -1203,6 +1218,11 @@ class Manager:
                     "source": "runtime /models",
                     "observed_at": time.time(),
                 }
+                placement = self.worker_placements.get(unit["member_ids"][0])
+                if placement is not None and observation["residency"] == "resident":
+                    worker_port = memory_placement.prism_worker_port(model)
+                    if worker_port in placement.loaded:
+                        observation["placement"] = placement.loaded[worker_port]
             elif protocol.properties_path:
                 props = await self.client.get(
                     f"http://127.0.0.1:{port}{protocol.properties_path}", timeout=2

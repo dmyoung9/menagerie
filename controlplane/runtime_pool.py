@@ -75,6 +75,15 @@ def preset(unit, store):
         ):
             values["chat-template-file"] = selection["asset"]["file_path"]
         runtime = store.get("runtime", profile["runtime_id"])
+        if (
+            (runtime.get("managed") or {}).get("source") == "prism"
+            and "log-verbosity" in runtime.get("capabilities", {}).get("flags", [])
+            and not {"log-disable", "log-verbosity", "verbose", "log-verbose"}
+            & values.keys()
+        ):
+            # Enable the worker's allocation reports at trace level, without
+            # debug token traces. Preserve explicit logging preferences.
+            values["log-verbosity"] = 4
         if unit["idle_timeout"] and runtime.get("capabilities", {}).get(
             "mechanisms", {}
         ).get("native_idle_sleep"):

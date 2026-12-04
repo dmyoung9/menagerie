@@ -72,6 +72,17 @@ The UI may offer a Live / Allocated / Projected segmented selector. Never add va
 
 Where the runtime estimator can substantiate the breakdown, use a hierarchy such as GPU > serving deployment > model > weights / KV cache / compute buffers / runtime overhead. For multi-model deployments, each model has a separate runtime-instance identity and its own memory requirements unless explicit shared-process behavior is verified. Offloaded weight or KV memory belongs in a *different* system-RAM view; it cannot appear as additional VRAM demand. No component should appear as an exact number if only the total is known: display an `Unattributed estimate` component instead.
 
+Deployment Details distinguishes process usage from runtime-reported memory
+placement. The device map shows current worker allocations only: runtime fit
+probes and historical readings are not current placement. A worker's
+CPU-mapped weights and CUDA-pinned host buffers are shown separately in
+system RAM; neither should be equated with resident process RAM or GPU VRAM.
+A generic runtime-reported context allocation is not assumed to be solely KV
+cache. Show separate target, draft and projector allocations only when the
+runtime names them. A missing component is unknown, not zero, and the
+displayed sum is only that of the reported components. When only process totals
+are available, say that exact placement is unavailable.
+
 ### 4.2 Multiple GPUs
 
 Show one VRAM budget per GPU, with its own capacity and placement. Never merge two 8 GiB GPUs into an undifferentiated 16 GiB block that implies a 16 GiB contiguous allocation is possible. A separate machine aggregate may sum utilization for overview reporting, but must explicitly state that it is an aggregate, not an allocatable pool.

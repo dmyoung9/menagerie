@@ -260,6 +260,7 @@ export type Deployment = {
     residency: string;
     resolved?: Record<string, number>;
     memory?: JsonValue;
+    placement?: JsonValue;
     source: string;
     observed_at?: number;
   } | null;

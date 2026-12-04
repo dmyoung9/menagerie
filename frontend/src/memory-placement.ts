@@ -6,11 +6,19 @@ type PlacementDevice = {
   weightsBytes?: number;
   contextBytes?: number;
   computeBytes?: number;
+  mappedWeightsBytes?: number;
+  kvBytes?: number;
+  pinnedComputeBytes?: number;
+  draftKvBytes?: number;
+  draftComputeBytes?: number;
+  pinnedDraftComputeBytes?: number;
+  projectorComputeBytes?: number;
 };
 
 export type MemoryPlacement = {
   devices: PlacementDevice[];
   contextTokens?: number;
+  layers?: { gpu: number; total: number };
 };
 
 function record(value: JsonValue | undefined) {
@@ -31,6 +39,44 @@ export function measuredMemoryPlacement(
   // A fitting probe can report estimates even if the child is still unloaded.
   // A sleeping child has released residency; its last allocation isn't live.
   if (observation?.residency !== 'resident') return undefined;
+  const prism = record(observation.placement);
+  if (Array.isArray(prism?.devices)) {
+    const devices = prism.devices.flatMap((value): PlacementDevice[] => {
+      const d = record(value);
+      if (d?.kind !== 'device' && d?.kind !== 'host') return [];
+      const allocations = {
+        weightsBytes: bytes(d.model),
+        mappedWeightsBytes: bytes(d.mapped_model),
+        kvBytes: bytes(d.kv),
+        computeBytes: bytes(d.compute),
+        pinnedComputeBytes: bytes(d.pinned_compute),
+        draftKvBytes: bytes(d.draft_kv),
+        draftComputeBytes: bytes(d.draft_compute),
+        pinnedDraftComputeBytes: bytes(d.pinned_draft_compute),
+        projectorComputeBytes: bytes(d.projector_compute),
+      };
+      if (Object.values(allocations).every((v) => v === undefined)) return [];
+      return [
+        {
+          kind: d.kind,
+          name: typeof d.name === 'string' ? d.name : undefined,
+          ...allocations,
+        },
+      ];
+    });
+    if (devices.length) {
+      const gpu = bytes(prism.gpu_layers);
+      const total = bytes(prism.total_layers);
+      return {
+        devices,
+        contextTokens: bytes(prism.n_ctx),
+        layers:
+          gpu !== undefined && total && gpu <= total
+            ? { gpu, total }
+            : undefined,
+      };
+    }
+  }
   const memory = record(observation.memory);
   if (memory?.status !== 'measured') return undefined;
   const effective = record(memory.effective);
