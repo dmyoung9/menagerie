@@ -9,7 +9,7 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import get_args
+from typing import Literal, get_args
 from urllib.parse import urlsplit
 
 import httpx
@@ -2387,8 +2387,18 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         return {"path": str(await asyncio.to_thread(store.backup))}
 
     @app.get("/api/catalog/hf")
-    async def hf_search(q: str):
-        return await jobs.hf_search(q)
+    async def hf_search(
+        q: str = Query("", max_length=512),
+        sort: Literal[
+            "trending_score", "downloads", "last_modified"
+        ] = "trending_score",
+        format: Literal["gguf", "safetensors"] | None = None,
+        offset: int = Query(0, ge=0, le=240),
+        limit: int = Query(30, ge=1, le=60),
+    ):
+        return await jobs.hf_search(
+            q, sort=sort, file_format=format, offset=offset, limit=limit
+        )
 
     @app.post("/api/models/{ident}/inspect")
     async def inspect_model(ident: str):

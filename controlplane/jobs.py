@@ -6,8 +6,9 @@ import json
 import re
 import shutil
 import time
+from itertools import islice
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
@@ -169,12 +170,48 @@ class Jobs:
         job["transfer"] = transfer
         self.store.put("job", job, historical=False)
 
-    async def hf_search(self, query):
+    async def hf_search(
+        self, query, *, sort="trending_score", file_format=None, offset=0, limit=30
+    ):
+        query = " ".join(query.split())
+        if "://" in query:
+            url = urlsplit(query)
+            parts = unquote(url.path).strip("/").split("/")
+            if (
+                url.scheme != "https"
+                or url.netloc.lower() != "huggingface.co"
+                or len(parts) < 2
+                or parts[0] in {"datasets", "spaces", "collections", "api"}
+                or (
+                    len(parts) > 2
+                    and parts[2]
+                    not in {"tree", "blob", "resolve", "discussions", "commit"}
+                )
+            ):
+                raise ValueError(
+                    "Paste a Hugging Face model URL or search by model name"
+                )
+            query = "/".join(parts[:2])
+        author = (
+            query[:-1] if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/", query) else None
+        )
+
         def search():
             from .capabilities import hub_task_io, publisher_capabilities
 
             results = []
-            for model in HfApi().list_models(search=query, limit=30, sort="downloads"):
+            options = {}
+            if author:
+                options["author"] = author
+            if file_format:
+                options["filter"] = file_format
+            models = HfApi().list_models(
+                search=None if author or not query else query,
+                limit=offset + limit,
+                sort=sort,
+                **options,
+            )
+            for model in islice(models, offset, offset + limit):
                 task = getattr(model, "pipeline_tag", None)
                 inputs, outputs = hub_task_io(task)
                 published = publisher_capabilities(model.id)
@@ -184,6 +221,7 @@ class Jobs:
                         "id": model.id,
                         "downloads": model.downloads,
                         "gated": model.gated,
+                        "likes": getattr(model, "likes", None),
                         "tags": model.tags,
                         "pipeline_tag": task,
                         "capabilities": {

@@ -63,12 +63,29 @@ async def test_hf_search_contract_and_offline_error(tmp_path, monkeypatch):
         id, downloads, gated, tags = "org/model", 12, False, []
 
     class API:
-        def list_models(self, *, search, limit, sort):
-            return [Model()]
+        def list_models(self, *, search, limit, sort, **kwargs):
+            self.__class__.last_call = (search, limit, sort, kwargs)
+            return [Model()] * limit
 
     monkeypatch.setattr("controlplane.jobs.HfApi", API)
     jobs = Jobs(app.state.manager)
-    assert (await jobs.hf_search("model"))[0]["id"] == "org/model"
+    assert (await jobs.hf_search("  a   model "))[0]["id"] == "org/model"
+    assert API.last_call == ("a model", 30, "trending_score", {})
+    page = await jobs.hf_search(
+        "https://huggingface.co/org/model/tree/main?foo=bar",
+        sort="last_modified",
+        file_format="gguf",
+        offset=3,
+        limit=2,
+    )
+    assert len(page) == 2
+    assert API.last_call == ("org/model", 5, "last_modified", {"filter": "gguf"})
+    await jobs.hf_search("org/")
+    assert API.last_call == (None, 30, "trending_score", {"author": "org"})
+    with pytest.raises(ValueError, match="Hugging Face model URL"):
+        await jobs.hf_search("https://example.com/org/model")
+    with pytest.raises(ValueError, match="Hugging Face model URL"):
+        await jobs.hf_search("https://huggingface.co/spaces/org/model")
 
     class Offline:
         def list_models(self, **kwargs):

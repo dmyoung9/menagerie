@@ -48,6 +48,15 @@ are in `frontend/src/contracts.ts`; domain types are in `frontend/src/types/`.
 Use the [frontend contributor reference](frontend-design-system.md) when changing
 components, styling, contracts, or accessibility behavior.
 
+### Hugging Face Discovery search
+
+Discovery uses the Hub's trending order by default, rather than ranking by
+download count. Format and publisher filters go upstream before results are
+limited. A pasted model URL is a repository query and is never fetched as an
+arbitrary URL. The app requests bounded pages and keeps the last good result
+set on transient errors. Since the Hub ranking can change between pages, the
+dashboard deduplicates repositories; its direct Hub link covers deeper browsing.
+
 ### Discovery download suggestions
 
 The Hugging Face build picker can highlight a complete GGUF from the pinned
