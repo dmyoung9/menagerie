@@ -178,18 +178,35 @@ async def test_switch_waits_without_blocking_nested_requests(tmp_path):
         await m.close()
 
 
-async def test_manual_unload_waits_and_never_unloads_only_idle_sibling(tmp_path):
+async def test_manual_unload_keeps_sibling_available_until_both_requests_finish(
+    tmp_path,
+):
     _, store, m = await setup(tmp_path)
     link(store)
     try:
         a = await m.acquire("a")
-        stopping = asyncio.create_task(m.stop("pair"))
-        await asyncio.sleep(0.05)
+        draining = asyncio.Event()
+        stopping = asyncio.create_task(
+            m.stop("pair", progress=lambda _: draining.set())
+        )
+        await asyncio.wait_for(draining.wait(), 1)
         assert not stopping.done()
         assert store.get("deployment", "b")["state"] == "READY"
+
+        # An in-flight request can still dispatch dependent work to a sibling.
+        b = await asyncio.wait_for(m.acquire("b"), 1)
         m.release(a)
-        await stopping
+        assert await asyncio.wait({stopping}, timeout=0.05) == (
+            set(),
+            {stopping},
+        )
+        assert m.unit_busy(m.unit("pair"))
+        assert all(d["state"] == "READY" for d in store.list("deployment"))
+
+        m.release(b)
+        await asyncio.wait_for(stopping, 2)
         assert all(d["state"] == "STOPPED" for d in store.list("deployment"))
+        assert not m.draining
     finally:
         await m.close()
 
