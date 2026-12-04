@@ -1,6 +1,10 @@
 """Bounded aggregate expert-selection observations from an opted-in runtime."""
 
+import json
 import math
+import re
+import time
+from collections import OrderedDict
 
 
 def _integer(value, minimum, maximum):
@@ -67,3 +71,50 @@ def sanitize(value):
         "top_k": top,
         "layers": sorted(result, key=lambda layer: layer["layer"]),
     }
+
+
+# Only consume a numeric report from an identified native worker. Scope it to
+# this router capture stream; old process generations must never be reused.
+_MARKER = re.compile(r"^\[\s*(\d{1,5})\]\s+MENAGERIE_EXPERT_V1 ")
+
+
+class WorkerReports:
+    def __init__(self):
+        self._reports = OrderedDict()
+
+    def feed(self, line):
+        if not (match := _MARKER.match(line)):
+            return False
+        if len(line) > 16000:
+            return True
+        port = int(match[1])
+        if not 1 <= port <= 65535:
+            return True
+        try:
+            value = json.loads(line[match.end() :])
+        except (ValueError, RecursionError):
+            return True
+        report = sanitize(value)
+        if report is None:
+            return True
+        now = time.time()
+        if not 0 <= now - report["captured_at"] <= 8:
+            return True
+        previous = self._reports.get(port)
+        if previous is not None and report["captured_at"] < previous["captured_at"]:
+            return True
+        self._reports[port] = report
+        self._reports.move_to_end(port)
+        if len(self._reports) > 128:
+            self._reports.popitem(last=False)
+        return True
+
+    def recent(self, port, now=None):
+        report = self._reports.get(port)
+        if report is None:
+            return None
+        now = time.time() if now is None else now
+        return report if 0 <= now - report["captured_at"] <= 8 else None
+
+    def clear(self, port):
+        self._reports.pop(port, None)

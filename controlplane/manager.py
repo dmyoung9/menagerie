@@ -67,6 +67,7 @@ class Manager:
         self.processes = {}
         self.inflight = {}
         self.worker_placements = {}
+        self.expert_reports = {}
         self.slot_samples = {}
         self.slot_throughput = {}
         self.decode_trends = throughput.DecodeTrends()
@@ -1126,10 +1127,14 @@ class Manager:
         # Bound both disk and line buffers. Do not persist prompts or credential values deliberately.
         pending = b""
         placement = memory_placement.PrismPlacement()
+        reports = expert_activity.WorkerReports()
         self.worker_placements[ident] = placement
+        self.expert_reports[ident] = reports
 
         def record(line):
             line = redact(line.decode(errors="replace"))
+            if reports.feed(line):
+                return
             placement.feed(line)
             self.write_log(path, line)
 
@@ -1147,6 +1152,8 @@ class Manager:
         finally:
             if self.worker_placements.get(ident) is placement:
                 self.worker_placements.pop(ident, None)
+            if self.expert_reports.get(ident) is reports:
+                self.expert_reports.pop(ident, None)
 
     def write_log(self, path, line):
         if path.exists() and path.stat().st_size > 4 * 1024 * 1024:
@@ -1221,6 +1228,7 @@ class Manager:
                     "source": "runtime /models",
                     "observed_at": time.time(),
                 }
+                port_number = memory_placement.prism_worker_port(model)
                 if (
                     observation["residency"] == "resident"
                     and runtime.get("capabilities", {})
@@ -1230,13 +1238,15 @@ class Manager:
                     is True
                 ):
                     activity = expert_activity.sanitize(model.get("expert_activity"))
+                    reports = self.expert_reports.get(unit["member_ids"][0])
+                    if activity is None and reports is not None:
+                        activity = reports.recent(port_number)
                     if activity:
                         observation["expert_activity"] = activity
                 placement = self.worker_placements.get(unit["member_ids"][0])
                 if placement is not None and observation["residency"] == "resident":
-                    worker_port = memory_placement.prism_worker_port(model)
-                    if worker_port in placement.loaded:
-                        observation["placement"] = placement.loaded[worker_port]
+                    if port_number in placement.loaded:
+                        observation["placement"] = placement.loaded[port_number]
             elif protocol.properties_path:
                 props = await self.client.get(
                     f"http://127.0.0.1:{port}{protocol.properties_path}", timeout=2

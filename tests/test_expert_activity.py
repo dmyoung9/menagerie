@@ -1,3 +1,6 @@
+import json
+
+from controlplane import expert_activity
 from controlplane.expert_activity import sanitize
 
 
@@ -29,3 +32,14 @@ def test_expert_activity_rejects_invalid_counts_and_oversize_dimensions():
     assert (
         sanitize(data | {"layers": [{"layer": 3, "counts": [[8, 4], [2, 4]]}]}) is None
     )
+
+
+def test_worker_log_snapshot_never_crosses_ports_or_loses_freshness(monkeypatch):
+    monkeypatch.setattr(expert_activity.time, "time", lambda: 1796300001)
+    reports = expert_activity.WorkerReports()
+    data = capture()
+    reports.feed("[52123] MENAGERIE_EXPERT_V1 " + json.dumps(data))
+    reports.feed("[52124] unrelated server output " + json.dumps(data))
+    assert reports.recent(52123) == data
+    assert reports.recent(52124) is None
+    assert reports.recent(52123, now=1796300009) is None

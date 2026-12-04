@@ -27,3 +27,15 @@ immediate per-layer host readback and the uninstrumented executable in a
 short GPU decode experiment. The timing comparison is not an acceptance
 benchmark: repeat it at operating context sizes and under production
 concurrency, and verify behavior through the serving protocol before shipping.
+
+The native-server proof uses the pre-existing fused CUDA routing operation on
+the installed build and configures an isolated loopback server. An explicit
+diagnostic arm file gates collecting sampled single-token passes. The binding
+checks complete routing rows before aggregating; a partial startup pass cannot
+poison the window. The native router prefixes worker stderr with its child
+port, allowing scoped attribution in the registry observer only while the
+worker is loaded. Numeric diagnostic snapshots are not written into Menagerie's
+runtime log. This proof is not a supported or installed deployment path:
+production still needs a reviewed opt-in runtime/observer bootstrapping method
+and tests for partial sampling, cancellation, overlapping requests, and
+non-CUDA/unfused execution.
