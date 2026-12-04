@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CatalogModel } from '@/types';
 
 export type CatalogSort = 'trending_score' | 'downloads' | 'last_modified';
@@ -19,7 +19,10 @@ export function useCatalogSearch() {
   const [format, setFormat] = useState<CatalogFormat>('');
   const [results, setResults] = useState<CatalogResults | null>(null);
   const [error, setError] = useState('');
-  const [pending, setPending] = useState<'search' | 'more' | null>(null);
+  const [pending, setPending] = useState<'browse' | 'search' | 'more' | null>(
+    null,
+  );
+  const request = useRef<AbortController | null>(null);
   return {
     query,
     setQuery,
@@ -33,5 +36,6 @@ export function useCatalogSearch() {
     setError,
     pending,
     setPending,
+    request,
   };
 }

@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/native-select';
 import { ArrowUpRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { ModelCard } from './ModelCard';
 import { VariantDialog } from './VariantDialog';
 import { parameterSize } from './variants';
@@ -19,7 +19,6 @@ import type {
 } from './hooks/use-catalog-search';
 import type { api as request } from './ui';
 import type { HostSnapshot, HostSettings } from './types';
-import { readApi } from './ui';
 import { array } from './decode';
 import { catalogModel } from './contracts';
 import { go, repoPath } from '@/navigation';
@@ -47,6 +46,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
     setError,
     pending,
     setPending,
+    request,
   } = catalog;
   const [model, setModel] = useState<string | null>(null);
   const rows = results?.rows ?? [];
@@ -67,9 +67,17 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
     hf.searchParams.set('library', results.format);
   if (results && !repoLink) hf.searchParams.set('sort', sortLink[results.sort]);
 
-  async function search(selection: CatalogSelection, offset = 0) {
+  const controlsBusy = pending === 'search' || pending === 'more';
+  async function search(
+    selection: CatalogSelection,
+    offset = 0,
+    initial = false,
+  ) {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setError('');
-    setPending(offset ? 'more' : 'search');
+    setPending(initial ? 'browse' : offset ? 'more' : 'search');
     const params = new URLSearchParams({
       q: selection.query,
       sort: selection.sort,
@@ -78,12 +86,10 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
     });
     if (selection.format) params.set('format', selection.format);
     try {
-      const page = await readApi(
-        '/api/catalog/hf?' + params,
-        array(catalogModel),
-        undefined,
-        api,
-      );
+      const path = '/api/catalog/hf?' + params;
+      const response = await api(path, undefined, controller.signal);
+      if (request.current !== controller) return;
+      const page = array(catalogModel)(response, path);
       const visible = page.slice(0, PAGE_SIZE);
       const nextOffset =
         page.length > PAGE_SIZE && offset + PAGE_SIZE <= MAX_OFFSET
@@ -99,11 +105,24 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
         return { ...selection, rows: [...values.values()], nextOffset };
       });
     } catch (e) {
-      setError((e as Error).message || String(e));
+      if (request.current === controller)
+        setError((e as Error).message || String(e));
     } finally {
-      setPending(null);
+      if (request.current === controller) {
+        request.current = null;
+        setPending(null);
+      }
     }
   }
+
+  const loadTrending = useEffectEvent(() => {
+    if (!results && !error && !request.current)
+      void search({ query: '', sort: 'trending_score', format: '' }, 0, true);
+  });
+  useEffect(() => {
+    loadTrending();
+  }, []);
+  const isTrending = results?.query === '' && results.sort === 'trending_score';
   return (
     <section
       role="region"
@@ -114,7 +133,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!pending) void search({ query: query.trim(), sort, format });
+          if (!controlsBusy) void search({ query: query.trim(), sort, format });
         }}
       >
         <div className="flex min-w-0 gap-2">
@@ -125,7 +144,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search models or paste a Hugging Face link"
           />
-          <Button variant="default" disabled={!!pending} type="submit">
+          <Button variant="default" disabled={controlsBusy} type="submit">
             <Search />
             {pending === 'search' ? 'Searching…' : 'Search catalog'}
           </Button>
@@ -134,13 +153,12 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
           <label className="flex items-center gap-2 text-sm">
             Format
             <NativeSelect
-              disabled={!!pending}
+              disabled={controlsBusy}
               value={format}
               onChange={(e) => {
                 const value = e.target.value as CatalogFormat;
                 setFormat(value);
-                if (results)
-                  void search({ query: query.trim(), sort, format: value });
+                void search({ query: query.trim(), sort, format: value });
               }}
             >
               <NativeSelectOption value="">All formats</NativeSelectOption>
@@ -153,13 +171,12 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
           <label className="flex items-center gap-2 text-sm">
             Sort by
             <NativeSelect
-              disabled={!!pending}
+              disabled={controlsBusy}
               value={sort}
               onChange={(e) => {
                 const value = e.target.value as CatalogSort;
                 setSort(value);
-                if (results)
-                  void search({ query: query.trim(), sort: value, format });
+                void search({ query: query.trim(), sort: value, format });
               }}
             >
               <NativeSelectOption value="trending_score">
@@ -194,13 +211,17 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
         className="mb-3 min-h-5 break-words text-sm text-muted-foreground"
         role="status"
       >
-        {pending === 'search'
-          ? 'Searching Hugging Face…'
-          : results
-            ? rows.length
-              ? `Showing ${rows.length} ${rows.length === 1 ? 'result' : 'results'}${resultQuery ? ` for “${label}”` : ''}${results.format ? ` · ${results.format === 'gguf' ? 'GGUF' : 'Safetensors'}` : ''}`
-              : `No matching models${resultQuery ? ` for “${label}”` : ''}. Try another name or choose All formats.`
-            : 'Try a model name, a link, or a publisher followed by /.'}
+        {pending === 'browse'
+          ? 'Loading trending models…'
+          : pending === 'search'
+            ? 'Searching Hugging Face…'
+            : results
+              ? rows.length
+                ? `${isTrending ? 'Trending on Hugging Face · ' : ''}Showing ${rows.length} ${rows.length === 1 ? 'result' : 'results'}${resultQuery ? ` for “${label}”` : ''}${results.format ? ` · ${results.format === 'gguf' ? 'GGUF' : 'Safetensors'}` : ''}`
+                : `No matching models${resultQuery ? ` for “${label}”` : ''}. Try another name or choose All formats.`
+              : error
+                ? 'Search again to retry.'
+                : 'Loading trending models…'}
       </p>
       {rows.some(
         (row) =>

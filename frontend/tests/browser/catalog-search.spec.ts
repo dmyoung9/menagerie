@@ -6,6 +6,10 @@ test('searches by Hub trending, applies a server-side format filter, and extends
   const requests: URLSearchParams[] = [];
   await page.route('**/api/catalog/hf?*', async (route) => {
     const params = new URL(route.request().url()).searchParams;
+    if (!params.get('q')) {
+      await route.fulfill({ json: [{ id: 'fixture/trending' }] });
+      return;
+    }
     requests.push(params);
     if (params.get('format') === 'gguf') {
       await route.fulfill({
@@ -92,4 +96,76 @@ test('a supplier failure is not presented as zero results', async ({
     page.getByLabel('Open fixture/working-model supplier page'),
   ).toBeVisible();
   await expect(page.getByText(/No matching models/)).toHaveCount(0);
+});
+
+test('shows Hugging Face trending with an empty input, and typing a query can replace it', async ({
+  page,
+}) => {
+  let trendingRequests = 0;
+  await page.route('**/api/catalog/hf?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('sort')).toBe('trending_score');
+    if (params.get('q') === '') {
+      trendingRequests++;
+      await route.fulfill({ json: [{ id: 'fixture/trending' }] });
+    } else {
+      await route.fulfill({ json: [{ id: 'fixture/exact-model' }] });
+    }
+  });
+  await page.goto('/#/models/discover');
+  const input = page.getByRole('textbox', { name: 'Catalog search' });
+  await expect(input).toHaveValue('');
+  await expect(
+    page.getByLabel('Open fixture/trending supplier page'),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Trending on Hugging Face' }),
+  ).toBeVisible();
+  expect(trendingRequests).toBe(1);
+  await input.fill('exact');
+  await input.press('Enter');
+  await expect(
+    page.getByLabel('Open fixture/exact-model supplier page'),
+  ).toBeVisible();
+  await expect(
+    page.getByLabel('Open fixture/trending supplier page'),
+  ).toHaveCount(0);
+});
+
+test('a slow default browse response cannot replace a submitted query', async ({
+  page,
+}) => {
+  let started!: () => void;
+  let release!: () => void;
+  const browseStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const browseGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/catalog/hf?*', async (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q');
+    if (query === '') {
+      started();
+      await browseGate;
+      await route
+        .fulfill({ json: [{ id: 'fixture/late-trending' }] })
+        .catch(() => {});
+    } else {
+      await route.fulfill({ json: [{ id: 'fixture/requested' }] });
+    }
+  });
+  await page.goto('/#/models/discover');
+  await browseStarted;
+  await expect(page.getByText('Loading trending models…')).toBeVisible();
+  const input = page.getByRole('textbox', { name: 'Catalog search' });
+  await input.fill('requested');
+  await input.press('Enter');
+  await expect(
+    page.getByLabel('Open fixture/requested supplier page'),
+  ).toBeVisible();
+  release();
+  await expect(
+    page.getByLabel('Open fixture/late-trending supplier page'),
+  ).toHaveCount(0);
 });
