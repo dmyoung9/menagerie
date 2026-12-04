@@ -22,8 +22,14 @@ export function inventory(payload: unknown): Model.Info[] {
       )
         throw new Error('Invalid or duplicate model identity');
       ids.add(item.id);
-      const output = object(item.architecture) ? item.architecture.output_modalities : null;
-      if (Array.isArray(output) && output.length === 1 && output[0] === 'decisions')
+      const output = object(item.architecture)
+        ? item.architecture.output_modalities
+        : null;
+      if (
+        Array.isArray(output) &&
+        output.length === 1 &&
+        output[0] === 'decisions'
+      )
         return null; // Typed decisions use System One, not the chat provider.
       const contract = object(item.menagerie)
         ? item.menagerie.catalog

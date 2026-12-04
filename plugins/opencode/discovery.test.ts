@@ -51,7 +51,10 @@ test('does not expose typed-only System One models as chat models', () => {
     architecture: { output_modalities: ['decisions'] },
   };
   const models = inventory({ data: [row, decision] });
-  assert.deepEqual(models.map((model) => model.modelID), ['model-a']);
+  assert.deepEqual(
+    models.map((model) => model.modelID),
+    ['model-a'],
+  );
 });
 
 test('explicit reasoning variants and multimodal declarations survive SDK discovery', () => {
