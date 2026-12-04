@@ -198,6 +198,10 @@ test('pool and model details show one shared process sample and label stale read
   for (const value of ['8.0 GiB', '12.0 GiB', '550%', 'Live']) {
     await expect(shared.getByText(value, { exact: true })).toBeVisible();
   }
+  await expect(shared.getByText('VRAM used', { exact: true })).toBeVisible();
+  await expect(shared).toContainText(
+    'Usage does not show where weights or cache are placed.',
+  );
   await expect(shared.getByText('4.0 GiB', { exact: true })).toHaveCount(0);
   await expect(page.getByText('VRAM (GiB)', { exact: true })).toHaveCount(0);
   expect(

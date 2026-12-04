@@ -43,8 +43,8 @@ export function DeploymentLiveUsage({
         ? 'Last readings · updating automatically'
         : 'Live';
   const readings = [
-    { label: 'RAM', value: usage?.rss_mib, format: memory },
-    { label: 'VRAM', value: usage?.gpu_mib, format: memory },
+    { label: 'RAM used', value: usage?.rss_mib, format: memory },
+    { label: 'VRAM used', value: usage?.gpu_mib, format: memory },
     { label: 'CPU', value: usage?.cpu_percent, format: percent },
   ];
   return (
@@ -68,8 +68,9 @@ export function DeploymentLiveUsage({
             ))}
           </dl>
           <p className="text-xs text-muted-foreground">
-            {shared && 'Totals include all models in this router. '}
-            CPU: 100% is one logical core.
+            {shared ? 'Shared process totals.' : 'Runtime process totals.'}{' '}
+            Usage does not show where weights or cache are placed. CPU: 100% is
+            one logical core.
           </p>
         </CardContent>
       </Card>

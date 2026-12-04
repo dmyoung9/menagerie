@@ -199,7 +199,7 @@ export function OverviewLive({
                     )}
                   </Reading>
                   <Reading
-                    label={`${label} memory`}
+                    label={`${label} VRAM used`}
                     value={gpu.used_mib}
                     max={gpu.total_mib}
                   >
@@ -209,6 +209,11 @@ export function OverviewLive({
               );
             })}
           </div>
+          {Boolean(host.gpus?.length) && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              VRAM used is the whole-device total, not model placement.
+            </p>
+          )}
         </div>
       </Card>
     </section>
