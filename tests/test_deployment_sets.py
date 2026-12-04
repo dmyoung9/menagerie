@@ -392,6 +392,39 @@ async def test_auto_device_stops_count_residents_and_priority_gates_eviction(tmp
         await m.close()
 
 
+async def test_missing_model_estimate_does_not_hide_measured_gpu_pressure(
+    tmp_path, monkeypatch
+):
+    _, store, m = await setup(tmp_path)
+    link(store)
+    third(store)
+    observed_capacity(m)
+    resident = store.get("deployment", "c")
+    ready = resident | {"state": "READY", "allow_eviction": True, "gpu": None}
+    m.host["deployments"]["c"] = {"gpu_mib": 6000}
+    store.put("deployment", ready)
+    headroom = m.settings()["gpu_headroom_mib"]
+    estimate = m.estimate
+    monkeypatch.setattr(m, "estimate", lambda d: estimate(d) | {"peak_mib": None})
+    try:
+        # Missing weights/KV metadata alone must not trigger any eviction.
+        m.host["gpus"][0]["free_mib"] = headroom
+        assert m.automatic_stops(["pair"]) == []
+
+        # Measured VRAM is below the reserve with an idle, opted-in resident.
+        m.host["gpus"][0]["free_mib"] = headroom - 200
+        assert m.plan(["pair"])["stops"] == ["c"]
+
+        # The same pressure never overrides a deployment's unload policy.
+        store.put("deployment", ready | {"allow_eviction": False})
+        plan = m.plan(["pair"])
+        assert plan["stops"] == []
+        assert "GPU below desktop headroom gate" in plan["errors"]
+    finally:
+        store.put("deployment", resident)
+        await m.close()
+
+
 async def test_live_membership_changes_are_rejected_and_members_can_be_separated(
     tmp_path,
 ):

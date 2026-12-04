@@ -109,19 +109,28 @@ class Manager:
         if not selected:
             return []
         priority = min(self.unit(i)["priority"] for i in selected)
+        new = [
+            d
+            for i in selected
+            if (d := self.store.get("deployment", i))["state"] not in ACTIVE
+        ]
+        headroom = self.settings()["gpu_headroom_mib"]
+        gpus = self.host.get("gpus", [])
         deficits = {}
-        for gpu in self.host.get("gpus", []):
-            needed = sum(
-                self.estimate(d)["peak_mib"] or 0
-                for d in (self.store.get("deployment", i) for i in selected)
-                if d["gpu"] in (None, gpu["index"]) and d["state"] not in ACTIVE
-            )
-            deficits[gpu["index"]] = max(
-                0,
-                needed - max(0, gpu["free_mib"] - self.settings()["gpu_headroom_mib"])
-                if gpu.get("free_mib") is not None
-                else 0,
-            )
+        for gpu in gpus:
+            pending = [
+                d
+                for d in new
+                if d["gpu"] in (None, gpu["index"])
+                and str(d["profile_snapshot"]["config"].get("gpu-layers", "all")) != "0"
+            ]
+            if not pending or gpu.get("free_mib") is None:
+                continue
+            # Missing model estimates must not hide a measured reserve deficit.
+            needed = sum(self.estimate(d)["peak_mib"] or 0 for d in pending)
+            deficits[gpu["index"]] = max(0, needed + headroom - gpu["free_mib"])
+        if not any(deficits.values()):
+            return []
         candidates = [
             u
             for u in deployment_sets.units(self.store)
@@ -141,8 +150,8 @@ class Manager:
                 if d["state"] in ACTIVE:
                     metrics = self.host.get("deployments", {}).get(d["id"], {})
                     by_device = metrics.get("gpu_by_device_mib")
-                    if by_device is None and len(self.host.get("gpus", [])) == 1:
-                        by_device = {str(d["gpu"]): metrics.get("gpu_mib")}
+                    if by_device is None and len(gpus) == 1:
+                        by_device = {str(gpus[0]["index"]): metrics.get("gpu_mib")}
                     for index, measured in (by_device or {}).items():
                         if measured is not None:
                             gpu_index = int(index)
