@@ -57,6 +57,9 @@ test('loading, true empty, and automatic recovery are distinct', async ({
     page.getByRole('heading', { name: 'No models yet' }),
   ).toBeVisible();
   await expect(freshness).toContainText('Up to date');
+  await expect(
+    page.locator('main').getByRole('status', { name: 'Data freshness' }),
+  ).toHaveCount(0);
 
   // Drive the same foreground wake as returning to a tab.
   reply = 'fail';
@@ -89,4 +92,22 @@ test('a telemetry refresh leaves the model workspace in place', async ({
   fixture.host.ts += 3;
   await expect(live).toContainText('Current hardware readings');
   expect((await workspace.boundingBox())?.y).toBe(before?.y);
+});
+
+test('on mobile freshness is in the navigation drawer without a second page banner', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/overview');
+  await expect(page.getByRole('heading', { name: 'Right now' })).toBeVisible();
+  await expect(
+    page.getByRole('status', { name: 'Data freshness' }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Toggle Sidebar' }).click();
+  await expect(
+    page.getByRole('status', { name: 'Data freshness' }),
+  ).toContainText('Up to date');
+  await expect(
+    page.locator('main').getByRole('status', { name: 'Data freshness' }),
+  ).toHaveCount(0);
 });

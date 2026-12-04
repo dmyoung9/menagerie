@@ -648,25 +648,26 @@ export default function App() {
     !pagePending && (pageKeys[page] || []).some((key) => slices[key].error);
   const hardwareStale =
     (page === 'overview' || page === 'hardware') && host.stale;
+  const reconnecting = Boolean(
+    pageRecovering || pageStale || slices.status.error,
+  );
   const syncMessage = pageRecovering
     ? 'Reconnecting automatically'
     : pagePending
       ? 'Loading this view'
       : pageStale
         ? 'Showing last update · reconnecting'
-        : hardwareStale
-          ? 'Hardware readings are catching up'
-          : 'Up to date';
-  const connLabel = slices.status.error
-    ? 'Reconnecting'
-    : status
-      ? 'Connected'
-      : 'Connecting';
-  const connectionIconClass = slices.status.error
-    ? 'caution'
-    : status
-      ? 'online'
-      : '';
+        : reconnecting
+          ? 'Reconnecting automatically'
+          : hardwareStale
+            ? 'Hardware readings are catching up'
+            : 'Up to date';
+  const syncTone =
+    reconnecting || hardwareStale
+      ? 'caution'
+      : pagePending
+        ? undefined
+        : 'online';
   const data: Registry = {
     models: slices.models.data,
     runtimes: slices.runtimes.data,
@@ -914,9 +915,11 @@ export default function App() {
           <MainNavigation page={page} busyCount={busyJobs.length} />
         </SidebarContent>
         <SidebarFooter>
-          <div className="connection" role="status">
-            <i className={connectionIconClass || undefined} />
-            {connLabel}
+          <div className="connection" role="status" aria-label="Data freshness">
+            <i aria-hidden="true" className={syncTone} />
+            <span className="truncate" title={syncMessage}>
+              {syncMessage}
+            </span>
           </div>
         </SidebarFooter>
       </Sidebar>
@@ -1047,21 +1050,6 @@ export default function App() {
                     </div>
                   </div>
                 )}
-              <div
-                className="mb-3 flex min-h-5 items-center gap-2 text-xs text-muted-foreground"
-                role="status"
-                aria-label="Data freshness"
-              >
-                <span
-                  aria-hidden="true"
-                  className={
-                    pageStale || pageRecovering || hardwareStale
-                      ? 'size-1.5 shrink-0 rounded-full bg-amber-400'
-                      : 'size-1.5 shrink-0 rounded-full bg-emerald-400'
-                  }
-                />
-                <span className="truncate">{syncMessage}</span>
-              </div>
               {pagePending ? (
                 <div
                   role="status"
