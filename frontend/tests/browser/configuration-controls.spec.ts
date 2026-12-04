@@ -421,3 +421,55 @@ for (const width of [1440, 576, 320]) {
     await expect(minimum).toBeEnabled();
   });
 }
+
+test('only advertises the installed speculative modes and switching to lookup removes the draft path', async ({
+  page,
+  fixture,
+}) => {
+  const model = fixture.registry.models[0];
+  model.metadata = {
+    'example.block_count': 32,
+    'example.nextn_predict_layers': 1,
+    draft_head: { name: 'Downloaded companion', path: '/models/head.gguf' },
+  };
+  const schema = fixture.registry.runtimes[0].capabilities!.schema!;
+  Object.assign(schema, {
+    'spec-type': {
+      type: 'string',
+      choices: ['none', 'draft-mtp', 'ngram-simple'],
+    },
+    'spec-draft-model': { type: 'string' },
+  });
+  const config = fixture.registry.deployments.find((d) => d.id === 'idle')!
+    .profile_snapshot!.config;
+  Object.assign(config, {
+    'spec-type': 'draft-mtp',
+    'spec-draft-model': '/models/head.gguf',
+  });
+  await page.goto('/#/deployments/idle/configuration');
+  const mode = page.getByLabel('Speculative decoding method', { exact: true });
+  await expect(mode).toHaveValue('draft-mtp');
+  await expect(page.getByLabel('MTP head source')).toHaveValue(
+    '/models/head.gguf',
+  );
+  await expect(mode.locator('option')).toHaveText([
+    'Engine default',
+    'Off',
+    'Multi-token prediction (MTP)',
+    'N-gram lookup',
+  ]);
+  await mode.selectOption('ngram-simple');
+  await expect(page.getByText(/No extra file/)).toBeVisible();
+  await expect(page.getByLabel('MTP head source')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
+  await expect
+    .poll(
+      () => fixture.registry.deployments.find((d) => d.id === 'idle')?.revision,
+    )
+    .toBe(2);
+  const saved = deploymentDraft(
+    fixture.writes.find((w) => w.path === '/api/model-setups?expected=1')!.body,
+  ).config;
+  expect(saved['spec-type']).toBe('ngram-simple');
+  expect(saved).not.toHaveProperty('spec-draft-model');
+});

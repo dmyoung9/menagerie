@@ -12,7 +12,7 @@ from pathlib import Path
 
 import psutil
 
-from . import expert_activity, runtime_protocol, templates
+from . import expert_activity, runtime_protocol, speculation, templates
 from .schema import ParameterPresentation
 
 FIELDS = {
@@ -128,7 +128,7 @@ FIELDS = {
         "max": 10,
         "label": "Repetition penalty",
     },
-    "spec-type": {"type": "string", "label": "Speculative decoding type (MTP)"},
+    "spec-type": {"type": "string", "label": "Speculative decoding method"},
     "spec-draft-model": {"type": "string", "label": "MTP / draft model path"},
     "model-draft": {"type": "string", "label": "Draft model path (legacy alias)"},
     "spec-draft-n-max": {
@@ -372,6 +372,10 @@ async def probe(runtime):
 
 def help_defaults(text, schema, runtime):
     """Read only advertised defaults, scoped to their own option's help block."""
+    if runtime["engine"] == "llama.cpp" and "spec-type" in schema:
+        methods = speculation.advertised_methods(text)
+        if methods:
+            schema["spec-type"]["choices"] = methods
     for block in re.split(r"(?m)(?=^-)", text):
         header = block.split("\n", 1)[0]
         header = re.sub(r"^-[^-][^ ,]*,\s+", "", header)
@@ -542,6 +546,8 @@ def option_schema(runtime, flags=None, help_text=None):
             for name in ("engine_default", "default_note", "default_from"):
                 if name in saved:
                     field[name] = saved[name]
+            if key == "spec-type" and isinstance(saved.get("choices"), list):
+                field["choices"] = list(saved["choices"])
             if (
                 field.get("type") in {"string", "enum"}
                 and saved.get("default_note")
@@ -695,13 +701,17 @@ def gguf_metadata(path):
         return gguf_header(f)
 
 
-def gguf_header(f, max_bytes=128 * 1024 * 1024):
+class IncompleteGgufHeader(ValueError):
+    pass
+
+
+def gguf_header(f, max_bytes=128 * 1024 * 1024, *, prefix=False):
     def read(n):
         if n > 64 * 1024 * 1024 or f.tell() + n > max_bytes:
-            raise ValueError("GGUF metadata exceeds inspection limit")
+            raise IncompleteGgufHeader("GGUF metadata exceeds inspection limit")
         value = f.read(n)
         if len(value) != n:
-            raise ValueError("Truncated GGUF")
+            raise IncompleteGgufHeader("Truncated GGUF")
         return value
 
     def unpack(fmt):
@@ -741,21 +751,63 @@ def gguf_header(f, max_bytes=128 * 1024 * 1024):
 
     if read(4) != b"GGUF" or unpack("I") not in (2, 3):
         raise ValueError("Unsupported GGUF header")
-    unpack("Q")
+    tensors = unpack("Q")
     count = unpack("Q")
     if count > 10000:
         raise ValueError("Oversized GGUF metadata table")
     result = {}
     for _ in range(count):
-        key = string()
-        v = value(unpack("I"))
+        try:
+            key = string()
+            v = value(unpack("I"))
+        except IncompleteGgufHeader:
+            if prefix:
+                break
+            raise
         if not key.startswith("tokenizer.") or key == "tokenizer.chat_template":
             result[key] = v
+    result.pop("menagerie.mtp_tensor_layout", None)
+    # Some head-only files keep the original block count. The tensor directory
+    # is sufficient to distinguish these from full target checkpoints locally.
+    architecture = result.get("general.architecture")
+    n = result.get(f"{architecture}.nextn_predict_layers")
+    total = result.get(f"{architecture}.block_count")
+    if (
+        not prefix
+        and type(n) is int
+        and type(total) is int
+        and 0 < n < total
+        and 0 < tensors <= 250000
+    ):
+        regular = False
+        head = False
+        for _ in range(tensors):
+            name = string()
+            dims = unpack("I")
+            if dims > 8:
+                raise ValueError("Invalid GGUF tensor dimensionality")
+            read(dims * 8 + 12)
+            block = re.match(r"blk\.(\d+)\.", name)
+            if block:
+                if int(block[1]) < total - n:
+                    regular = True
+                    break
+                else:
+                    head = True
+        if head and not regular:
+            result["menagerie.mtp_tensor_layout"] = "head-only"
     return result
 
 
 def validate_profile(profile, artifact, runtime, selection=None):
     errors = []
+    if (
+        artifact.get("format") == "gguf"
+        and speculation.mtp_role(artifact.get("metadata", {})) == "detached-head"
+    ):
+        errors.append(
+            "This GGUF is an MTP head, not a standalone model. Attach it to its target."
+        )
     if artifact["format"] != "unknown" and artifact["format"] not in runtime.get(
         "capabilities", {}
     ).get("formats", []):
@@ -810,6 +862,10 @@ def validate_profile(profile, artifact, runtime, selection=None):
         ):
             errors.append("Advanced flags may not override supervisor-owned options")
     config = profile["config"]
+    if runtime.get("engine") == "llama.cpp":
+        errors.extend(
+            speculation.validate(config, schema.get("spec-type", {}).get("choices", []))
+        )
     if config.get("parallel") == 0:
         errors.append("Parallel slots must be positive or -1 for automatic selection")
     meta, arch = artifact.get("metadata", {}), artifact.get("architecture", "")

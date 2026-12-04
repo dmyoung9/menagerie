@@ -131,6 +131,11 @@ export function Downloads({
                                 : filename}
                             </p>
                           )}
+                          {selection?.draft && (
+                            <p className="muted">
+                              MTP draft head: {selection.draft}
+                            </p>
+                          )}
                           {selection?.projector && (
                             <p className="mt-0.5 text-xs text-muted-foreground">
                               Multimodal projector: {selection.projector}

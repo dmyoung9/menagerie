@@ -2,6 +2,7 @@ export type CatalogFile = {
   name: string;
   size: number | null;
   sha256?: string | null;
+  role?: string;
 };
 export type Variant = {
   id: string;
@@ -59,6 +60,7 @@ export function hfVariants(files: CatalogFile[]): Variant[] {
   const grouped = new Map<string, CatalogFile[]>();
   for (const file of files) {
     if (!file.name.toLowerCase().endsWith('.gguf')) continue;
+    if (file.role === 'draft-head' || file.role === 'draft-candidate') continue;
     // Projectors, importance matrices and draft heads are not primary model variants.
     if (/(?:^|\/)(?:mmproj|imatrix|mtp)(?:[-_./]|$)/i.test(file.name)) continue;
     const key = file.name.replace(/-\d{5}-of-\d{5}\.gguf$/i, '.gguf');

@@ -265,6 +265,7 @@ class ModelDownload(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{40}$")
     filename: str = Field(min_length=1)
     projector: str | None = None
+    draft: str | None = None
 
 
 class ResourcePreview(BaseModel):

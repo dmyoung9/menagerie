@@ -199,6 +199,17 @@ export function DeploymentThroughputCard({
                       minute: '2-digit',
                     })}
                   </time>
+                  {typeof last.draft_n === 'number' &&
+                    last.draft_n > 0 &&
+                    typeof last.draft_n_accepted === 'number' && (
+                      <span
+                        className="mt-1 block"
+                        title="Draft tokens reported by the engine for this response"
+                      >
+                        Draft accepted: {last.draft_n_accepted}/{last.draft_n}{' '}
+                        tokens
+                      </span>
+                    )}
                 </div>
               )}
             </div>

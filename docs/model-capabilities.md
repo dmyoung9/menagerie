@@ -251,3 +251,27 @@ family and independent media evidence. If multiple files match, the picker
 shows the choices without choosing a precision for the user, except where it
 has a model-specific recommendation. Users can always override or skip the
 association. Draft/head associations are not made by this projector matcher.
+
+## Speculative decoding
+
+For native llama.cpp builds, Menagerie reads which speculative methods the
+selected executable advertises, including forks. A method offered by the
+engine is not proof that it works with a particular target, context, or draft.
+
+- **Built-in MTP:** Menagerie checks NextN metadata and, where needed, the local
+  GGUF tensor directory. A head-only file is not a standalone deployment.
+- **Separate draft:** The model picker can optionally download a confirmed
+  matching MTP companion alongside a pinned GGUF variant. This neither enables
+  MTP nor changes an existing deployment. On download, Menagerie checks the
+  file's checksum and verifies the head and target metadata. Some standalone
+  and specialized draft methods require a compatible local file selected
+  explicitly. Similar filenames or publisher lineage alone do not establish
+  cross-repository compatibility.
+- **Draft-free:** Supported n-gram options do not need an extra file. Switching
+  to one clears any prior draft file setting from the edited deployment.
+
+The throughput card shows how many drafted tokens the engine accepted for its
+last measured response, if reported. Zero accepted is a valid measurement;
+missing timing data is not proof that speculation is off. See the
+[llama.cpp speculative decoding guide](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md)
+for method-specific requirements.

@@ -75,7 +75,20 @@ export function VariantDialog({
     dimensions.every((d) => !!selection[d]) &&
     selected.complete &&
     selected.bytes !== null;
-  const projectors = data?.capabilities?.dependencies ?? [];
+  const [draftChoice, setDraftChoice] = useState('');
+  const dependencies = data?.capabilities?.dependencies ?? [];
+  const projectors = dependencies.filter(
+    (item) => !item.kind || item.kind === 'projector',
+  );
+  const drafts = dependencies.filter(
+    (item) =>
+      item.kind === 'draft-head' &&
+      item.status === 'header-confirmed' &&
+      selected &&
+      item.matched_weights?.includes(selected.id) &&
+      item.size,
+  );
+  const selectedDraft = drafts.find((item) => item.name === draftChoice);
   const matchesVariant = (item: (typeof projectors)[number]) =>
     Boolean(selected && item.matched_weights?.includes(selected.id));
   const associated = projectors.filter(
@@ -99,11 +112,17 @@ export function VariantDialog({
       ? projectors.find((file) => file.name === projectorChoice)
       : undefined;
   const includedFiles = selected
-    ? [...selected.files, ...(selectedProjector ? [selectedProjector] : [])]
+    ? [
+        ...selected.files,
+        ...(selectedProjector ? [selectedProjector] : []),
+        ...(selectedDraft ? [selectedDraft] : []),
+      ]
     : [];
   const totalBytes =
     selected?.bytes != null
-      ? selected.bytes + (selectedProjector?.size ?? 0)
+      ? selected.bytes +
+        (selectedProjector?.size ?? 0) +
+        (selectedDraft?.size ?? 0)
       : null;
   const supplier = 'Hugging Face';
   const url = `https://huggingface.co/${name}`;
@@ -115,6 +134,7 @@ export function VariantDialog({
     setSelection({});
     setExact('');
     setProjector(null);
+    setDraftChoice('');
     (async () => {
       try {
         const next = await readApi(
@@ -166,6 +186,7 @@ export function VariantDialog({
         revision: data.revision,
         filename: selected.id,
         ...(selectedProjector ? { projector: selectedProjector.name } : {}),
+        ...(selectedDraft ? { draft: selectedDraft.name } : {}),
       });
       queued();
       close();
@@ -252,7 +273,7 @@ export function VariantDialog({
                 <section className="model-section">
                   <h3>Detected capabilities</h3>
                   <CapabilityBadges hints={data.capabilities} showLabels />
-                  {Boolean(data.capabilities.dependencies?.length) && (
+                  {Boolean(projectors.length) && (
                     <p className="mt-2 text-sm text-muted-foreground">
                       This repository includes multimodal projectors.
                     </p>
@@ -347,7 +368,7 @@ export function VariantDialog({
                 )}
               {source === 'hf' &&
                 selected?.format === 'GGUF' &&
-                !!data.capabilities?.dependencies?.length && (
+                !!projectors.length && (
                   <label>
                     Multimodal projector
                     <NativeSelect
@@ -395,6 +416,38 @@ export function VariantDialog({
                           : 'No clear match for this variant. You can choose a file manually or download weights only.'}
                     </small>
                   </label>
+                )}
+              {source === 'hf' &&
+                selected?.format === 'GGUF' &&
+                drafts.length > 0 && (
+                  <label>
+                    MTP draft head (optional)
+                    <NativeSelect
+                      value={selectedDraft?.name || ''}
+                      disabled={submitting}
+                      onChange={(event) => setDraftChoice(event.target.value)}
+                    >
+                      <NativeSelectOption value="">
+                        Download without a draft head
+                      </NativeSelectOption>
+                      {drafts.map((draft) => (
+                        <NativeSelectOption key={draft.name} value={draft.name}>
+                          {draft.name} · {byteSize(draft.size)}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                    <small>
+                      Download this only if you want to try MTP. It won’t turn
+                      it on.
+                    </small>
+                  </label>
+                )}
+              {variants.length === 0 &&
+                dependencies.some((item) => item.kind === 'draft-head') && (
+                  <p className="muted">
+                    These are draft candidates, not standalone models. Open the
+                    repository files to inspect or download them.
+                  </p>
                 )}
               <div className="variant-summary" aria-live="polite">
                 <span className="eyebrow">YOUR SELECTION</span>

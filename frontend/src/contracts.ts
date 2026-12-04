@@ -179,6 +179,11 @@ const metadata: d.Decoder<T.ArtifactMetadata> = (value, path) => {
       );
     result.config = config;
   }
+  if (result.draft_head !== undefined && result.draft_head !== null)
+    result.draft_head = d.object({
+      name: d.string,
+      path: d.string,
+    })(result.draft_head, `${path}.draft_head`);
   if (result.projector !== undefined && result.projector !== null)
     result.projector = d.object({
       name: d.string,
@@ -497,6 +502,8 @@ const requestThroughputFields = {
   ts: d.number,
   prefill_tok_s: d.nullable(d.number),
   generation_tok_s: d.nullable(d.number),
+  draft_n: opt(d.number),
+  draft_n_accepted: opt(d.number),
 };
 export const requestThroughput = d.object<T.RequestThroughput>(
   requestThroughputFields,
@@ -580,6 +587,7 @@ export const job = d.object<T.Job>({
     d.object({
       source_revision: d.string,
       projector: opt(d.string),
+      draft: opt(d.string),
     }),
   ),
   retry_of: opt(d.string),
@@ -750,6 +758,7 @@ export const catalogModel = d.object<T.CatalogModel>({
   gated: opt(d.nullable(d.union(d.boolean, d.string))),
 });
 const catalogFile = d.object<import('./variants').CatalogFile>({
+  role: opt(d.string),
   name: d.string,
   size: d.nullable(d.number),
   sha256: maybeString,
@@ -776,6 +785,8 @@ export const catalogFiles = d.object<T.CatalogFiles>({
           matched_weights: opt(stringArray),
           match_reason: opt(d.string),
           modalities: opt(stringArray),
+          kind: opt(d.string),
+          status: opt(d.string),
         }),
       ),
     }),

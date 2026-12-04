@@ -120,6 +120,23 @@ def capture_request_timings(record, timings):
             if rate is not None:
                 record[field] = rate
 
+        counts = draft_counts(timings)
+        if counts:
+            record.update(counts)
+
+
+def draft_counts(data):
+    draft = data.get("draft_n")
+    accepted = data.get("draft_n_accepted")
+    if (
+        type(draft) is int
+        and type(accepted) is int
+        and 0 <= accepted <= draft <= 2**31 - 1
+        and draft > 0
+    ):
+        return {"draft_n": draft, "draft_n_accepted": accepted}
+    return {}
+
 
 def latest_request_throughput(store, deployment_id=None):
     """Return only recent, measured timings; do not expose the request log."""
@@ -149,6 +166,7 @@ def latest_request_throughput(store, deployment_id=None):
                     "deployment_id": row["deployment_id"],
                     "prefill_tok_s": prefill,
                     "generation_tok_s": generation,
+                    **draft_counts(data),
                 }
     return None
 
@@ -2428,6 +2446,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 selection["source_revision"],
                 filename,
                 selection.get("projector"),
+                **({"draft": selection["draft"]} if selection.get("draft") else {}),
             ),
             operation="download",
             repo=repo,
@@ -2441,6 +2460,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         selection = {"source_revision": body.revision}
         if body.projector:
             selection["projector"] = body.projector
+        if body.draft:
+            selection["draft"] = body.draft
         return submit_model_download(body.repo, body.filename, selection)
 
     @app.post("/api/downloads/{ident}/retry")

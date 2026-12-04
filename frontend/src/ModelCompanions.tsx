@@ -7,6 +7,7 @@ import { Field } from './ui';
 import { Input } from '@/components/ui/input';
 import { CompanionFiles } from '@/components/companion-files';
 import { DraftTokenRange } from './DraftTokenRange';
+import { SpeculationControls } from './SpeculationControls';
 import {
   companionOptions,
   hasEmbeddedMtp,
@@ -107,7 +108,16 @@ export function ModelCompanions({
           />
         </FieldSet>
       )}
-      {schema['spec-type'] && (
+      {!!schema['spec-type']?.choices?.length && (
+        <SpeculationControls
+          model={model}
+          models={models}
+          config={config}
+          schema={schema}
+          change={(config) => change({ ...value, config })}
+        />
+      )}
+      {schema['spec-type'] && !schema['spec-type'].choices?.length && (
         <FieldSet className="model-settings-group">
           <FieldLegend>MTP</FieldLegend>
           <Field label="MTP head">

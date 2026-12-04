@@ -1,3 +1,4 @@
+import { usesDraftTokenRange } from './companion-options';
 import {
   ATTENTION_KEYS,
   BATCH_KEYS,
@@ -562,14 +563,7 @@ export function ConfigurationFields({
               schema={schema}
               value={value.config}
               change={(config) => set({ ...value, config })}
-              disabled={
-                value.config['spec-type'] === 'none' ||
-                !(
-                  value.config['spec-type'] ||
-                  value.config['spec-draft-model'] ||
-                  value.config['model-draft']
-                )
-              }
+              disabled={!usesDraftTokenRange(value.config)}
             />
           )}
           <Capabilities

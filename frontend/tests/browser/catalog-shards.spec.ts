@@ -173,3 +173,62 @@ test('advertises published capabilities but never guesses between matching compa
     dialog.getByText(/Several files match this variant/),
   ).toBeVisible();
 });
+
+test('a draft head is optional and can be downloaded separately from the projector selection', async ({
+  page,
+  fixture,
+}) => {
+  const target = 'fixture-Q4_K_M.gguf';
+  const projector = 'mmproj-fixture-Q8_0.gguf';
+  const head = 'mtp-fixture-Q8_0.gguf';
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'a'.repeat(40),
+        files: [
+          { name: target, size: 1024 },
+          { name: projector, size: 512 },
+          { name: head, size: 256, role: 'draft-head' },
+        ],
+        capabilities: {
+          input: ['text', 'image'],
+          evidence: [],
+          dependencies: [
+            {
+              name: projector,
+              size: 512,
+              kind: 'projector',
+              matched_weights: [target],
+            },
+            {
+              name: head,
+              size: 256,
+              kind: 'draft-head',
+              matched_weights: [target],
+              status: 'header-confirmed',
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/#/models/discover');
+  await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
+  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Choose variant' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
+    projector,
+  );
+  const draft = dialog.getByLabel('MTP draft head (optional)');
+  await expect(draft).toHaveValue('');
+  await draft.selectOption(head);
+  await dialog.getByLabel('Multimodal projector').selectOption('');
+  await dialog.getByRole('button', { name: 'Download', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const body = fixture.writes.find(
+    (entry) => entry.path === '/api/downloads',
+  )?.body;
+  expect(body).toMatchObject({ filename: target, draft: head });
+  expect(body).not.toHaveProperty('projector');
+});

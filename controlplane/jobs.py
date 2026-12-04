@@ -391,6 +391,46 @@ class Jobs:
                         "evidence": capability["evidence"]
                         + ["Associated projector GGUF metadata; runtime not verified"],
                     }
+            from . import speculation
+            from .companions import draft_matches, is_draft_candidate, prefix_metadata
+
+            # Filename identifies candidates to inspect, not compatibility. Keep
+            # unconfirmed drafts out of the primary-weight picker.
+            drafts = [
+                file for file in result["files"] if is_draft_candidate(file["name"])
+            ]
+            scanned = drafts[:6]
+            headers = await asyncio.gather(
+                *(
+                    prefix_metadata(
+                        self.manager.client,
+                        f"https://huggingface.co/{quote(repo, safe='/')}/resolve/"
+                        f"{result['revision']}/{quote(file['name'], safe='/')}",
+                        partial=True,
+                    )
+                    for file in scanned
+                )
+            )
+            looks_like_draft = dict(
+                zip((f["name"] for f in scanned), headers, strict=True)
+            )
+            for file in drafts:
+                name = file["name"]
+                matches = draft_matches(result["files"], name)
+                head = (
+                    speculation.mtp_role(looks_like_draft.get(name, {}))
+                    == "detached-head"
+                )
+                file["role"] = "draft-head" if head else "draft-candidate"
+                result["capabilities"]["dependencies"].append(
+                    {
+                        "name": name,
+                        "size": file["size"],
+                        "kind": "draft-head",
+                        "status": "header-confirmed" if head else "candidate",
+                        "matched_weights": matches if head else [],
+                    }
+                )
             result["capabilities"]["warnings"] = warnings
             # Identify a conventional root snapshot from its index (or single
             # model.safetensors), never by bundling every weight in a repo.
@@ -494,7 +534,9 @@ class Jobs:
                 continue
         return None
 
-    async def download(self, ident, repo, revision, filename, projector=None):
+    async def download(
+        self, ident, repo, revision, filename, projector=None, *, draft=None
+    ):
         Progress = _download_progress(self, ident)
 
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
@@ -522,7 +564,28 @@ class Jobs:
                     "Choose a distinct GGUF projector from the pinned repository"
                 )
 
-        async def attach_projector(artifact):
+        head = None
+        if draft:
+            from .companions import draft_matches
+
+            head = next(
+                (
+                    f
+                    for f in metadata["files"]
+                    if f["name"] == draft and f.get("role") == "draft-head"
+                ),
+                None,
+            )
+            if (
+                not head
+                or not head.get("size")
+                or filename not in draft_matches(metadata["files"], draft)
+            ):
+                raise ValueError(
+                    "Choose a verified MTP head associated with these weights in the pinned repository"
+                )
+
+        async def attach_companions(artifact):
             if companion:
                 path = await fetch_gguf(companion, "Downloading multimodal projector")
                 self.progress(ident, "Verifying multimodal projector")
@@ -537,6 +600,25 @@ class Jobs:
                     "modalities": await asyncio.to_thread(
                         adapters.projector_modalities, path
                     ),
+                }
+            if head:
+                from .speculation import head_matches_target
+
+                path = await fetch_gguf(head, "Downloading MTP head")
+                self.progress(ident, "Verifying MTP head")
+                digest = await asyncio.to_thread(adapters.file_hash, path)
+                if head["sha256"] and digest != head["sha256"]:
+                    raise ValueError("MTP head checksum mismatch")
+                header = await asyncio.to_thread(adapters.gguf_metadata, path)
+                if not head_matches_target(header, artifact["metadata"]):
+                    raise ValueError(
+                        "MTP head metadata does not match the target model"
+                    )
+                artifact["metadata"]["draft_head"] = {
+                    "name": draft,
+                    "path": str(path),
+                    "sha256": digest,
+                    "size": head["size"],
                 }
             await self._persist_template_assets(artifact, repo, revision, metadata)
             return self.store.put("artifact", artifact)
@@ -594,12 +676,9 @@ class Jobs:
         size = sum(f["size"] for f in shards)
         destination = self.store.root / "models"
         destination.mkdir(exist_ok=True)
-        if (
-            shutil.disk_usage(destination).free
-            < size + (companion["size"] if companion else 0) + 1024**3
-        ):
+        total_bytes = size + sum(f["size"] for f in (companion, head) if f)
+        if shutil.disk_usage(destination).free < total_bytes + 1024**3:
             raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
-        total_bytes = size + (companion["size"] if companion else 0)
         completed_bytes = 0
 
         async def fetch_gguf(file, stage):
@@ -664,7 +743,7 @@ class Jobs:
                 for f, p, d in zip(shards, paths, digests)
             ]
             artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
-            return await attach_projector(artifact)
+            return await attach_companions(artifact)
         file = shards[0]
         path = await fetch_gguf(file, "Downloading model weights")
         self.progress(ident, "Verifying SHA-256 and reading metadata")
@@ -678,7 +757,7 @@ class Jobs:
             source_revision=revision,
         )
         artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
-        return await attach_projector(artifact)
+        return await attach_companions(artifact)
 
     async def download_files(self, ident, repo, revision, selected, bundle_map=None):
         async with self.acquisition_lock:

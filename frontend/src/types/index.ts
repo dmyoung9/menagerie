@@ -117,6 +117,7 @@ export type DiscoveredCapabilities = {
 export type ArtifactMetadata = UnknownRecord & {
   config?: (UnknownRecord & { text_config?: UnknownRecord | null }) | null;
   projector?: { name: string; path: string; modalities?: string[] } | null;
+  draft_head?: { name: string; path: string } | null;
 };
 export type TemplateKind = 'published' | 'embedded' | 'custom';
 export type TemplateSource = 'automatic' | TemplateKind;
@@ -454,7 +455,11 @@ export type Job = {
   model_id?: string;
   repo?: string;
   filename?: string;
-  download_selection?: { source_revision: string; projector?: string };
+  download_selection?: {
+    source_revision: string;
+    projector?: string;
+    draft?: string;
+  };
   retry_of?: string;
   result?: unknown;
   ended_at?: number;
@@ -649,6 +654,8 @@ export type CatalogFiles = {
       matched_weights?: string[];
       match_reason?: string;
       modalities?: string[];
+      kind?: string;
+      status?: string;
     })[];
   };
 };
@@ -732,6 +739,8 @@ export type RequestThroughput = {
   ts: number;
   prefill_tok_s: number | null;
   generation_tok_s: number | null;
+  draft_n?: number;
+  draft_n_accepted?: number;
 };
 export type DeploymentThroughput = {
   inflight: number;

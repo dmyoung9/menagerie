@@ -12,6 +12,36 @@ _PROJECTOR = re.compile(r"^mmproj(?:[-_.]|$)", re.I)
 _AUXILIARY = re.compile(r"^(?:mmproj|imatrix|mtp)(?:[-_.]|$)", re.I)
 
 
+_DRAFT = re.compile(r"^mtp(?:[-_.]|$)|(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)", re.I)
+
+
+def is_draft_candidate(name):
+    file = PurePosixPath(name)
+    return file.suffix.lower() == ".gguf" and bool(_DRAFT.search(file.stem))
+
+
+def draft_matches(files, name):
+    file = PurePosixPath(name)
+    if not re.match(r"^mtp[-_.]", file.stem, re.I):
+        return []
+    identity = _identity(re.sub(r"^mtp[-_.]", "", file.stem, count=1, flags=re.I))
+    matches = [
+        value
+        for value in primary_weights(files)
+        if _identity(PurePosixPath(value).stem) == identity
+    ]
+    same_directory = [
+        value for value in matches if PurePosixPath(value).parent == file.parent
+    ]
+    if same_directory:
+        return sorted(same_directory)
+    return (
+        sorted(matches)
+        if len({PurePosixPath(value).parent for value in matches}) == 1
+        else []
+    )
+
+
 def is_projector(name):
     file = PurePosixPath(name)
     return file.suffix.lower() == ".gguf" and bool(_PROJECTOR.match(file.stem))
@@ -28,6 +58,7 @@ def primary_weights(files):
         for entry in files
         if PurePosixPath(entry["name"]).suffix.lower() == ".gguf"
         and not _AUXILIARY.match(PurePosixPath(entry["name"]).stem)
+        and not is_draft_candidate(entry["name"])
     ]
 
 
@@ -86,14 +117,14 @@ def projectors(files, *, media_input, preferred=None):
     return result
 
 
-async def header_modalities(client, url):
+async def prefix_metadata(client, url, *, partial=False):
     """Request only a small GGUF prefix. Never fall back to full file reads."""
     import asyncio
     import io
 
     import httpx
 
-    from .adapters import gguf_header, projector_metadata_modalities
+    from .adapters import gguf_header
 
     limit = 64 * 1024
     try:
@@ -115,15 +146,20 @@ async def header_modalities(client, url):
                     or not prefix
                     or not 0 <= int(prefix[1]) < min(int(prefix[2]), limit)
                 ):
-                    return []
+                    return {}
                 data = bytearray()
                 async for chunk in response.aiter_bytes(chunk_size=4096):
                     if len(data) + len(chunk) > limit:
-                        return []
+                        return {}
                     data.extend(chunk)
                 if len(data) != int(prefix[1]) + 1:
-                    return []
-        meta = gguf_header(io.BytesIO(data), max_bytes=limit)
-        return projector_metadata_modalities(meta)
+                    return {}
+        return gguf_header(io.BytesIO(data), max_bytes=limit, prefix=partial)
     except (TimeoutError, ValueError, OSError, httpx.HTTPError):
-        return []
+        return {}
+
+
+async def header_modalities(client, url):
+    from .adapters import projector_metadata_modalities
+
+    return projector_metadata_modalities(await prefix_metadata(client, url))
