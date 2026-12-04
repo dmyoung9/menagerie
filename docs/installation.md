@@ -43,7 +43,7 @@ the dashboard. For unattended use, `--yes` skips prompts; optional actions requi
 To install a downloaded wheel:
 
 ```sh
-bash install.sh --wheel ./menagerie-3.0.0-py3-none-any.whl --constraints ./menagerie-3.0.0-requirements.txt
+bash install.sh --wheel ./menagerie-3.1.0-py3-none-any.whl --constraints ./menagerie-3.1.0-requirements.txt
 ```
 
 Release downloads must be publicly accessible. A 404 can mean unavailable assets;

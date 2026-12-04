@@ -155,7 +155,7 @@ async page => {
     // --- GET ---
     if (path === '/api/status')
       return send({
-        version: '3.0.0',
+        version: '3.1.0',
         csrf_token: 'fixture',
         host,
         settings: {

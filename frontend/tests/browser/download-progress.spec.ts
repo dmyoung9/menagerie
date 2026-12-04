@@ -202,7 +202,9 @@ test('first download failure offers exact retry and returns to the installed mod
   ).toBeVisible({ timeout: 3500 });
   await home.getByRole('link', { name: 'Resume setup' }).click();
   await expect(page.getByText(failed.error)).toBeVisible();
-  await expect(page.getByText('Multimodal projector: mmproj-Q8.gguf')).toBeVisible();
+  await expect(
+    page.getByText('Multimodal projector: mmproj-Q8.gguf'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Retry download' }).click();
   await expect(
     page.getByRole('heading', { name: 'In progress' }),
