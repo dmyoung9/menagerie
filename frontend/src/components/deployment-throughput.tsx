@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -8,9 +7,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { timestamp } from '@/lib/formatters';
-import { deploymentThroughput } from '../contracts';
 import type { DeploymentThroughput } from '../types';
-import { api, readApi } from '../ui';
 
 const positive = (value: number | null | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -105,48 +102,13 @@ function DecodeTrend({
 
 export function DeploymentThroughputCard({
   deploymentId,
+  snapshot,
+  delayed,
 }: {
   deploymentId: string;
+  snapshot?: DeploymentThroughput;
+  delayed: boolean;
 }) {
-  const [snapshot, setSnapshot] = useState<DeploymentThroughput>();
-  const [delayed, setDelayed] = useState(false);
-  useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const value = await readApi(
-          '/api/deployments/' +
-            encodeURIComponent(deploymentId) +
-            '/throughput/current',
-          deploymentThroughput,
-          undefined,
-          (path) =>
-            api(
-              path,
-              undefined,
-              AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
-            ),
-        );
-        if (active) {
-          setSnapshot(value);
-          setDelayed(false);
-        }
-      } catch {
-        if (active) setDelayed(true);
-      } finally {
-        if (active) timer = setTimeout(poll, 2000);
-      }
-    };
-    void poll();
-    return () => {
-      active = false;
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [deploymentId]);
-
   const active = !delayed && (snapshot?.inflight ?? 0) > 0;
   const current =
     active && snapshot?.current?.deployment_id === deploymentId

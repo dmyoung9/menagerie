@@ -1869,17 +1869,99 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         return performance_samples(store, ident, max(1, min(hours, 2160)))
 
-    @app.get("/api/deployments/{ident}/throughput/current")
-    async def deployment_throughput_current(ident: str):
-        store.get("deployment", ident)
+    def throughput_snapshot(ident, last):
         now = time.time()
         return {
             "inflight": manager.inflight.get(ident, 0),
             "current": active_request_throughput(ident),
-            "last": latest_request_throughput(store, ident),
+            "last": last,
             "sampled_at": now,
             "trend": manager.decode_trends.recent(ident, now),
         }
+
+    @app.get("/api/deployments/{ident}/throughput/current")
+    async def deployment_throughput_current(ident: str):
+        store.get("deployment", ident)
+        return throughput_snapshot(ident, latest_request_throughput(store, ident))
+
+    @app.get("/api/deployments/{ident}/live")
+    async def deployment_live(ident: str, request: Request):
+        await asyncio.to_thread(store.get, "deployment", ident)
+
+        def sample_observation():
+            row = store.get("deployment", ident)
+            observation = runtime_protocol.observation(store, row) or {}
+            return {
+                "residency": observation.get("residency"),
+                "expert_activity": observation.get("expert_activity"),
+            }
+
+        async def generate():
+            with manager.live_feed.subscribe(ident) as sub:
+                if sub is None:
+                    yield "retry: 4000\n\n"
+                    return
+                # These are replaceable snapshots. Reconnect always begins
+                # with current state; no replay cache and no user text.
+                sub.notify("observation")
+                sub.notify("completion")
+                previous = None
+                last_sent = 0.0
+                last = observation = None
+                while not manager.stopping and not await request.is_disconnected():
+                    try:
+                        await asyncio.wait_for(sub.wake.wait(), timeout=2)
+                    except TimeoutError:
+                        pass
+                    await asyncio.sleep(max(0, 0.25 - (time.monotonic() - last_sent)))
+                    dirty = sub.drain()
+                    try:
+                        if "completion" in dirty:
+                            last = await asyncio.to_thread(
+                                latest_request_throughput, store, ident
+                            )
+                        if "observation" in dirty:
+                            observation = await asyncio.to_thread(sample_observation)
+                    except (KeyError, sqlite3.Error):
+                        # The polling fallback owns retry and stale display.
+                        return
+                    snapshot = throughput_snapshot(ident, last)
+                    meaningful = (
+                        snapshot["inflight"],
+                        snapshot["current"],
+                        last,
+                        snapshot["trend"],
+                        observation,
+                        bool(
+                            observation
+                            and observation["expert_activity"]
+                            and snapshot["sampled_at"]
+                            - observation["expert_activity"]["captured_at"]
+                            < 5
+                        ),
+                    )
+                    if meaningful != previous:
+                        previous = meaningful
+                        last_sent = time.monotonic()
+                        yield (
+                            "event: deployment-live\ndata: "
+                            + encode(
+                                {
+                                    "deployment_id": ident,
+                                    "throughput": snapshot,
+                                    "observation": observation,
+                                }
+                            )
+                            + "\n\n"
+                        )
+                    else:
+                        yield "event: heartbeat\ndata: {}\n\n"
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
+        )
 
     @app.get("/api/deployments/{ident}/throughput")
     async def throughput(ident: str, hours: int = 24):
@@ -2627,6 +2709,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     )
                     store.put("session", session, historical=False, c=c)
 
+            manager.live_feed.notify(d["id"], "completion")
+
         try:
             body = apply_reasoning(body, d["profile_snapshot"])
         except ValueError as exc:
@@ -2777,6 +2861,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                         manager.decode_trends.add(
                                             d["id"], sample_ts, generation, "stream"
                                         )
+                                        manager.live_feed.notify(d["id"])
                                     if add_stream_timings:
                                         item.pop("timings")
                                         line = (

@@ -26,6 +26,7 @@ from . import (
     templates,
     throughput,
 )
+from .live_feed import LiveFeed
 from .schema import Settings
 from .store import encode, identity, uid
 
@@ -71,6 +72,7 @@ class Manager:
         self.slot_samples = {}
         self.slot_throughput = {}
         self.decode_trends = throughput.DecodeTrends()
+        self.live_feed = LiveFeed()
         self.draining = {}
         self.apply_holds = set()
         self.waiting = 0
@@ -382,6 +384,7 @@ class Manager:
                 ident,
                 c,
             )
+        self.live_feed.notify(ident, "observation")
         if state == "READY":
             # The runtime has now picked up the stored configuration. Record
             # it as the *applied* reference so any pending desired/applied
@@ -781,6 +784,7 @@ class Manager:
                 raise Conflict("Runtime is changing; review again")
             d = self.store.get("deployment", ident)
             self.inflight[ident] = self.inflight.get(ident, 0) + 1
+            self.live_feed.notify(ident, "activity")
         try:
             async with asyncio.timeout(unit["queue_timeout"]):
                 if unit.get("engine_pool"):
@@ -801,6 +805,7 @@ class Manager:
         finally:
             async with self.lock:
                 self.inflight[ident] = max(0, self.inflight.get(ident, 1) - 1)
+                self.live_feed.notify(ident, "activity")
                 self.request_changed.set()
 
     async def _activate_locked(
@@ -1266,6 +1271,7 @@ class Manager:
                     },
                     historical=False,
                 )
+                self.live_feed.notify(d["id"], "observation")
                 if saved.get("session_id"):
                     session = self.store.get("session", saved["session_id"])
                     self.store.put(
@@ -1482,6 +1488,7 @@ class Manager:
                         ):
                             d = self.store.get("deployment", d["id"])
                             self.inflight[d["id"]] = self.inflight.get(d["id"], 0) + 1
+                            self.live_feed.notify(d["id"], "activity")
                             self.last_use[d["id"]] = time.monotonic()
                             return d
                     await self.wait_for_requests()
@@ -1496,6 +1503,7 @@ class Manager:
             self.decode_trends.idle(d["id"])
         self.last_use[d["id"]] = time.monotonic()
         self.request_changed.set()
+        self.live_feed.notify(d["id"], "activity")
 
     async def unload_idle(self):
         # Caller owns the admission lock. One timer and one busy check per unit.
@@ -1603,6 +1611,7 @@ class Manager:
                     self.decode_trends.add(
                         ident, self.slot_throughput[ident]["ts"], rate, "slots"
                     )
+                    self.live_feed.notify(ident)
 
         active = {d["id"] for d, _ in candidates}
         for samples in (self.slot_samples, self.slot_throughput):

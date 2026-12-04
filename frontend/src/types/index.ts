@@ -727,6 +727,11 @@ export type DeploymentThroughput = {
   sampled_at: number;
   trend: { ts: number; rate: number; segment: number }[];
 };
+export type DeploymentLive = {
+  deployment_id: string;
+  throughput: DeploymentThroughput;
+  observation: { residency: string | null; expert_activity: JsonValue } | null;
+};
 export type HistorySession = {
   id: string;
   started_at: number;

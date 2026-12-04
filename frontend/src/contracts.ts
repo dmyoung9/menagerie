@@ -504,6 +504,16 @@ export const deploymentThroughput = d.object<T.DeploymentThroughput>({
   sampled_at: d.number,
   trend: d.array(d.object({ ts: d.number, rate: d.number, segment: d.number })),
 });
+export const deploymentLive = d.object<T.DeploymentLive>({
+  deployment_id: d.string,
+  throughput: deploymentThroughput,
+  observation: d.nullable(
+    d.object({
+      residency: d.nullable(d.string),
+      expert_activity: jsonValue,
+    }),
+  ),
+});
 export const status = d.object<T.AppStatus>({
   version: d.string,
   csrf_token: d.string,

@@ -67,6 +67,21 @@ instances have a single lifecycle owner.
 - Membership changes require the pool unloaded; removal deletes the member record,
   retaining its installed weights. Only native router pools may be created.
 
+### Deployment live readings
+
+`GET /api/deployments/{id}/live` streams replaceable snapshots for an open
+deployment Overview: its in-flight count, current and last measured throughput,
+short trend, and verified expert aggregates when enabled. It is scoped to one
+deployment, coalesces changes at up to four updates per second, and begins each
+connection with current state. There is no replay requirement or retained event
+queue. Subscriber count is bounded; periodic heartbeats keep idle streams
+detectable. Samples contain no request content.
+
+Keep the polling endpoint as the fallback when push is unavailable. Hardware
+sampling, the registry and the operation stream stay on their own cadence.
+Push shortens transport delay but does not change model load time, native
+sampling cadence, or the conditions for attributing an expert sample.
+
 ### Desired changes and queued application
 
 - `GET /api/deployments/alias/suggest?name=` returns the deterministic

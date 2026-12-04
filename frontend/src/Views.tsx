@@ -56,8 +56,7 @@ import { DeploymentConfiguration } from '@/components/deployment-configuration';
 import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { DeploymentMemoryPlacement } from '@/components/deployment-memory-placement';
-import { DeploymentThroughputCard } from '@/components/deployment-throughput';
-import { DeploymentExpertActivity } from '@/components/deployment-expert-activity';
+import { DeploymentLiveCards } from '@/components/deployment-live-cards';
 import { RequestHistory } from '@/components/request-history';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
@@ -371,15 +370,16 @@ export function DeploymentDetail({
       />
       {tab === 'Overview' && (
         <>
-          <DeploymentThroughputCard deploymentId={d.id} />
-          <DeploymentMemoryPlacement
+          <DeploymentLiveCards
+            key={d.id}
             deployment={d}
             delayed={Boolean(metricsDelayed)}
-          />
-          <DeploymentExpertActivity
-            deployment={d}
-            delayed={Boolean(metricsDelayed)}
-          />
+          >
+            <DeploymentMemoryPlacement
+              deployment={d}
+              delayed={Boolean(metricsDelayed)}
+            />
+          </DeploymentLiveCards>
           {!owner?.multi_model && (
             <DeploymentLiveUsage
               deployment={d}
