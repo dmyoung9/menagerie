@@ -23,7 +23,7 @@ test('Discover renders public Hugging Face results with null SDK fields', async 
   await expect(
     page.getByText('fixture/public-model', { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText('0 downloads', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^\d[\d,.]* downloads?$/i)).toHaveCount(0);
   await expect(page.getByText('Gated', { exact: true })).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Choose variant' }),

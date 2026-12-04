@@ -351,28 +351,18 @@ for (const width of [1440, 390])
       name: 'Download',
       exact: true,
     });
-    await expect(download).toBeDisabled();
-    await expect(
-      dialog.getByRole('button', { name: 'Q5_K', exact: true }),
-    ).toBeDisabled();
-    await dialog.getByRole('button', { name: 'Q4_K', exact: true }).click();
+    const q8 = dialog.getByRole('radio', { name: /model-7B-Q8_0\.gguf/ });
+    const q4 = dialog.getByRole('radio', { name: /model-7B-Q4_K_M\.gguf/ });
+    await q8.check();
+    await expect(q8).toBeChecked();
+    await q4.check();
+    await expect(q4).toBeChecked();
     await expect(download).toBeEnabled();
-    // The default button transitions opacity from 0.5 (disabled) to 1 when it
-    // becomes enabled. While that transition is in flight, the button's
-    // effective (composited-over-the-dialog) contrast dips well below 4.5:1,
-    // so axe-core can report a spurious color-contrast violation. Wait until
-    // the button is fully rendered before analyzing. (Locators cannot be
-    // serialized as waitForFunction arguments, so the button is located in-page
-    // by role + text.)
-    await page.waitForFunction(() => {
-      const dialog = document.querySelector('[role="dialog"]');
-      if (!dialog) return false;
-      const download = Array.from(dialog.querySelectorAll('button')).find(
-        (b) => b.textContent.trim() === 'Download',
-      );
-      if (!download) return false;
-      return window.getComputedStyle(download).opacity === '1';
-    });
+    expect(fixture.writes.filter((w) => w.path === '/api/downloads')).toEqual(
+      [],
+    );
+    await dialog.getByText('1 file included', { exact: true }).click();
+    await expect(download).toHaveCSS('opacity', '1');
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);

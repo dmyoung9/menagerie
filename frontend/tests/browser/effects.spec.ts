@@ -40,6 +40,7 @@ test('catalog effects switch API clients and ignore the old in-flight response',
     'original:revisions',
   );
   await page.evaluate(() => window.dispatchEvent(new Event('replace-client')));
+  await page.getByText('1 file included', { exact: true }).click();
   await expect(page.getByText('Pinned commit: replacement')).toBeVisible();
   await expect(
     page.getByRole('option', { name: 'replacement · branch' }),
