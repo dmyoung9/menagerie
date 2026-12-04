@@ -10,6 +10,7 @@ import {
   tokenRate,
 } from '@/lib/formatters';
 import type { AppStatus } from './types';
+import { OverviewPlacement } from '@/components/overview-placement';
 
 function Reading({
   label,
@@ -122,7 +123,11 @@ export function OverviewLive({
           <p className="mt-2 h-9 truncate border-t pt-2 text-xs text-muted-foreground">
             {sample && (current || lastRate) ? (
               <>
-                {current ? 'Current response' : `Last response: ${lastRate}`}
+                {current
+                  ? active.length > 1
+                    ? 'Per-model rate'
+                    : 'Current response'
+                  : `Last response: ${lastRate}`}
                 {measuredModel && (
                   <>
                     {' · '}
@@ -220,6 +225,10 @@ export function OverviewLive({
             </p>
           )}
         </div>
+        <OverviewPlacement
+          deployments={status.deployments}
+          delayed={metricsDelayed}
+        />
       </Card>
     </section>
   );
