@@ -63,9 +63,11 @@ unknown llama.cpp CLI flag. Model or build changes need new qualification.
 The receiver keeps only validated counts and the currently loaded worker's
 last sample. Disabled or other deployments do not show it. Samples do not go
 into the persisted runtime log or session history. Capture is supported only
-for the validated fused CUDA path with one visible device; an unsupported
-path can have no samples rather than estimated selections. Do not claim
-concurrent-slot, multi-device, CPU, or unfused capture support.
+for validated CUDA paths with one visible device; an unsupported path can
+have no samples rather than estimated selections. GPT-OSS also qualifies its
+CUDA argsort path when the fused kernel is not used. The readout takes only
+the four entries consumed by the model's stock top-k view. Other unfused,
+concurrent-slot, multi-device, and CPU paths are not qualified.
 
 ### Multi-architecture capture checks
 

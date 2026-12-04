@@ -41,6 +41,7 @@ thread_local capture_cb callback=nullptr;
 thread_local void * arg=nullptr;
 thread_local bool inside=false;
 thread_local bool stage_current_graph=false;
+thread_local const RoutingLayout * executing_layout=nullptr;
 thread_local cudaStream_t stream_seen=nullptr;
 thread_local bool saw_kernel=false;
 thread_local int copy_failures=0;
@@ -237,6 +238,36 @@ extern "C" cudaError_t cudaLaunchKernelExC(const cudaLaunchConfig_t * config, co
     return original(config,fn,args);
 }
 
+void stage_experts(int layer, const ggml_tensor * ids, size_t top, size_t experts) {
+    const auto rc=cudaMemcpyAsync(device_stage+size_t(layer)*max_top,ids->data,
+            top*sizeof(int32_t),cudaMemcpyDeviceToDevice,stream_seen);
+    if(rc==cudaSuccess) {
+        widths[layer]=top;
+        expert_widths[layer]=experts;
+        routing_stream=stream_seen;
+        has_stream=true;
+    } else ++copy_failures;
+}
+
+void ggml_cuda_op_argsort(ggml_backend_cuda_context & ctx,ggml_tensor * ids) {
+    static auto original=library<decltype(&ggml_cuda_op_argsort)>(
+        std::getenv("M43_CUDA_BACKEND"),
+        "_Z20ggml_cuda_op_argsortR25ggml_backend_cuda_contextP11ggml_tensor");
+    // GPT-OSS may take its unfused CUDA argsort path with delayed softmax.
+    // Read the first four entries of the same sorting output consumed by the
+    // stock view. No CPU routing or other intermediate sort is sampled.
+    const int layer=layer_id(ids);
+    const auto * layout=executing_layout;
+    const bool observe=memory && layout==&layouts[2] && layer>=0 &&
+        size_t(layer)<layout->last && ids->ne[0]==int64_t(layout->experts) &&
+        ids->ne[1]==1 && ids->type==GGML_TYPE_I32 && ids->nb[0]==sizeof(int32_t) &&
+        std::string_view(ggml_get_name(ids)).starts_with("ffn_moe_argsort-");
+    inside=observe; saw_kernel=false;
+    original(ctx,ids);
+    inside=false;
+    if(observe && saw_kernel) stage_experts(layer,ids,layout->top,layout->experts);
+}
+
 void ggml_cuda_op_topk_moe(ggml_backend_cuda_context & ctx,const ggml_tensor * logits,
     ggml_tensor * weights,ggml_tensor * ids,const ggml_tensor * denom,const ggml_tensor * scale,
     const ggml_tensor * bias,const ggml_cuda_topk_moe_args & args) {
@@ -250,17 +281,7 @@ void ggml_cuda_op_topk_moe(ggml_backend_cuda_context & ctx,const ggml_tensor * l
     inside=observe; saw_kernel=false;
     original(ctx,logits,weights,ids,denom,scale,bias,args);
     inside=false;
-    if(observe && saw_kernel) {
-        // Enqueue this small read on the already-selected CUDA stream. No intermediate synchronization.
-        const auto rc=cudaMemcpyAsync(device_stage+size_t(layer)*max_top,ids->data,n*sizeof(int32_t),cudaMemcpyDeviceToDevice,stream_seen);
-        if(rc==cudaSuccess) {
-            widths[layer]=n;
-            expert_widths[layer]=logits->ne[0];
-            routing_stream=stream_seen;
-            has_stream=true;
-        }
-        else ++copy_failures;
-    }
+    if(observe && saw_kernel) stage_experts(layer,ids,n,logits->ne[0]);
 }
 extern "C" enum ggml_status ggml_backend_sched_graph_compute_async(ggml_backend_sched_t scheduler,ggml_cgraph * graph) {
     static auto original=next<decltype(&ggml_backend_sched_graph_compute_async)>("ggml_backend_sched_graph_compute_async");
@@ -281,7 +302,9 @@ extern "C" enum ggml_status ggml_backend_sched_graph_compute_async(ggml_backend_
     // A cropped prefill can have one row on its last layer; it must not
     // overwrite any staged rows from the fully eligible decode graph.
     stage_current_graph=layout || callback;
+    executing_layout=layout;
     auto status=original(scheduler,graph);
+    executing_layout=nullptr;
     stage_current_graph=false;
     if(status!=GGML_STATUS_SUCCESS || (!callback && !native_sample) || copy_failures || !has_stream) return status;
     // The stock compute graph, including all observed routing kernels, has
