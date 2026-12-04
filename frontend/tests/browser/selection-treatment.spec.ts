@@ -66,31 +66,25 @@ for (const width of [1440, 576, 320]) {
     await page.keyboard.press('Space');
     await expect(medium).toBeChecked();
     await expect(
-      dialog
-        .locator('label')
-        .filter({
-          has: page.getByRole('radio', { name: /model-7B-Q4_K_M\.gguf/ }),
-        }),
+      dialog.locator('label').filter({
+        has: page.getByRole('radio', { name: /model-7B-Q4_K_M\.gguf/ }),
+      }),
     ).toHaveCSS('border-top-color', colors.background);
     await expect(small).not.toBeChecked();
     await expect(
-      dialog
-        .locator('label')
-        .filter({
-          has: page.getByRole('radio', { name: /model-7B-Q4_K_S\.gguf/ }),
-        }),
+      dialog.locator('label').filter({
+        has: page.getByRole('radio', { name: /model-7B-Q4_K_S\.gguf/ }),
+      }),
     ).not.toHaveCSS('border-top-color', colors.background);
     await safetensors.check();
     await expect(safetensors).toBeChecked();
     await expect(medium).not.toBeChecked();
     await expect(
-      dialog
-        .locator('label')
-        .filter({
-          has: page.getByRole('radio', {
-            name: /Complete safetensors snapshot/,
-          }),
+      dialog.locator('label').filter({
+        has: page.getByRole('radio', {
+          name: /Complete safetensors snapshot/,
         }),
+      }),
     ).toHaveCSS('border-top-color', colors.background);
     await expect(download).toBeEnabled();
     await expect(download).toHaveCSS('opacity', '1');
