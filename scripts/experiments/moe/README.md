@@ -1,0 +1,22 @@
+# Local MoE telemetry experiment
+
+This is not a serving-engine package. It is a bounded diagnostic on the
+matching Linux CUDA llama.cpp b12973 distribution. It uses a synthetic prompt
+and emits only numeric routing aggregates and timing results. Never enable the
+experimental shim by default or inject it into an existing production runtime.
+Do not commit recorded diagnostics.
+
+The original eval callback split GGML's CUDA compute graph at selected nodes.
+A separate experiment that marked tensors as output also changed stock output
+in a short greedy comparison. This experiment reads the existing fused CUDA
+router kernel's selected IDs on its own stream without changing graph
+allocation or interrupting the graph between layers. It is intentionally
+version-specific, not a portable plugin ABI.
+
+Before live use, provide a supported and versioned runtime route for the
+aggregates, enable it only on an explicitly opted-in deployment, and validate
+stock parity in more than one prompt and GPU configuration. Cover request
+cancellation, warm/idle transitions, parallel inference, any unfused/CPU
+routing path, and per-model isolation. Unsupported paths must report no data,
+not guesses. The UI requires whitelisted per-layer counts, which must not be
+presented as offload or cache placement. Do not retain prompts or token IDs.

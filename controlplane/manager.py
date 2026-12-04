@@ -15,6 +15,7 @@ import psutil
 from . import (
     adapters,
     deployment_sets,
+    expert_activity,
     host,
     memory_placement,
     processes,
@@ -1220,6 +1221,17 @@ class Manager:
                     "source": "runtime /models",
                     "observed_at": time.time(),
                 }
+                if (
+                    observation["residency"] == "resident"
+                    and runtime.get("capabilities", {})
+                    .get("mechanisms", {})
+                    .get("expert_activity")
+                    and d["profile_snapshot"]["config"].get("menagerie-expert-activity")
+                    is True
+                ):
+                    activity = expert_activity.sanitize(model.get("expert_activity"))
+                    if activity:
+                        observation["expert_activity"] = activity
                 placement = self.worker_placements.get(unit["member_ids"][0])
                 if placement is not None and observation["residency"] == "resident":
                     worker_port = memory_placement.prism_worker_port(model)

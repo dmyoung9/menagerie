@@ -261,6 +261,7 @@ export type Deployment = {
     resolved?: Record<string, number>;
     memory?: JsonValue;
     placement?: JsonValue;
+    expert_activity?: JsonValue;
     source: string;
     observed_at?: number;
   } | null;

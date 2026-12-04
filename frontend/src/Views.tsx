@@ -57,6 +57,7 @@ import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { DeploymentMemoryPlacement } from '@/components/deployment-memory-placement';
 import { DeploymentThroughputCard } from '@/components/deployment-throughput';
+import { DeploymentExpertActivity } from '@/components/deployment-expert-activity';
 import { RequestHistory } from '@/components/request-history';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
@@ -372,6 +373,10 @@ export function DeploymentDetail({
         <>
           <DeploymentThroughputCard deploymentId={d.id} />
           <DeploymentMemoryPlacement
+            deployment={d}
+            delayed={Boolean(metricsDelayed)}
+          />
+          <DeploymentExpertActivity
             deployment={d}
             delayed={Boolean(metricsDelayed)}
           />
