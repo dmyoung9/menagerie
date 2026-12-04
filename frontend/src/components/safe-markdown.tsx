@@ -1,23 +1,88 @@
-import {
-  createElement,
-  useEffect,
-  useMemo,
-  useRef,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
-import { Markdown, type MarkdownReactOptions } from '@tanstack/markdown/react';
-import type { MarkdownDocument } from '@tanstack/markdown';
+import { memo, useRef } from 'react';
+import Markdown, { type Options } from 'react-markdown';
+import remarkFrontmatter from 'remark-frontmatter';
+import remarkGfm from 'remark-gfm';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSlug from 'rehype-slug';
 import './safe-markdown.css';
-import { parseSafeMarkdown, slugFromId } from './safe-markdown-core';
+import { repoRawBaseFor, resolveSafeUrl } from './safe-markdown-core';
 
-/**
- * Renders an untrusted model README as a safe article: frontmatter stripped,
- * raw HTML escaped to literal text, hash-route-safe heading ids, scheme-safe
- * links/images, and in-page anchors that scroll without changing the app's
- * hash route.
- */
-export function SafeMarkdownArticle({
+// Parse the mixed document, then sanitize the resultant tree before React
+// ever sees it. Keep ordinary model-card markup, never author CSS, scripts,
+// embedded browsing contexts, custom elements or form controls (except the
+// sanitizer's disabled Markdown task-list checkbox).
+const schema = {
+  ...defaultSchema,
+  clobberPrefix: 'hf-',
+  tagNames: [
+    'a',
+    'b',
+    'blockquote',
+    'br',
+    'code',
+    'del',
+    'details',
+    'div',
+    'dl',
+    'dt',
+    'dd',
+    'em',
+    'figure',
+    'figcaption',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'hr',
+    'i',
+    'img',
+    'input',
+    'kbd',
+    'li',
+    'ol',
+    'p',
+    'pre',
+    's',
+    'section',
+    'small',
+    'span',
+    'strong',
+    'sub',
+    'summary',
+    'sup',
+    'table',
+    'tbody',
+    'td',
+    'th',
+    'thead',
+    'tr',
+    'ul',
+  ],
+  strip: [
+    ...(defaultSchema.strip ?? []),
+    'style',
+    'iframe',
+    'object',
+    'embed',
+    'form',
+    'svg',
+    'math',
+    'video',
+    'audio',
+  ],
+};
+
+const remarkPlugins: Options['remarkPlugins'] = [remarkFrontmatter, remarkGfm];
+const rehypePlugins: Options['rehypePlugins'] = [
+  [rehypeRaw, { tagfilter: true }],
+  rehypeSlug,
+  [rehypeSanitize, schema],
+];
+
+export const SafeMarkdownArticle = memo(function SafeMarkdownArticle({
   markdown,
   repo,
   revision,
@@ -27,126 +92,94 @@ export function SafeMarkdownArticle({
   repo: string;
   revision: string;
   testId?: string;
-}): ReactElement {
-  const articleDoc = useMemo<MarkdownDocument>(
-    () => parseSafeMarkdown(markdown, repo, revision),
-    [markdown, repo, revision],
-  );
-
-  // In-page heading registry: full id AND bare slug -> element. The DOM id is
-  // always the full `hf-<index>-<slug>`; README anchors typically use just the
-  // slug (`#model-card`), so we index both.
-  const headingRegistry = useMemo(() => new Map<string, HTMLElement>(), []);
-
-  const options: MarkdownReactOptions = useMemo(
-    () => ({
-      headingAnchors: false,
-      components: {
-        ...Object.fromEntries(
-          [1, 2, 3, 4, 5, 6].map((depth) => [
-            'h' + depth,
-            (() => {
-              const Heading = function Heading(props: {
-                id?: string;
-                children: ReactNode;
-              }): ReactElement {
-                const ref = useRef<HTMLElement>(null);
-                useEffect(() => {
-                  const id = props.id;
-                  const el = ref.current;
-                  if (!id || !el) return;
-                  headingRegistry.set(id, el);
-                  const slug = slugFromId(id);
-                  if (slug) headingRegistry.set(slug, el);
-                  return () => {
-                    headingRegistry.delete(id);
-                    if (slug) headingRegistry.delete(slug);
-                  };
-                }, [props.id, props.children]);
-                // `headingRegistry` is a stable, memoized Map (its identity never
-                // changes), so mutating it is a no-op for re-renders — safe to
-                // omit from deps per react-hooks/exhaustive-deps.
-                return createElement(
-                  `h${depth}`,
-                  { id: props.id, ref },
-                  props.children,
-                );
-              };
-              return Heading;
-            })(),
-          ]),
-        ),
-        a: function SafeLink(props: {
-          href?: string;
-          title?: string;
-          children: ReactNode;
-        }): ReactElement {
-          const { href, title, children } = props;
-          if (!href || typeof href !== 'string') {
-            return createElement('span', null, children);
-          }
-          if (href.startsWith('#')) {
-            return createElement(
-              'a',
-              {
-                href,
-                title,
-                className: 'safe-md-link',
-                onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
-                  event.preventDefault();
-                  const target = href.slice(1);
-                  const el =
-                    window.document.getElementById(target) ??
-                    headingRegistry.get(target);
-                  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                },
-              },
-              children,
-            );
-          }
-          return createElement(
-            'a',
-            {
-              href,
-              title,
-              target: '_blank',
-              rel: 'noreferrer noopener',
-              className: 'safe-md-link',
-            },
-            children,
-          );
-        },
-        img: function SafeImg(props: {
-          src?: string;
-          alt?: string;
-          title?: string;
-        }): ReactElement | null {
-          const { src, alt, title } = props;
-          if (!src) {
-            return alt
-              ? createElement('span', { className: 'safe-md-alt' }, alt)
-              : null;
-          }
-          return createElement('img', {
-            src,
-            alt,
-            title,
-            loading: 'lazy',
-            className: 'safe-md-image',
-          });
-        },
-      },
-    }),
-    [headingRegistry],
-  );
-
+}) {
+  const article = useRef<HTMLElement>(null);
+  const base = repoRawBaseFor(repo, revision);
   return (
     <article
+      ref={article}
       className="safe-markdown"
       data-testid={testId}
       aria-label={`Model README for ${repo}`}
     >
-      <Markdown children={articleDoc} {...options} />
+      <Markdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        urlTransform={(url, key) =>
+          resolveSafeUrl(url, key === 'src' ? 'image' : 'link', base) ??
+          undefined
+        }
+        components={{
+          a({ href, title, children, id }) {
+            if (!href) return <span>{children}</span>;
+            if (href.startsWith('#')) {
+              return (
+                <a
+                  id={id}
+                  href={href}
+                  title={title}
+                  className="safe-md-link"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    let target = href.slice(1);
+                    try {
+                      target = decodeURIComponent(target);
+                    } catch {
+                      return;
+                    }
+                    const root = article.current;
+                    const destination =
+                      root?.querySelector(
+                        `[id="${CSS.escape('hf-' + target)}"]`,
+                      ) ?? root?.querySelector(`[id="${CSS.escape(target)}"]`);
+                    destination?.scrollIntoView({ block: 'start' });
+                  }}
+                >
+                  {children}
+                </a>
+              );
+            }
+            return (
+              <a
+                href={href}
+                title={title}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="safe-md-link"
+              >
+                {children}
+              </a>
+            );
+          },
+          img({ src, alt, title, width }) {
+            if (!src)
+              return alt ? <span className="safe-md-alt">{alt}</span> : null;
+            const pixels = /^\d{1,4}$/.test(String(width))
+              ? Number(width)
+              : undefined;
+            return (
+              <img
+                src={src}
+                alt={alt ?? ''}
+                title={title}
+                width={pixels}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                className="safe-md-image"
+              />
+            );
+          },
+          table({ children }) {
+            return (
+              <div className="safe-md-table">
+                <table>{children}</table>
+              </div>
+            );
+          },
+        }}
+      >
+        {markdown}
+      </Markdown>
     </article>
   );
-}
+});

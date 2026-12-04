@@ -356,3 +356,68 @@ test('guards revision changes when a selection is in flight', async ({
     page.getByText('2 files selected \u00b7 4.0 GiB to download'),
   ).toBeHidden();
 });
+
+test('mobile model cards render mixed Markdown and publisher HTML safely', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 790 });
+  await page.route('**/api/catalog/hf/readme?**', (route) =>
+    route.fulfill({
+      json: {
+        repo: REPO,
+        revision: 'main',
+        content: [
+          '---',
+          'license: synthetic-fixture',
+          '---',
+          '# Quick start',
+          '',
+          '<div style="margin:0" class="publisher-layout">',
+          '<p><em>See <a href="guide.md">the fixture guide</a> first.</em></p>',
+          '<ul><li>Choose a variant</li><li>Check your available memory</li></ul>',
+          '</div>',
+          '',
+          '<details><summary>Advanced settings</summary>',
+          '',
+          '**Context size** is measured in tokens.',
+          '',
+          '</details>',
+          '',
+          'Back to [the start](#quick-start).',
+          '',
+          '```html',
+          '<div>Keep this code literal.</div>',
+          '```',
+        ].join('\n'),
+      },
+    }),
+  );
+  await page.goto(`/#/models/repo/${REPO}?revision=main&view=about`);
+  const article = page.getByRole('article', {
+    name: `Model README for ${REPO}`,
+  });
+  await expect(
+    article.getByRole('heading', { name: 'Quick start' }),
+  ).toHaveAttribute('id', 'hf-quick-start');
+  await expect(
+    article.getByRole('link', { name: 'the fixture guide' }),
+  ).toHaveAttribute('href', `https://huggingface.co/${REPO}/raw/main/guide.md`);
+  await expect(article.getByRole('listitem').first()).toContainText(
+    'Choose a variant',
+  );
+  await expect(article).not.toContainText('synthetic-fixture');
+  await expect(article.locator('[style], .publisher-layout')).toHaveCount(0);
+  await article.getByText('Advanced settings', { exact: true }).click();
+  await expect(
+    article.locator('strong').getByText('Context size'),
+  ).toBeVisible();
+  await expect(article.locator('pre')).toContainText(
+    '<div>Keep this code literal.</div>',
+  );
+  const currentUrl = page.url();
+  await article.getByRole('link', { name: 'the start' }).click();
+  await expect(page).toHaveURL(currentUrl);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+});

@@ -4,8 +4,8 @@
 
 .safe-markdown {
   color: var(--foreground);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 1.6;
   word-wrap: break-word;
   overflow-wrap: anywhere;
 }
@@ -45,7 +45,7 @@
 }
 
 .safe-markdown a.safe-md-link {
-  color: var(--primary);
+  color: var(--sidebar-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -146,4 +146,18 @@
 .safe-markdown .safe-md-alt {
   color: var(--muted-foreground);
   font-style: italic;
+}
+
+.safe-markdown .safe-md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.safe-markdown details {
+  margin-bottom: 0.9em;
+}
+
+.safe-markdown summary {
+  cursor: pointer;
+  font-weight: 600;
 }
