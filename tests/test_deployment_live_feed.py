@@ -180,3 +180,37 @@ async def test_report_driven_update_checks_current_worker_and_skips_idle_viewers
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await manager.close()
+
+
+async def test_status_exposes_scoped_live_rates_without_retaining_finished_models(
+    tmp_path,
+):
+    import httpx
+
+    app = create_app(tmp_path / "state")
+    manager = app.state.manager
+    now = time.time()
+    manager.inflight.update(a=1, b=1, stale=1)
+    manager.slot_throughput.update(
+        a={"deployment_id": "a", "ts": now, "generation_tok_s": 42.6},
+        b={"deployment_id": "b", "ts": now - 1, "prefill_tok_s": 127.3},
+        stale={"deployment_id": "stale", "ts": now - 10, "generation_tok_s": 999},
+    )
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            payload = (await client.get("/api/status")).json()
+            assert payload["current_request_throughput"]["deployment_id"] == "a"
+            assert {
+                s["deployment_id"]: (s.get("generation_tok_s"), s.get("prefill_tok_s"))
+                for s in payload["model_request_throughput"]
+            } == {"a": (42.6, None), "b": (None, 127.3)}
+            manager.inflight["a"] = 0
+            payload = (await client.get("/api/status")).json()
+            assert [
+                s["deployment_id"] for s in payload["model_request_throughput"]
+            ] == ["b"]
+            assert payload["current_request_throughput"]["deployment_id"] == "b"
+    finally:
+        await manager.close()

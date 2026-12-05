@@ -420,6 +420,7 @@ export type AppStatus = {
   collector?: CollectorHealth;
   latest_request_throughput?: ModelRequestThroughput | null;
   current_request_throughput?: ModelRequestThroughput | null;
+  model_request_throughput?: ModelRequestThroughput[];
   deployments: Deployment[];
   serving_deployments?: ServingDeployment[];
   settings: HostSettings;

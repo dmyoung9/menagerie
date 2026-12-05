@@ -536,6 +536,7 @@ export const status = d.object<T.AppStatus>({
   host,
   latest_request_throughput: opt(d.nullable(modelRequestThroughput)),
   current_request_throughput: opt(d.nullable(modelRequestThroughput)),
+  model_request_throughput: opt(d.array(modelRequestThroughput)),
   collector: opt(
     d.object<T.CollectorHealth>({
       consecutive_errors: d.number,

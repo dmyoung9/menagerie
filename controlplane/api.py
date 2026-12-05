@@ -429,35 +429,27 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         return preview(manager, [d.model_dump() for d in body.members])
 
-    def active_request_throughput(deployment_id=None):
+    def active_throughput_samples():
         now = time.time()
 
-        def current(sample):
+        def fresh(sample):
             ident = sample["deployment_id"]
-            return (
-                (deployment_id is None or deployment_id == ident)
-                and 0 <= now - sample["ts"] <= 5
-                and manager.inflight.get(ident, 0)
-            )
+            return 0 <= now - sample["ts"] <= 5 and manager.inflight.get(ident, 0)
 
-        streams = [
-            sample for sample in current_stream_timings.values() if current(sample)
-        ]
-        slots = [
-            sample for sample in manager.slot_throughput.values() if current(sample)
-        ]
-        return next(
-            (
-                max(samples, key=lambda sample: sample["ts"])
-                for samples in (
-                    [s for s in streams if (s["generation_tok_s"] or 0) > 0],
-                    slots,
-                    streams,
-                )
-                if samples
-            ),
-            None,
+        streams = [s for s in current_stream_timings.values() if fresh(s)]
+        slots = [s for s in manager.slot_throughput.values() if fresh(s)]
+        return (
+            [s for s in streams if (s["generation_tok_s"] or 0) > 0],
+            slots,
+            streams,
         )
+
+    def active_request_throughput(deployment_id):
+        for samples in active_throughput_samples():
+            matching = [s for s in samples if s["deployment_id"] == deployment_id]
+            if matching:
+                return max(matching, key=lambda sample: sample["ts"])
+        return None
 
     @app.get("/api/status")
     async def status():
@@ -473,9 +465,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             throughput = latest_request_throughput(store)
         units = deployment_sets.units(store)
         totals = store.request_totals()
+        ranked_samples = active_throughput_samples()
+        live_by_model = {}
+        for samples in ranked_samples:
+            for sample in sorted(samples, key=lambda s: s["ts"], reverse=True):
+                live_by_model.setdefault(sample["deployment_id"], sample)
         return {
             "latest_request_throughput": throughput,
-            "current_request_throughput": active_request_throughput(),
+            "current_request_throughput": next(iter(live_by_model.values()), None),
+            "model_request_throughput": list(live_by_model.values()),
             "version": VERSION,
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"

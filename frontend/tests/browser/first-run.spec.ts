@@ -188,3 +188,51 @@ test('overview shows live host readings and distinguishes current throughput fro
   await expect(live).not.toContainText('42.6 output tokens/s');
   await expect(live).not.toContainText('Current response');
 });
+
+test('overview shows separate rates for two active models and keeps the surviving rate', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const [a, b] = fixture.registry.deployments;
+  a.inflight = b.inflight = 1;
+  const rows = [
+    {
+      deployment_id: a.id,
+      ts: fixture.host.ts,
+      generation_tok_s: 42.6,
+      prefill_tok_s: null,
+    },
+    {
+      deployment_id: b.id,
+      ts: fixture.host.ts,
+      prefill_tok_s: 127.3,
+      generation_tok_s: null,
+    },
+  ];
+  fixture.currentThroughput = rows[0];
+  fixture.modelThroughput = rows;
+  await page.goto('/');
+  const live = page.getByRole('region', { name: 'Right now' });
+  const rates = live.getByRole('list', { name: 'Live rates by model' });
+  await expect(
+    rates.getByRole('listitem').filter({ hasText: a.name }),
+  ).toContainText('42.6 output tokens/s');
+  await expect(
+    rates.getByRole('listitem').filter({ hasText: b.name }),
+  ).toContainText('127.3 prompt tokens/s');
+  await expect(live).toContainText('2 active requests');
+  fixture.modelThroughput = [rows[0]];
+  fixture.host.ts += 1;
+  await expect(
+    rates.getByRole('listitem').filter({ hasText: b.name }),
+  ).toContainText('Live rate not reported');
+
+  a.inflight = 0;
+  fixture.currentThroughput = rows[1];
+  fixture.modelThroughput = [rows[1]];
+  fixture.host.ts += 1;
+  await expect(live).toContainText('1 active request');
+  await expect(live).toContainText('127.3 prompt tokens/s');
+  await expect(live).not.toContainText('42.6 output tokens/s');
+});
