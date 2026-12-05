@@ -412,7 +412,7 @@ async def test_auto_device_stops_count_residents_and_priority_gates_eviction(tmp
 async def test_missing_model_estimate_does_not_hide_measured_gpu_pressure(
     tmp_path, monkeypatch
 ):
-    _, store, m = await setup(tmp_path)
+    app, store, m = await setup(tmp_path)
     link(store)
     third(store)
     observed_capacity(m)
@@ -437,6 +437,36 @@ async def test_missing_model_estimate_does_not_hide_measured_gpu_pressure(
         plan = m.plan(["pair"])
         assert plan["stops"] == []
         assert "GPU below desktop headroom gate" in plan["errors"]
+        assert any(
+            "protected from automatic unloading: Large" in error
+            for error in plan["errors"]
+        )
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/v1/chat/completions",
+                json={"model": "a", "messages": [{"role": "user", "content": "Hi"}]},
+            )
+        assert response.status_code == 503
+        error = response.json()["error"]
+        assert error["type"] == "deployment_unavailable"
+        assert "protected from automatic unloading: Large" in error["message"]
+        assert store.get("deployment", "c")["state"] == "READY"
+
+        # Don't suggest unloading an active request or infer unknown placement.
+        m.inflight["c"] = 1
+        assert not any(
+            "protected from automatic unloading" in error
+            for error in m.plan(["pair"])["errors"]
+        )
+        m.inflight.pop("c")
+        m.host["deployments"].pop("c")
+        assert not any(
+            "protected from automatic unloading" in error
+            for error in m.plan(["pair"])["errors"]
+        )
     finally:
         store.put("deployment", resident)
         await m.close()

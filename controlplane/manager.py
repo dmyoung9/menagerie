@@ -116,6 +116,21 @@ class Manager:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self.request_changed.wait(), 1)
 
+    def unit_gpu_memory(self, unit):
+        gpus = self.host.get("gpus", [])
+        freed = {}
+        for d in unit["members"]:
+            if d["state"] in ACTIVE:
+                metrics = self.host.get("deployments", {}).get(d["id"], {})
+                by_device = metrics.get("gpu_by_device_mib")
+                if by_device is None and len(gpus) == 1:
+                    by_device = {str(gpus[0]["index"]): metrics.get("gpu_mib")}
+                for index, measured in (by_device or {}).items():
+                    if measured is not None:
+                        gpu_index = int(index)
+                        freed[gpu_index] = freed.get(gpu_index, 0) + measured
+        return freed
+
     def automatic_stops(self, ids):
         selected = deployment_sets.expand(self.store, ids)
         if not selected:
@@ -157,17 +172,7 @@ class Manager:
         )
         stops = []
         for unit in candidates:
-            freed = {}
-            for d in unit["members"]:
-                if d["state"] in ACTIVE:
-                    metrics = self.host.get("deployments", {}).get(d["id"], {})
-                    by_device = metrics.get("gpu_by_device_mib")
-                    if by_device is None and len(gpus) == 1:
-                        by_device = {str(gpus[0]["index"]): metrics.get("gpu_mib")}
-                    for index, measured in (by_device or {}).items():
-                        if measured is not None:
-                            gpu_index = int(index)
-                            freed[gpu_index] = freed.get(gpu_index, 0) + measured
+            freed = self.unit_gpu_memory(unit)
             if any(
                 deficits.get(gpu, 0) > 0 and amount > 0 for gpu, amount in freed.items()
             ):
@@ -683,6 +688,21 @@ class Manager:
                 and not authorized_stops
             ):
                 errors.append("GPU below desktop headroom gate")
+                protected = [
+                    unit["name"]
+                    for unit in deployment_sets.units(self.store)
+                    if not set(unit["member_ids"]) & set(ids)
+                    and any(d["state"] in ACTIVE for d in unit["members"])
+                    and not self.unit_busy(unit)
+                    and (not unit["allow_eviction"] or unit["residency"] == "pinned")
+                    and self.unit_gpu_memory(unit).get(gpu["index"], 0) > 0
+                ]
+                if protected:
+                    names = ", ".join(protected)
+                    errors.append(
+                        f"GPU {gpu['index']} has idle deployments protected from automatic unloading: "
+                        f"{names}. Unload them manually to free memory or review their residency policy."
+                    )
         if any(
             str(d["profile_snapshot"]["config"].get("gpu-layers", "all")) != "0"
             and d["gpu"] is not None
