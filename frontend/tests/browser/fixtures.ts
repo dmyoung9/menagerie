@@ -20,6 +20,7 @@ export type Fixture = {
   host: HostSnapshot & { ts: number; gpus: GpuSnapshot[] };
   latestThroughput?: AppStatus['latest_request_throughput'];
   currentThroughput?: AppStatus['current_request_throughput'];
+  modelThroughput?: AppStatus['model_request_throughput'];
   writes: { path: string; body: unknown }[];
   sets: DeploymentSet[];
   unexpected: string[];
@@ -286,6 +287,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             host: fixture.host,
             latest_request_throughput: fixture.latestThroughput,
             current_request_throughput: fixture.currentThroughput,
+            model_request_throughput: fixture.modelThroughput,
             settings: {
               gpu_headroom_mib: 2048,
               ram_headroom_mib: 4096,
