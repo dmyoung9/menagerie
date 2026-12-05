@@ -40,6 +40,7 @@ test('catalog effects switch API clients and ignore the old in-flight response',
     'original:revisions',
   );
   await page.evaluate(() => window.dispatchEvent(new Event('replace-client')));
+  await page.getByText('1 file included', { exact: true }).click();
   await expect(page.getByText('Pinned commit: replacement')).toBeVisible();
   await expect(
     page.getByRole('option', { name: 'replacement · branch' }),
@@ -74,17 +75,37 @@ test('wizard preserves explicit edits on polling and schema refresh without seed
       },
     }),
   );
+  // The wizard previews the generated API identifier from the name. The request
+  // carries the name as a query string, so match by path. Serve a valid server
+  // contract shape so the suggestion request is fulfilled.
+  await page.route(/\/api\/deployments\/alias\/suggest/, (route) =>
+    route.fulfill({
+      json: {
+        alias: 'new-deployment',
+        base: 'new-deployment',
+        mode: 'generated',
+      },
+    }),
+  );
+  await page.route(/\/api\/runtimes\/.+\/capabilities$/, (route) =>
+    route.fulfill({ json: {} }),
+  );
+  await page.route('**/api/capabilities/preview', (route) =>
+    route.fulfill({
+      json: { model: {}, effective: {}, warnings: [], recommendations: [] },
+    }),
+  );
   await page.goto('/tests/effects.html?scenario=wizard');
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await page.getByText('Advanced', { exact: true }).click();
-  await page.getByText('Runtime options (JSON)', { exact: true }).click();
-  const input = page.getByRole('textbox', { name: 'Runtime options (JSON)' });
-  await input.fill('{"gpu-layers":"17"}');
+  await page.getByRole('button', { name: 'Generation', exact: true }).click();
+  const input = page.getByRole('spinbutton', { name: 'Temperature' });
+  await expect(input).toHaveValue('');
+  await input.fill('0.7');
+  await input.blur();
   await page.evaluate(() => window.dispatchEvent(new Event('poll-registry')));
   await expect(page.getByLabel('Registry snapshot')).toHaveText('1');
-  await expect(input).toHaveValue('{"gpu-layers":"17"}');
+  await expect(input).toHaveValue('0.7');
   await page.evaluate(() => window.dispatchEvent(new Event('change-schema')));
-  await expect(input).toHaveValue('{"gpu-layers":"17"}');
+  await expect(input).toHaveValue('0.7');
   await page.evaluate(() => window.dispatchEvent(new Event('replace-engine')));
-  await expect(input).toHaveValue('{}');
+  await expect(input).toHaveValue('');
 });

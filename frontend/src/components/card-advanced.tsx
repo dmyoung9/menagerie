@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Badge } from './ui/badge';
 
 /**
@@ -11,6 +11,7 @@ export function CardAdvanced({
   hint,
   overrides = [],
   defaultOpen = false,
+  forceOpen = false,
   children,
 }: {
   title?: string;
@@ -18,14 +19,23 @@ export function CardAdvanced({
   /** Config keys explicitly set inside this disclosure. */
   overrides?: string[];
   defaultOpen?: boolean;
+  forceOpen?: boolean;
   children: ReactNode;
 }) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <details
       className="card-advanced"
       data-card-advanced={title}
       data-overrides={overrides.length}
-      open={defaultOpen || undefined}
+      open={open || forceOpen}
+      onToggle={(event) => {
+        if (forceOpen) {
+          if (!event.currentTarget.open) event.currentTarget.open = true;
+        } else {
+          setOpen(event.currentTarget.open);
+        }
+      }}
     >
       <summary className="card-advanced-summary">
         <ChevronRight aria-hidden className="card-advanced-chevron" />

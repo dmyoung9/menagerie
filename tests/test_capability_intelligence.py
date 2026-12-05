@@ -257,3 +257,66 @@ async def test_observed_preview_requires_matching_session_and_requested_configur
         )
         assert response.json()["effective"]["input_image"]["status"] == "unknown"
     assert store.get("deployment", "deployment") == deployment
+
+
+def test_image_branch_is_template_evidence_not_a_runtime_claim():
+    from controlplane.capabilities import effective, structured
+
+    template = "{% if part.type == 'image' %}<image>{% endif %}"
+    assert (
+        structured({"chat_template": template})["input_image"]["status"] == "supported"
+    )
+    assert (
+        structured({"chat_template": "{# if part.type == 'image' #}"})["input_image"][
+            "status"
+        ]
+        == "unknown"
+    )
+    artifact = {"metadata": {"chat_template": template}}
+    runtime = {"engine": "llama.cpp", "capabilities": {"flags": ["mmproj"]}}
+    assert (
+        effective(artifact, runtime, {"config": {}})["effective"]["input_image"][
+            "status"
+        ]
+        == "unsupported"
+    )
+    assert (
+        effective(artifact, runtime, {"config": {"mmproj": "/fixture/projector.gguf"}})[
+            "effective"
+        ]["input_image"]["status"]
+        == "unknown"
+    )
+
+
+def test_lfm3_publisher_claims_are_not_serving_or_name_guesses():
+    from controlplane.capabilities import effective, inspect, publisher_capabilities
+
+    publisher = publisher_capabilities("LiquidAI/LFM3-Omni-2B-GGUF")
+    detected = inspect({"discovery": {"findings": publisher}})
+    assert detected["input"] == ["text", "image", "audio", "video"]
+    assert detected["output"] == ["text", "audio"]
+    assert not publisher_capabilities("somebody/LFM3-Omni-2B-GGUF")
+    rendered = effective(
+        {"metadata": {"discovery": detected}},
+        {"engine": "llama.cpp", "capabilities": {"flags": ["mmproj"]}},
+        {"config": {}},
+    )
+    for kind in ("input_audio", "input_image", "input_video", "output_audio"):
+        assert rendered["effective"][kind]["status"] == "unsupported"
+    assert rendered["warnings"]
+
+
+def test_native_decision_and_unloaded_omni_are_distinct():
+    from controlplane.capabilities import inspect
+    from controlplane.runtime_protocol import media_capabilities
+
+    d1 = inspect({"general.architecture": "lfm3", "lfm3.decision.type": "lfm3-d1"})
+    assert d1["decision_model"]
+    assert d1["output"] == []
+    assert d1["findings"]["decisions"]["value"] == "lfm3-d1"
+    architecture = {
+        "input_modalities": ["text", "audio", "image"],
+        "output_modalities": ["text", "audio"],
+    }
+    assert "input_video" not in media_capabilities(architecture, resident=False)
+    assert media_capabilities(architecture, resident=True)["input_video"] is False

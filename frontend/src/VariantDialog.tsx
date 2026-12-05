@@ -9,45 +9,40 @@ import {
 import { FieldSet, FieldLegend } from '@/components/ui/field';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/workspace';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { ArrowUpRight, Download, LoaderCircle } from 'lucide-react';
+import { byteSize, hfVariants } from './variants';
+import { Input } from '@/components/ui/input';
 import {
-  byteSize,
-  candidates,
-  choose,
-  dimensions,
-  hfVariants,
-  optionsFor,
-  QUANTS,
-  reconcile,
-  SUFFIXES,
-  type Dimension,
-  type Selection,
-  type Variant,
-} from './variants';
+  projectorForBuild,
+  recommendVariant,
+  variantBudget,
+} from './variant-fit';
 
-import type { CatalogFiles, CatalogRevision, CatalogModel } from './types';
+import type {
+  CatalogFiles,
+  CatalogRevision,
+  CatalogModel,
+  HostSnapshot,
+  HostSettings,
+} from './types';
 import type { api as request } from './ui';
 import { readApi } from './ui';
 import { array } from './decode';
 import { catalogFiles, catalogRevision, catalogModel } from './contracts';
 type Props = {
   source: 'hf';
+  host: HostSnapshot;
+  settings?: Pick<HostSettings, 'gpu_headroom_mib' | 'sample_seconds'>;
   name: string;
   api: typeof request;
   close: () => void;
   queued: () => void;
   openModel: (name: string) => void;
 };
-const labels: Record<Dimension, string> = {
-  format: 'Format',
-  parameters: 'Parameter size',
-  quant: 'Quantization',
-  suffix: 'Size / quality suffix',
-};
-
 export function VariantDialog({
   source,
+  host,
+  settings,
   name,
   api,
   close,
@@ -57,24 +52,87 @@ export function VariantDialog({
   const [data, setData] = useState<CatalogFiles | null>(null),
     [refs, setRefs] = useState<CatalogRevision[]>([]),
     [revision, setRevision] = useState('main');
-  const [selection, setSelection] = useState<Selection>({}),
-    [exact, setExact] = useState(''),
+  const [exact, setExact] = useState(''),
+    [filter, setFilter] = useState(''),
+    [limit, setLimit] = useState(8),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false),
     [related, setRelated] = useState<CatalogModel[] | null>(null),
     [relatedBusy, setRelatedBusy] = useState(false);
-  const [projector, setProjector] = useState('');
+  const [projector, setProjector] = useState<string | null>(null);
   const variants = useMemo(() => (data ? hfVariants(data.files) : []), [data]);
-  const matches = candidates(variants, selection);
-  const selected: Variant | undefined =
-    matches.length === 1 ? matches[0] : matches.find((v) => v.id === exact);
-  const ready =
-    !!selected &&
-    dimensions.every((d) => !!selection[d]) &&
-    selected.complete &&
-    selected.bytes !== null;
+  // Don't change the checked file or reorder rows during a live VRAM update.
+  const [budget] = useState(() =>
+    variantBudget(host, settings?.gpu_headroom_mib, settings?.sample_seconds),
+  );
+  const [draftChoice, setDraftChoice] = useState('');
+  const dependencies = data?.capabilities?.dependencies ?? [];
+  const projectors = dependencies.filter(
+    (item) => !item.kind || item.kind === 'projector',
+  );
+  const fit =
+    budget && variants.length > 1 && variants.some((v) => v.format === 'GGUF')
+      ? recommendVariant(variants, dependencies, budget.bytes)
+      : null;
+  const suggestedId = fit?.candidate?.id;
+  const selected =
+    variants.length === 1
+      ? variants[0]
+      : variants.find((v) => v.id === (exact || suggestedId));
+  const ready = !!selected && selected.complete && selected.bytes !== null;
+  const ordered = suggestedId
+    ? [
+        ...variants.filter((v) => v.id === suggestedId),
+        ...variants.filter((v) => v.id !== suggestedId),
+      ]
+    : variants;
+  const visible = ordered.filter((variant) =>
+    [variant.id, variant.label, variant.quant, variant.suffix, variant.format]
+      .join(' ')
+      .toLowerCase()
+      .includes(filter.trim().toLowerCase()),
+  );
+  const drafts = dependencies.filter(
+    (item) =>
+      item.kind === 'draft-head' &&
+      item.status === 'header-confirmed' &&
+      selected &&
+      item.matched_weights?.includes(selected.id) &&
+      item.size,
+  );
+  const unresolved = dependencies.filter(
+    (item) =>
+      item.kind === 'projector-candidate' ||
+      (item.kind === 'draft-head' &&
+        !drafts.some((draft) => draft.name === item.name)),
+  );
+  const selectedDraft = drafts.find((item) => item.name === draftChoice);
+  const matchesVariant = (item: (typeof projectors)[number]) =>
+    Boolean(selected && item.matched_weights?.includes(selected.id));
+  const { associated, recommended } = projectorForBuild(
+    projectors,
+    selected?.id,
+  );
+  const projectorChoice = projector ?? recommended?.name ?? '';
+  const selectedProjector =
+    selected?.format === 'GGUF'
+      ? projectors.find((file) => file.name === projectorChoice)
+      : undefined;
+  const includedFiles = selected
+    ? [
+        ...selected.files,
+        ...(selectedProjector ? [selectedProjector] : []),
+        ...(selectedDraft ? [selectedDraft] : []),
+      ]
+    : [];
+  const totalBytes =
+    selected?.bytes != null
+      ? selected.bytes +
+        (selectedProjector?.size ?? 0) +
+        (selectedDraft?.size ?? 0)
+      : null;
   const supplier = 'Hugging Face';
   const url = `https://huggingface.co/${name}`;
   useEffect(() => {
@@ -82,9 +140,11 @@ export function VariantDialog({
     setLoading(true);
     setError('');
     setData(null);
-    setSelection({});
+    setFilter('');
+    setLimit(8);
     setExact('');
-    setProjector('');
+    setProjector(null);
+    setDraftChoice('');
     (async () => {
       try {
         const next = await readApi(
@@ -95,7 +155,6 @@ export function VariantDialog({
         );
         if (!active) return;
         setData(next);
-        setSelection(reconcile(hfVariants(next.files)));
       } catch (e) {
         if (active) setError(String(e));
       } finally {
@@ -135,7 +194,8 @@ export function VariantDialog({
         repo: name,
         revision: data.revision,
         filename: selected.id,
-        ...(selected.format === 'GGUF' && projector ? { projector } : {}),
+        ...(selectedProjector ? { projector: selectedProjector.name } : {}),
+        ...(selectedDraft ? { draft: selectedDraft.name } : {}),
       });
       queued();
       close();
@@ -221,216 +281,240 @@ export function VariantDialog({
               {data.capabilities && (
                 <section className="model-section">
                   <h3>Detected capabilities</h3>
-                  <CapabilityBadges hints={data.capabilities} />
+                  <CapabilityBadges hints={data.capabilities} showLabels />
                 </section>
               )}
-              {dimensions.map((d, index) => {
-                if (
-                  d === 'format' &&
-                  new Set(variants.map((v) => v.format)).size < 2
-                )
-                  return null;
-                if (
-                  d === 'parameters' &&
-                  new Set(variants.map((v) => v.parameters)).size < 2
-                )
-                  return null;
-                const locked = dimensions
-                  .slice(0, index)
-                  .some((parent) => !selection[parent]);
-                const available = optionsFor(variants, selection, d);
-                const common =
-                  d === 'quant' ? QUANTS : d === 'suffix' ? SUFFIXES : [];
-                const values = [
-                  ...new Set([...common, ...variants.map((v) => v[d])]),
-                ];
-                if (!variants.length) return null;
-                return (
-                  <FieldSet className="variant-field" key={d}>
-                    <FieldLegend>{labels[d]}</FieldLegend>
-                    <ToggleGroup
-                      variant="primary"
-                      className="flex-wrap"
-                      aria-label={labels[d]}
-                      value={selection[d] ? [selection[d]!] : []}
-                      onValueChange={(next) => {
-                        if (next.length) {
-                          setSelection(choose(variants, selection, d, next[0]));
-                          setExact('');
-                        }
+              {variants.length > 0 && (
+                <FieldSet className="variant-field">
+                  <FieldLegend>
+                    Available builds · {variants.length}
+                  </FieldLegend>
+                  {fit && budget && (
+                    <p className="mb-2 text-sm text-muted-foreground">
+                      {fit.candidate
+                        ? `Largest build within the ${byteSize(budget.bytes)} budget on ${budget.gpu}${fit.candidate.companionBytes ? ', allowing for a projector' : ''}.`
+                        : fit.evaluated
+                          ? `No complete build with known sizes meets the ${byteSize(budget.bytes)} budget on ${budget.gpu}. You can still choose one.`
+                          : 'Not enough file or companion information to recommend a build.'}{' '}
+                      Based on free VRAM when opened, with a memory cushion.
+                      Long contexts or added companions may need more memory.
+                    </p>
+                  )}
+                  {variants.length > 6 && (
+                    <Input
+                      className="mb-2"
+                      aria-label="Filter builds"
+                      placeholder="Filter by filename or quant"
+                      value={filter}
+                      onChange={(event) => {
+                        setFilter(event.target.value);
+                        setLimit(8);
                       }}
+                    />
+                  )}
+                  <div className="variant-builds">
+                    {visible.slice(0, limit).map((variant) => {
+                      const quant =
+                        variant.quant === 'Other / default'
+                          ? 'Quant not identified'
+                          : [
+                              variant.quant,
+                              variant.suffix === 'None' ? '' : variant.suffix,
+                            ]
+                              .filter(Boolean)
+                              .join('_');
+                      return (
+                        <label className="variant-build" key={variant.id}>
+                          <input
+                            type="radio"
+                            name="exact-variant"
+                            checked={selected?.id === variant.id}
+                            disabled={submitting}
+                            onChange={() => {
+                              setExact(variant.id);
+                              setProjector(null);
+                              setDraftChoice('');
+                            }}
+                          />
+                          <span className="variant-build-name">
+                            <strong>{variant.label}</strong>
+                            {variant.id === suggestedId && (
+                              <span className="mt-1 block">
+                                <Badge variant="secondary">
+                                  Recommended for this GPU
+                                </Badge>
+                              </span>
+                            )}
+                            <small>
+                              {variant.format} · {quant}
+                              {variant.quantSource === 'header'
+                                ? ' · from GGUF header'
+                                : ''}
+                              {variant.note && (
+                                <>
+                                  {' '}
+                                  · <span>{variant.note}</span>
+                                </>
+                              )}
+                            </small>
+                          </span>
+                          <span className="variant-build-size">
+                            {byteSize(variant.bytes)}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {visible.length === 0 && (
+                    <p>No available builds match this filter.</p>
+                  )}
+                  {visible.length > limit && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setLimit((count) => count + 8)}
                     >
-                      {values.map((value) => (
-                        <ToggleGroupItem
-                          key={value}
-                          value={value}
-                          disabled={
-                            locked || !available.has(value) || submitting
-                          }
-                          title={
-                            locked
-                              ? 'Choose the preceding option first'
-                              : !available.has(value)
-                                ? 'Not available for this model and selection'
-                                : value
-                          }
-                        >
-                          {value === 'None' ? 'No suffix' : value}
-                        </ToggleGroupItem>
-                      ))}
-                    </ToggleGroup>
-                  </FieldSet>
-                );
-              })}
-              {matches.length > 1 &&
-                dimensions.every((d) => !!selection[d]) && (
-                  <label>
-                    Exact variant
-                    <NativeSelect
-                      value={exact}
-                      disabled={submitting}
-                      onChange={(e) => setExact(e.target.value)}
-                    >
-                      <NativeSelectOption value="">
-                        Choose the supplier variant…
-                      </NativeSelectOption>
-                      {matches.map((v) => (
-                        <NativeSelectOption key={v.id} value={v.id}>
-                          {v.label}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                    <small>
-                      These files/tags share the same chip choices. Choose the
-                      exact supplier variant.
-                    </small>
-                  </label>
-                )}
+                      Show more builds ({visible.length - limit} remaining)
+                    </Button>
+                  )}
+                </FieldSet>
+              )}
               {source === 'hf' &&
                 selected?.format === 'GGUF' &&
-                !!data.capabilities?.dependencies?.length && (
-                  <label>
-                    Optional multimodal projector
+                !!projectors.length && (
+                  <label className="variant-companion">
+                    Multimodal projector
                     <NativeSelect
-                      value={projector}
+                      value={projectorChoice}
                       disabled={submitting}
                       onChange={(e) => setProjector(e.target.value)}
                     >
                       <NativeSelectOption value="">
                         Do not download a projector
                       </NativeSelectOption>
-                      {data.capabilities.dependencies.map((d) => (
-                        <NativeSelectOption key={d.name} value={d.name}>
-                          {d.name} · {byteSize(d.size)}
+                      {[...projectors]
+                        .sort(
+                          (a, b) =>
+                            Number(matchesVariant(b)) -
+                            Number(matchesVariant(a)),
+                        )
+                        .map((d) => (
+                          <NativeSelectOption key={d.name} value={d.name}>
+                            {d.name} · {byteSize(d.size)}
+                            {(d.modalities ?? [])
+                              .map(
+                                (mode) =>
+                                  ({
+                                    input_image: 'Image input',
+                                    input_audio: 'Audio input',
+                                    output_audio: 'Audio output',
+                                  })[mode],
+                              )
+                              .filter(Boolean)
+                              .map((mode) => ' · ' + mode)
+                              .join('')}
+                            {d.name === recommended?.name
+                              ? ' · Recommended'
+                              : d.status === 'header-confirmed'
+                                ? ' · Projector header detected'
+                                : matchesVariant(d)
+                                  ? ' · Matching filename'
+                                  : ''}
+                          </NativeSelectOption>
+                        ))}
+                    </NativeSelect>
+                    <small>
+                      {recommended?.match_reason
+                        ? `${recommended.match_reason}. Runtime compatibility is not yet verified.`
+                        : associated.length > 1
+                          ? 'Several files match this variant. Choose which one to download.'
+                          : 'No clear match for this variant. You can choose a file manually or download weights only.'}
+                    </small>
+                  </label>
+                )}
+              {source === 'hf' &&
+                selected?.format === 'GGUF' &&
+                drafts.length > 0 && (
+                  <label className="variant-companion">
+                    MTP draft head (optional)
+                    <NativeSelect
+                      value={selectedDraft?.name || ''}
+                      disabled={submitting}
+                      onChange={(event) => setDraftChoice(event.target.value)}
+                    >
+                      <NativeSelectOption value="">
+                        Download without a draft head
+                      </NativeSelectOption>
+                      {drafts.map((draft) => (
+                        <NativeSelectOption key={draft.name} value={draft.name}>
+                          {draft.name} · {byteSize(draft.size)}
                         </NativeSelectOption>
                       ))}
                     </NativeSelect>
                     <small>
-                      Candidates only: confirm compatibility with these weights.
-                      The selected file is checked against its upstream checksum
-                      when available and must be enabled in deployment settings.
+                      Download this only if you want to try MTP. It won’t turn
+                      it on.
                     </small>
                   </label>
                 )}
-              <div className="variant-summary" aria-live="polite">
-                <span className="eyebrow">YOUR SELECTION</span>
-                {selected ? (
-                  <>
-                    <h3>{selected.label}</h3>
-                    <div className="catalog-chips">
-                      <Badge
-                        variant="secondary"
-                        className="max-w-full whitespace-normal break-words"
-                      >
-                        {selected.format}
-                      </Badge>
-                      <Badge
-                        variant="secondary"
-                        className="max-w-full whitespace-normal break-words"
-                      >
-                        {selected.quant}
-                      </Badge>
-                      {selected.suffix !== 'None' && (
-                        <Badge
-                          variant="secondary"
-                          className="max-w-full whitespace-normal break-words"
-                        >
-                          {selected.suffix}
-                        </Badge>
-                      )}
-                      {selected.parameters !== 'Unspecified' && (
-                        <Badge
-                          variant="secondary"
-                          className="max-w-full whitespace-normal break-words"
-                        >
-                          {selected.parameters}
-                        </Badge>
-                      )}
-                      {selected.bytes !== null && (
-                        <Badge
-                          variant="secondary"
-                          className="max-w-full whitespace-normal break-words"
-                        >
-                          {byteSize(selected.bytes)}
-                        </Badge>
-                      )}
-                      {selected.note && (
-                        <Badge
-                          variant="secondary"
-                          className="max-w-full whitespace-normal break-words"
-                        >
-                          {selected.note}
-                        </Badge>
-                      )}
-                    </div>
-                    {!selected.complete && (
-                      <p className="error-text">
-                        The supplier listing is missing shards. This variant
-                        cannot be downloaded.
-                      </p>
-                    )}
-                    {source === 'hf' && selected.bytes === null && (
-                      <p>
-                        Download is unavailable until the supplier reports file
-                        sizes.
-                      </p>
-                    )}
-                    {source === 'hf' && (
-                      <>
-                        <p className="variant-commit">
-                          Pinned commit: {data.revision}
-                        </p>
-                        <details>
-                          <summary>
-                            {selected.files.length} file
-                            {selected.files.length === 1 ? '' : 's'} included
-                          </summary>
-                          <ul>
-                            {selected.files.map((f) => (
-                              <li key={f.name}>
-                                <code>{f.name}</code>
-                                <span>{byteSize(f.size)}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <p>
-                    Choose{' '}
-                    {dimensions
-                      .filter((d) => !selection[d])
-                      .map((d) => labels[d].toLowerCase())
-                      .join(' and ') || 'an exact variant'}{' '}
-                    to complete your selection.
+              {unresolved.length > 0 && (
+                <details className="variant-unverified">
+                  <summary>
+                    Companion files not confirmed for this build
+                  </summary>
+                  <ul>
+                    {unresolved.map((file) => (
+                      <li key={file.name}>{file.name}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {variants.length === 0 &&
+                dependencies.some((item) => item.kind === 'draft-head') && (
+                  <p className="muted">
+                    These are draft candidates, not standalone models. Open the
+                    repository files to inspect or download them.
                   </p>
                 )}
-              </div>
+              {selected && (
+                <section className="variant-summary" aria-live="polite">
+                  {!selected.complete && (
+                    <p className="error-text">
+                      The supplier listing is missing shards. This variant
+                      cannot be downloaded.
+                    </p>
+                  )}
+                  {selected.bytes === null && (
+                    <p>
+                      Download is unavailable until the supplier reports file
+                      sizes.
+                    </p>
+                  )}
+                  <details>
+                    <summary>
+                      {includedFiles.length} file
+                      {includedFiles.length === 1 ? '' : 's'} included
+                    </summary>
+                    <ul>
+                      {includedFiles.map((file) => (
+                        <li key={file.name}>
+                          <code>{file.name}</code>
+                          <span>{byteSize(file.size)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="variant-commit">
+                      Pinned commit: {data.revision}
+                    </p>
+                  </details>
+                </section>
+              )}
               {source === 'hf' && (
-                <section className="variant-related">
-                  <h3>Other quantized repositories</h3>
+                <details
+                  className="variant-related"
+                  open={variants.length === 0 || undefined}
+                >
+                  <summary>Find builds in other repositories</summary>
                   <p>
                     Some suppliers publish quantizations in separate
                     repositories.
@@ -475,7 +559,7 @@ export function VariantDialog({
                       {r.id}
                     </Button>
                   ))}
-                </section>
+                </details>
               )}
             </>
           )
@@ -483,7 +567,7 @@ export function VariantDialog({
       </div>
       <div className="dialog-actions">
         <span className="mr-auto text-muted-foreground">
-          {selected ? byteSize(selected.bytes) : 'Choose your variant'}
+          {selected ? byteSize(totalBytes) : 'Choose your variant'}
         </span>
         <Button
           variant="outline"

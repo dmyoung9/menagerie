@@ -3,15 +3,41 @@ import { test, expect } from './fixtures';
 
 test('resource preview pairs stacked capacity and allocation selection without policy copy', async ({
   page,
+  fixture,
 }, testInfo) => {
+  // A pool owns the device; joining it is how a wizard member previews on GPU 0.
+  // Match the set shape the /api/model-setups handler produces (required
+  // "enabled" boolean plus the common group fields the serving decoder expects).
+  fixture.sets.push({
+    id: 'seed-pool',
+    name: 'Seed pool',
+    multi_model: true,
+    enabled: true,
+    runtime_id: 'engine',
+    gpu: 0,
+    port: 9120,
+    residency: 'on-demand',
+    priority: 50,
+    idle_timeout: 300,
+    allow_eviction: false,
+    queue_timeout: 300,
+    revision: 1,
+    state: 'STOPPED',
+    member_ids: [],
+    members: [],
+    lifecycle: { serving: true },
+  });
   await page.goto('/#/deployments');
   await page
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .locator('.page-head')
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Add model', exact: true }).click();
-  await dialog.getByLabel('GPU', { exact: true }).selectOption('0');
-  const preview = dialog.getByRole('complementary', {
+  const selector = dialog.getByLabel('Runtime', { exact: true });
+  if (await selector.count()) await selector.selectOption('pool:seed-pool');
+  await dialog.getByRole('button', { name: 'Customize deployment' }).click();
+  await page.getByRole('button', { name: 'Hardware & context' }).click();
+  const preview = page.getByRole('complementary', {
     name: 'Deployment resource preview',
   });
   await expect(preview.getByRole('heading', { name: /GPU 0/ })).toBeVisible();
@@ -43,7 +69,9 @@ test('over-budget launch facts have no acknowledgment gate', async ({
   page,
 }) => {
   await page.goto('/#/deployments/idle');
-  await page.getByRole('button', { name: 'Load now', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Review and load', exact: true })
+    .click();
   const dialog = page.getByRole('dialog');
   await expect(
     dialog.getByText('1.0 GiB over budget', { exact: true }),
@@ -81,7 +109,7 @@ test('process ownership, RAM residency and per-GPU telemetry stay explicit', asy
     free_mib: 7168,
     utilization: 0,
   });
-  await page.goto('/#/overview');
+  await page.goto('/#/hardware');
   await expect(
     page.getByRole('heading', { name: 'GPU processes', exact: true }),
   ).toBeVisible();
@@ -121,6 +149,55 @@ test('process ownership, RAM residency and per-GPU telemetry stay explicit', asy
     path: testInfo.outputPath('resource-overview-desktop.png'),
     fullPage: true,
   });
+});
+
+test('deployment and pool details show only the selected model’s measured throughput', async ({
+  page,
+  fixture,
+}) => {
+  const rates: Record<string, [number | null, number]> = {
+    ready: [181.5, 42.6],
+    idle: [null, 12.3],
+  };
+  await page.route('**/api/deployments/*/throughput?*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/')[3];
+    return route.fulfill({
+      json: rates[id]
+        ? [
+            {
+              ts: fixture.host.ts,
+              prefill_tok_s: rates[id][0],
+              generation_tok_s: rates[id][1],
+            },
+          ]
+        : [],
+    });
+  });
+  await page.goto('/#/deployments/ready');
+  const prefill = page.getByRole('list', { name: 'Prefill throughput legend' });
+  const generation = page.getByRole('list', {
+    name: 'Generation throughput legend',
+  });
+  await expect(prefill).toContainText('181.5 prompt tokens/s');
+  await expect(generation).toContainText('42.6 output tokens/s');
+  await expect(page.locator('.recharts-line-dot')).toHaveCount(2);
+  await expect(
+    page.getByText('12.3 output tokens/s', { exact: true }),
+  ).toHaveCount(0);
+
+  await page.goto('/#/deployments/pool');
+  const idle = page.locator('[data-slot="card"]').filter({
+    has: page.getByRole('heading', { name: 'Performance · Example idle' }),
+  });
+  await expect(
+    idle.getByText('12.3 output tokens/s', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    idle.getByRole('list', { name: 'Prefill throughput legend' }),
+  ).toContainText('—');
+  await expect(
+    idle.getByText('42.6 output tokens/s', { exact: true }),
+  ).toHaveCount(0);
 });
 
 test('history shows per-configuration measured counts, peaks and individual failed runs', async ({
@@ -191,7 +268,7 @@ test('resource views remain usable at 320px with reduced motion', async ({
 }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/#/overview');
+  await page.goto('/#/hardware');
   await expect(
     page.getByRole('heading', { name: 'Live resource trends' }),
   ).toBeVisible();

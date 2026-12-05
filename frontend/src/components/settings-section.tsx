@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { cn } from 'cn';
 import {
@@ -35,6 +35,7 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   const id = useId();
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <section
       data-settings-section={name}
@@ -47,7 +48,8 @@ export function SettingsSection({
         {collapsible ? (
           <details
             className="settings-disclosure"
-            open={defaultOpen || undefined}
+            open={open}
+            onToggle={(event) => setOpen(event.currentTarget.open)}
           >
             <summary className="settings-disclosure-summary">
               <ChevronRight

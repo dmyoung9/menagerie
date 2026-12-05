@@ -1,14 +1,26 @@
 import asyncio
+import contextlib
 import json
 import os
+import re
 import secrets
+import sqlite3
+import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal, get_args
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
@@ -18,23 +30,60 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import adapters, deployment_sets, host, lifecycle, runtime_protocol, templates
+from . import (
+    adapters,
+    deployment_sets,
+    host,
+    lifecycle,
+    manifests,
+    model_setup,
+    pool_edit,
+    runtime_protocol,
+    templates,
+)
+from . import apply_ops as aops
+from . import queued_apply as qa
 from .catalog import apply_reasoning, export_config, normalize
 from .jobs import Jobs
 from .manager import ACTIVE, Conflict, Manager, redact
 from .schema import (
+    PROFILE_FIELDS,
     CapabilityPreview,
     Deployment,
     DeploymentSet,
-    Profile,
+    ModelDownload,
+    MovePoolMember,
     ResourcePreview,
     Runtime,
     Settings,
+    profile_view,
 )
+from .slug import resolve_alias, slug
 from .store import Store, encode, identity, uid
 from .version import VERSION
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# A pool save replaces the whole shared configuration. Every field must be
+# present so that an omitted device/port can never be mistaken for "unchanged".
+POOL_FIELDS = frozenset(
+    set(DeploymentSet.model_fields)
+    - {"id", "member_ids", "members", "router_swap_limit"}
+)
+
+
+def explicit_nulls(model):
+    """Fields the client sent as null, restricted to genuinely nullable ones.
+
+    ``model_dump(exclude_none=True)`` cannot express "clear this setting", so
+    nested editors record presence separately from the merged row.
+    """
+    return {
+        name
+        for name in model.model_fields_set
+        if getattr(model, name) is None
+        and type(None) in get_args(type(model).model_fields[name].annotation)
+    }
 
 
 def host_view(manager, sample_seconds):
@@ -55,6 +104,73 @@ def host_view(manager, sample_seconds):
     }
 
 
+def measured_token_rate(value):
+    if type(value) in (int, float) and 0 <= value <= sys.float_info.max:
+        return value
+    return None
+
+
+def capture_request_timings(record, timings):
+    if isinstance(timings, dict):
+        for field, key in (
+            ("prefill_tok_s", "prompt_per_second"),
+            ("generation_tok_s", "predicted_per_second"),
+        ):
+            rate = measured_token_rate(timings.get(key))
+            if rate is not None:
+                record[field] = rate
+
+        counts = draft_counts(timings)
+        if counts:
+            record.update(counts)
+
+
+def draft_counts(data):
+    draft = data.get("draft_n")
+    accepted = data.get("draft_n_accepted")
+    if (
+        type(draft) is int
+        and type(accepted) is int
+        and 0 <= accepted <= draft <= 2**31 - 1
+        and draft > 0
+    ):
+        return {"draft_n": draft, "draft_n_accepted": accepted}
+    return {}
+
+
+def latest_request_throughput(store, deployment_id=None):
+    """Return only recent, measured timings; do not expose the request log."""
+    cutoff = time.time() - 86400
+    with store.connect() as c:
+        if deployment_id is None:
+            rows = c.execute(
+                """SELECT ts, deployment_id, data FROM requests
+                   WHERE ts >= ? ORDER BY ts DESC LIMIT 300""",
+                (cutoff,),
+            )
+        else:
+            rows = c.execute(
+                """SELECT ts, deployment_id, data FROM requests
+                   WHERE deployment_id = ? AND ts >= ? ORDER BY ts DESC LIMIT 300""",
+                (deployment_id, cutoff),
+            )
+        for row in rows:
+            data = json.loads(row["data"])
+            if data.get("error") is not None:
+                continue
+            prefill = measured_token_rate(data.get("prefill_tok_s"))
+            generation = measured_token_rate(data.get("generation_tok_s"))
+            if prefill is not None or generation is not None:
+                return {
+                    "ts": row["ts"],
+                    "deployment_id": row["deployment_id"],
+                    "prefill_tok_s": prefill,
+                    "generation_tok_s": generation,
+                    **draft_counts(data),
+                }
+    return None
+
+
 def create_app(state=None, dashboard_address=None, gateway_port=8001):
     store = Store(host.state_path(state))
     manager = Manager(store)
@@ -62,6 +178,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     jobs = Jobs(manager)
     csrf = secrets.token_urlsafe(32)
     runtime_schema_tasks = {}
+    current_stream_timings = {}
 
     @asynccontextmanager
     async def lifespan(app):
@@ -81,6 +198,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         metadata = getattr(app.state, "instance_metadata", None)
         instance_file = store.root / "instance.json"
         try:
+            await jobs.recover_downloaded_models()
             if metadata:
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
@@ -97,19 +215,27 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
 
-    def deployment_rows():
-        settings = manager.settings()
+    def deployment_rows(units=None, settings=None, totals=None):
+        if units is None:
+            units = deployment_sets.units(store)
+        if settings is None:
+            settings = manager.settings()
+        if totals is None:
+            totals = store.request_totals()
         result = []
-        for unit in deployment_sets.units(store):
+        for unit in units:
             for d in unit["members"]:
-                published = lifecycle.visible(
-                    d | {"state": deployment_sets.state(unit)}, settings
-                )
+                published = deployment_sets.member_visible(d, unit, settings)
                 result.append(
-                    d
+                    model_setup.projection(store, d)
                     | {
                         "unit_id": unit["id"],
                         "unit_name": unit["name"],
+                        "engine_pool": bool(unit.get("engine_pool")),
+                        "inflight": manager.inflight.get(d["id"], 0),
+                        "historical_requests": totals.get(d["id"], 0),
+                        "member_availability": not unit["multi_model"]
+                        or bool(unit.get("engine_pool")),
                         "draining": bool(manager.draining.get(unit["id"])),
                         "lifecycle": lifecycle.describe(d, settings)
                         | {"serving": published},
@@ -117,15 +243,56 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 )
         return result
 
-    def serving_rows():
-        totals = store.request_totals()
-        return [
-            deployment_sets.describe(u, manager.settings(), manager.inflight, totals)
-            | {"draining": bool(manager.draining.get(u["id"]))}
-            for u in deployment_sets.units(store)
-        ]
+    def serving_rows(units=None, settings=None, totals=None):
+        if units is None:
+            units = deployment_sets.units(store)
+        if settings is None:
+            settings = manager.settings()
+        if totals is None:
+            totals = store.request_totals()
+        rows = []
+        for unit in units:
+            row = deployment_sets.describe(unit, settings, manager.inflight, totals) | {
+                "draining": bool(manager.draining.get(unit["id"]))
+            }
+            proposal = model_setup.desired(store, unit["id"])
+            if proposal:
+                pool = next(
+                    r["data"] for r in proposal["rows"] if r["kind"] == "deployment_set"
+                )
+                proposed_members = {
+                    r["data"]["id"]
+                    for r in proposal["rows"]
+                    if r["kind"] == "deployment"
+                }
+                row["changes_pending"] = True
+                row["members"] = [
+                    m | {"changes_pending": True} if m["id"] in proposed_members else m
+                    for m in row["members"]
+                ]
+                row["proposed_configuration"] = {
+                    k: v
+                    for k, v in pool.items()
+                    if k in DeploymentSet.model_fields and k != "member_ids"
+                } | {
+                    "members": [
+                        {
+                            k: v
+                            for k, v in r["data"].items()
+                            if k in Deployment.model_fields
+                        }
+                        for r in proposal["rows"]
+                        if r["kind"] == "deployment"
+                    ]
+                }
+            rows.append(row)
+        return rows
 
     def save_set(data, expected=None, c=None):
+        if data.get("id") and model_setup.desired(store, data["id"]):
+            raise Conflict(
+                "Apply or discard pending model changes before editing the shared runtime"
+            )
         # Caller owns the admission lock and the registry transaction.
         previous = next(
             (u for u in store.list("deployment_set", c) if u["id"] == data.get("id")),
@@ -133,7 +300,21 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         )
         if previous:
             data = previous | data
-        ident = data.setdefault("id", uid())
+        if not data.get("engine_pool"):
+            raise ValueError("Only native router pools are supported")
+        ident = data.get("id") or uid()
+        data["id"] = ident
+        data.setdefault("gpu", None)
+        if data.get("engine_pool"):
+            if (
+                not data.get("runtime_id")
+                or data.get("port") is None
+                or data.get("port") in {8001, 8017}
+            ):
+                raise ValueError(
+                    "A runtime pool requires a runtime installation and a single "
+                    "serving port (ports 8001 and 8017 are reserved for Menagerie)"
+                )
         if any(d["id"] == ident for d in store.list("deployment", c)):
             raise Conflict("Deployment ID is already used by a model member")
         affected = set(data["member_ids"]) | set(
@@ -163,11 +344,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         saved = store.put("deployment_set", data, expected, c=c)
         for i in data["member_ids"]:
             d = store.get("deployment", i, c)
-            store.put(
-                "deployment",
-                d | {k: saved[k] for k in deployment_sets.POLICY_KEYS},
-                c=c,
-            )
+            mirrored = d | {
+                k: saved[k]
+                for k in deployment_sets.POLICY_KEYS
+                if k != "enabled" or not saved.get("engine_pool")
+            }
+            # Only write a member that actually changed: adding or editing a
+            # sibling must not churn every member's revision.
+            if mirrored != d:
+                store.put("deployment", mirrored, c=c)
         store.event(
             "deployment_configuration",
             {"name": saved["name"], "members": saved["member_ids"]},
@@ -244,6 +429,36 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         return preview(manager, [d.model_dump() for d in body.members])
 
+    def active_request_throughput(deployment_id=None):
+        now = time.time()
+
+        def current(sample):
+            ident = sample["deployment_id"]
+            return (
+                (deployment_id is None or deployment_id == ident)
+                and 0 <= now - sample["ts"] <= 5
+                and manager.inflight.get(ident, 0)
+            )
+
+        streams = [
+            sample for sample in current_stream_timings.values() if current(sample)
+        ]
+        slots = [
+            sample for sample in manager.slot_throughput.values() if current(sample)
+        ]
+        return next(
+            (
+                max(samples, key=lambda sample: sample["ts"])
+                for samples in (
+                    [s for s in streams if (s["generation_tok_s"] or 0) > 0],
+                    slots,
+                    streams,
+                )
+                if samples
+            ),
+            None,
+        )
+
     @app.get("/api/status")
     async def status():
         # A store lock must not take the health endpoint down: fall back to
@@ -253,7 +468,14 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             settings = manager.settings()
         except Exception:
             settings = Settings().model_dump()
+        throughput = None
+        with contextlib.suppress(sqlite3.Error, ValueError):
+            throughput = latest_request_throughput(store)
+        units = deployment_sets.units(store)
+        totals = store.request_totals()
         return {
+            "latest_request_throughput": throughput,
+            "current_request_throughput": active_request_throughput(),
             "version": VERSION,
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"
@@ -261,11 +483,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "csrf_token": csrf,
             "host": host_view(manager, settings.get("sample_seconds", 2)),
             "collector": manager.collector,
-            "deployments": [
-                d | {"inflight": manager.inflight.get(d["id"], 0)}
-                for d in deployment_rows()
-            ],
-            "serving_deployments": serving_rows(),
+            "deployments": deployment_rows(units, settings, totals),
+            "serving_deployments": serving_rows(units, settings, totals),
             "queue": manager.waiting,
             "settings": settings,
             "gateway": "/v1",
@@ -335,13 +554,40 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         The dashboard reads models from the registry, while API clients use
         /api/models; both must carry the templates the pickers select from."""
+        acquired = store.list("downloaded_file")
         return [
             row
             | {
+                "companion_files": [
+                    {
+                        "name": file["name"],
+                        "size_bytes": file.get("size_bytes"),
+                        "status": (
+                            "missing"
+                            if file.get("status") == "downloaded"
+                            and not (
+                                file.get("local_path")
+                                and Path(file["local_path"]).is_file()
+                            )
+                            else file.get("status", "not_downloaded")
+                        ),
+                    }
+                    for file in acquired
+                    if row.get("source") == "huggingface"
+                    and row.get("repo")
+                    and row.get("source_revision")
+                    and file.get("repo") == row["repo"]
+                    and file.get("source_revision") == row["source_revision"]
+                    and (
+                        file.get("role") == "projector"
+                        or manifests.COMPANION.search(file["name"])
+                    )
+                    and file["name"].lower().endswith((".gguf", ".mmproj"))
+                ],
                 "templates": [
                     _template_public(asset)
                     for asset in templates.list_template_assets(store, row.get("id"))
-                ]
+                ],
             }
             for row in store.list("artifact")
         ]
@@ -349,10 +595,13 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     kinds = {
         "models": "artifact",
         "runtimes": "runtime",
-        "profiles": "profile",
         "deployments": "deployment",
         "jobs": "job",
         "deployment_sets": "deployment_set",
+        # Per-file repository acquisition (Stage 3). Distinct from "models"
+        # (deployable artifacts): partial files and companions remain inventory;
+        # complete models are also registered as artifacts.
+        "downloaded_files": "downloaded_file",
     }
 
     @app.get("/api/registry/{kind}")
@@ -387,7 +636,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     async def capability_preview(body: CapabilityPreview):
         from .capabilities import effective
 
-        profile = body.configuration.model_dump(exclude_none=True)
+        profile = dict(body.configuration)
         artifact = store.get("artifact", profile["artifact_id"])
         runtime = store.get("runtime", profile["runtime_id"])
         selection = templates.effective_selection(
@@ -589,21 +838,129 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     async def deployments():
         return deployment_rows()
 
+    @app.get("/api/deployments/alias/suggest")
+    async def suggest_alias(
+        name: str = Query(..., min_length=1), exclude: str | None = None
+    ):
+        """Deterministic API-identifier preview for a display name.
+
+        Reads the current deployment aliases server-side so the returned
+        value is the one that would be stored. The slug is a pure function
+        of the name: same name and registry always yield the same identifier.
+        """
+        rows = store.list("deployment") + [
+            r["data"]
+            for snap in store.list("desired")
+            for r in snap["rows"]
+            if r["kind"] == "deployment"
+        ]
+        taken = {d["alias"] for d in rows if d["id"] != exclude}
+        alias = resolve_alias(name, taken)
+        return {
+            "alias": alias,
+            "base": slug(name),
+            "mode": "generated",
+        }
+
     @app.get("/api/serving-deployments")
     async def serving_deployments():
         return serving_rows()
 
     @app.post("/api/deployment-sets")
     async def save_deployment_set(body: DeploymentSet, expected: int | None = None):
+        missing = sorted(POOL_FIELDS - body.model_fields_set)
+        if missing:
+            raise ValueError(
+                "Send the complete pool configuration; missing: "
+                + ", ".join(missing)
+                + ". A pool save replaces every shared field, so an omitted field cannot mean unchanged."
+            )
         async with manager.lock:
             with store.transaction() as c:
-                data = body.model_dump(exclude_none=True)
-                drafts = data.pop("members", None)
-                if drafts is not None:
-                    if data["member_ids"] or not drafts:
-                        raise ValueError(
-                            "Provide one or more model configurations, not member IDs"
+                data = body.model_dump(exclude={"members"})
+                if "router_swap_limit" not in body.model_fields_set:
+                    # Older clients must not unset a saved native swap limit.
+                    data.pop("router_swap_limit", None)
+                drafts = (
+                    [m.model_dump(exclude_none=True) for m in body.members]
+                    if body.members is not None
+                    else None
+                )
+                cleared = (
+                    [explicit_nulls(m) for m in body.members]
+                    if body.members is not None
+                    else []
+                )
+                previous_pool = (
+                    store.get("deployment_set", data["id"], c)
+                    if data.get("id")
+                    else None
+                )
+                if previous_pool and (
+                    model_setup.desired(store, previous_pool["id"])
+                    or any(
+                        m["state"] in ACTIVE
+                        for m in manager.unit(previous_pool["id"])["members"]
+                    )
+                ):
+                    if expected != previous_pool["revision"]:
+                        raise Conflict(
+                            "Revision changed; review changes before applying"
                         )
+                    operation = aops.find_op(store, previous_pool["id"])
+                    if operation and operation.state in qa.ApplyState.IN_FLIGHT:
+                        raise Conflict(
+                            "Cancel the scheduled application before editing pool settings"
+                        )
+                    member_ids = (
+                        [m.get("id") for m in drafts]
+                        if drafts is not None
+                        else data["member_ids"]
+                    )
+                    if member_ids != previous_pool["member_ids"]:
+                        raise Conflict("Unload the pool before changing membership")
+                    if not data.get("engine_pool"):
+                        raise ValueError("Only native router pools are supported")
+                    proposed = previous_pool | data | {"member_ids": member_ids}
+                    members = (
+                        drafts
+                        if drafts is not None
+                        else [store.get("deployment", i, c) for i in member_ids]
+                    )
+                    rows = [{"kind": "deployment_set", "data": proposed}]
+                    for index, member in enumerate(members):
+                        member = member | {
+                            k: proposed[k]
+                            for k in deployment_sets.POLICY_KEYS
+                            if k != "enabled"
+                        }
+                        prepared = save_member(
+                            member,
+                            c=c,
+                            owner_id=proposed["id"],
+                            prepare=True,
+                            pool_settings=proposed,
+                            cleared=cleared[index] if drafts is not None else (),
+                        )
+                        rows.append({"kind": "deployment", "data": prepared})
+                    snap = {"id": proposed["id"], "rows": rows}
+                    model_setup.validate_snapshot(store, snap)
+                    store.put("desired", snap, c=c)
+                    aops.save_op(
+                        store,
+                        qa.create_op(
+                            proposed["id"],
+                            model_setup.fingerprint(snap),
+                            aops.current_applied_rev(store, proposed["id"]) or "",
+                            time.time(),
+                        ),
+                        c=c,
+                    )
+                    return proposed | {"changes_pending": True}
+                removed = set()
+                if drafts is not None:
+                    if data["member_ids"]:
+                        raise ValueError("Provide model configurations, not member IDs")
                     previous = (
                         store.get("deployment_set", data["id"], c)
                         if data.get("id")
@@ -624,16 +981,37 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                             "Unload the deployment before editing its models"
                         )
                     data["member_ids"] = []
-                    for draft in drafts:
-                        draft.update({k: data[k] for k in deployment_sets.POLICY_KEYS})
-                        member = save_member(draft, c=c, owner_id=data.get("id"))
+                    for index, draft in enumerate(drafts):
+                        draft.update(
+                            {
+                                k: data[k]
+                                for k in deployment_sets.POLICY_KEYS
+                                if k != "enabled"
+                            }
+                        )
+                        member = save_member(
+                            draft,
+                            c=c,
+                            owner_id=data.get("id"),
+                            pool_settings=data if data.get("engine_pool") else None,
+                            cleared=cleared[index],
+                        )
                         data["member_ids"].append(member["id"])
-                    for removed in owned - set(data["member_ids"]):
-                        d = store.get("deployment", removed, c)
-                        store.put("deployment", d | {"enabled": False}, c=c)
-                if not data["member_ids"]:
-                    raise ValueError("A deployment requires at least one model")
-                return save_set(data, expected, c)
+                    removed = owned - set(data["member_ids"])
+                saved = save_set(data, expected, c)
+                for ident in removed:
+                    # Members are never orphaned into standalone deployments:
+                    # removing one from the pool drops its deployment record.
+                    # Model files stay on disk.
+                    member = store.get("deployment", ident, c)
+                    store.delete("deployment", ident, c)
+                    store.event(
+                        "deployment_removed",
+                        {"name": member["name"], "pool": saved["name"]},
+                        ident,
+                        c,
+                    )
+                return saved
 
     @app.post("/api/serving-deployments/{ident}/validate")
     async def validate_serving(ident: str):
@@ -704,31 +1082,154 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 manager.unit(ident), manager.settings(), manager.inflight
             )
 
-    @app.post("/api/deployment-sets/{ident}/dissolve")
-    async def dissolve_set(ident: str, expected: int):
+    @app.post("/api/deployment-sets/{ident}/members/{member_id}/move")
+    async def move_member(ident: str, member_id: str, body: MovePoolMember):
+        """Move one model without replacing its identifier, profile or history."""
+        if ident == body.destination_id:
+            raise ValueError("Choose a different destination pool")
+        async with manager.lock:
+            source = manager.unit(ident)
+            target = manager.unit(body.destination_id)
+            if (
+                not all(
+                    unit.get("engine_pool") and unit.get("multi_model")
+                    for unit in (source, target)
+                )
+                or source["id"] != ident
+                or target["id"] != body.destination_id
+            ):
+                raise Conflict("The source and destination must be native router pools")
+            if (
+                source["revision"] != body.source_revision
+                or target["revision"] != body.destination_revision
+            ):
+                raise Conflict("Pool configuration changed; review the move again")
+            if member_id not in source["member_ids"]:
+                raise Conflict("The model is no longer in the source pool")
+            if source["enabled"] != target["enabled"]:
+                raise Conflict("The pools must have the same client availability")
+            for unit in (source, target):
+                if model_setup.desired(store, unit["id"]):
+                    raise Conflict(
+                        "Apply or discard pending changes in both pools first"
+                    )
+                if (
+                    unit["id"] in manager.apply_holds
+                    or manager.unit_busy(unit)
+                    or any(d["state"] in ACTIVE for d in unit["members"])
+                ):
+                    raise Conflict("Unload both pools before moving the model")
+            member = next(d for d in source["members"] if d["id"] == member_id)
+            issues = pool_edit.eligible_for_pool(member, target, store)
+            if (member["runtime_id"], member["gpu"]) != (
+                target["runtime_id"],
+                target.get("gpu"),
+            ):
+                issues.append(
+                    "The model and destination must use the same engine and device"
+                )
+            if issues:
+                raise Conflict("; ".join(issues))
+            with store.transaction() as c:
+                old = store.get("deployment_set", ident, c)
+                destination = store.get("deployment_set", body.destination_id, c)
+                old["member_ids"] = [i for i in old["member_ids"] if i != member_id]
+                destination["member_ids"] = [*destination["member_ids"], member_id]
+                if body.router_swap_limit is not None:
+                    destination["router_swap_limit"] = body.router_swap_limit
+                # Saving the destination now sees a single owner, in the same
+                # transaction. An error restores both memberships.
+                store.put("deployment_set", old, expected=body.source_revision, c=c)
+                saved = save_set(destination, expected=body.destination_revision, c=c)
+                store.event(
+                    "deployment_member_moved",
+                    {
+                        "source": ident,
+                        "destination": saved["id"],
+                        "member_id": member_id,
+                    },
+                    member_id,
+                    c,
+                )
+            return deployment_sets.describe(
+                manager.unit(target["id"]), manager.settings(), manager.inflight
+            )
+
+    @app.post("/api/deployment-sets/{ident}/members/{member_id}/remove")
+    async def remove_member(ident: str, member_id: str, expected: int):
         async with manager.lock:
             unit = manager.unit(ident)
-            if (
-                not unit["multi_model"]
-                or unit["id"] != ident
-                or unit["revision"] != expected
-            ):
-                raise Conflict("Deployment changed; refresh before separating models")
+            if unit["id"] != ident or unit["revision"] != expected:
+                raise Conflict("Deployment changed; refresh before removing a model")
+            if member_id not in unit["member_ids"]:
+                raise Conflict("Model is not a member of this pool")
+            if model_setup.desired(store, unit["id"]):
+                raise Conflict(
+                    "Apply or discard the pending pool changes before removing a model"
+                )
             if manager.unit_busy(unit) or any(
                 d["state"] in ACTIVE for d in unit["members"]
             ):
-                raise Conflict("Unload the deployment before separating models")
+                raise Conflict("Unload the pool before removing a model")
             with store.transaction() as c:
-                c.execute(
-                    "DELETE FROM objects WHERE kind='deployment_set' AND id=?", (ident,)
+                member = store.get("deployment", member_id, c)
+                stored = store.get("deployment_set", unit["id"], c)
+                store.put(
+                    "deployment_set",
+                    stored
+                    | {
+                        "member_ids": [
+                            i for i in stored["member_ids"] if i != member_id
+                        ]
+                    },
+                    expected=unit["revision"],
+                    c=c,
                 )
+                # The member's deployment record is dropped only; its model files
+                # and the pool's runtime installation stay put.
+                store.delete("deployment", member_id, c)
                 store.event(
-                    "deployment_separated",
-                    {"name": unit["name"], "members": unit["member_ids"]},
+                    "deployment_removed",
+                    {"name": member["name"], "pool": unit["name"]},
+                    member_id,
+                    c,
+                )
+            return deployment_sets.describe(
+                manager.unit(ident), manager.settings(), manager.inflight
+            )
+
+    @app.post("/api/deployment-sets/{ident}/delete")
+    async def delete_pool(ident: str, expected: int):
+        async with manager.lock:
+            unit = manager.unit(ident)
+            if unit["id"] != ident or unit["revision"] != expected:
+                raise Conflict("Deployment changed; refresh before deleting the pool")
+            if model_setup.desired(store, unit["id"]):
+                raise Conflict(
+                    "Apply or discard the pending pool changes before deleting it"
+                )
+            if manager.unit_busy(unit) or any(
+                d["state"] in ACTIVE for d in unit["members"]
+            ):
+                raise Conflict("Unload the pool before deleting it")
+            with store.transaction() as c:
+                members = [store.get("deployment", i, c) for i in unit["member_ids"]]
+                # Model files and the runtime installation are the owner's
+                # property, not the pool's; deleting a pool drops only the
+                # deployment records and the pool itself.
+                for member in members:
+                    store.delete("deployment", member["id"], c)
+                store.delete("deployment_set", ident, c)
+                store.event(
+                    "pool_deleted",
+                    {
+                        "name": unit["name"],
+                        "members": [m["name"] for m in members],
+                    },
                     ident,
                     c,
                 )
-            return {"member_ids": unit["member_ids"]}
+            return {"deleted": unit["name"], "members": [m["name"] for m in members]}
 
     @app.post("/api/models/local")
     async def add_local_model(request: Request):
@@ -816,28 +1317,41 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             ),
         }
 
-    @app.post("/api/profiles")
-    async def profile(body: Profile, expected: int | None = None):
-        data = body.model_dump(exclude_none=True)
-        artifact, runtime = (
-            store.get("artifact", data["artifact_id"]),
-            store.get("runtime", data["runtime_id"]),
-        )
-        errors = adapters.validate_profile(data, artifact, runtime)
-        if errors:
-            raise ValueError("; ".join(errors))
-        data["catalog"] = normalize(data)
-        return store.put("profile", data, expected=expected)
-
-    @app.get("/api/profiles/{ident}/revisions")
-    async def profile_revisions(ident: str):
-        return store.history("profile", ident)
-
     @app.post("/api/deployments")
     async def deployment(body: Deployment, expected: int | None = None):
         async with manager.lock:
             with store.transaction() as c:
-                saved = save_member(body.model_dump(exclude_none=True), expected, c)
+                data = body.model_dump(exclude_none=True)
+                if "template_override" in body.model_fields_set:
+                    data["template_override"] = body.template_override
+                pool_id = data.pop("pool_id", None)
+                data.pop("pool", None)
+                creating = not data.get("id")
+                if creating:
+                    # A model is always a pool member: the pool owns the shared
+                    # runtime, device and serving port. There are no standalone
+                    # deployments, so a new member must name its pool.
+                    if not pool_id:
+                        raise Conflict(
+                            "Models belong to a runtime pool; target one with pool_id"
+                        )
+                    pool = store.get("deployment_set", pool_id, c)
+                    if not pool.get("engine_pool"):
+                        raise Conflict("Models can only join a runtime pool")
+                    data.update(
+                        runtime_id=pool["runtime_id"],
+                        gpu=pool.get("gpu"),
+                        port=None,
+                    )
+                saved = save_member(data, expected, c, owner_id=pool_id)
+                if creating and pool_id:
+                    pool = store.get("deployment_set", pool_id, c)
+                    save_set(
+                        pool | {"member_ids": [*pool["member_ids"], saved["id"]]},
+                        pool["revision"],
+                        c=c,
+                    )
+                    return store.get("deployment", saved["id"], c)
                 owner = deployment_sets.unit_for(store, saved["id"])
                 if owner and owner["multi_model"]:
                     store.put(
@@ -847,13 +1361,35 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     )
                 return saved
 
-    def save_member(data, expected=None, c=None, owner_id=None):
+    def save_member(
+        data,
+        expected=None,
+        c=None,
+        owner_id=None,
+        prepare=False,
+        pool_settings=None,
+        cleared=(),
+    ):
         data.setdefault("gpu", None)
         all_d = store.list("deployment", c)
+        desired_members = [
+            r["data"]
+            for snap in store.list("desired", c)
+            for r in snap["rows"]
+            if r["kind"] == "deployment"
+        ]
         previous = next((d for d in all_d if d["id"] == data.get("id")), None)
         owner = deployment_sets.unit_for(store, data["id"]) if data.get("id") else None
+        if (
+            not prepare
+            and owner
+            and model_setup.desired(store, model_setup.unit_id(store, data["id"]))
+        ):
+            raise Conflict(
+                "Apply or discard pending changes before using advanced editing"
+            )
         if owner and owner["multi_model"]:
-            if any(m["state"] in ACTIVE for m in owner["members"]):
+            if not prepare and any(m["state"] in ACTIVE for m in owner["members"]):
                 raise Conflict("Unload the whole deployment before editing a model")
             if owner["id"] != owner_id and any(
                 data[k] != owner[k] for k in deployment_sets.POLICY_KEYS
@@ -861,43 +1397,75 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 raise Conflict(
                     "Edit the deployment's shared policy instead of an individual model"
                 )
-        if previous and (
-            previous["state"] in ACTIVE or manager.inflight.get(previous["id"], 0)
+        if (
+            not prepare
+            and previous
+            and (previous["state"] in ACTIVE or manager.inflight.get(previous["id"], 0))
         ):
             raise Conflict("Stop this deployment before changing its configuration")
-        if data["port"] in {8001, 8017}:
+        if previous is not None:
+            # The body wins and the registry fills the gaps, so an edit never
+            # drops fields it did not touch. Explicit nulls are applied after
+            # the merge because they are deliberately absent from the dump.
+            data = previous | data
+            data.update({key: None for key in cleared})
+        settings = pool_settings or (
+            owner if owner and owner.get("engine_pool") else None
+        )
+        if settings:
+            # The pool owns the member's engine, device and serving port.
+            data = {
+                **data,
+                "runtime_id": settings["runtime_id"],
+                "gpu": settings.get("gpu"),
+                "port": None,
+            }
+        # Identifier mode: in "generated" the API ID follows the display name and
+        # is regenerated outright (no compatibility alias) when the name changes;
+        # in "custom" the ID is user-controlled and stable across renames.
+        if (
+            data.get("identifier_mode") == "generated"
+            and previous is not None
+            and (previous.get("name") != data.get("name"))
+        ):
+            taken = {
+                d["alias"]
+                for d in all_d + desired_members
+                if d.get("id") != data.get("id")
+            }
+            generated = resolve_alias(data["name"], taken)
+            if prepare and data["alias"] != generated:
+                raise Conflict(
+                    "The generated API model ID changed; review the name and identifier again"
+                )
+            data["alias"] = generated
+        if data.get("port") in {8001, 8017}:
             raise ValueError("Ports 8001 and 8017 are reserved for Menagerie")
         if any(
             d["id"] != data.get("id")
-            and (d["alias"] == data["alias"] or d["port"] == data["port"])
-            for d in all_d
+            and (
+                d["alias"] == data["alias"]
+                or (
+                    data["port"] is not None
+                    and d["port"] is not None
+                    and d["port"] == data["port"]
+                )
+            )
+            for d in all_d + desired_members
         ):
             raise Conflict("Alias and port must be unique")
-        configuration = data.pop("configuration", None)
-        if configuration is not None:
-            configuration.pop("id", None)
-            artifact = store.get("artifact", configuration["artifact_id"], c)
-            runtime = store.get("runtime", configuration["runtime_id"], c)
-            errors = adapters.validate_profile(configuration, artifact, runtime)
-            if errors:
-                raise ValueError("; ".join(errors))
-            configuration["name"] = data["name"]
-            configuration["catalog"] = normalize(configuration, data["alias"])
-        elif not data.get("profile_id"):
-            raise ValueError("Deployment configuration is required")
-        if configuration is not None:
-            # Private revision backing; never mutate another deployment's recipe.
-            if previous:
-                configuration["id"] = previous["profile_id"]
-                if any(
-                    d["id"] != previous["id"] and d["profile_id"] == configuration["id"]
-                    for d in all_d
-                ):
-                    configuration.pop("id")
-            snapshot = store.put("profile", configuration, c=c)
-            data["profile_id"] = snapshot["id"]
-        else:
-            snapshot = store.get("profile", data["profile_id"], c)
+        # The deployment is its own profile: five fields, no shared entity.
+        if not data.get("artifact_id") or not data.get("runtime_id"):
+            raise ValueError("Deployment requires artifact_id and runtime_id")
+        artifact = store.get("artifact", data["artifact_id"], c)
+        runtime = store.get("runtime", data["runtime_id"], c)
+        errors = adapters.validate_profile(profile_view(data), artifact, runtime)
+        if errors:
+            raise ValueError("; ".join(errors))
+        data["catalog"] = normalize(
+            profile_view(data) | {"name": data["name"]}, data["alias"]
+        )
+        snapshot = profile_view(data)
         override = data.get("template_override")
         if override:
             if not isinstance(override, dict) or not override.get("source"):
@@ -925,7 +1493,149 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     "Template override must belong to the deployment's model"
                 )
         data.update(state="STOPPED", profile_snapshot=snapshot, reservation_active=0)
+        if prepare:
+            data.setdefault("id", uid())
+            data["revision"] = previous["revision"] if previous else 0
+            return data
         return store.put("deployment", data, expected, c=c)
+
+    @app.post("/api/model-setups")
+    async def model_setup_save(body: Deployment, expected: int | None = None):
+        async with manager.lock:
+            data = body.model_dump(exclude_none=True)
+            if "template_override" in body.model_fields_set:
+                data["template_override"] = body.template_override
+            pool_id = data.pop("pool_id", None)
+            pool_spec = data.pop("pool", None)
+            previous = store.get("deployment", data["id"]) if data.get("id") else None
+            if previous and (expected is None or previous["revision"] != expected):
+                raise Conflict("Revision changed; review changes before saving")
+            if previous is not None and (pool_id is not None or pool_spec is not None):
+                raise ValueError("Pool targeting is only for new members")
+            owner = (
+                manager.unit(model_setup.unit_id(store, previous["id"]))
+                if previous
+                else None
+            )
+            if owner:
+                op = aops.find_op(store, owner["id"])
+                if op and op.state in qa.ApplyState.IN_FLIGHT:
+                    raise Conflict(
+                        "A change is already being applied; cancel it before editing"
+                    )
+                if not aops.load_applied(store, owner["id"]):
+                    aops.record_applied(store, owner)
+            with store.transaction() as c:
+                # Resolve the member's pool: a member edit inherits the set it
+                # already belongs to; a new member targets an explicit pool,
+                # or an inline spec that creates the pool atomically with it;
+                # nothing else makes a member pooled.
+                pool_id_for_member = None
+                if previous is not None:
+                    pool_id_for_member = owner["id"] if owner["multi_model"] else None
+                elif pool_spec is not None:
+                    pool_id_for_member = save_set(
+                        {
+                            "id": uid(),
+                            "name": pool_spec["name"],
+                            "engine_pool": True,
+                            "runtime_id": pool_spec["runtime_id"],
+                            "gpu": pool_spec.get("gpu"),
+                            "port": pool_spec["port"],
+                            "max_loaded": pool_spec.get("max_loaded", 4),
+                            "member_ids": [],
+                            "enabled": True,
+                            "residency": pool_spec.get("residency", "on-demand"),
+                            "priority": pool_spec.get("priority", 50),
+                            "idle_timeout": pool_spec.get("idle_timeout", 300),
+                            "allow_eviction": pool_spec.get("allow_eviction", False),
+                            "queue_timeout": pool_spec.get("queue_timeout", 300),
+                        },
+                        c=c,
+                    )["id"]
+                elif pool_id is not None:
+                    pool_id_for_member = pool_id
+                else:
+                    raise Conflict(
+                        "Models belong to a runtime pool; choose one with pool_id or pool"
+                    )
+                if pool_id_for_member is not None and not data.get("id"):
+                    pool = store.get("deployment_set", pool_id_for_member, c)
+                    if not pool.get("engine_pool"):
+                        raise Conflict("Models can only be added to a runtime pool")
+                    data["runtime_id"] = pool["runtime_id"]
+                    data["gpu"] = pool["gpu"]
+                    data["port"] = None
+                prepared = save_member(
+                    data, c=c, owner_id=pool_id_for_member, prepare=True
+                )
+                pool = (
+                    store.get("deployment_set", pool_id_for_member, c)
+                    if pool_id_for_member
+                    else None
+                )
+                pool_unit = (
+                    deployment_sets.unit_for(store, pool_id_for_member)
+                    if pool_id_for_member
+                    else None
+                )
+                if pool is not None and previous is None:
+                    if pool.get("engine_pool") and pool_edit.eligible_for_pool(
+                        prepared, pool, store
+                    ):
+                        raise Conflict(
+                            "This setup is incompatible with its pool; choose compatible engine, device and settings"
+                        )
+                    if any(
+                        prepared[k] != pool[k]
+                        for k in deployment_sets.POLICY_KEYS
+                        if k != "enabled"
+                    ):
+                        raise Conflict(
+                            "Shared policy belongs to the pool; edit it from the pool"
+                        )
+                key = pool["id"] if pool else prepared["id"]
+                pending_snapshot = model_setup.desired(store, key)
+                needs_apply = bool(
+                    pending_snapshot
+                    or pool_unit is not None
+                    and any(m["state"] in ACTIVE for m in pool_unit["members"])
+                )
+                if needs_apply:
+                    if previous is None:
+                        raise Conflict("Unload the pool before adding a model")
+                    op = aops.find_op(store, key)
+                    if op and op.state in qa.ApplyState.IN_FLIGHT:
+                        raise Conflict(
+                            "A change is already being applied; cancel it before editing"
+                        )
+                    snap = pending_snapshot or model_setup.snapshot(store, pool_unit)
+                    snap["rows"] = [
+                        r
+                        for r in snap["rows"]
+                        if not (
+                            r["kind"] == "deployment"
+                            and r["data"]["id"] == prepared["id"]
+                        )
+                    ]
+                    snap["rows"].append({"kind": "deployment", "data": prepared})
+                    model_setup.validate_snapshot(store, snap)
+                    saved = store.put("deployment", previous, expected=expected, c=c)
+                    store.put("desired", snap, c=c)
+                    op = qa.create_op(
+                        key,
+                        model_setup.fingerprint(snap),
+                        aops.current_applied_rev(store, key) or "",
+                        time.time(),
+                    )
+                    aops.save_op(store, op, c=c)
+                else:
+                    saved = store.put("deployment", prepared, expected=expected, c=c)
+                    if pool:
+                        if saved["id"] not in pool["member_ids"]:
+                            pool["member_ids"].append(saved["id"])
+                        store.put("deployment_set", pool, c=c)
+            return model_setup.projection(store, saved)
 
     @app.post("/api/deployments/{ident}/validate")
     async def validate(ident: str):
@@ -939,6 +1649,16 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             lambda job: manager.activate(
                 [ident], body.get("override", False), token=body.get("plan_token")
             ),
+        )
+
+    @app.post("/api/deployments/{ident}/load-model")
+    async def load_model(ident: str, body: dict):
+        if not body.get("plan_token"):
+            raise Conflict("Review the launch plan before loading")
+        return jobs.submit(
+            "Load model",
+            lambda job: manager.load_model(ident, body["plan_token"]),
+            deployment_id=ident,
         )
 
     @app.post("/api/deployments/{ident}/stop")
@@ -963,18 +1683,183 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             raise ValueError("enabled must be true or false")
         async with manager.lock:
             d = store.get("deployment", ident)
-            if manager.unit(ident)["multi_model"]:
-                raise Conflict("Change client availability on the whole deployment")
-            if d["state"] in ACTIVE:
+            unit = manager.unit(ident)
+            if model_setup.desired(store, model_setup.unit_id(store, ident)):
                 raise Conflict(
-                    "Stop this deployment before changing whether it is deployed"
+                    "Apply or discard pending changes before changing availability"
                 )
+            if unit["multi_model"] and not unit.get("engine_pool"):
+                raise Conflict("Change client availability on the whole deployment")
             if d["enabled"] != enabled:
                 store.put("deployment", d | {"enabled": enabled}, historical=False)
                 store.event(
                     "deployment", {"alias": d["alias"], "enabled": enabled}, ident
                 )
             return store.get("deployment", ident)
+
+    # ---- Stage 4: desired/applied split + explicit queued-apply ----
+
+    @app.get("/api/deployments/{ident}/pending")
+    async def pending_status(ident: str):
+        """Report a saved proposal separately from the authoritative configuration."""
+        key = model_setup.unit_id(store, ident)
+        desired = model_setup.desired(store, key)
+        unit = (
+            deployment_sets.unit_for(model_setup.PreviewStore(store, desired), key)
+            if desired
+            else manager.unit(ident)
+        )
+        status = aops.pending(store, unit)
+        return {
+            "unit_id": unit["id"],
+            "unit_name": unit.get("name"),
+            "multi_model": bool(unit.get("multi_model")),
+            "op": aops.op_public(status["op"]) if status["op"] is not None else None,
+            "desired_rev": model_setup.fingerprint(desired)
+            if desired
+            else status["desired_rev"],
+            "applied_rev": status["applied_rev"],
+            "pending": bool(desired),
+            "scope_fingerprint": aops.scope_fingerprint(unit),
+            "affected_ids": list(unit.get("member_ids", [])),
+            "affected": [m.get("name") for m in unit.get("members", [])],
+            "loaded": any(m["state"] in ACTIVE for m in manager.unit(key)["members"]),
+            "inflight": sum(
+                manager.inflight.get(i, 0) for i in manager.unit(key)["member_ids"]
+            ),
+        }
+
+    @app.get("/api/deployments/{ident}/action-scope")
+    async def action_scope_view(ident: str, action: str, member_id: str | None = None):
+        """The honest scope of an action on this deployment's pool: does it act
+        on just this model or on the whole pool? The UI labels the action with
+        the returned ``scope_label`` so a pool stop is never presented as a
+        per-model unload."""
+        unit = manager.unit(ident)
+        return pool_edit.action_scope(action, unit, store, member_id)
+
+    @app.get("/api/deployments/{ident}/eligibility")
+    async def pool_eligibility(ident: str):
+        """Can this deployment's configuration join its pool? Returns the hard
+        errors only; the UI must present them and let the user choose a
+        compatible pool or reconfigure. Nothing is auto-changed to fit."""
+        unit = manager.unit(ident)
+        if not unit.get("multi_model"):
+            return {"eligible": True, "errors": []}
+        d = store.get("deployment", ident)
+        errors = sorted(pool_edit.eligible_for_pool(d, unit, store))
+        return {"eligible": not errors, "errors": errors}
+
+    @app.get("/api/deployments/{ident}/eviction-candidates")
+    async def eviction_candidates_view(ident: str):
+        """Idle models that may be unloaded so *this* model can load. Policy-
+        gated (consent + non-pinned + priority) and always ``requires_consent``;
+        the unit being loaded is never a candidate."""
+        unit = manager.unit(ident)
+        units = deployment_sets.units(store)
+        candidates = pool_edit.eviction_candidates(
+            units,
+            selected_ids=[unit["id"]],
+            inflight=manager.inflight,
+            last_use=manager.last_use,
+            now=time.monotonic(),
+        )
+        return {"candidates": candidates, "count": len(candidates)}
+
+    @app.post("/api/deployments/{ident}/request-apply")
+    async def request_apply_endpoint(ident: str, body: dict):
+        """Queue a *reviewed* apply. The UI sends the ``token`` and the
+        ``scope_fingerprint`` it captured when reviewing. The job revalidates
+        (scope + launch plan) immediately before applying, so stale consent is
+        never used. Returns the queued op plus a job id for progress polling."""
+        token = body.get("token")
+        scope = body.get("scope_fingerprint")
+        mode = body.get("mode", "idle")
+        if mode not in {"apply", "reload", "idle", "now"}:
+            raise ValueError("Unknown configuration application mode")
+        if mode == "now" and body.get("confirm_interrupt") is not True:
+            raise Conflict(
+                "Confirm interruption of active requests before reloading now"
+            )
+        if not token or not scope:
+            raise ValueError(
+                "Queuing an apply requires a reviewed token and scope fingerprint."
+            )
+        key = model_setup.unit_id(store, ident)
+        if model_setup.desired(store, key):
+            async with manager.lock:
+                reviewed = model_setup.plan(manager, ident)
+                if (
+                    token != reviewed["plan_token"]
+                    or scope != reviewed["scope_fingerprint"]
+                ):
+                    raise Conflict("The affected configuration changed; review again")
+                if reviewed["errors"]:
+                    raise Conflict("; ".join(reviewed["errors"]))
+                if mode == "apply" and reviewed["loaded"]:
+                    raise Conflict("Pool is loaded; review a reload before applying")
+                if mode == "reload" and reviewed["inflight"]:
+                    raise Conflict(
+                        "Pool is serving requests; choose When Idle or Reload Now"
+                    )
+                op = aops.find_op(store, key)
+                if op.state in qa.ApplyState.IN_FLIGHT:
+                    raise Conflict("An apply is already queued")
+                op = qa.create_op(
+                    key,
+                    model_setup.fingerprint(model_setup.desired(store, key)),
+                    op.applied_rev,
+                    time.time(),
+                )
+                aops.save_op(store, qa.request_apply(op, time.time(), token, scope))
+                job = jobs.submit(
+                    "Apply changes when idle",
+                    lambda job: manager.apply_desired(
+                        key, lambda text: jobs.progress(job, text), mode=mode
+                    ),
+                    deployment_id=key,
+                    operation="apply",
+                )
+                return {
+                    "op": aops.op_public(aops.find_op(store, key)),
+                    "job_id": job["id"],
+                }
+        raise Conflict("Nothing pending to apply for this pool")
+
+    @app.post("/api/deployments/{ident}/cancel")
+    async def cancel_apply_endpoint(ident: str):
+        """Cancel the queued apply before it begins. The saved change remains
+        pending for a fresh review."""
+        async with manager.lock:
+            op = aops.cancel(store, model_setup.unit_id(store, ident))
+            manager.request_changed.set()
+        return {"op": aops.op_public(op)}
+
+    @app.post("/api/deployments/{ident}/review-apply")
+    async def review_apply(ident: str):
+        async with manager.lock:
+            return model_setup.plan(manager, ident)
+
+    @app.post("/api/deployments/{ident}/discard")
+    async def discard_endpoint(ident: str):
+        """Discard pending changes: restore the last *applied* configuration and
+        clear the operation. Returns the restored applied revision, or null when
+        the unit was never activated (nothing to restore)."""
+        async with manager.lock:
+            key = model_setup.unit_id(store, ident)
+            unit = manager.unit(key)
+            op = aops.find_op(store, key)
+            if op and op.state in qa.ApplyState.IN_FLIGHT:
+                raise Conflict("Cancel the scheduled apply before discarding changes")
+            snap = model_setup.desired(store, key)
+            if snap:
+                with store.transaction() as c:
+                    store.delete("desired", key, c)
+                    store.delete("queued_apply", key, c)
+                restored = aops.current_applied_rev(store, key)
+            else:
+                restored = None
+        return {"restored": restored, "scope_fingerprint": aops.scope_fingerprint(unit)}
 
     @app.get("/api/deployments/{ident}/logs")
     async def logs(ident: str, session_id: str | None = None):
@@ -1011,6 +1896,142 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         from .resource_history import performance_samples
 
         return performance_samples(store, ident, max(1, min(hours, 2160)))
+
+    def throughput_snapshot(ident, last):
+        now = time.time()
+        return {
+            "inflight": manager.inflight.get(ident, 0),
+            "current": active_request_throughput(ident),
+            "last": last,
+            "sampled_at": now,
+            "trend": manager.decode_trends.recent(ident, now),
+        }
+
+    @app.get("/api/deployments/{ident}/throughput/current")
+    async def deployment_throughput_current(ident: str):
+        store.get("deployment", ident)
+        return throughput_snapshot(ident, latest_request_throughput(store, ident))
+
+    @app.get("/api/deployments/{ident}/live")
+    async def deployment_live(ident: str, request: Request):
+        await asyncio.to_thread(store.get, "deployment", ident)
+
+        def sample_observation():
+            row = store.get("deployment", ident)
+            observation = runtime_protocol.observation(store, row) or {}
+            return {
+                "residency": observation.get("residency"),
+                "expert_activity": observation.get("expert_activity"),
+            }
+
+        async def generate():
+            with manager.live_feed.subscribe(ident) as sub:
+                if sub is None:
+                    yield "retry: 4000\n\n"
+                    return
+                # These are replaceable snapshots. Reconnect always begins
+                # with current state; no replay cache and no user text.
+                sub.notify("observation")
+                sub.notify("completion")
+                previous = None
+                last_sent = 0.0
+                last = initial_observation = None
+                while not manager.stopping and not await request.is_disconnected():
+                    try:
+                        await asyncio.wait_for(sub.wake.wait(), timeout=2)
+                    except TimeoutError:
+                        pass
+                    await asyncio.sleep(max(0, 0.25 - (time.monotonic() - last_sent)))
+                    dirty = sub.drain()
+                    try:
+                        if "completion" in dirty:
+                            last = await asyncio.to_thread(
+                                latest_request_throughput, store, ident
+                            )
+                        if "observation" in dirty:
+                            initial_observation = await asyncio.to_thread(
+                                sample_observation
+                            )
+                    except (KeyError, sqlite3.Error):
+                        # The polling fallback owns retry and stale display.
+                        return
+                    snapshot = throughput_snapshot(ident, last)
+                    observation = manager.live_feed.latest_observation(
+                        ident, initial_observation
+                    )
+                    if observation:
+                        sample = observation["expert_activity"]
+                        began = manager.request_started_at.get(ident)
+                        observation = observation | {
+                            "expert_live": bool(
+                                sample
+                                and began is not None
+                                and sample["captured_at"] >= began
+                            )
+                        }
+                    meaningful = (
+                        snapshot["inflight"],
+                        snapshot["current"],
+                        last,
+                        snapshot["trend"],
+                        observation,
+                        bool(
+                            observation
+                            and observation["expert_activity"]
+                            and snapshot["sampled_at"]
+                            - observation["expert_activity"]["captured_at"]
+                            < 5
+                        ),
+                    )
+                    if meaningful != previous:
+                        previous = meaningful
+                        last_sent = time.monotonic()
+                        yield (
+                            "event: deployment-live\ndata: "
+                            + encode(
+                                {
+                                    "deployment_id": ident,
+                                    "throughput": snapshot,
+                                    "observation": observation,
+                                }
+                            )
+                            + "\n\n"
+                        )
+                    else:
+                        yield "event: heartbeat\ndata: {}\n\n"
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/deployments/{ident}/throughput")
+    async def throughput(ident: str, hours: int = 24):
+        store.get("deployment", ident)
+        cutoff = time.time() - max(1, min(hours, 2160)) * 3600
+        with store.connect() as c:
+            rows = c.execute(
+                """SELECT ts,
+                          CASE WHEN json_type(data, '$.prefill_tok_s') IN ('integer', 'real')
+                               THEN json_extract(data, '$.prefill_tok_s') END AS prefill,
+                          CASE WHEN json_type(data, '$.generation_tok_s') IN ('integer', 'real')
+                               THEN json_extract(data, '$.generation_tok_s') END AS generation
+                   FROM requests
+                   WHERE deployment_id=? AND ts>=? AND json_extract(data, '$.error') IS NULL
+                     AND (json_type(data, '$.prefill_tok_s') IN ('integer', 'real')
+                       OR json_type(data, '$.generation_tok_s') IN ('integer', 'real'))
+                   ORDER BY ts DESC LIMIT 300""",
+                (ident, cutoff),
+            ).fetchall()
+        return [
+            {
+                "ts": row["ts"],
+                "prefill_tok_s": measured_token_rate(row["prefill"]),
+                "generation_tok_s": measured_token_rate(row["generation"]),
+            }
+            for row in reversed(rows)
+        ]
 
     @app.get("/api/events")
     async def events(after: int = 0):
@@ -1065,53 +2086,70 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     @app.post("/api/history/sessions/{ident}/restore")
     async def restore(ident: str):
         session = store.get("session", ident)
-        p = dict(session["deployment_snapshot"]["profile_snapshot"])
-        p.pop("revision", None)
-        p["id"] = uid()
-        p["name"] += " (restored)"
+        saved = session["deployment_snapshot"]
+        snapshot = {k: saved["profile_snapshot"][k] for k in PROFILE_FIELDS}
         with store.transaction() as c:
             for kind, key, snapshot_key in (
                 ("artifact", "artifact_id", "artifact_identity"),
                 ("runtime", "runtime_id", "runtime_identity"),
             ):
-                saved = session[snapshot_key]
+                saved_identity = session[snapshot_key]
                 try:
-                    current = store.get(kind, saved["id"], c)
+                    current = store.get(kind, saved_identity["id"], c)
                 except KeyError:
                     current = None
                 if current is None:
-                    current = store.put(kind, saved, c=c)
+                    current = store.put(kind, saved_identity, c=c)
                 elif (
                     kind == "runtime"
                     and current.get("capabilities", {}).get("sha256")
-                    != saved.get("capabilities", {}).get("sha256")
+                    != saved_identity.get("capabilities", {}).get("sha256")
                 ) or (
-                    kind == "artifact" and current.get("sha256") != saved.get("sha256")
+                    kind == "artifact"
+                    and current.get("sha256") != saved_identity.get("sha256")
                 ):
-                    current = store.put(kind, saved | {"id": uid()}, c=c)
-                p[key] = current["id"]
-            p = store.put("profile", p, c=c)
-            saved = session["deployment_snapshot"]
+                    current = store.put(kind, saved_identity | {"id": uid()}, c=c)
+                snapshot[key] = current["id"]
             restored = {
-                key: saved[key]
-                for key in Deployment.model_fields
-                if key in saved and key not in {"id", "configuration"}
+                key: saved[key] for key in Deployment.model_fields if key in saved
             }
             restored.update(
+                **{k: snapshot[k] for k in PROFILE_FIELDS},
                 id=uid(),
                 name=saved["name"] + " (restored)",
-                profile_id=p["id"],
-                profile_snapshot=p,
+                profile_snapshot=snapshot,
                 alias=saved["alias"][:140] + "-" + uid()[:8],
                 enabled=False,
                 state="STOPPED",
                 reservation_active=0,
             )
-            used_ports = {d["port"] for d in store.list("deployment", c)} | {8001, 8017}
-            restored["port"] = next(
+            used_ports = {d.get("port") for d in store.list("deployment_set", c)} | {
+                8001,
+                8017,
+            }
+            pool_port = next(
                 port for port in range(8120, 65536) if port not in used_ports
             )
-            return store.put("deployment", restored, c=c)
+            restored["port"] = None
+            # A restored model is still a pool member: it is grouped with a set
+            # rather than left as a standalone deployment.
+            member = store.put("deployment", restored, c=c)
+            value = DeploymentSet(
+                name=saved["name"] + " pool",
+                engine_pool=True,
+                runtime_id=snapshot["runtime_id"],
+                gpu=restored.get("gpu"),
+                port=pool_port,
+                member_ids=[member["id"]],
+                residency=restored.get("residency") or "on-demand",
+                priority=restored.get("priority", 50),
+                idle_timeout=restored.get("idle_timeout", 300),
+                allow_eviction=restored.get("allow_eviction", False),
+                queue_timeout=restored.get("queue_timeout", 300),
+                enabled=False,
+            ).model_dump(exclude_none=True)
+            save_set(value | {"restored_from_session": ident}, c=c)
+            return store.get("deployment", member["id"], c)
 
     @app.get("/api/history/activations")
     async def activations():
@@ -1123,36 +2161,56 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     async def restore_activation(ident: str):
         saved = store.get("activation", ident)
         async with manager.lock:
-            ports = {d["port"] for d in store.list("deployment")} | {8001, 8017}
+            ports = {d.get("port") for d in store.list("deployment_set")} | {8001, 8017}
             suffix = uid()[:6]
             deployments = []
             with store.transaction() as c:
                 for snapshot in saved["deployments"]:
-                    p = dict(snapshot["profile_snapshot"])
-                    p["id"] = uid()
-                    p["name"] += " (restored)"
-                    p["catalog"] = normalize(p)
-                    p["catalog"]["catalog_id"] += "-" + suffix
-                    p = store.put("profile", p, c=c)
                     d = {
                         k: v
                         for k, v in snapshot.items()
                         if k in Deployment.model_fields
                     }
+                    name = snapshot["name"] + " (restored)"
+                    snapshot_ = {
+                        k: snapshot["profile_snapshot"][k] for k in PROFILE_FIELDS
+                    }
+                    for kind, key, snapshot_key in (
+                        ("artifact", "artifact_id", "artifact_identity"),
+                        ("runtime", "runtime_id", "runtime_identity"),
+                    ):
+                        saved_identity = snapshot[snapshot_key]
+                        try:
+                            current = store.get(kind, saved_identity["id"], c)
+                        except KeyError:
+                            current = None
+                        if current is None:
+                            current = store.put(kind, saved_identity, c=c)
+                        elif (
+                            kind == "runtime"
+                            and current.get("capabilities", {}).get("sha256")
+                            != saved_identity.get("capabilities", {}).get("sha256")
+                        ) or (
+                            kind == "artifact"
+                            and current.get("sha256") != saved_identity.get("sha256")
+                        ):
+                            current = store.put(
+                                kind, saved_identity | {"id": uid()}, c=c
+                            )
+                        snapshot_[key] = current["id"]
+                    snapshot_["catalog"] = normalize(snapshot_ | {"name": name})
+                    snapshot_["catalog"]["catalog_id"] += "-" + suffix
                     d.update(
                         id=uid(),
-                        name=d["name"] + " (restored)",
-                        profile_id=p["id"],
-                        profile_snapshot=p,
+                        name=name,
+                        **{k: snapshot_[k] for k in PROFILE_FIELDS},
+                        profile_snapshot=snapshot_,
                         alias=d["alias"] + "-" + suffix,
                         enabled=False,
                         state="STOPPED",
                         reservation_active=0,
                     )
-                    d["port"] = next(
-                        port for port in range(8110, 65536) if port not in ports
-                    )
-                    ports.add(d["port"])
+                    d["port"] = None
                     deployments.append(store.put("deployment", d, c=c)["id"])
                 policy = saved.get(
                     "deployment_policy",
@@ -1167,6 +2225,12 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 value = DeploymentSet(
                     name="Restored " + (saved.get("deployment_name") or ident[:8]),
                     member_ids=deployments,
+                    engine_pool=True,
+                    runtime_id=store.get("deployment", deployments[0], c)["runtime_id"],
+                    gpu=store.get("deployment", deployments[0], c).get("gpu"),
+                    max_loaded=(saved.get("pool_configuration") or {}).get("max_loaded")
+                    or 4,
+                    port=next(port for port in range(8110, 65536) if port not in ports),
                     **(
                         {
                             k: v
@@ -1235,30 +2299,42 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     @app.post("/api/registry/{kind}/{ident}/delete")
     async def delete_record(kind: str, ident: str, remove_files: bool = False):
-        if kind not in {"models", "runtimes", "profiles", "deployments"}:
+        if kind not in {"models", "runtimes", "deployments"}:
             raise HTTPException(404)
         async with manager.lock:
             row = store.get(kinds[kind], ident)
             deployments = store.list("deployment")
             if kind == "deployments":
+                if model_setup.desired(store, model_setup.unit_id(store, ident)):
+                    raise Conflict(
+                        "Apply or discard pending changes before removing this model"
+                    )
                 if manager.unit(ident)["multi_model"]:
                     raise Conflict(
                         "Separate this model from its deployment before removing it"
                     )
                 if row["state"] in ACTIVE:
                     raise Conflict("Unload the deployment first")
-            if kind in {"models", "runtimes", "profiles"}:
+            if kind in {"models", "runtimes"}:
                 key = {
                     "models": "artifact_id",
                     "runtimes": "runtime_id",
-                    "profiles": "id",
                 }[kind]
                 if any(d["profile_snapshot"].get(key) == ident for d in deployments):
                     raise Conflict("Deployment snapshots still reference this record")
-                if kind != "profiles" and any(
-                    p.get(key) == ident for p in store.list("profile")
+                if kind == "runtimes" and any(
+                    pool.get("runtime_id") == ident
+                    for pool in store.list("deployment_set")
                 ):
-                    raise Conflict("Profiles still reference this record")
+                    raise Conflict("Runtime pools still reference this record")
+                if any(
+                    entry["data"].get(key) == ident
+                    for snap in store.list("desired")
+                    for entry in snap["rows"]
+                ):
+                    raise Conflict(
+                        "Scheduled configuration still references this record"
+                    )
                 if kind == "models":
                     # Template assets belong to the model; remove the custom
                     # template files they own and the rows themselves so a
@@ -1311,8 +2387,18 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         return {"path": str(await asyncio.to_thread(store.backup))}
 
     @app.get("/api/catalog/hf")
-    async def hf_search(q: str):
-        return await jobs.hf_search(q)
+    async def hf_search(
+        q: str = Query("", max_length=512),
+        sort: Literal[
+            "trending_score", "downloads", "last_modified"
+        ] = "trending_score",
+        format: Literal["gguf", "safetensors"] | None = None,
+        offset: int = Query(0, ge=0, le=240),
+        limit: int = Query(30, ge=1, le=60),
+    ):
+        return await jobs.hf_search(
+            q, sort=sort, file_format=format, offset=offset, limit=limit
+        )
 
     @app.post("/api/models/{ident}/inspect")
     async def inspect_model(ident: str):
@@ -1351,21 +2437,116 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     async def hf_quantizations(repo: str):
         return await jobs.hf_quantizations(repo)
 
-    @app.post("/api/downloads")
-    async def download(request: Request):
-        body = await request.json()
+    @app.get("/api/catalog/hf/readme")
+    async def hf_readme(repo: str, revision: str = "main"):
+        """README of the pinned revision. Returns the raw text so the client
+        can parse it with its own deterministic renderer; the client caches
+        the parse keyed on revision so unrelated polling does not remount the
+        article.
+        """
+        return {
+            "repo": repo,
+            "revision": revision,
+            "content": await jobs.hf_readme(repo, revision),
+        }
+
+    def submit_model_download(repo, filename, selection, **context):
         return jobs.submit(
-            "Download " + body["repo"] + " · " + body["filename"],
+            f"Download {repo} · {filename}",
             lambda job: jobs.download(
+                job,
+                repo,
+                selection["source_revision"],
+                filename,
+                selection.get("projector"),
+                **({"draft": selection["draft"]} if selection.get("draft") else {}),
+            ),
+            operation="download",
+            repo=repo,
+            filename=filename,
+            download_selection=selection,
+            **context,
+        )
+
+    @app.post("/api/downloads")
+    async def download(body: ModelDownload):
+        selection = {"source_revision": body.revision}
+        if body.projector:
+            selection["projector"] = body.projector
+        if body.draft:
+            selection["draft"] = body.draft
+        return submit_model_download(body.repo, body.filename, selection)
+
+    @app.post("/api/downloads/{ident}/retry")
+    async def retry_download(ident: str):
+        original = store.get("job", ident)
+        selection = original.get("download_selection") or {}
+        if (
+            original.get("operation") != "download"
+            or original["state"] != "FAILED"
+            or not original.get("repo")
+            or not original.get("filename")
+            or not re.fullmatch(
+                r"[a-f0-9]{40}", str(selection.get("source_revision", ""))
+            )
+        ):
+            raise HTTPException(409, "This download cannot be retried from history")
+        # No awaits between checking history and submitting: repeat clicks
+        # (including from another tab) reuse the same retry job.
+        for row in store.list("job"):
+            if row.get("retry_of") == ident:
+                return row
+        return submit_model_download(
+            original["repo"], original["filename"], selection, retry_of=ident
+        )
+
+    @app.post("/api/downloads/manifest")
+    async def downloads_manifest(request: Request):
+        """Repository file manifest with local acquisition status. POST (not GET)
+        so the selection is a JSON list of group ids — group ids may carry
+        arbitrary characters. Returns the resolved revision, the file list and
+        groups with per-file local status, and (given ``selected``) the required,
+        pending and retry-target sets. A stale selection for the resolved
+        revision is a 409 conflict (revision safety)."""
+        body = await request.json()
+        try:
+            return await jobs.manifest(
+                body["repo"],
+                body.get("revision", "main"),
+                bundle_map=body.get("bundle_map"),
+                selected=body.get("selected"),
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/downloads/files")
+    async def downloads_files(request: Request):
+        """Independent acquisition: download the selected groups' required files
+        into the per-file inventory (DownloadedFile records) without creating a
+        deployable artifact. Partial success; re-running re-acquires only
+        failed/missing files."""
+        body = await request.json()
+        selected = body.get("selected") or []
+        if not selected:
+            raise HTTPException(400, "Select at least one file or bundle to download")
+        if not re.fullmatch(r"[a-f0-9]{40}", str(body.get("revision", ""))):
+            raise HTTPException(
+                400,
+                "revision must be the resolved 40-character sha from /api/downloads/manifest",
+            )
+        return jobs.submit(
+            "Download files from " + body["repo"],
+            lambda job: jobs.download_files(
                 job,
                 body["repo"],
                 body["revision"],
-                body["filename"],
-                body.get("projector"),
+                selected,
+                bundle_map=body.get("bundle_map"),
             ),
-            operation="download",
+            operation="download_files",
             repo=body["repo"],
-            filename=body["filename"],
+            revision=body.get("revision"),
+            selected=selected,
         )
 
     @app.post("/api/runtimes/install/preview")
@@ -1405,21 +2586,42 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     def catalog_rows():
         rows = []
         settings = manager.settings()
+        artifacts = {artifact["id"]: artifact for artifact in store.list("artifact")}
         for d in store.list("deployment"):
             unit = manager.unit(d["id"])
-            if not lifecycle.visible(
-                d | {"state": deployment_sets.state(unit)}, settings
-            ):
+            if not deployment_sets.member_visible(d, unit, settings):
                 continue
-            catalog = normalize(d["profile_snapshot"], d["alias"])
-            catalog["catalog_id"] = d["alias"]
+            # While a rename (or other change) is pending the runtime still
+            # executes the applied configuration; advertise the served ID, not
+            # the desired one, so no client ever requests an unserved ID.
+            served_alias = aops.effective_alias(store, unit, d["id"])
+            catalog = normalize(d, served_alias)
+            catalog["catalog_id"] = served_alias
             catalog["model"]["name"] = d["name"]
+            artifact = artifacts.get(d["profile_snapshot"]["artifact_id"], {})
+            metadata = artifact.get("metadata", {})
+            arch = metadata.get("general.architecture")
+            native_d1 = metadata.get(f"{arch}.decision.type") in (
+                "lfm3-d1",
+                "lfm3-d1-omni",
+            )
+            details = (runtime_protocol.observation(store, d) or {}).get(
+                "capabilities", {}
+            )
+            decision_only = (
+                details.get("decisions") is True and details.get("output_text") is False
+            ) or (native_d1 and details.get("output_text") is not True)
             rows.append(
                 {
-                    "id": d["alias"],
+                    "id": served_alias,
                     "object": "model",
                     "created": 0,
                     "owned_by": "menagerie",
+                    **(
+                        {"architecture": {"output_modalities": ["decisions"]}}
+                        if decision_only
+                        else {}
+                    ),
                     "menagerie": {
                         "catalog": catalog,
                         "deployment_id": d["id"],
@@ -1448,7 +2650,11 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     @app.get("/api/integration/opencode")
     async def opencode():
         return {
-            "catalog": catalog_rows(),
+            "catalog": [
+                row
+                for row in catalog_rows()
+                if row.get("architecture", {}).get("output_modalities") != ["decisions"]
+            ],
             "endpoint": gateway_url,
             "discovery": "Capability metadata is included in /v1/models. Refresh behavior depends on the client.",
             "reload_note": "Generated config may require client reload; dynamic discovery refreshes separately.",
@@ -1481,6 +2687,145 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             )
         return PlainTextResponse("\n".join(lines) + "\n")
 
+    @app.post("/v1/systemone")
+    async def decision(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            return JSONResponse({"error": "Provide a valid JSON body."}, 400)
+        if not isinstance(body, dict) or not isinstance(body.get("questions"), dict):
+            return JSONResponse(
+                {"error": "Provide a model ID and a questions object."}, 400
+            )
+        if not isinstance(body.get("model"), str) or not body["model"]:
+            return JSONResponse(
+                {"error": "Provide the published decision model ID."}, 400
+            )
+        try:
+            deployment = await manager.acquire(body["model"])
+        except KeyError:
+            return JSONResponse({"error": "Unknown or disabled model ID."}, 404)
+        except (Conflict, TimeoutError) as exc:
+            return JSONResponse(
+                {"error": str(exc) or "Model load queue timed out"}, 503
+            )
+        try:
+            runtime = store.get("runtime", deployment["profile_snapshot"]["runtime_id"])
+            if runtime["engine"] != "llama.cpp":
+                return JSONResponse(
+                    {"error": "This runtime is not supported for System One."}, 501
+                )
+            port = manager.runtime_port(deployment)
+            upstream = await manager.client.post(
+                f"http://127.0.0.1:{port}/v1/systemone",
+                json=body | {"model": deployment["alias"]},
+            )
+            return JSONResponse(upstream.json(), status_code=upstream.status_code)
+        except (httpx.HTTPError, ValueError):
+            return JSONResponse(
+                {"error": "Decision runtime did not return a JSON response."}, 502
+            )
+        finally:
+            manager.release(deployment)
+
+    @app.websocket("/v1/realtime")
+    async def realtime(socket: WebSocket):
+        # Starlette HTTP middleware does not run for WebSocket connections.
+        # Keep this as loopback-only as the inference gateway is on the LAN.
+        address = (socket.scope.get("server") or (None, None))[0]
+        client = socket.client
+        origin = socket.headers.get("origin")
+        if (
+            address not in {"127.0.0.1", "::1"}
+            or not client
+            or client.host not in {"127.0.0.1", "::1"}
+        ):
+            await socket.close(code=1008, reason="Loopback inference only")
+            return
+        if origin and (
+            urlsplit(origin).scheme not in {"http", "https"}
+            or urlsplit(origin).netloc != socket.headers.get("host")
+        ):
+            await socket.close(code=1008, reason="Same-origin connection required")
+            return
+        alias = socket.query_params.get("model")
+        intent = socket.query_params.get("intent")
+        if not alias or intent not in {None, "transcription"}:
+            await socket.close(
+                code=1008, reason="Provide a model ID and optional transcription intent"
+            )
+            return
+        from urllib.parse import urlencode
+
+        from websockets.asyncio.client import connect
+        from websockets.exceptions import WebSocketException
+
+        await socket.accept()
+        deployment = None
+        try:
+            deployment = await manager.acquire(alias)
+            runtime = store.get("runtime", deployment["profile_snapshot"]["runtime_id"])
+            if runtime["engine"] != "llama.cpp":
+                await socket.close(
+                    code=1003, reason="Realtime requires a compatible llama.cpp runtime"
+                )
+                return
+            port = manager.runtime_port(deployment)
+            args = {"model": deployment["alias"]}
+            if intent:
+                args["intent"] = intent
+            async with connect(
+                f"ws://127.0.0.1:{port}/v1/realtime?{urlencode(args)}",
+                proxy=None,
+                open_timeout=45,
+                close_timeout=2,
+                max_size=2**21,
+                max_queue=8,
+            ) as upstream:
+
+                async def forward():
+                    while True:
+                        message = await socket.receive()
+                        if message["type"] == "websocket.disconnect":
+                            return
+                        value = message.get("text")
+                        if not isinstance(value, str) or len(value.encode()) > 2**21:
+                            await socket.close(
+                                code=1009, reason="Use bounded JSON audio events"
+                            )
+                            return
+                        await upstream.send(value)
+
+                async def receive():
+                    async for event in upstream:
+                        if isinstance(event, str):
+                            await socket.send_text(event)
+
+                tasks = {asyncio.create_task(forward()), asyncio.create_task(receive())}
+                try:
+                    done, _ = await asyncio.wait(
+                        tasks, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for task in done:
+                        task.result()
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                await socket.close()
+        except KeyError:
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                await socket.close(code=1008, reason="Unknown or disabled model ID")
+        except (Conflict, OSError, TimeoutError, WebSocketException):
+            with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                await socket.close(code=1013, reason="Realtime runtime unavailable")
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if deployment is not None:
+                manager.release(deployment)
+
     @app.post("/v1/chat/completions")
     async def completion(request: Request):
         body = await request.json()
@@ -1488,11 +2833,14 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         started = time.monotonic()
         # Validate explicit modes and deployment-default effects before any load.
         if isinstance(body, dict):
+            model = body.get("model")
             candidate = next(
                 (
                     d
                     for d in store.list("deployment")
-                    if d.get("alias") == body.get("model") and d.get("enabled")
+                    if d.get("enabled")
+                    and aops.effective_alias(store, manager.unit(d["id"]), d["id"])
+                    == model
                 ),
                 None,
             )
@@ -1551,6 +2899,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             if finished:
                 return
             finished = True
+            current_stream_timings.pop(correlation, None)
             manager.release(d)
             record.update(latency=time.monotonic() - started, error=error)
             with store.connect() as c:
@@ -1578,6 +2927,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     )
                     store.put("session", session, historical=False, c=c)
 
+            manager.live_feed.notify(d["id"], "completion")
+
         try:
             body = apply_reasoning(body, d["profile_snapshot"])
         except ValueError as exc:
@@ -1586,6 +2937,13 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 {"error": {"message": str(exc), "type": "invalid_request_error"}}, 400
             )
         body["model"] = d["alias"]
+        add_stream_timings = (
+            bool(body.get("stream"))
+            and "timings_per_token" not in body
+            and manager.unit(d["id"]).get("engine_pool")
+        )
+        if add_stream_timings:
+            body["timings_per_token"] = True
         sending = asyncio.create_task(
             manager.client.send(
                 manager.client.build_request(
@@ -1644,12 +3002,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             try:
                 data = json.loads(await upstream.aread())
                 record["output_tokens"] = data.get("usage", {}).get("completion_tokens")
-                record["generation_tok_s"] = data.get("timings", {}).get(
-                    "predicted_per_second"
-                )
-                record["prefill_tok_s"] = data.get("timings", {}).get(
-                    "prompt_per_second"
-                )
+                capture_request_timings(record, data.get("timings"))
                 finish()
                 return JSONResponse(
                     data,
@@ -1667,15 +3020,23 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         async def relay():
             error = None
             pending = b""
+            passthrough_line = False
             try:
                 async for chunk in upstream.aiter_bytes():
+                    if passthrough_line:
+                        line, sep, chunk = chunk.partition(b"\n")
+                        yield line + sep
+                        if not sep:
+                            continue
+                        passthrough_line = False
                     pending += chunk
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
                         if line.startswith(b"data: ") and line[6:].strip() != b"[DONE]":
                             try:
                                 item = json.loads(line[6:])
-                                for choice in item.get("choices", []):
+                                choices = item.get("choices", [])
+                                for choice in choices:
                                     delta = choice.get("delta", {})
                                     if (
                                         any(
@@ -1693,11 +3054,52 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                     record["output_tokens"] = item["usage"].get(
                                         "completion_tokens"
                                     )
+                                timings = item.get("timings")
+                                intermediate = bool(choices) and all(
+                                    choice.get("finish_reason") is None
+                                    for choice in choices
+                                )
+                                if not add_stream_timings or not intermediate:
+                                    capture_request_timings(record, timings)
+                                if intermediate and isinstance(timings, dict):
+                                    generation = measured_token_rate(
+                                        timings.get("predicted_per_second")
+                                    )
+                                    prefill = measured_token_rate(
+                                        timings.get("prompt_per_second")
+                                    )
+                                    if generation is not None or prefill is not None:
+                                        sample_ts = time.time()
+                                        current_stream_timings[correlation] = {
+                                            "ts": sample_ts,
+                                            "deployment_id": d["id"],
+                                            "generation_tok_s": generation,
+                                            "prefill_tok_s": prefill,
+                                        }
+                                        manager.decode_trends.add(
+                                            d["id"], sample_ts, generation, "stream"
+                                        )
+                                        manager.live_feed.notify(d["id"])
+                                    if add_stream_timings:
+                                        item.pop("timings")
+                                        line = (
+                                            b"data: "
+                                            + encode(item).encode()
+                                            + (b"\r" if line.endswith(b"\r") else b"")
+                                        )
                             except ValueError:
                                 pass
+                        if add_stream_timings:
+                            yield line + b"\n"
                     if len(pending) > 1024 * 1024:
+                        if add_stream_timings:
+                            yield pending
+                            passthrough_line = True
                         pending = b""
-                    yield chunk
+                    if not add_stream_timings:
+                        yield chunk
+                if add_stream_timings and pending:
+                    yield pending
             except asyncio.CancelledError:
                 error = "client_cancelled"
                 raise

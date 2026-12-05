@@ -116,6 +116,9 @@ test('model details opens the new-custom-template editor and saves it', async ({
 
   await page.goto('/#/models');
   await page.getByRole('button', { name: 'Details', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Chat templates', exact: true })
+    .click();
   await expect(
     page.getByRole('heading', { name: 'Chat templates', exact: true }),
   ).toBeVisible();
@@ -132,11 +135,11 @@ test('model details opens the new-custom-template editor and saves it', async ({
   await textarea.fill(' {{ assistant }}');
   await expect(
     page
-      .getByRole('dialog')
+      .getByRole('region', { name: 'Installed model details' })
       .getByRole('button', { name: 'Save template', exact: true }),
   ).toBeEnabled();
   await page
-    .getByRole('dialog')
+    .getByRole('region', { name: 'Installed model details' })
     .getByRole('button', { name: 'Save template', exact: true })
     .click();
 
@@ -150,7 +153,7 @@ test('model details opens the new-custom-template editor and saves it', async ({
 
   // Edit flow: the same editor opens pre-filled with the existing content.
   await page
-    .getByRole('dialog')
+    .getByRole('region', { name: 'Installed model details' })
     .getByRole('listitem')
     .nth(1)
     .getByRole('button', { name: 'Edit', exact: true })
@@ -159,7 +162,7 @@ test('model details opens the new-custom-template editor and saves it', async ({
   await expect(textarea).toHaveValue(' {{ existing }}');
   await textarea.fill(' {{ changed }}');
   await page
-    .getByRole('dialog')
+    .getByRole('region', { name: 'Installed model details' })
     .getByRole('button', { name: 'Save template', exact: true })
     .click();
   await expect(page.getByText('Custom template saved.')).toBeVisible();
@@ -168,7 +171,7 @@ test('model details opens the new-custom-template editor and saves it', async ({
 
   // Delete flow: confirmation required, then the row is gone.
   await page
-    .getByRole('dialog')
+    .getByRole('region', { name: 'Installed model details' })
     .getByRole('listitem')
     .nth(1)
     .getByRole('button', { name: 'Delete', exact: true })

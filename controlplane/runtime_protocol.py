@@ -5,6 +5,8 @@ Capabilities describe advertised mechanisms, not successful hardware acceptance.
 
 from dataclasses import dataclass
 
+from . import expert_activity
+
 
 @dataclass(frozen=True)
 class Protocol:
@@ -29,6 +31,12 @@ def mechanisms(runtime, flags):
         "fit": llama and "fit" in flags,
         "native_idle_sleep": llama and "sleep-idle-seconds" in flags,
         "router": llama and {"models-preset", "models-autoload", "models-max"} <= flags,
+        "expert_activity": (
+            llama
+            and runtime.get("execution_kind") == "native"
+            and expert_activity.OPTION in flags
+            and {"models-preset", "models-autoload", "models-max"} <= flags
+        ),
         "router_memory": llama and "models-memory-margin" in flags,
         "device_selection": "device" in flags,
         "evidence": "installed executable help; behavior requires launch verification",
@@ -91,6 +99,38 @@ def native_idle_sleep(deployment, runtime):
     )
 
 
+def active_slot_tokens(value):
+    """Only counters from active, identifiable llama.cpp generation slots."""
+    result = {}
+    if not isinstance(value, list):
+        return result
+    for slot in value:
+        if not isinstance(slot, dict) or slot.get("is_processing") is not True:
+            continue
+        ident, task = slot.get("id"), slot.get("id_task")
+        if type(ident) is not int or type(task) is not int or min(ident, task) < 0:
+            continue
+        progress = slot.get("next_token")
+        if isinstance(progress, list):
+            progress = progress[0] if len(progress) == 1 else None
+        decoded = progress.get("n_decoded") if isinstance(progress, dict) else None
+        if type(decoded) is int and 0 <= decoded < 2**53:
+            result[ident, task] = decoded
+    return result
+
+
+def slot_token_rate(previous, current, elapsed):
+    """A reset, new task or completed slot cannot contribute to the rate."""
+    if not 0 < elapsed <= 10:
+        return None
+    generated = sum(
+        now - previous[key]
+        for key, now in current.items()
+        if key in previous and now > previous[key]
+    )
+    return generated / elapsed if generated else None
+
+
 def observation(store, deployment):
     """Operational facts never advance editable configuration revisions."""
     if deployment.get("state") not in {"READY", "DEGRADED", "LOADING"}:
@@ -104,3 +144,26 @@ def observation(store, deployment):
         if record.get("session_id") == deployment.get("session_id")
         else None
     )
+
+
+def media_capabilities(architecture, *, resident=True):
+    """Read engine-native architecture metadata, not naming conventions."""
+    if not isinstance(architecture, dict):
+        return {}
+    discovered = {}
+    for direction in ("input", "output"):
+        values = architecture.get(direction + "_modalities")
+        if isinstance(values, list):
+            for modality in ("image", "audio", "video"):
+                # The native router cannot infer absent video when unloaded.
+                if not (
+                    direction == "input"
+                    and modality == "video"
+                    and not resident
+                    and modality not in values
+                ):
+                    discovered[direction + "_" + modality] = modality in values
+            if direction == "output":
+                discovered["decisions"] = "decisions" in values
+                discovered["output_text"] = "text" in values
+    return discovered

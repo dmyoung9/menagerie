@@ -1,3 +1,8 @@
+import {
+  clientModelId,
+  deploymentPresentation,
+  runtimeOwner,
+} from './deployment-presentation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -23,17 +28,23 @@ import {
 } from '@/components/ui/sidebar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
   CpuAi,
+  CircuitBoard,
   Server,
+  Plug,
   Plus,
   RefreshCw,
   Settings,
 } from 'lucide-react';
 import { ModelCatalog } from './ModelCatalog';
+import { ModelHome } from './ModelHome';
+import { OverviewLive } from './OverviewLive';
+import { useCatalogSearch } from './hooks/use-catalog-search';
+import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
 import { array } from './decode';
@@ -41,15 +52,21 @@ import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
 import { Downloads } from '@/components/downloads';
+import { pendingFirstDownload } from '@/lib/model-downloads';
 import { ProcessResources } from '@/components/process-resources';
 import { TelemetrySeries } from '@/components/charts/telemetry-series';
 import { Editor } from './Editors';
+import { PoolWizard } from './PoolWizard';
+import { applyConfiguration } from './configuration-apply';
+import { useConfirmation } from '@/hooks/use-confirmation';
 import { editable } from './editor-state';
-import { Connect, LaunchReview, PolicyEditor, SourceBuild } from './Operations';
+import { Connections } from './Connections';
+import { LaunchReview, PolicyEditor, SourceBuild } from './Operations';
 import {
   DeploymentSetEditor,
   MultiDeploymentDetail,
-  ServingTable,
+  PoolSection,
+  ConfiguredModels,
 } from './ServingDeployments';
 import {
   ActivityFeed,
@@ -63,13 +80,16 @@ import { api, Dialog, Empty, Field, Json, message, number, Tabs } from './ui';
 import brandLogo from './assets/logo-mono.png';
 import type {
   AppStatus,
+  Artifact,
+  DeploymentSet,
   EditableSource,
   HostSnapshot,
+  Job,
   MetricSample,
   ModalState,
   OperationEvent,
-  Profile,
   Registry,
+  Runtime,
   ServingDeployment,
 } from './types';
 
@@ -77,7 +97,9 @@ const navigation = [
   { id: 'overview', label: 'Overview', icon: Activity },
   { id: 'models', label: 'Models', icon: CpuAi },
   { id: 'deployments', label: 'Deployments', icon: Server },
+  { id: 'connections', label: 'Connections', icon: Plug },
   { id: 'activity', label: 'Activity', icon: RefreshCw },
+  { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 function MainNavigation({
@@ -131,7 +153,25 @@ function useRoute() {
     }
     return parts;
   };
+  // Query params live after `?` on the raw hash; `readRoute` drops them because
+  // it splits on `/`. Parse them separately so deep links can carry `revision`
+  // and `returnTo`.
+  const readHashQuery = (): Record<string, string> => {
+    const raw = window.location.hash.slice(2).split('?')[1] || '';
+    const out: Record<string, string> = {};
+    for (const pair of raw.split('&')) {
+      const idx = pair.indexOf('=');
+      if (idx === -1) continue;
+      const key = decodeURIComponent(pair.slice(0, idx));
+      const value = decodeURIComponent(pair.slice(idx + 1));
+      out[key] = value;
+    }
+    return out;
+  };
   const [route, setRoute] = useState(() => readRoute());
+  const [hashQuery, setHashQuery] = useState<Record<string, string>>(() =>
+    readHashQuery(),
+  );
   useEffect(() => {
     let previous = window.location.hash,
       pending = false;
@@ -140,6 +180,7 @@ function useRoute() {
       pending = true;
       if (await canNavigate()) {
         setRoute(readRoute());
+        setHashQuery(readHashQuery());
         previous = window.location.hash;
       } else window.history.replaceState(null, '', previous || '#/overview');
       pending = false;
@@ -147,124 +188,334 @@ function useRoute() {
     window.addEventListener('hashchange', change);
     return () => window.removeEventListener('hashchange', change);
   }, []);
-  return route;
+  return { route, hashQuery };
 }
+
+type SliceKey = 'status' | 'models' | 'runtimes' | 'jobs';
+
+/** Dashboard sources, fetched independently. A slice that errors or
+ * is slow keeps its last-good value and only its own error/loading state. */
+const ENDPOINTS: Record<
+  SliceKey,
+  { path: string; decode: (value: unknown, path?: string) => unknown }
+> = {
+  status: { path: '/api/status', decode: contracts.status },
+  models: { path: '/api/registry/models', decode: array(contracts.artifact) },
+  runtimes: {
+    path: '/api/registry/runtimes',
+    decode: array(contracts.runtime),
+  },
+  jobs: { path: '/api/registry/jobs', decode: array(contracts.job) },
+};
+
+const SLICE_KEYS = Object.keys(ENDPOINTS) as SliceKey[];
+
+/** Slices a mutation to the named resource invalidates. Unmapped kinds fall
+ * back to a full refresh; the 5 s polling fallback keeps the registry
+ * consistent either way. */
+const affectedSlices = (kind?: string): SliceKey[] => {
+  if (!kind) return SLICE_KEYS;
+  switch (kind) {
+    case 'models':
+    case 'artifacts':
+    case 'local-model':
+      return ['models'];
+    case 'runtimes':
+      return ['runtimes'];
+    case 'deployments':
+    case 'serving-deployments':
+    case 'deployment_sets':
+    case 'deployment-set':
+    case 'pool-wizard':
+      return ['status'];
+    case 'settings':
+    case 'policy':
+      return ['status'];
+    default:
+      return SLICE_KEYS;
+  }
+};
+
+const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING'];
+
+const completedJobSlices = (job: Job): SliceKey[] => {
+  if (
+    job.operation === 'download' ||
+    job.repo !== undefined ||
+    job.filename !== undefined
+  ) {
+    return ['models'];
+  }
+  if (job.deployment_id !== undefined) return ['status'];
+  const name = job.name || '';
+  if (/^build runtime/i.test(name) || /^pull runtime/i.test(name)) {
+    return ['runtimes'];
+  }
+  if (job.model_id !== undefined) return ['models'];
+  return SLICE_KEYS;
+};
+
+/** Typed payload for each slice; the keyed state maps to it one-to-one. */
+type SliceData = {
+  status: AppStatus | null;
+  models: Artifact[];
+  runtimes: Runtime[];
+  jobs: Job[];
+};
+type Slice<T> = {
+  data: T;
+  error: string | null;
+  updatedAt: number | null;
+};
+type Slices = { [K in keyof SliceData]: Slice<SliceData[K]> };
+/** The union of every slice's data shape; enough to type a decoupled fetch result. */
+type SliceDataValue = AppStatus | null | Artifact[] | Runtime[] | Job[];
+
+function initSlice<T>(data: T): Slice<T> {
+  return { data, error: null, updatedAt: null };
+}
+
 export default function App() {
-  const route = useRoute(),
+  const catalog = useCatalogSearch();
+  const { confirm: confirmApply, confirmation: applyConfirmation } =
+    useConfirmation();
+  const { route, hashQuery } = useRoute(),
     page = route[0] || 'overview';
-  const [status, setStatus] = useState<AppStatus | null>(null),
-    [data, setData] = useState<Registry>({
-      models: [],
-      runtimes: [],
-      profiles: [],
-      deployments: [],
-      jobs: [],
-      host: [],
+  const [slices, setSlices] = useState<Slices>({
+      status: initSlice<AppStatus | null>(null),
+      models: initSlice<Artifact[]>([]),
+      runtimes: initSlice<Runtime[]>([]),
+      jobs: initSlice<Job[]>([]),
     }),
     [samples, setSamples] = useState<MetricSample[]>([]),
     [events, setEvents] = useState<OperationEvent[]>([]);
-  const [connection, setConnection] = useState(false),
-    [loading, setLoading] = useState(true),
-    [fetchError, setFetchError] = useState('');
   const [modal, setModal] = useState<ModalState | null>(null),
     [modalError, setModalError] = useState(''),
+    [revisionConflict, setRevisionConflict] = useState(false),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
-  const [query, setQuery] = useState(''),
-    [endpoint, setEndpoint] = useState('');
-  const refresh = useCallback(async () => {
-    const [s, models, runtimes, profiles, deployments, jobs] =
-      await Promise.all([
-        readApi('/api/status', contracts.status),
-        readApi('/api/registry/models', array(contracts.artifact)),
-        readApi('/api/registry/runtimes', array(contracts.runtime)),
-        readApi('/api/registry/profiles', array(contracts.profile)),
-        readApi('/api/registry/deployments', array(contracts.deployment)),
-        readApi('/api/registry/jobs', array(contracts.job)),
-      ]);
-    setStatus(s);
-    setData({
-      models,
-      runtimes,
-      profiles,
-      deployments,
-      jobs,
-      host: s.host ? [s.host] : [],
-      ...(s.serving_deployments ? { serving: s.serving_deployments } : {}),
-    });
-    if (s.gateway_url) setEndpoint(s.gateway_url);
-    setFetchError('');
-    setLoading(false);
-  }, []);
+  const [query, setQuery] = useState('');
+  // Per-slice sequence counters guard against stale responses: a refresh that
+  // starts after one in-flight discards the older one's result.
+  const seq = useRef<Record<SliceKey, number>>({
+    status: 0,
+    models: 0,
+    runtimes: 0,
+    jobs: 0,
+  });
+  const inFlight = useRef<Partial<Record<SliceKey, AbortController>>>({});
+  const retries = useRef<Partial<Record<SliceKey, number>>>({});
+  const failures = useRef<Partial<Record<SliceKey, number>>>({});
+  const started = useRef<Partial<Record<SliceKey, number>>>({});
+  const busyJobCount = useRef(0);
+  const currentPage = useRef(page);
   useEffect(() => {
-    let alive = true,
-      pending = false;
-    const poll = async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        await refresh();
-      } catch {
-        if (alive) {
-          setFetchError('Connection lost. Displayed data may be out of date.');
-          setLoading(false);
+    currentPage.current = page;
+  }, [page]);
+  const fetchSlice = useCallback(async function requestSlice(
+    key: SliceKey,
+    replace = true,
+  ): Promise<void> {
+    const current = inFlight.current[key];
+    if (current && !replace) return;
+    const mySeq = ++seq.current[key];
+    started.current[key] = Date.now();
+    current?.abort();
+    window.clearTimeout(retries.current[key]);
+    delete retries.current[key];
+
+    const controller = new AbortController();
+    inFlight.current[key] = controller;
+    const deadline = window.setTimeout(() => controller.abort(), 8000);
+    const spec = ENDPOINTS[key];
+    try {
+      const value = await readApi(spec.path, spec.decode, undefined, (path) =>
+        api(path, undefined, controller.signal),
+      );
+      if (mySeq !== seq.current[key]) return;
+      delete failures.current[key];
+      if (key === 'jobs')
+        busyJobCount.current = (value as Job[]).filter((job) =>
+          BUSY_STATES.includes(job.state),
+        ).length;
+      setSlices((s) => {
+        let payload = value as SliceDataValue;
+        if (key === 'status' && value && s.status.data?.host) {
+          const fetched = value as AppStatus;
+          const previous = s.status.data.host;
+          if (
+            (previous.ts ?? 0) > (fetched.host.ts ?? 0) ||
+            (previous.ts === fetched.host.ts &&
+              previous.stale === fetched.host.stale)
+          )
+            payload = { ...fetched, host: previous };
         }
-      } finally {
-        pending = false;
-      }
+        if (
+          s[key].updatedAt !== null &&
+          !s[key].error &&
+          JSON.stringify(s[key].data) === JSON.stringify(payload)
+        )
+          return s;
+        return {
+          ...s,
+          [key]: {
+            data: payload,
+            error: null,
+            updatedAt: Date.now(),
+          },
+        };
+      });
+    } catch (e) {
+      if (mySeq !== seq.current[key]) return;
+      const attempt = Math.min(4, (failures.current[key] || 0) + 1);
+      failures.current[key] = attempt;
+      retries.current[key] = window.setTimeout(
+        () => {
+          delete retries.current[key];
+          void requestSlice(key, false);
+        },
+        Math.min(5000, 500 * 2 ** (attempt - 1)),
+      );
+      setSlices((s) => ({
+        ...s,
+        [key]: { ...s[key], error: message(e) },
+      }));
+    } finally {
+      window.clearTimeout(deadline);
+      if (inFlight.current[key] === controller) delete inFlight.current[key];
+    }
+  }, []);
+  const refresh = useCallback(async (): Promise<void> => {
+    await Promise.all(SLICE_KEYS.map((key) => fetchSlice(key)));
+  }, [fetchSlice]);
+  useEffect(() => {
+    const due = (key: SliceKey, interval: number) => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - (started.current[key] ?? 0) < interval) return;
+      if (retries.current[key] === undefined) void fetchSlice(key, false);
     };
-    void poll();
-    const timer = setInterval(poll, 5000);
-    readApi('/api/integration/opencode', contracts.integration)
-      .then((r) => {
-        if (alive && r.endpoint) setEndpoint(r.endpoint);
-      })
-      .catch(() => {});
-    readApi('/api/history/metrics?hours=1', array(contracts.host))
-      .then((r) => {
-        if (alive) setSamples(r);
-      })
-      .catch(() => {});
+    // Operational readings are cheap and time-sensitive. The large inventory
+    // payloads only need a slower fallback; writes and job completions refresh
+    // the affected slices immediately.
+    const poll = () => {
+      due('status', 1800);
+      due(
+        'jobs',
+        busyJobCount.current || currentPage.current === 'activity'
+          ? 1800
+          : 9000,
+      );
+      due('models', 29000);
+      due('runtimes', 29000);
+    };
+    const wake = () => {
+      if (document.visibilityState === 'hidden') return;
+      void fetchSlice('status', false);
+      void fetchSlice('jobs', false);
+      if (currentPage.current === 'models') void fetchSlice('models', false);
+      if (currentPage.current === 'settings')
+        void fetchSlice('runtimes', false);
+    };
+    void fetchSlice('status', false);
+    const warm = window.setTimeout(poll, 400);
+    const timer = window.setInterval(poll, 1000);
+    window.addEventListener('online', wake);
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
+    const sequences = seq.current;
+    const controllers = inFlight.current;
+    const retryIds = retries.current;
+    const failureCounts = failures.current;
     const stream = new EventSource('/api/events/stream');
-    stream.onopen = () => setConnection(true);
-    stream.onerror = () => setConnection(false);
+    stream.onopen = () => due('status', 1800);
     stream.addEventListener('telemetry', (e) => {
       try {
         const value: unknown = JSON.parse((e as MessageEvent<string>).data);
         const host = contracts.host(value);
-        setStatus((s) => (s ? { ...s, host } : s));
-        setSamples((s) =>
-          [...s.filter((old) => old.ts !== host.ts), host]
-            .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
-            .slice(-500),
-        );
+        setSlices((s) => {
+          if (!s.status.data) return s;
+          const previous = s.status.data.host;
+          if (
+            (previous.ts ?? 0) > (host.ts ?? 0) ||
+            (previous.ts === host.ts && previous.stale === host.stale)
+          )
+            return s;
+          return {
+            ...s,
+            status: { ...s.status, data: { ...s.status.data, host } },
+          };
+        });
+        if (currentPage.current === 'hardware')
+          setSamples((s) =>
+            s.at(-1)?.ts === host.ts
+              ? s
+              : [...s.filter((old) => old.ts !== host.ts), host]
+                  .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
+                  .slice(-500),
+          );
       } catch {
-        setFetchError(
-          'Received invalid telemetry. Waiting for a valid update.',
-        );
+        // Malformed telemetry: the next sample recovers; never mask registry data.
       }
     });
+    const seen = new Set<number>();
+    let batch: OperationEvent[] = [];
+    let frame = 0;
     stream.addEventListener('operation', (e) => {
       let event: OperationEvent;
       try {
         const value: unknown = JSON.parse((e as MessageEvent<string>).data);
         event = contracts.operationEvent(value);
       } catch {
-        setFetchError('Received an invalid event. Refresh to reconnect.');
         return;
       }
-      setEvents((s) =>
-        s.some((old) => old.seq === event.seq)
-          ? s
-          : [event, ...s].slice(0, 200),
-      );
+      if (seen.has(event.seq)) return;
+      seen.add(event.seq);
+      if (seen.size > 600) seen.delete(seen.values().next().value!);
+      batch.push(event);
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const next = batch.reverse();
+          batch = [];
+          setEvents((s) => [...next, ...s].slice(0, 200));
+          if (
+            next.some(
+              (event) => event.kind === 'state' || event.kind === 'deployment',
+            )
+          )
+            due('status', 500);
+          if (next.some((event) => event.kind === 'job')) due('jobs', 500);
+        });
     });
     return () => {
-      alive = false;
+      clearTimeout(warm);
       clearInterval(timer);
+      cancelAnimationFrame(frame);
+      window.removeEventListener('online', wake);
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', wake);
+      for (const key of SLICE_KEYS) {
+        sequences[key]++;
+        controllers[key]?.abort();
+        delete controllers[key];
+        window.clearTimeout(retryIds[key]);
+        delete retryIds[key];
+        delete failureCounts[key];
+      }
       stream.close();
     };
-  }, [refresh]);
+  }, [fetchSlice]);
+  useEffect(() => {
+    if (page === 'models')
+      void fetchSlice(route[1] === 'downloads' ? 'jobs' : 'models', false);
+    if (page === 'settings' && (!route[1] || route[1] === 'engines'))
+      void fetchSlice('runtimes', false);
+    if (page === 'activity') void fetchSlice('jobs', false);
+    if (page === 'deployments' && route[2] === 'configuration') {
+      void fetchSlice('models', false);
+      void fetchSlice('runtimes', false);
+    }
+  }, [fetchSlice, page, route]);
   useEffect(() => {
     setQuery('');
     document.title =
@@ -277,67 +528,74 @@ export default function App() {
       setNotice('');
     }
   }, [notice]);
-  const revisionId = modal?.type === 'revisions' ? modal.row.id : undefined;
-  useEffect(() => {
-    if (!revisionId) return;
-    let alive = true;
-    readApi(`/api/profiles/${revisionId}/revisions`, array(contracts.profile))
-      .then((value) => {
-        if (alive)
-          setModal((current) =>
-            current?.type === 'revisions' ? { ...current, value } : current,
-          );
-      })
-      .catch((e) => {
-        if (alive) setModalError(message(e));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [revisionId]);
+  const modalOrigin = useRef<HTMLElement | null>(null);
   const open = (value: ModalState | null) => {
+    if (value && !modal && document.activeElement instanceof HTMLElement)
+      modalOrigin.current = document.activeElement;
     setModalError('');
+    setRevisionConflict(false);
     setModal(value);
   };
   const close = () => {
     if (!busy) open(null);
   };
-  const reload = () =>
-    refresh().catch(() =>
-      setFetchError('Could not refresh. Displayed data may be out of date.'),
-    );
-  const completed = (text = '') => {
+  useEffect(() => {
+    if (modal || !modalOrigin.current) return;
+    const target = modalOrigin.current;
+    modalOrigin.current = null;
+    const frame = requestAnimationFrame(() => {
+      if (target.isConnected && document.activeElement === document.body)
+        target.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [modal]);
+  // Refresh a subset of the registry slices. A missing set is a full refresh
+  // (used by the global "Retry"); the 5 s polling fallback covers the rest.
+  const refreshSlices = useCallback(
+    async (invalidates?: SliceKey[]): Promise<void> => {
+      await Promise.all(
+        (invalidates ?? SLICE_KEYS).map((key) => fetchSlice(key)),
+      );
+    },
+    [fetchSlice],
+  );
+  const completed = (text = '', invalidates?: SliceKey[]) => {
     open(null);
     if (text) setNotice(text);
-    void reload();
+    void refreshSlices(invalidates);
   };
   async function perform<T>(
     action: () => Promise<T>,
     text = '',
     dismiss = true,
+    invalidates?: SliceKey[],
+    suppressError?: (detail: string) => boolean,
   ): Promise<T | null> {
     setBusy(true);
     setModalError('');
     try {
       const result = await action();
-      if (dismiss) completed(text);
+      if (dismiss) completed(text, invalidates);
       else {
         if (text) setNotice(text);
-        void reload();
+        void refreshSlices(invalidates);
       }
       return result;
     } catch (e) {
-      setModalError(message(e));
+      const detail = message(e);
+      if (suppressError && suppressError(detail)) return null;
+      setModalError(detail);
       return null;
     } finally {
       setBusy(false);
     }
   }
-  const deployments = data.deployments || [],
-    jobs = data.jobs || [],
+  const status = slices.status.data,
+    deployments = status?.deployments ?? [],
+    jobs = slices.jobs.data,
     host: HostSnapshot = status?.host || { gpus: [] };
   const serving: ServingDeployment[] =
-    data.serving ||
+    status?.serving_deployments ||
     deployments.map((d) => ({
       ...d,
       multi_model: false,
@@ -345,9 +603,79 @@ export default function App() {
       member_ids: [d.id],
       inflight: status?.deployments.find((m) => m.id === d.id)?.inflight || 0,
     }));
-  const enabled = serving.filter((d) => d.enabled),
-    inactive = serving.filter((d) => !d.enabled),
-    running = deployments.filter((d) => d.state === 'READY');
+  const configured = deployments.map((d) => ({
+    ...d,
+    multi_model: false as const,
+    members: [d],
+    member_ids: [d.id],
+  }));
+  const pools = serving.filter((d): d is DeploymentSet => d.multi_model);
+  const enabledModels = deployments.filter((d) => d.enabled);
+  const disabledModels = deployments.filter((d) => !d.enabled);
+  const modelStates = deployments.map((model) =>
+    deploymentPresentation(model, runtimeOwner(model, pools)),
+  );
+  const modelCounts = {
+    listed: modelStates.filter((model) => model.published).length,
+    loaded: modelStates.filter((model) => model.memory === 'Loaded').length,
+  };
+  // Load errors stay with the missing data. A failed background read does
+  // not unmount a last-good page, discard its draft, or notify the whole app.
+  const pageKeys: Record<string, SliceKey[]> = {
+    overview: ['status'],
+    hardware: ['status'],
+    models:
+      route[1] === 'downloads'
+        ? ['jobs']
+        : ['repo', 'discover'].includes(route[1])
+          ? []
+          : ['models'],
+    deployments:
+      route[2] === 'configuration'
+        ? ['status', 'models', 'runtimes']
+        : ['status'],
+    connections: ['status'],
+    activity: route[1] === 'requests' ? [] : ['jobs'],
+    settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
+  };
+  const pageName = navigation.find((n) => n.id === page)?.label || 'Workspace';
+  const missing = (pageKeys[page] || []).filter(
+    (key) => slices[key].updatedAt === null,
+  );
+  const pagePending = missing.length > 0;
+  const pageRecovering = missing.some((key) => slices[key].error);
+  const pageStale =
+    !pagePending && (pageKeys[page] || []).some((key) => slices[key].error);
+  const hardwareStale =
+    (page === 'overview' || page === 'hardware') && host.stale;
+  const reconnecting = Boolean(
+    pageRecovering || pageStale || slices.status.error,
+  );
+  const syncMessage = pageRecovering
+    ? 'Reconnecting automatically'
+    : pagePending
+      ? 'Loading this view'
+      : pageStale
+        ? 'Showing last update · reconnecting'
+        : reconnecting
+          ? 'Reconnecting automatically'
+          : hardwareStale
+            ? 'Hardware readings are catching up'
+            : 'Up to date';
+  const syncTone =
+    reconnecting || hardwareStale
+      ? 'caution'
+      : pagePending
+        ? undefined
+        : 'online';
+  const data: Registry = {
+    models: slices.models.data,
+    runtimes: slices.runtimes.data,
+    deployments,
+    jobs,
+    host: status?.host ? [status.host] : [],
+    ...(status?.serving_deployments ? { serving } : {}),
+  };
   function edit<K extends keyof import('./types').EditableSourceMap>(
     kind: K,
     row?: import('./types').EditableSourceMap[K],
@@ -369,23 +697,7 @@ export default function App() {
       return;
     }
     let editor: import('./types').EditorState;
-    if (kind === 'profiles') {
-      const value = editable(
-        kind,
-        row ? contracts.profile(row) : undefined,
-        clone,
-      );
-      if (!row) {
-        value.artifact_id = data.models?.[0]?.id || '';
-        value.runtime_id = data.runtimes?.[0]?.id || '';
-        for (const [key, field] of Object.entries(
-          data.runtimes?.[0]?.capabilities?.schema || {},
-        )) {
-          if (field.default !== undefined) value.config[key] = field.default;
-        }
-      }
-      editor = { kind, value };
-    } else if (kind === 'runtimes') {
+    if (kind === 'runtimes') {
       editor = {
         kind,
         value: editable(kind, row ? contracts.runtime(row) : undefined, clone),
@@ -427,8 +739,6 @@ export default function App() {
   const actions = {
     edit,
     inspect,
-    revisions: (row: Profile) =>
-      open({ type: 'revisions', title: row.name + ' revisions', row }),
     load: (
       kind: import('./types').LaunchKind,
       row: import('./types').LaunchTarget,
@@ -436,11 +746,9 @@ export default function App() {
       open({
         type: 'launch',
         kind:
-          kind === 'deployments' && data.serving
-            ? 'serving-deployments'
-            : kind === 'serving-deployments' && !data.serving
-              ? 'deployments'
-              : kind,
+          kind === 'serving-deployments' && !data.serving
+            ? 'deployments'
+            : kind,
         row,
       }),
     stop: (
@@ -450,28 +758,76 @@ export default function App() {
       open({
         type: 'stop',
         kind:
-          kind === 'deployments' && data.serving
-            ? 'serving-deployments'
-            : kind === 'serving-deployments' && !data.serving
-              ? 'deployments'
-              : kind,
+          kind === 'serving-deployments' && !data.serving
+            ? 'deployments'
+            : kind,
         row,
       }),
     enable: (row: import('./types').LaunchTarget, enabled: boolean) =>
       open({ type: 'enable', row, enabled }),
   };
-  const newDeployment = (modelId?: string) => {
-    if (!data.models?.length) {
-      go('models');
-      return;
+  const [suspendedWizard, setSuspendedWizard] = useState<{
+    type: 'wizard';
+    modelId?: string;
+    poolId?: string;
+  } | null>(null);
+  const [engineDetour, setEngineDetour] = useState<{
+    returnTo: string;
+    recipeId?: string;
+    target?: 'model';
+  } | null>(null);
+  const resumePool = useCallback(() => {
+    if (!engineDetour) return;
+    go(engineDetour.returnTo);
+    setModalError('');
+    setModal(
+      engineDetour.target === 'model' && suspendedWizard
+        ? suspendedWizard
+        : { type: 'pool-wizard' },
+    );
+    if (engineDetour.target === 'model') {
+      setSuspendedWizard(null);
+      void refreshSlices(['runtimes', 'status']);
     }
-    open({ type: 'deployment-set', modelId });
+    setEngineDetour(null);
+  }, [engineDetour, refreshSlices, suspendedWizard]);
+  useEffect(() => {
+    if (
+      engineDetour?.recipeId &&
+      slices.runtimes.data.some(
+        (runtime) => runtime.managed?.recipe_id === engineDetour.recipeId,
+      )
+    ) {
+      resumePool();
+      setNotice('Engine installed. Continue setup.');
+    }
+  }, [engineDetour, slices.runtimes.data, resumePool]);
+  const [deploymentWorkspace, setDeploymentWorkspace] = useState(false);
+  const newDeployment = (modelId?: string, poolId?: string) => {
+    if (slices.models.updatedAt === null) void fetchSlice('models', false);
+    if (slices.runtimes.updatedAt === null) void fetchSlice('runtimes', false);
+    setDeploymentWorkspace(false);
+    open({ type: 'wizard', modelId, poolId });
   };
+  const stopOwner =
+    modal?.type === 'stop' && 'artifact_id' in modal.row
+      ? runtimeOwner(modal.row, pools)
+      : undefined;
+  const stoppingModels =
+    modal?.type === 'stop'
+      ? stopOwner
+        ? deployments.filter((row) => stopOwner.member_ids.includes(row.id))
+        : 'members' in modal.row
+          ? modal.row.members
+          : [modal.row]
+      : [];
+  const newPool = () => open({ type: 'pool-wizard' });
   const depView = route[1] === 'disabled' ? 'inactive' : route[1] || 'enabled',
     detail =
       page === 'deployments' && !['enabled', 'inactive'].includes(depView);
   const selected = detail
-    ? serving.find((d) => d.id === depView || d.member_ids?.includes(depView))
+    ? configured.find((d) => d.id === depView) ||
+      serving.find((d) => d.id === depView)
     : undefined;
   const modelTab =
     route[1] === 'discover'
@@ -479,6 +835,22 @@ export default function App() {
       : route[1] === 'downloads'
         ? 'Downloads'
         : 'Installed';
+  // Addressable repository page: /models/repo/<repo>[?revision=&returnTo=]
+  const repoRoute = page === 'models' && route[1] === 'repo',
+    repo = repoRoute ? route.slice(2).join('/') : '',
+    repoRevision = repoRoute ? hashQuery.revision || '' : '',
+    repoReturnTo = repoRoute ? hashQuery.returnTo || 'models' : 'models';
+  const onRepoJobFinished = useCallback(
+    (_repo: string) => {
+      void refreshSlices(['jobs', 'models']);
+    },
+    [refreshSlices],
+  );
+  const connect = (modelAlias?: string) =>
+    go(
+      'connections' +
+        (modelAlias ? '?model=' + encodeURIComponent(modelAlias) : ''),
+    );
   const activityTab = route[1] === 'requests' ? 'Requests' : 'Events';
   const settingsTab = ['engines', 'host', 'history', 'recovery'].includes(
     route[1],
@@ -494,8 +866,34 @@ export default function App() {
     if (page === 'deployments' && route[2] === 'policy')
       go(`deployments/${route[1]}/configuration`);
   }, [page, route]);
+
+  const finishedJobs = useRef<Record<string, string>>({});
+  useEffect(() => {
+    const current: Record<string, string> = {};
+    const affected: SliceKey[] = [];
+    for (const job of jobs) {
+      current[job.id] = job.state;
+      const prev = finishedJobs.current[job.id];
+      if (
+        prev !== undefined &&
+        BUSY_STATES.includes(prev) &&
+        !BUSY_STATES.includes(job.state)
+      ) {
+        affected.push(...completedJobSlices(job));
+      }
+    }
+    for (const [id, state] of Object.entries(finishedJobs.current)) {
+      if (BUSY_STATES.includes(state) && !(id in current)) {
+        affected.push(...SLICE_KEYS);
+      }
+    }
+    const unique = [...new Set(affected)];
+    if (unique.length) void refreshSlices(unique);
+    finishedJobs.current = current;
+  }, [jobs, refreshSlices]);
   return (
     <SidebarProvider>
+      {applyConfirmation}
       <a
         className="skip-link"
         href="#main"
@@ -517,9 +915,11 @@ export default function App() {
           <MainNavigation page={page} busyCount={busyJobs.length} />
         </SidebarContent>
         <SidebarFooter>
-          <div className="connection" role="status">
-            <i className={connection && !fetchError ? 'online' : ''} />
-            {connection && !fetchError ? 'Connected' : 'Reconnecting'}
+          <div className="connection" role="status" aria-label="Data freshness">
+            <i aria-hidden="true" className={syncTone} />
+            <span className="truncate" title={syncMessage}>
+              {syncMessage}
+            </span>
           </div>
         </SidebarFooter>
       </Sidebar>
@@ -532,547 +932,709 @@ export default function App() {
           </a>
         </div>
         <div className="mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-20 sm:p-6 lg:p-10">
-          {fetchError && (
-            <Alert variant="destructive" className="mb-5" role="alert">
-              <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
-                {fetchError}
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => void reload()}
-                >
-                  Retry
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-          {!detail && (
-            <div className="page-head">
-              <h1>
-                {navigation.find((n) => n.id === page)?.label ||
-                  'Page not found'}
-              </h1>
-              <div className="actions">
-                {page === 'overview' && (
-                  <Button
-                    variant="outline"
-                    type="button"
-                    onClick={() => open({ type: 'connect' })}
-                  >
-                    Connect client <ArrowUpRight size={16} />
-                  </Button>
-                )}
-                {page === 'models' && (
-                  <Button
-                    variant="outline"
-                    type="button"
-                    onClick={() => open({ type: 'local-model', path: '' })}
-                  >
-                    <Plus size={16} />
-                    Add from File
-                  </Button>
-                )}
-                {page === 'deployments' && (
-                  <Button
-                    variant="default"
-                    type="button"
-                    onClick={() => newDeployment()}
-                  >
-                    <Plus size={16} />
-                    New deployment
-                  </Button>
-                )}
+          {modal?.type === 'wizard' &&
+            (slices.models.updatedAt === null ||
+              slices.runtimes.updatedAt === null) && (
+              <div role="status" className="mb-4 text-sm text-muted-foreground">
+                {slices.models.error || slices.runtimes.error
+                  ? 'Waiting for deployment inventory · retrying automatically'
+                  : 'Loading models and engines for deployment…'}
               </div>
-            </div>
-          )}
-          {loading ? (
-            <div
-              role="status"
-              aria-label="Loading workspace"
-              className="flex flex-col gap-5"
-            >
-              <Skeleton className="h-28 w-full" />
-              <Skeleton className="h-72 w-full" />
-              <span className="sr-only">Loading workspace…</span>
-            </div>
-          ) : (
+            )}
+          {(modal?.type === 'wizard' || suspendedWizard) &&
+            slices.models.updatedAt !== null &&
+            slices.runtimes.updatedAt !== null && (
+              <DeploymentWizard
+                data={data}
+                workspace={deploymentWorkspace}
+                openWorkspace={() => setDeploymentWorkspace(true)}
+                modelId={
+                  modal?.type === 'wizard'
+                    ? modal.modelId
+                    : suspendedWizard?.modelId
+                }
+                poolId={
+                  modal?.type === 'wizard'
+                    ? modal.poolId
+                    : suspendedWizard?.poolId
+                }
+                suspended={modal?.type !== 'wizard'}
+                close={() => {
+                  setSuspendedWizard(null);
+                  close();
+                }}
+                acquireModel={(local) => {
+                  if (modal?.type === 'wizard') setSuspendedWizard(modal);
+                  close();
+                  go(local ? 'models' : 'models/discover');
+                  if (local) open({ type: 'local-model', path: '' });
+                }}
+                installEngine={() => {
+                  if (modal?.type === 'wizard') setSuspendedWizard(modal);
+                  setEngineDetour({
+                    returnTo: window.location.hash.slice(2) || 'deployments',
+                    target: 'model',
+                  });
+                  close();
+                  go('settings/engines');
+                }}
+                created={(row) => {
+                  setSuspendedWizard(null);
+                  completed(
+                    'Deployment created',
+                    affectedSlices('deployments'),
+                  );
+                  go('deployments/' + row.id);
+                }}
+              />
+            )}
+          {!(modal?.type === 'wizard' && deploymentWorkspace) && (
             <>
-              {host.pressure && (
-                <Alert variant="destructive" className="mb-5" role="alert">
-                  <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
-                    Low memory headroom. Review running deployments.
-                  </AlertDescription>
-                </Alert>
-              )}
-              {page === 'overview' && (
-                <>
-                  <div className="section-heading">
-                    <h2>Deployments</h2>
-                    <a href="#/deployments">
-                      View all <ArrowUpRight size={14} />
-                    </a>
-                  </div>
-                  <Card className="mb-5 min-w-0 gap-0 p-0">
-                    <CardContent className="p-0">
-                      {enabled.length ? (
-                        <ServingTable
-                          rows={enabled}
-                          host={host}
-                          actions={actions}
-                          compact
-                        />
-                      ) : (
-                        <Empty
-                          title={
-                            data.models?.length
-                              ? 'No enabled deployments'
-                              : 'Add your first model'
+              {!detail &&
+                !(
+                  page === 'models' &&
+                  (route[1] === 'repo' ||
+                    (route[1] === 'installed' && route[2]))
+                ) && (
+                  <div className="page-head">
+                    <h1>
+                      {navigation.find((n) => n.id === page)?.label ||
+                        'Page not found'}
+                    </h1>
+                    <div className="actions">
+                      {page === 'models' && (
+                        <Button
+                          variant="outline"
+                          type="button"
+                          onClick={() =>
+                            open({ type: 'local-model', path: '' })
                           }
                         >
+                          <Plus size={16} />
+                          Add from File
+                        </Button>
+                      )}
+                      {page === 'deployments' && (
+                        <>
                           <Button
                             variant="default"
                             type="button"
-                            onClick={() =>
-                              data.models?.length
-                                ? newDeployment()
-                                : go('models/discover')
-                            }
+                            onClick={() => newDeployment()}
                           >
-                            {data.models?.length
-                              ? 'Create deployment'
-                              : 'Discover models'}
+                            <Plus data-icon="inline-start" />
+                            Deploy model
                           </Button>
-                          {!data.models?.length && (
-                            <Button
-                              variant="outline"
-                              type="button"
-                              onClick={() =>
-                                open({ type: 'local-model', path: '' })
-                              }
-                            >
-                              <Plus size={16} />
-                              Add from File
-                            </Button>
-                          )}
-                        </Empty>
+                        </>
                       )}
-                    </CardContent>
-                  </Card>
-                  <div className="stats">
-                    {(host.gpus || []).map((g, index: number) => (
-                      <Card
-                        className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3"
-                        key={g.index ?? index}
-                      >
-                        <CardHeader className="p-0 pb-3">
-                          <CardDescription>
-                            {host.gpus?.length && host.gpus.length > 1
-                              ? `GPU ${g.index ?? index} memory`
-                              : 'GPU memory'}
-                          </CardDescription>
-                        </CardHeader>
-                        <CardContent className="flex flex-col gap-3 p-0">
-                          <strong>
-                            {memory(g.used_mib)}{' '}
-                            <small>/ {memory(g.total_mib)}</small>
-                          </strong>
-                          {g.used_mib != null &&
-                            g.total_mib != null &&
-                            g.total_mib > 0 && (
-                              <meter
-                                aria-label={
-                                  'GPU ' + (g.index ?? index) + ' memory used'
-                                }
-                                value={g.used_mib || 0}
-                                max={g.total_mib || 1}
-                              />
-                            )}
-                        </CardContent>
-                      </Card>
-                    ))}
-                    <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-                      <CardHeader className="p-0 pb-3">
-                        <CardDescription>Available models</CardDescription>
-                      </CardHeader>
-                      <CardContent className="flex flex-col gap-3 p-0">
-                        <strong>
-                          {
-                            deployments.filter((d) => d.lifecycle?.serving)
-                              .length
-                          }
-                        </strong>
-                        <small>{running.length} loaded</small>
-                      </CardContent>
-                    </Card>
-                    <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-                      <CardHeader className="p-0 pb-3">
-                        <CardDescription>System RAM</CardDescription>
-                      </CardHeader>
-                      <CardContent className="flex flex-col gap-3 p-0">
-                        <strong>
-                          {typeof host.ram_total_mib === 'number' &&
-                          typeof host.ram_available_mib === 'number'
-                            ? memory(
-                                host.ram_total_mib - host.ram_available_mib,
-                              )
-                            : 'Unavailable'}
-                        </strong>
-                        <small>
-                          {memory(host.ram_available_mib)} available
-                        </small>
-                      </CardContent>
-                    </Card>
+                      {engineDetour && (
+                        <Button
+                          variant="outline"
+                          type="button"
+                          onClick={resumePool}
+                        >
+                          {engineDetour.target === 'model'
+                            ? 'Return to deployment'
+                            : 'Return to pool setup'}
+                        </Button>
+                      )}
+                      {suspendedWizard &&
+                        !engineDetour &&
+                        modal?.type !== 'wizard' && (
+                          <Button
+                            variant="outline"
+                            onClick={() => open(suspendedWizard)}
+                          >
+                            Return to deployment
+                          </Button>
+                        )}
+                    </div>
                   </div>
-                  <LiveResources
-                    host={host}
-                    deployments={deployments}
-                    settings={status?.settings || {}}
-                  />
-                  <div className="section-heading">
-                    <h2>Activity</h2>
-                    <a href="#/activity">
-                      View all <ArrowUpRight size={14} />
-                    </a>
-                  </div>
-                  <Card className="mb-5 min-w-0 gap-0 p-0">
-                    <CardContent className="p-0">
-                      <ActivityFeed
-                        events={events}
-                        jobs={jobs}
-                        limit={4}
-                        deployments={deployments}
-                      />
-                    </CardContent>
-                  </Card>
-                  <ProcessResources
-                    host={host}
-                    deployments={data.deployments || []}
-                  />
-                  <TelemetrySeries
-                    temperatureLimit={status?.settings.temperature_limit}
-                    samples={samples}
-                    deployments={data.deployments || []}
-                    interval={status?.settings.sample_seconds || 2}
-                  />
-                </>
-              )}
-              {page === 'models' && (
+                )}
+              {pagePending ? (
+                <div
+                  role="status"
+                  aria-label={`Loading ${pageName}`}
+                  className="flex flex-col gap-5"
+                >
+                  {pageRecovering && (
+                    <p className="muted">
+                      Couldn’t load {pageName.toLowerCase()} yet. Retrying
+                      automatically.
+                    </p>
+                  )}
+                  <Skeleton className="h-28 w-full" />
+                  <Skeleton className="h-72 w-full" />
+                  <span className="sr-only">Loading {pageName}…</span>
+                </div>
+              ) : (
                 <>
-                  <Tabs
-                    items={['Installed', 'Discover', 'Downloads']}
-                    value={modelTab}
-                    onChange={(t) => go('models/' + t.toLowerCase())}
-                  />
-                  {modelTab === 'Installed' ? (
-                    <ModelLibrary
-                      key={route[2] || 'library'}
-                      data={data}
-                      query={query}
-                      setQuery={setQuery}
-                      create={newDeployment}
-                      inspect={(title, value) =>
-                        open({ type: 'model', title, value })
+                  {host.pressure && (
+                    <Alert variant="destructive" className="mb-5" role="alert">
+                      <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
+                        Low memory headroom. Review running deployments.
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {page === 'overview' && (
+                    <>
+                      {status && (
+                        <OverviewLive
+                          status={status}
+                          metricsDelayed={Boolean(slices.status.error)}
+                        />
+                      )}
+                      <ModelHome
+                        deployments={deployments}
+                        pools={pools}
+                        pendingDownload={pendingFirstDownload(jobs)}
+                        installed={
+                          slices.models.updatedAt === null ||
+                          slices.jobs.updatedAt === null
+                            ? null
+                            : data.models.length > 0
+                        }
+                        actions={actions}
+                        connect={connect}
+                        addFile={() => open({ type: 'local-model', path: '' })}
+                        discover={() => go('models/discover')}
+                        deploy={() => newDeployment()}
+                      />
+                      <div className="mt-6">
+                        <div className="section-heading">
+                          <h2>Activity</h2>
+                          <a href="#/activity">
+                            View all <ArrowUpRight size={14} />
+                          </a>
+                        </div>
+                        <Card className="mb-5 min-w-0 gap-0 p-0">
+                          <CardContent className="p-0">
+                            <ActivityFeed
+                              events={events}
+                              jobs={jobs}
+                              limit={4}
+                              deployments={deployments}
+                            />
+                          </CardContent>
+                        </Card>
+                      </div>
+                    </>
+                  )}
+                  {page === 'hardware' && (
+                    <>
+                      <p className="muted mb-5">
+                        See what is using your machine, including processes
+                        outside Menagerie.
+                      </p>
+                      <div className="stats">
+                        {(host.gpus || []).map((g, index: number) => (
+                          <Card
+                            className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3"
+                            key={g.index ?? index}
+                          >
+                            <CardHeader className="p-0 pb-3">
+                              <CardDescription>
+                                {host.gpus?.length && host.gpus.length > 1
+                                  ? `GPU ${g.index ?? index} memory`
+                                  : 'GPU memory'}
+                              </CardDescription>
+                            </CardHeader>
+                            <CardContent className="flex flex-col gap-3 p-0">
+                              <strong>
+                                {memory(g.used_mib)}{' '}
+                                <small>/ {memory(g.total_mib)}</small>
+                              </strong>
+                              {g.used_mib != null &&
+                                g.total_mib != null &&
+                                g.total_mib > 0 && (
+                                  <meter
+                                    aria-label={
+                                      'GPU ' +
+                                      (g.index ?? index) +
+                                      ' memory used'
+                                    }
+                                    value={g.used_mib || 0}
+                                    max={g.total_mib || 1}
+                                  />
+                                )}
+                            </CardContent>
+                          </Card>
+                        ))}
+                        <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
+                          <CardHeader className="p-0 pb-3">
+                            <CardDescription>System RAM</CardDescription>
+                          </CardHeader>
+                          <CardContent className="flex flex-col gap-3 p-0">
+                            <strong>
+                              {typeof host.ram_total_mib === 'number' &&
+                              typeof host.ram_available_mib === 'number'
+                                ? memory(
+                                    host.ram_total_mib - host.ram_available_mib,
+                                  )
+                                : 'Unavailable'}
+                            </strong>
+                            <small>
+                              {memory(host.ram_available_mib)} available
+                            </small>
+                          </CardContent>
+                        </Card>
+                      </div>
+                      <LiveResources
+                        host={host}
+                        deployments={deployments}
+                        settings={status?.settings || {}}
+                      />
+                      <ProcessResources
+                        host={host}
+                        deployments={data.deployments || []}
+                      />
+                      <TelemetrySeries
+                        temperatureLimit={status?.settings.temperature_limit}
+                        samples={host.ts ? [...samples, host] : samples}
+                        deployments={data.deployments || []}
+                        interval={status?.settings.sample_seconds || 2}
+                      />
+                    </>
+                  )}
+                  {page === 'models' && route[1] === 'repo' && (
+                    <RepositoryPage
+                      key={repo}
+                      repo={repo}
+                      revision={repoRevision}
+                      returnTo={repoReturnTo}
+                      jobs={jobs}
+                      initialSection={
+                        hashQuery.view === 'about' ? 'About' : 'Files'
                       }
-                      addFromFile={() =>
-                        open({ type: 'local-model', path: '' })
-                      }
-                      discover={() => go('models/discover')}
-                    />
-                  ) : modelTab === 'Downloads' ? (
-                    <Downloads jobs={jobs} models={data.models} />
-                  ) : (
-                    <ModelCatalog
-                      api={api}
-                      queued={() => {
-                        setNotice('Download queued');
-                        void reload();
-                      }}
+                      installed={data.models
+                        .filter(
+                          (m) =>
+                            m.repo === repo &&
+                            (!repoRevision ||
+                              m.source_revision === repoRevision),
+                        )
+                        .map(({ id, name }) => ({ id, name }))}
+                      onJobFinished={onRepoJobFinished}
                     />
                   )}
-                </>
-              )}
-              {page === 'deployments' &&
-                (detail ? (
-                  selected ? (
-                    selected.multi_model ? (
-                      <MultiDeploymentDetail
-                        key={selected.id}
-                        d={selected}
-                        tab={
-                          [
-                            'configuration',
-                            'requests',
-                            'policy',
-                            'activity',
-                            'logs',
-                          ].includes(route[2])
-                            ? titleCase(route[2])
-                            : 'Models'
-                        }
-                        data={data}
-                        host={host}
-                        actions={actions}
-                        events={events}
-                        saved={() => void reload()}
-                      />
-                    ) : (
-                      <DeploymentDetail
-                        key={selected.id}
-                        d={selected}
-                        tab={
-                          [
-                            'configuration',
-                            'requests',
-                            'activity',
-                            'logs',
-                          ].includes(route[2])
-                            ? titleCase(route[2])
-                            : 'Overview'
-                        }
-                        data={data}
-                        host={host}
-                        inflight={selected.inflight || 0}
-                        actions={actions}
-                        events={events}
-                        saved={() => void reload()}
-                      />
-                    )
-                  ) : (
-                    <Empty title="Deployment not found">
-                      <Button
-                        nativeButton={false}
-                        variant="outline"
-                        render={<a href="#/deployments" />}
-                      >
-                        Back to deployments
-                      </Button>
-                    </Empty>
-                  )
-                ) : (
-                  <>
-                    <Tabs
-                      items={[
-                        `Enabled (${enabled.length})`,
-                        `Disabled (${inactive.length})`,
-                      ]}
-                      value={
-                        depView === 'inactive'
-                          ? `Disabled (${inactive.length})`
-                          : `Enabled (${enabled.length})`
-                      }
-                      onChange={(t) =>
-                        go('deployments/' + t.split(' ')[0].toLowerCase())
-                      }
-                    />
-                    <Input
-                      className="search"
-                      type="search"
-                      aria-label="Search deployments"
-                      placeholder="Search deployments…"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                    <Card className="mb-5 min-w-0 gap-0 p-0">
-                      <CardContent className="p-0">
-                        {(depView === 'inactive' ? inactive : enabled)
-                          .length ? (
-                          <ServingTable
-                            rows={(depView === 'inactive'
-                              ? inactive
-                              : enabled
-                            ).filter((d) =>
-                              (
-                                d.name +
-                                ' ' +
-                                (d.members || [d])
-                                  .map((m) => m.alias + ' ' + m.name)
-                                  .join(' ')
+                  {page === 'models' && route[1] !== 'repo' && (
+                    <>
+                      {!(route[1] === 'installed' && route[2]) && (
+                        <Tabs
+                          items={['Installed', 'Discover', 'Downloads']}
+                          value={modelTab}
+                          onChange={(t) => go('models/' + t.toLowerCase())}
+                        />
+                      )}
+                      {modelTab === 'Installed' ? (
+                        <ModelLibrary
+                          selectedId={route[2]}
+                          data={data}
+                          query={query}
+                          setQuery={setQuery}
+                          create={newDeployment}
+                          inspect={(title, value) =>
+                            open({ type: 'model', title, value })
+                          }
+                          addFromFile={() =>
+                            open({ type: 'local-model', path: '' })
+                          }
+                          discover={() => go('models/discover')}
+                          removed={() => void refreshSlices(['models'])}
+                        />
+                      ) : modelTab === 'Downloads' ? (
+                        <Downloads
+                          jobs={jobs}
+                          models={data.models}
+                          deployments={data.deployments}
+                          deploy={newDeployment}
+                          discover={() => go('models/discover')}
+                          retry={async (id) => {
+                            await api(
+                              `/api/downloads/${encodeURIComponent(id)}/retry`,
+                              {},
+                            );
+                            await refreshSlices(['jobs']);
+                          }}
+                        />
+                      ) : (
+                        <ModelCatalog
+                          host={host}
+                          settings={status?.settings}
+                          api={api}
+                          catalog={catalog}
+                          queued={() => {
+                            void refreshSlices(['jobs']);
+                            toast.success('Download queued', {
+                              action: {
+                                label: 'View downloads',
+                                onClick: () => go('models/downloads'),
+                              },
+                            });
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
+                  {page === 'deployments' &&
+                    (detail ? (
+                      selected ? (
+                        selected.multi_model ? (
+                          <MultiDeploymentDetail
+                            key={selected.id}
+                            d={selected}
+                            tab={
+                              [
+                                'configuration',
+                                'requests',
+                                'policy',
+                                'activity',
+                                'logs',
+                              ].includes(route[2])
+                                ? titleCase(route[2])
+                                : 'Models'
+                            }
+                            data={data}
+                            host={host}
+                            metricsDelayed={Boolean(slices.status.error)}
+                            actions={actions}
+                            events={events}
+                            saved={() =>
+                              void refreshSlices(
+                                affectedSlices('deployment_set'),
                               )
+                            }
+                          />
+                        ) : (
+                          <DeploymentDetail
+                            key={selected.id}
+                            d={selected}
+                            tab={
+                              [
+                                'configuration',
+                                'requests',
+                                'activity',
+                                'logs',
+                              ].includes(route[2])
+                                ? titleCase(route[2])
+                                : 'Overview'
+                            }
+                            data={data}
+                            host={host}
+                            metricsDelayed={Boolean(slices.status.error)}
+                            actions={actions}
+                            connect={connect}
+                            events={events}
+                            saved={() =>
+                              void refreshSlices(affectedSlices('deployments'))
+                            }
+                          />
+                        )
+                      ) : (
+                        <Empty title="Deployment not found">
+                          <Button
+                            nativeButton={false}
+                            variant="outline"
+                            render={<a href="#/deployments" />}
+                          >
+                            Back to deployments
+                          </Button>
+                        </Empty>
+                      )
+                    ) : (
+                      <>
+                        {deployments.length > 0 && (
+                          <p
+                            className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-sm muted"
+                            aria-label="Deployment summary"
+                          >
+                            <span>
+                              <strong className="text-foreground">
+                                {modelCounts.listed}
+                              </strong>{' '}
+                              listed for clients
+                            </span>
+                            <span>
+                              <strong className="text-foreground">
+                                {modelCounts.loaded}
+                              </strong>{' '}
+                              loaded in memory
+                            </span>
+                          </p>
+                        )}
+                        <Tabs
+                          items={[
+                            `Enabled (${enabledModels.length})`,
+                            `Disabled (${disabledModels.length})`,
+                          ]}
+                          value={
+                            depView === 'inactive'
+                              ? `Disabled (${disabledModels.length})`
+                              : `Enabled (${enabledModels.length})`
+                          }
+                          onChange={(t) =>
+                            go('deployments/' + t.split(' ')[0].toLowerCase())
+                          }
+                        />
+                        <Input
+                          className="search"
+                          type="search"
+                          aria-label="Search configured models"
+                          placeholder="Search models…"
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                        />
+                        {(depView === 'inactive'
+                          ? disabledModels
+                          : enabledModels
+                        ).filter((model) =>
+                          `${model.name} ${model.alias} ${clientModelId(model)}`
+                            .toLowerCase()
+                            .includes(query.toLowerCase()),
+                        ).length ? (
+                          <ConfiguredModels
+                            rows={(depView === 'inactive'
+                              ? disabledModels
+                              : enabledModels
+                            ).filter((model) =>
+                              `${model.name} ${model.alias} ${clientModelId(model)}`
                                 .toLowerCase()
                                 .includes(query.toLowerCase()),
                             )}
-                            host={host}
+                            pools={pools}
+                            connect={connect}
                             actions={actions}
                           />
                         ) : (
                           <Empty
                             title={
-                              depView === 'inactive'
-                                ? 'No inactive deployments'
-                                : 'No enabled deployments'
+                              query
+                                ? 'No matching models'
+                                : deployments.length
+                                  ? depView === 'inactive'
+                                    ? 'No disabled models'
+                                    : 'No enabled models'
+                                  : 'Set up your first model'
                             }
-                          />
+                          >
+                            <Button
+                              variant="default"
+                              type="button"
+                              onClick={() => newDeployment()}
+                            >
+                              Deploy model
+                            </Button>
+                          </Empty>
                         )}
-                      </CardContent>
-                    </Card>
-                  </>
-                ))}
-              {page === 'activity' && (
-                <ActivityPage
-                  tab={activityTab}
-                  jobs={jobs}
-                  events={events}
-                  deployments={deployments}
-                />
-              )}
-              {page === 'settings' && (
-                <SettingsPage
-                  tab={settingsTab}
-                  data={data}
-                  status={status}
-                  actions={actions}
-                  savePolicy={async (value) => {
-                    await api('/api/settings', value);
-                    await refresh();
-                  }}
-                  purge={() => open({ type: 'purge', days: 7 })}
-                  backup={() => open({ type: 'backup' })}
-                  install={() => open({ type: 'source' })}
-                  pull={() =>
-                    open({
-                      type: 'edit',
-                      kind: 'runtimes',
-                      pull: true,
-                      value: {
-                        ...editable('runtimes'),
-                        name: 'vLLM container',
-                        engine: 'vllm',
-                        execution_kind: 'docker',
-                      },
-                    })
-                  }
-                />
+                        <details className="mt-5">
+                          <summary>Advanced: runtime pools</summary>
+                          <p className="muted">
+                            Shared engine, device and restart settings.
+                            Unloading a pool affects all of its models.
+                          </p>
+                          <Button
+                            variant="outline"
+                            type="button"
+                            onClick={() => newPool()}
+                          >
+                            New pool
+                          </Button>
+                          {pools.map((pool) => (
+                            <PoolSection
+                              key={pool.id}
+                              d={pool}
+                              data={data}
+                              host={host}
+                              actions={actions}
+                              changed={(text) => completed(text, ['status'])}
+                            />
+                          ))}
+                        </details>
+                      </>
+                    ))}
+                  {page === 'connections' && (
+                    <Connections
+                      key={hashQuery.model ?? ''}
+                      endpoint={status?.gateway_url ?? ''}
+                      deployments={deployments}
+                      modelAlias={hashQuery.model}
+                    />
+                  )}
+                  {page === 'activity' && (
+                    <ActivityPage
+                      tab={activityTab}
+                      jobs={jobs}
+                      events={events}
+                      deployments={deployments}
+                    />
+                  )}
+                  {page === 'settings' && (
+                    <SettingsPage
+                      engineQueued={(recipeId) =>
+                        setEngineDetour((current) =>
+                          current ? { ...current, recipeId } : null,
+                        )
+                      }
+                      tab={settingsTab}
+                      data={data}
+                      status={status}
+                      actions={actions}
+                      savePolicy={async (value) => {
+                        await api('/api/settings', value);
+                        await refresh();
+                      }}
+                      purge={() => open({ type: 'purge', days: 7 })}
+                      backup={() => open({ type: 'backup' })}
+                      install={() => open({ type: 'source' })}
+                      pull={() =>
+                        open({
+                          type: 'edit',
+                          kind: 'runtimes',
+                          pull: true,
+                          value: {
+                            ...editable('runtimes'),
+                            name: 'vLLM container',
+                            engine: 'vllm',
+                            execution_kind: 'docker',
+                          },
+                        })
+                      }
+                    />
+                  )}
+                </>
               )}
             </>
           )}
           {busyJobs.length > 0 && (
-            <a className="operation-indicator" href="#/activity/events">
-              <RefreshCw size={14} className="spin" />
-              {busyJobs.length === 1
-                ? busyJobs[0].name
-                : `${busyJobs.length} operations running`}
-              <ArrowUpRight size={14} />
-            </a>
+            <div
+              className="operation-notifications"
+              aria-label="Operations running"
+            >
+              {busyJobs.map((job) => (
+                <a
+                  key={job.id}
+                  className="operation-indicator"
+                  href="#/activity/events"
+                >
+                  <RefreshCw
+                    size={14}
+                    className={job.state === 'RUNNING' ? 'spin' : undefined}
+                  />
+                  {job.name}
+                  <ArrowUpRight size={14} />
+                </a>
+              ))}
+            </div>
           )}
         </div>
       </SidebarInset>
-      {modal?.type === 'wizard' && (
-        <DeploymentWizard
-          data={data}
-          modelId={modal.modelId}
-          close={close}
-          setupEngine={() => {
-            close();
-            go('settings/engines');
-          }}
-          created={(row, load) => {
-            void reload();
-            go('deployments/' + row.id);
-            open(load ? { type: 'launch', kind: 'deployments', row } : null);
-            if (!load) setNotice('Deployment created');
-          }}
-        />
-      )}
       {modal?.type === 'launch' && (
         <LaunchReview
           modal={modal}
           deployments={deployments}
           host={host}
           close={close}
-          done={() => completed('Launch queued')}
+          done={() => completed('', ['status', 'jobs'])}
         />
       )}
-      {modal?.type === 'connect' && (
-        <Connect endpoint={endpoint} deployments={deployments} close={close} />
-      )}
       {modal?.type === 'source' && (
-        <SourceBuild close={close} done={() => completed('Build queued')} />
+        <SourceBuild
+          close={close}
+          done={() => completed('', ['runtimes', 'jobs'])}
+        />
       )}
       {modal?.type === 'deployment-set' && (
         <DeploymentSetEditor
           initial={modal.row}
-          modelId={modal.modelId}
           data={data}
           close={close}
           saved={(id) => {
-            completed('Deployment saved');
+            completed('Pool saved', affectedSlices('deployment_set'));
             go(id ? 'deployments/' + id : 'deployments');
           }}
         />
       )}
+      {(modal?.type === 'pool-wizard' ||
+        (engineDetour && engineDetour.target !== 'model')) && (
+        <PoolWizard
+          data={data}
+          suspended={modal?.type !== 'pool-wizard'}
+          installEngine={() => {
+            setEngineDetour({
+              returnTo: window.location.hash.slice(2) || 'deployments',
+            });
+            close();
+            go('settings/engines');
+          }}
+          close={() => {
+            if (suspendedWizard) {
+              open(suspendedWizard);
+              setSuspendedWizard(null);
+            } else close();
+          }}
+          saved={async (id) => {
+            if (suspendedWizard) {
+              await refreshSlices(affectedSlices('deployment_set'));
+              open({ ...suspendedWizard, poolId: id });
+              setSuspendedWizard(null);
+              setNotice('Pool created');
+            } else {
+              completed('Pool created', affectedSlices('deployment_set'));
+              go('deployments/' + id);
+            }
+          }}
+        />
+      )}
       {modal &&
-        !['wizard', 'launch', 'connect', 'source', 'deployment-set'].includes(
-          modal.type,
-        ) && (
+        ![
+          'wizard',
+          'launch',
+          'source',
+          'deployment-set',
+          'pool-wizard',
+        ].includes(modal.type) && (
           <Dialog
             title={
-              modal.type === 'new-deployment'
-                ? 'New deployment'
-                : modal.type === 'edit'
-                  ? modal.memberOnly
-                    ? 'Edit model'
-                    : (modal.value.id
-                        ? 'Edit '
-                        : modal.pull
-                          ? 'Pull '
-                          : 'New ') +
-                      (
-                        {
-                          runtimes: 'engine',
-                          profiles: 'profile',
-                          deployments: 'deployment',
-                        } as Record<string, string>
-                      )[modal.kind]
-                  : modal.type === 'stop'
-                    ? 'Unload ' + modal.row.name + '?'
-                    : modal.type === 'enable'
-                      ? (modal.enabled ? 'Enable ' : 'Disable ') +
-                        modal.row.name +
-                        '?'
-                      : modal.type === 'delete'
-                        ? 'Remove ' + modal.value.name + '?'
-                        : modal.type === 'local-model'
-                          ? 'Add from File'
-                          : modal.type === 'policy'
-                            ? 'Host policy'
-                            : modal.type === 'purge'
-                              ? 'Purge telemetry'
-                              : modal.type === 'backup'
-                                ? 'Registry backup'
-                                : modal.type === 'restore'
-                                  ? 'Restore configuration?'
-                                  : ('title' in modal && modal.title) ||
-                                    'Details'
+              modal.type === 'edit'
+                ? modal.memberOnly
+                  ? 'Edit model'
+                  : (modal.value.id ? 'Edit ' : modal.pull ? 'Pull ' : 'New ') +
+                    (
+                      {
+                        runtimes: 'engine',
+                        deployments: 'deployment',
+                      } as Record<string, string>
+                    )[modal.kind]
+                : modal.type === 'stop'
+                  ? 'Unload ' + modal.row.name + '?'
+                  : modal.type === 'enable'
+                    ? (modal.enabled ? 'Enable ' : 'Disable ') +
+                      modal.row.name +
+                      '?'
+                    : modal.type === 'delete'
+                      ? 'Remove ' + modal.value.name + '?'
+                      : modal.type === 'local-model'
+                        ? 'Add from File'
+                        : modal.type === 'policy'
+                          ? 'Host policy'
+                          : modal.type === 'purge'
+                            ? 'Purge telemetry'
+                            : modal.type === 'backup'
+                              ? 'Registry backup'
+                              : modal.type === 'restore'
+                                ? 'Restore configuration?'
+                                : ('title' in modal && modal.title) || 'Details'
             }
             close={close}
             busy={busy}
             editor={modal.type === 'edit' || modal.type === 'policy'}
             wide={['inspect', 'model', 'edit'].includes(modal.type)}
           >
-            {modalError && (
+            {modalError && !(revisionConflict && modal?.type === 'edit') && (
               <Alert variant="destructive" className="mb-5" role="alert">
                 <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
                   {modalError}
                 </AlertDescription>
               </Alert>
-            )}
-            {modal.type === 'new-deployment' && (
-              <div className="creation-options">
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => open({ type: 'wizard' })}
-                >
-                  Single model
-                </Button>
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => open({ type: 'deployment-set' })}
-                >
-                  Multiple models
-                </Button>
-              </div>
             )}
             {modal.type === 'edit' && (
               <Editor
@@ -1080,21 +1642,49 @@ export default function App() {
                 initial={modal}
                 data={data}
                 busy={busy}
+                applyActions={modal.kind === 'deployments'}
                 memberOnly={modal.memberOnly}
-                save={(editor) =>
+                revisionConflict={revisionConflict}
+                onReconciled={(fresh) =>
+                  setModal((current) =>
+                    current && current.type === 'edit'
+                      ? { ...current, expected: fresh.revision }
+                      : current,
+                  )
+                }
+                save={(editor, mode = 'apply') =>
                   void perform(
-                    () =>
-                      api(
+                    async () => {
+                      const result = await api(
                         modal.pull
                           ? '/api/runtimes/pull'
                           : '/api/' +
-                              editor.kind +
+                              (editor.kind === 'deployments'
+                                ? 'model-setups'
+                                : editor.kind) +
                               (modal.expected
                                 ? '?expected=' + modal.expected
                                 : ''),
                         editor.value,
-                      ),
+                      );
+                      if (editor.kind === 'deployments') {
+                        const row = contracts.deployment(result);
+                        if (row.changes_pending)
+                          await applyConfiguration(row.id, mode, confirmApply);
+                      }
+                      return result;
+                    },
                     modal.pull ? 'Image pull queued' : 'Saved',
+                    true,
+                    affectedSlices(modal.pull ? 'runtimes' : editor.kind),
+                    (detail) => {
+                      if (modal.pull) return false;
+                      if (detail.includes('Revision changed')) {
+                        setRevisionConflict(true);
+                        return true;
+                      }
+                      return false;
+                    },
                   )
                 }
                 remove={
@@ -1130,6 +1720,8 @@ export default function App() {
                             {},
                           ),
                         'Entry removed',
+                        true,
+                        affectedSlices(modal.kind),
                       )
                     }
                   >
@@ -1141,16 +1733,28 @@ export default function App() {
             {modal.type === 'stop' && (
               <>
                 <p>
-                  Unloads every model in this deployment and discards its KV
-                  caches. Active requests finish first.{' '}
-                  {'members' in modal.row && modal.row.members.length > 1
-                    ? 'Sibling models remain available so dependent work can finish.'
-                    : 'New requests are paused while waiting.'}{' '}
-                  To interrupt generation, choose Cancel requests and unload.
+                  {stoppingModels.length > 1
+                    ? 'This stops one shared runtime and unloads these models:'
+                    : 'This unloads the model and frees its runtime memory.'}
                 </p>
-                {modal.row.residency === 'on-demand' && (
+                {stoppingModels.length > 1 && (
+                  <ul className="list-disc pl-5">
+                    {stoppingModels.map((model) => (
+                      <li key={model.id}>{model.name}</li>
+                    ))}
+                  </ul>
+                )}
+                <p className="muted">
+                  Waiting lets active requests finish before caches are
+                  discarded.{' '}
+                  {stoppingModels.length > 1
+                    ? 'Sibling models remain available during the wait so dependent work can finish.'
+                    : 'New requests are paused during the wait.'}
+                </p>
+                {(stopOwner || modal.row).residency === 'on-demand' && (
                   <p className="muted">
-                    It stays enabled. The next client request can load it again.
+                    Client settings do not change. Enabled on-demand models can
+                    load again on the next request.
                   </p>
                 )}
                 <div className="dialog-actions">
@@ -1173,6 +1777,8 @@ export default function App() {
                             cancel_requests: true,
                           }),
                         'Cancelling requests and unloading',
+                        true,
+                        ['status'],
                       )
                     }
                   >
@@ -1187,6 +1793,8 @@ export default function App() {
                         () =>
                           api(`/api/${modal.kind}/${modal.row.id}/stop`, {}),
                         'Unload queued',
+                        true,
+                        ['status'],
                       )
                     }
                   >
@@ -1198,9 +1806,13 @@ export default function App() {
             {modal.type === 'enable' && (
               <>
                 <p>
-                  {modal.enabled
-                    ? 'Enable this deployment for clients? It will not load immediately.'
-                    : 'Remove this deployment’s models from client discovery? Their configuration will be kept.'}
+                  {'multi_model' in modal.row && modal.row.multi_model
+                    ? modal.enabled
+                      ? 'Restore client access for enabled models in this runtime. Nothing loads immediately.'
+                      : 'Remove all models in this runtime from client discovery. This does not unload the runtime.'
+                    : modal.enabled
+                      ? 'Allow clients to use this model when its runtime and loading policy permit. Nothing loads immediately.'
+                      : 'Remove only this model from client discovery. Its settings and current memory allocation stay unchanged.'}
                 </p>
                 <div className="dialog-actions">
                   <Button variant="outline" type="button" onClick={close}>
@@ -1214,12 +1826,14 @@ export default function App() {
                       void perform(
                         () =>
                           api(
-                            `/api/${data.serving ? 'serving-deployments' : 'deployments'}/${modal.row.id}/enabled`,
+                            `/api/${'multi_model' in modal.row && modal.row.multi_model ? 'serving-deployments' : 'deployments'}/${modal.row.id}/enabled`,
                             { enabled: modal.enabled },
                           ),
                         modal.enabled
                           ? 'Deployment enabled'
                           : 'Deployment disabled',
+                        true,
+                        ['status'],
                       )
                     }
                   >
@@ -1234,7 +1848,9 @@ export default function App() {
                   e.preventDefault();
                   void perform(
                     () => api('/api/models/local', { path: modal.path }),
-                    'Model registration queued',
+                    '',
+                    true,
+                    ['models', 'jobs'],
                   );
                 }}
               >
@@ -1266,12 +1882,6 @@ export default function App() {
             {modal.type === 'inspect' && (
               <StructuredDetails value={modal.value} />
             )}
-            {modal.type === 'revisions' &&
-              (modal.value ? (
-                <StructuredDetails value={modal.value} />
-              ) : (
-                <p className="muted">Loading revisions…</p>
-              ))}
             {modal.type === 'model' && (
               <>
                 <dl className="properties">
@@ -1309,7 +1919,7 @@ export default function App() {
                     type="button"
                     onClick={() => newDeployment(modal.value.id)}
                   >
-                    Create deployment
+                    Deploy model
                   </Button>
                 </div>
               </>
@@ -1322,6 +1932,8 @@ export default function App() {
                   void perform(
                     () => api('/api/settings', value),
                     'Policy saved',
+                    true,
+                    ['status'],
                   )
                 }
                 purge={() => open({ type: 'purge', days: 7 })}

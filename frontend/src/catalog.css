@@ -45,13 +45,6 @@
   padding: 17px;
   margin-top: 4px;
 }
-.variant-summary .eyebrow {
-  font-size: 10px;
-}
-.variant-summary h3 {
-  overflow-wrap: anywhere;
-  margin: 10px 0;
-}
 .variant-summary p {
   margin-bottom: 0;
   font-size: 12px;
@@ -89,4 +82,71 @@
   width: 100%;
   margin-top: 8px;
   height: auto;
+}
+
+.variant-builds {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.variant-build {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 9px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.variant-build:has(:checked) {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, var(--background));
+}
+
+.variant-build input {
+  margin-top: 4px;
+  accent-color: var(--primary);
+}
+
+.variant-build-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.variant-build-name small {
+  display: block;
+  color: var(--muted-foreground);
+}
+
+.variant-build-size {
+  white-space: nowrap;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.variant-unverified {
+  margin-block: 0.75rem;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+}
+
+.variant-companion {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  margin-block: 12px;
+}
+
+.variant-companion small {
+  color: var(--muted-foreground);
+}
+
+.variant-related > summary {
+  margin-block: 10px 5px;
 }

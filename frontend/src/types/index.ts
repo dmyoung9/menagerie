@@ -103,6 +103,8 @@ export type DiscoveredCapabilities = {
   findings?: Record<string, Capability>;
   recommendations?: ParameterRecommendation[];
   input?: string[];
+  output?: string[];
+  decision_model?: boolean;
   tools?: boolean;
   reasoning?: boolean | { supported: boolean };
   reasoning_effort?: string[];
@@ -110,11 +112,12 @@ export type DiscoveredCapabilities = {
   evidence?: string[];
   note?: string;
   warnings?: string[];
-  dependencies?: { name: string; size?: number | null }[];
+  dependencies?: { name: string; size?: number | null; suggested?: boolean }[];
 };
 export type ArtifactMetadata = UnknownRecord & {
   config?: (UnknownRecord & { text_config?: UnknownRecord | null }) | null;
-  projector?: { name: string; path: string } | null;
+  projector?: { name: string; path: string; modalities?: string[] } | null;
+  draft_head?: { name: string; path: string } | null;
 };
 export type TemplateKind = 'published' | 'embedded' | 'custom';
 export type TemplateSource = 'automatic' | TemplateKind;
@@ -159,6 +162,11 @@ export type Artifact = {
   discovered_capabilities?: DiscoveredCapabilities;
   template_default?: TemplateSelection | null;
   templates?: TemplateAssetPublic[];
+  companion_files?: {
+    name: string;
+    size_bytes?: number | null;
+    status: string;
+  }[];
 };
 export type RuntimeCapabilities = {
   formats?: string[];
@@ -185,26 +193,28 @@ export type Runtime = {
   managed?: { recipe_id?: string; backend?: string; source?: string };
   capabilities?: RuntimeCapabilities;
 };
-export type Profile = {
-  id: string;
+export type ProfileSnapshot = {
+  artifact_id: string;
+  runtime_id: string;
+  config: Record<string, JsonValue>;
+  raw_args: string[];
+  catalog: ModelCatalog;
+};
+export type ResourceConfiguration = ProfileSnapshot & {
+  name?: string;
+};
+export type DeploymentDraft = {
+  identifier_mode?: 'generated' | 'custom';
+  runtime_assignment?: 'automatic' | 'dedicated';
+  id?: string;
   name: string;
   artifact_id: string;
   runtime_id: string;
   config: Record<string, JsonValue>;
   raw_args: string[];
   catalog: ModelCatalog;
-  revision: number;
-};
-export type ProfileDraft = Omit<Profile, 'id' | 'revision'> & {
-  id?: string;
-};
-export type DeploymentDraft = {
-  id?: string;
-  name: string;
-  profile_id?: string;
-  configuration?: ProfileDraft;
   alias: string;
-  port: number;
+  port?: number | null;
   residency: string;
   priority: number;
   idle_timeout: number;
@@ -218,6 +228,9 @@ export type DeploymentSetDraft = {
   id?: string;
   name: string;
   engine_pool?: boolean;
+  runtime_id?: string | null;
+  gpu?: number | null;
+  port?: number | null;
   max_loaded?: number;
   residency: string;
   priority: number;
@@ -235,6 +248,12 @@ export type DeploymentLifecycle = {
   last_stop_reason?: string | null;
 };
 export type Deployment = {
+  unit_name?: string;
+  member_availability?: boolean;
+  changes_pending?: boolean;
+  runtime_assignment?: 'automatic' | 'dedicated';
+  identifier_mode?: 'generated' | 'custom';
+  active_alias?: string;
   draining?: boolean;
   id: string;
   name: string;
@@ -244,19 +263,26 @@ export type Deployment = {
     residency: string;
     resolved?: Record<string, number>;
     memory?: JsonValue;
+    placement?: JsonValue;
+    expert_activity?: JsonValue;
     source: string;
     observed_at?: number;
   } | null;
-  profile_id?: string | null;
-  profile_snapshot?: Profile;
+  artifact_id: string;
+  runtime_id: string;
+  config: Record<string, JsonValue>;
+  raw_args: string[];
+  catalog: ModelCatalog;
+  profile_snapshot?: ProfileSnapshot;
   alias: string;
-  port?: number;
+  port?: number | null;
   residency?: string;
   priority?: number;
   idle_timeout?: number;
   allow_eviction?: boolean;
   enabled: boolean;
   state: string;
+  session_id?: string | null;
   gpu?: number | null;
   queue_timeout?: number;
   revision: number;
@@ -275,14 +301,23 @@ export type StandaloneServingDeployment = Deployment & {
 export type DeploymentSet = Omit<
   Deployment,
   | 'alias'
-  | 'profile_id'
   | 'profile_snapshot'
   | 'port'
   | 'gpu'
   | 'template_override'
+  | 'artifact_id'
+  | 'runtime_id'
+  | 'config'
+  | 'raw_args'
+  | 'catalog'
 > & {
   multi_model: true;
+  proposed_configuration?: DeploymentSetDraft;
   alias?: never;
+  runtime_id?: string | null;
+  port?: number | null;
+  gpu?: number | null;
+  failure_reason?: string | null;
   members: Deployment[];
   member_ids: string[];
 };
@@ -292,7 +327,6 @@ export type LaunchKind = 'deployments' | 'serving-deployments';
 export type Registry = {
   models: Artifact[];
   runtimes: Runtime[];
-  profiles: Profile[];
   deployments: Deployment[];
   deployment_sets?: DeploymentSet[];
   jobs: Job[];
@@ -384,6 +418,8 @@ export type AppStatus = {
   csrf_token: string;
   host: HostSnapshot;
   collector?: CollectorHealth;
+  latest_request_throughput?: ModelRequestThroughput | null;
+  current_request_throughput?: ModelRequestThroughput | null;
   deployments: Deployment[];
   serving_deployments?: ServingDeployment[];
   settings: HostSettings;
@@ -419,6 +455,12 @@ export type Job = {
   model_id?: string;
   repo?: string;
   filename?: string;
+  download_selection?: {
+    source_revision: string;
+    projector?: string;
+    draft?: string;
+  };
+  retry_of?: string;
   result?: unknown;
   ended_at?: number;
   id: string;
@@ -504,7 +546,7 @@ export type ResourcePreview = {
 export type ResourcePreviewDraft = {
   name?: string;
   gpu?: number | null;
-  configuration?: ProfileDraft;
+  configuration?: ResourceConfiguration;
 };
 export type ResourceDraft = Required<ResourcePreviewDraft>;
 export type ResourcePreviewRequest = { members: ResourceDraft[] };
@@ -524,14 +566,12 @@ export type RuntimeDraft = {
   formats?: string[];
 };
 export type EditorDraftMap = {
-  profiles: ProfileDraft;
   deployments: DeploymentDraft;
   runtimes: RuntimeDraft;
 };
 export type EditorKind = keyof EditorDraftMap;
 export type EditorDraft = EditorDraftMap[EditorKind];
 export type EditableSourceMap = {
-  profiles: Profile;
   deployments: Deployment;
   runtimes: Runtime;
   deployment_sets: DeploymentSet;
@@ -564,14 +604,13 @@ export type LaunchModal = {
   row: LaunchTarget;
 };
 export type ModalState =
-  | { type: 'wizard'; modelId?: string }
-  | { type: 'new-deployment' }
+  | { type: 'wizard'; modelId?: string; poolId?: string }
+  | { type: 'pool-wizard' }
   | {
       type: 'deployment-set';
       row?: DeploymentSet;
       modelId?: string;
     }
-  | { type: 'connect' }
   | { type: 'source' }
   | LaunchModal
   | { type: 'stop'; kind: LaunchKind; row: LaunchTarget }
@@ -579,12 +618,6 @@ export type ModalState =
   | EditModal
   | DeleteModal
   | { type: 'inspect'; title: string; value: unknown }
-  | {
-      type: 'revisions';
-      title: string;
-      row: Profile;
-      value?: ProfileRevision[];
-    }
   | { type: 'model'; title: string; value: Artifact }
   | { type: 'local-model'; path: string }
   | { type: 'policy' }
@@ -598,6 +631,10 @@ export type CatalogModel = {
   downloads?: number | null;
   likes?: number | null;
   pipeline_tag?: string | null;
+  capabilities?: Pick<
+    DiscoveredCapabilities,
+    'input' | 'output' | 'decision_model'
+  >;
   gated?: boolean | string | null;
 };
 export type CatalogFiles = {
@@ -605,15 +642,69 @@ export type CatalogFiles = {
   files: import('../variants').CatalogFile[];
   capabilities?: {
     input: string[];
+    output?: string[];
+    decision_model?: boolean;
     tools?: boolean;
     reasoning?: boolean | { supported: boolean };
     evidence: string[];
     note?: string;
     warnings?: string[];
-    dependencies: import('../variants').CatalogFile[];
+    dependencies: (import('../variants').CatalogFile & {
+      suggested?: boolean;
+      matched_weights?: string[];
+      match_reason?: string;
+      modalities?: string[];
+      kind?: string;
+      status?: string;
+    })[];
   };
 };
 export type CatalogRevision = { name: string; kind: string };
+
+export type AcquisitionStatus =
+  'not_downloaded' | 'downloading' | 'downloaded' | 'failed' | 'missing';
+
+export type ManifestFile = {
+  name: string;
+  size: number | null;
+  sha256?: string | null;
+  status: AcquisitionStatus;
+  local_path?: string | null;
+  error?: string | null;
+};
+
+export type ManifestGroupKind =
+  'gguf_split' | 'safetensors' | 'companion' | 'standalone';
+
+export type ManifestGroup = {
+  id: string;
+  name: string;
+  kind: ManifestGroupKind;
+  required: string[];
+  complete: boolean;
+  local_status: Record<string, AcquisitionStatus>;
+  downloaded_count: number;
+  failed_count: number;
+  downloading_count: number;
+};
+
+export type RepositoryManifest = {
+  repo: string;
+  revision: string;
+  files: ManifestFile[];
+  groups: ManifestGroup[];
+  selected?: string[];
+  required_files?: string[];
+  pending?: string[];
+  retry_targets?: string[];
+};
+
+export type RepositoryReadme = {
+  repo: string;
+  revision: string;
+  content: string;
+};
+
 export type DeploymentActions = {
   enable: (row: LaunchTarget, enabled: boolean) => void;
   stop: (kind: LaunchKind, row: LaunchTarget) => void;
@@ -641,11 +732,37 @@ export type HistoryRequest = {
     error?: string | null;
   } & UnknownRecord;
 };
+export type ModelRequestThroughput = RequestThroughput & {
+  deployment_id: string;
+};
+export type RequestThroughput = {
+  ts: number;
+  prefill_tok_s: number | null;
+  generation_tok_s: number | null;
+  draft_n?: number;
+  draft_n_accepted?: number;
+};
+export type DeploymentThroughput = {
+  inflight: number;
+  current: ModelRequestThroughput | null;
+  last: ModelRequestThroughput | null;
+  sampled_at: number;
+  trend: { ts: number; rate: number; segment: number }[];
+};
+export type DeploymentLive = {
+  deployment_id: string;
+  throughput: DeploymentThroughput;
+  observation: {
+    residency: string | null;
+    expert_activity: JsonValue;
+    expert_live?: boolean;
+  } | null;
+};
 export type HistorySession = {
   id: string;
   started_at: number;
   deployment_snapshot: Deployment & {
-    profile_snapshot: Profile;
+    profile_snapshot: ProfileSnapshot;
   };
   peak_gpu_mib?: number;
   peak_ram_mib?: number;
@@ -686,4 +803,3 @@ export type HistoryActivation = {
   started_at: number;
   deployment_name?: string;
 };
-export type ProfileRevision = Profile & { revision: number };

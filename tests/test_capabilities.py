@@ -10,6 +10,7 @@ from controlplane.api import create_app
 from controlplane.capabilities import inspect
 from controlplane.catalog import apply_reasoning, normalize
 from controlplane.jobs import Jobs
+from controlplane.schema import PROFILE_FIELDS
 
 
 def profile():
@@ -235,7 +236,12 @@ async def test_gateway_and_catalog_use_deployment_presets(tmp_path, monkeypatch)
             "id": "d",
             "name": "Reasoner",
             "alias": "reasoner",
-            "profile_snapshot": p,
+            "artifact_id": p["artifact_id"],
+            "runtime_id": p["runtime_id"],
+            "config": p["config"],
+            "raw_args": p["raw_args"],
+            "catalog": p["catalog"],
+            "profile_snapshot": {k: p[k] for k in PROFILE_FIELDS},
             "state": "READY",
             "enabled": True,
             "residency": "pinned",
@@ -343,6 +349,8 @@ async def test_hf_inspects_only_bounded_metadata_at_pinned_revision(
                 "size": 10**8,
                 "status": "candidate",
                 "kind": "projector",
+                "matched_weights": ["model.gguf"],
+                "match_reason": "Only model in a repository that advertises media input",
             }
         ]
         assert len(seen) == 2
@@ -377,21 +385,42 @@ async def test_projector_is_explicit_pinned_and_checksummed(tmp_path, monkeypatc
         }
 
     monkeypatch.setattr(jobs, "hf_files", listing)
-    monkeypatch.setattr(jobs, "progress", lambda *args: None)
     calls = []
+    transfers = []
+
+    def progress(ident, text, transfer=None):
+        if transfer is not None:
+            transfers.append((text, transfer["done_bytes"], transfer["total_bytes"]))
+
+    monkeypatch.setattr(jobs, "progress", progress)
 
     def download(**kwargs):
         calls.append(kwargs)
-        return str(weights if kwargs["filename"] == weights.name else projector)
+        path = weights if kwargs["filename"] == weights.name else projector
+        with kwargs["tqdm_class"](unit="B", total=path.stat().st_size) as bar:
+            bar.update(path.stat().st_size // 2)
+        return str(path)
 
     monkeypatch.setattr(module, "hf_hub_download", download)
     try:
         result = await jobs.download("job", "org/model", "a" * 40, weights.name)
         assert len(calls) == 1
         assert "projector" not in result["metadata"]
+        transfers.clear()
         result = await jobs.download(
             "job", "org/model", "a" * 40, weights.name, projector.name
         )
+        total = weights.stat().st_size + projector.stat().st_size
+        assert transfers == [
+            ("Downloading model weights", 0, total),
+            ("Downloading model weights", weights.stat().st_size // 2, total),
+            ("Downloading multimodal projector", weights.stat().st_size, total),
+            (
+                "Downloading multimodal projector",
+                weights.stat().st_size + projector.stat().st_size // 2,
+                total,
+            ),
+        ]
         assert result["metadata"]["projector"]["path"] == str(projector)
         assert all(c["revision"] == "a" * 40 for c in calls)
         files[1]["sha256"] = "0" * 64

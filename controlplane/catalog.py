@@ -180,6 +180,8 @@ def normalize(profile, alias=None):
 def export_config(root, rows, gateway_url="http://127.0.0.1:8001/v1"):
     models = {}
     for row in rows:
+        if row.get("architecture", {}).get("output_modalities") == ["decisions"]:
+            continue
         catalog = row["menagerie"]["catalog"]
         model = deepcopy(catalog["model"])
         model["modelID"] = row["id"]

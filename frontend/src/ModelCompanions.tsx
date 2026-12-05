@@ -4,13 +4,21 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Field } from './ui';
+import { Input } from '@/components/ui/input';
+import { CompanionFiles } from '@/components/companion-files';
 import { DraftTokenRange } from './DraftTokenRange';
+import { SpeculationControls } from './SpeculationControls';
 import {
   companionOptions,
   hasEmbeddedMtp,
   selectMtp,
 } from './companion-options';
-import type { Artifact, JsonValue, ProfileDraft, RuntimeField } from './types';
+import type {
+  Artifact,
+  DeploymentDraft,
+  JsonValue,
+  RuntimeField,
+} from './types';
 
 export function ModelCompanions({
   model,
@@ -18,12 +26,14 @@ export function ModelCompanions({
   value,
   schema,
   change,
+  allowProjectorPath = false,
 }: {
   model?: Artifact;
   models: Artifact[];
-  value: ProfileDraft;
+  value: DeploymentDraft;
   schema: Record<string, RuntimeField>;
-  change: (value: ProfileDraft) => void;
+  change: (value: DeploymentDraft) => void;
+  allowProjectorPath?: boolean;
 }) {
   const { projectors, heads } = companionOptions(model, models);
   const config = value.config;
@@ -44,7 +54,9 @@ export function ModelCompanions({
     <>
       {schema.mmproj && (
         <FieldSet className="model-settings-group">
-          <FieldLegend>Multimodal</FieldLegend>
+          <FieldLegend className={allowProjectorPath ? 'sr-only' : undefined}>
+            Multimodal
+          </FieldLegend>
           <Field label="Projector">
             <NativeSelect
               value={projector}
@@ -68,9 +80,44 @@ export function ModelCompanions({
               ))}
             </NativeSelect>
           </Field>
+          {allowProjectorPath && (
+            <details>
+              <summary>Use a projector file on this computer</summary>
+              <Field label="Projector file path">
+                <Input
+                  value={projector}
+                  placeholder="/path/to/mmproj.gguf"
+                  onChange={(event) => {
+                    const next = { ...config };
+                    if (event.target.value) next.mmproj = event.target.value;
+                    else delete next.mmproj;
+                    change({ ...value, config: next });
+                  }}
+                />
+              </Field>
+            </details>
+          )}
+          <CompanionFiles
+            label={
+              allowProjectorPath ? 'Choose downloaded projector' : undefined
+            }
+            model={model}
+            selected={(path) =>
+              change({ ...value, config: { ...config, mmproj: path } })
+            }
+          />
         </FieldSet>
       )}
-      {schema['spec-type'] && (
+      {!!schema['spec-type']?.choices?.length && (
+        <SpeculationControls
+          model={model}
+          models={models}
+          config={config}
+          schema={schema}
+          change={(config) => change({ ...value, config })}
+        />
+      )}
+      {schema['spec-type'] && !schema['spec-type'].choices?.length && (
         <FieldSet className="model-settings-group">
           <FieldLegend>MTP</FieldLegend>
           <Field label="MTP head">
@@ -112,6 +159,12 @@ export function ModelCompanions({
                 ))}
             </NativeSelect>
           </Field>
+          <CompanionFiles
+            model={model}
+            selected={(path) =>
+              change({ ...value, config: selectMtp(config, path, draftKey) })
+            }
+          />
         </FieldSet>
       )}
     </>

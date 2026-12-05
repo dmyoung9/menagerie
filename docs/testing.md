@@ -57,6 +57,22 @@ raw runtime logs, complete client events, host telemetry, and credentials must n
 be printed as routine test results. Temporary directories are not a security
 sandbox: live runtimes still execute trusted code under the invoking account.
 
+## Multi-model acceptance
+
+Model swapping alone does not verify concurrent residency. When GPU testing
+is explicitly authorized, use two deployments sized to fit together without
+changing saved configurations. Cover two independently loaded workers in the
+same native router and separate runtimes. Confirm actual native residency and
+distinct worker identity before overlapping requests.
+
+Check that the gateway preserves model IDs and returns both responses; each
+detail view and its throughput stay scoped to that model; and Overview counts
+both requests while clearly naming the model for any single rate or memory
+breakdown. A resident model can report no placement data, and a ready router
+is not evidence that any of its models are resident. Never substitute shared
+process totals for per-model allocations. Re-test lifecycle controls and
+pressure recovery separately rather than claiming them from a request smoke.
+
 ## New tests and publication
 
 Keep fixtures demonstrably synthetic. A private-address literal used by an ASGI

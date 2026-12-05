@@ -88,3 +88,146 @@ for (const width of [1440, 320]) {
     });
   });
 }
+
+test('Downloads offers the next step for the exact installed result', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  fixture.registry.deployments = [];
+  fixture.registry.jobs = [
+    {
+      id: 'finished',
+      revision: 1,
+      name: 'Download fixture/vision',
+      operation: 'download',
+      repo: 'fixture/vision',
+      filename: 'vision.gguf',
+      state: 'SUCCEEDED',
+      created_at: 1,
+      result: { id: 'model' },
+    },
+    {
+      id: 'active',
+      revision: 1,
+      name: 'Download fixture/second',
+      operation: 'download',
+      repo: 'fixture/second',
+      state: 'RUNNING',
+      created_at: 2,
+      progress: 'Downloading image projector',
+      transfer: { done_bytes: 750, total_bytes: 1000 },
+    },
+    {
+      id: 'removed',
+      revision: 1,
+      name: 'Download fixture/previous',
+      operation: 'download',
+      repo: 'fixture/previous',
+      state: 'SUCCEEDED',
+      created_at: 3,
+      result: { id: 'removed-model' },
+    },
+  ];
+  await page.goto('/#/models/downloads');
+  await expect(
+    page.getByRole('heading', { name: 'In progress' }),
+  ).toBeVisible();
+  await expect(page.getByText(/Downloading image projector/)).toBeVisible();
+  await expect(page.getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '75',
+  );
+  await expect(page.getByText('Installed · ready to deploy')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View model' })).toHaveCount(1);
+  const deploy = page.getByRole('button', { name: 'Deploy model' });
+  await expect(deploy).toHaveCount(1);
+  await deploy.click();
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByRole('heading', { name: 'Deploy model' }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByLabel('Deployment name', { exact: true }),
+  ).not.toHaveValue('');
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test('first download failure offers exact retry and returns to the installed model', async ({
+  page,
+  fixture,
+}) => {
+  const model = fixture.registry.models[0];
+  fixture.registry.deployments = [];
+  fixture.registry.models = [];
+  fixture.sets = [];
+  const failed = {
+    id: 'failed-vision',
+    revision: 2,
+    name: 'Download fixture/vision',
+    operation: 'download',
+    repo: 'fixture/vision',
+    filename: 'weights-Q4.gguf',
+    download_selection: {
+      source_revision: 'a'.repeat(40),
+      projector: 'mmproj-Q8.gguf',
+    },
+    state: 'FAILED',
+    created_at: fixture.host.ts - 2,
+    error: 'Connection interrupted while downloading the image projector',
+  };
+  fixture.registry.jobs = [failed];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/downloads/failed-vision/retry', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({});
+    const retry = {
+      ...failed,
+      id: 'vision-retry',
+      retry_of: failed.id,
+      error: undefined,
+      state: 'QUEUED',
+      created_at: fixture.host.ts,
+    };
+    fixture.registry.jobs.push(retry);
+    await route.fulfill({ json: retry });
+  });
+  await page.goto('/');
+  const home = page.getByRole('region', { name: 'Your model workspace' });
+  await expect(
+    home.getByRole('heading', { name: 'Your model didn’t finish downloading' }),
+  ).toBeVisible({ timeout: 3500 });
+  await home.getByRole('link', { name: 'Resume setup' }).click();
+  await expect(page.getByText(failed.error)).toBeVisible();
+  await expect(
+    page.getByText('Multimodal projector: mmproj-Q8.gguf'),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Retry download' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'In progress' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Retry download' }),
+  ).toHaveCount(0);
+
+  fixture.registry.models = [model];
+  fixture.registry.jobs[1] = {
+    ...fixture.registry.jobs[1],
+    state: 'SUCCEEDED',
+    result: { id: model.id },
+  };
+  await page.reload();
+  await expect(
+    page.getByRole('button', { name: 'Retry download' }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Deploy model' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('dialog').getByLabel('Deployment name', { exact: true }),
+  ).not.toHaveValue('');
+});

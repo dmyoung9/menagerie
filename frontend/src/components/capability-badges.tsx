@@ -1,4 +1,13 @@
-import { Brain, Eye, FileText, Wrench, AudioLines, Video } from 'lucide-react';
+import {
+  Brain,
+  Eye,
+  FileText,
+  Wrench,
+  AudioLines,
+  Video,
+  ListChecks,
+  Volume2,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import type { DiscoveredCapabilities } from '@/types';
 
@@ -9,20 +18,32 @@ const capabilityIcons = {
   video: Video,
   reasoning: Brain,
   tools: Wrench,
+  'audio output': Volume2,
+  'image output': Eye,
+  'video output': Video,
+  'typed decisions': ListChecks,
 };
-export function CapabilityBadge({ name }: { name: string }) {
+export function CapabilityBadge({
+  name,
+  showLabel = false,
+}: {
+  name: string;
+  showLabel?: boolean;
+}) {
   const Icon = capabilityIcons[name as keyof typeof capabilityIcons];
   return Icon ? (
     <Badge variant="secondary" title={name} aria-label={name}>
       <Icon aria-hidden="true" />
-      <span className="sr-only">{name}</span>
+      <span className={showLabel ? 'capitalize' : 'sr-only'}>{name}</span>
     </Badge>
   ) : null;
 }
 export function CapabilityBadges({
   hints,
+  showLabels = false,
 }: {
   hints?: DiscoveredCapabilities;
+  showLabels?: boolean;
 }) {
   const reasoning =
     typeof hints?.reasoning === 'object'
@@ -31,6 +52,10 @@ export function CapabilityBadges({
   const names = [
     ...new Set([
       ...(hints?.input || []),
+      ...['audio', 'image', 'video']
+        .filter((mode) => hints?.output?.includes(mode))
+        .map((mode) => mode + ' output'),
+      ...(hints?.decision_model ? ['typed decisions'] : []),
       ...(reasoning ? ['reasoning'] : []),
       ...(hints?.tools ? ['tools'] : []),
     ]),
@@ -38,7 +63,7 @@ export function CapabilityBadges({
   return (
     <div className="catalog-chips" aria-label="Detected capabilities">
       {names.map((name) => (
-        <CapabilityBadge key={name} name={name} />
+        <CapabilityBadge key={name} name={name} showLabel={showLabels} />
       ))}
     </div>
   );

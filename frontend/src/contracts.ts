@@ -144,14 +144,21 @@ export const modelCatalog = d.object<T.ModelCatalog>({
     }),
   ),
 });
-const dependency = d.object<{ name: string; size?: number | null }>({
+const dependency = d.object<{
+  name: string;
+  size?: number | null;
+  suggested?: boolean;
+}>({
   name: d.string,
   size: maybeNumber,
+  suggested: opt(d.boolean),
 });
 export const discoveredCapabilities = d.object<T.DiscoveredCapabilities>({
   findings: opt(d.record(capability)),
   recommendations: opt(d.array(parameterRecommendation)),
   input: opt(stringArray),
+  output: opt(stringArray),
+  decision_model: opt(d.boolean),
   tools: opt(d.boolean),
   reasoning: opt(reasoning),
   reasoning_effort: opt(stringArray),
@@ -172,11 +179,17 @@ const metadata: d.Decoder<T.ArtifactMetadata> = (value, path) => {
       );
     result.config = config;
   }
+  if (result.draft_head !== undefined && result.draft_head !== null)
+    result.draft_head = d.object({
+      name: d.string,
+      path: d.string,
+    })(result.draft_head, `${path}.draft_head`);
   if (result.projector !== undefined && result.projector !== null)
-    result.projector = d.object({ name: d.string, path: d.string })(
-      result.projector,
-      `${path}.projector`,
-    );
+    result.projector = d.object({
+      name: d.string,
+      path: d.string,
+      modalities: opt(stringArray),
+    })(result.projector, `${path}.projector`);
   return result as T.ArtifactMetadata;
 };
 const templateKind = d.oneOf('published', 'embedded', 'custom');
@@ -217,6 +230,15 @@ export const artifact = d.object<T.Artifact>({
   discovered_capabilities: opt(discoveredCapabilities),
   template_default: opt(d.nullable(templateSelection)),
   templates: opt(d.array(templateAssetPublic)),
+  companion_files: opt(
+    d.array(
+      d.object({
+        name: d.string,
+        size_bytes: maybeNumber,
+        status: d.string,
+      }),
+    ),
+  ),
 });
 export const runtimeCapabilities = d.object<T.RuntimeCapabilities>({
   features: opt(d.record(capability)),
@@ -263,24 +285,20 @@ export const runtimeDraft = d.object<T.RuntimeDraft>({
   fork_url: maybeString,
   formats: opt(stringArray),
 });
-export const profileDraft = d.object<T.ProfileDraft>({
-  id: opt(d.string),
-  name: d.string,
+export const profileSnapshot = d.object<T.ProfileSnapshot>({
   artifact_id: d.string,
   runtime_id: d.string,
   config: jsonObject,
   raw_args: stringArray,
   catalog: modelCatalog,
 });
-export const profile = d.object<T.Profile>({
-  id: d.string,
-  name: d.string,
+export const resourceConfiguration = d.object<T.ResourceConfiguration>({
+  name: opt(d.string),
   artifact_id: d.string,
   runtime_id: d.string,
   config: jsonObject,
   raw_args: stringArray,
   catalog: modelCatalog,
-  revision: d.number,
 });
 const lifecycle = d.object<T.DeploymentLifecycle>({
   deployed: opt(d.boolean),
@@ -296,16 +314,27 @@ export const deployment: d.Decoder<T.Deployment> = (value, path) =>
     max_loaded: opt(d.number),
     id: d.string,
     name: d.string,
-    profile_id: maybeString,
-    profile_snapshot: opt(profile),
+    artifact_id: d.string,
+    runtime_id: d.string,
+    config: jsonObject,
+    raw_args: stringArray,
+    catalog: modelCatalog,
+    profile_snapshot: opt(profileSnapshot),
     alias: d.string,
-    port: opt(d.number),
+    unit_name: opt(d.string),
+    member_availability: opt(d.boolean),
+    changes_pending: opt(d.boolean),
+    runtime_assignment: opt(d.oneOf('automatic', 'dedicated')),
+    identifier_mode: opt(d.oneOf('generated', 'custom')),
+    active_alias: opt(d.string),
+    port: opt(d.nullable(d.number)),
     residency: opt(d.string),
     priority: opt(d.number),
     idle_timeout: opt(d.number),
     allow_eviction: opt(d.boolean),
     enabled: d.boolean,
     state: d.string,
+    session_id: opt(d.nullable(d.string)),
     gpu: opt(d.nullable(d.number)),
     queue_timeout: opt(d.number),
     revision: d.number,
@@ -342,24 +371,22 @@ export const servingDeployment: d.Decoder<T.ServingDeployment> = (
       members,
       member_ids,
     };
-  // A group has no member-specific alias, private port, or profile snapshot.
-  for (const key of [
-    'alias',
-    'port',
-    'gpu',
-    'profile_id',
-    'profile_snapshot',
-    'configuration',
-  ]) {
+  // A group has no member-specific alias or profile snapshot; it does own
+  // the pool runtime, device and serving port.
+  for (const key of ['alias', 'profile_snapshot']) {
     if (input[key] !== undefined)
       d.fail(`${path}.${key}`, 'no member-specific field on a serving group');
   }
   const common = d.object({
     draining: opt(d.boolean),
+    proposed_configuration: opt(deploymentSetDraft),
     id: d.string,
     name: d.string,
     enabled: d.boolean,
     engine_pool: opt(d.boolean),
+    runtime_id: opt(d.nullable(d.string)),
+    gpu: opt(d.nullable(d.number)),
+    port: opt(d.nullable(d.number)),
     max_loaded: opt(d.number),
     state: d.string,
     residency: opt(d.string),
@@ -375,12 +402,17 @@ export const servingDeployment: d.Decoder<T.ServingDeployment> = (
   return { ...common, multi_model: true, members, member_ids };
 };
 export const deploymentDraft = d.object<T.DeploymentDraft>({
+  identifier_mode: opt(d.oneOf('generated', 'custom')),
+  runtime_assignment: opt(d.oneOf('automatic', 'dedicated')),
   id: opt(d.string),
   name: d.string,
-  profile_id: opt(d.string),
-  configuration: opt(profileDraft),
+  artifact_id: d.string,
+  runtime_id: d.string,
+  config: jsonObject,
+  raw_args: stringArray,
+  catalog: modelCatalog,
   alias: d.string,
-  port: d.number,
+  port: d.nullable(d.number),
   residency: d.string,
   priority: d.number,
   idle_timeout: d.number,
@@ -394,6 +426,9 @@ export const deploymentSetDraft = d.object<T.DeploymentSetDraft>({
   id: opt(d.string),
   name: d.string,
   engine_pool: opt(d.boolean),
+  runtime_id: opt(d.nullable(d.string)),
+  gpu: opt(d.nullable(d.number)),
+  port: opt(d.nullable(d.number)),
   max_loaded: opt(d.number),
   residency: d.string,
   priority: d.number,
@@ -463,10 +498,44 @@ export const settings = d.object<T.HostSettings>({
   history_quota_mib: d.number,
   expose_on_demand: d.boolean,
 });
+const requestThroughputFields = {
+  ts: d.number,
+  prefill_tok_s: d.nullable(d.number),
+  generation_tok_s: d.nullable(d.number),
+  draft_n: opt(d.number),
+  draft_n_accepted: opt(d.number),
+};
+export const requestThroughput = d.object<T.RequestThroughput>(
+  requestThroughputFields,
+);
+const modelRequestThroughput = d.object<T.ModelRequestThroughput>({
+  ...requestThroughputFields,
+  deployment_id: d.string,
+});
+export const deploymentThroughput = d.object<T.DeploymentThroughput>({
+  inflight: d.number,
+  current: d.nullable(modelRequestThroughput),
+  last: d.nullable(modelRequestThroughput),
+  sampled_at: d.number,
+  trend: d.array(d.object({ ts: d.number, rate: d.number, segment: d.number })),
+});
+export const deploymentLive = d.object<T.DeploymentLive>({
+  deployment_id: d.string,
+  throughput: deploymentThroughput,
+  observation: d.nullable(
+    d.object({
+      residency: d.nullable(d.string),
+      expert_activity: jsonValue,
+      expert_live: opt(d.boolean),
+    }),
+  ),
+});
 export const status = d.object<T.AppStatus>({
   version: d.string,
   csrf_token: d.string,
   host,
+  latest_request_throughput: opt(d.nullable(modelRequestThroughput)),
+  current_request_throughput: opt(d.nullable(modelRequestThroughput)),
   collector: opt(
     d.object<T.CollectorHealth>({
       consecutive_errors: d.number,
@@ -514,6 +583,14 @@ export const job = d.object<T.Job>({
   model_id: opt(d.string),
   repo: opt(d.string),
   filename: opt(d.string),
+  download_selection: opt(
+    d.object({
+      source_revision: d.string,
+      projector: opt(d.string),
+      draft: opt(d.string),
+    }),
+  ),
+  retry_of: opt(d.string),
   result: opt(d.unknown),
   ended_at: opt(d.number),
   id: d.string,
@@ -624,12 +701,12 @@ export const resourcePreview = d.object<T.ResourcePreview>({
 export const resourcePreviewDraft = d.object<T.ResourcePreviewDraft>({
   name: opt(d.string),
   gpu: opt(d.nullable(d.number)),
-  configuration: opt(profileDraft),
+  configuration: opt(resourceConfiguration),
 });
 export const resourceDraft = d.object<T.ResourceDraft>({
   name: d.string,
   gpu: d.nullable(d.number),
-  configuration: profileDraft,
+  configuration: resourceConfiguration,
 });
 export const resourcePreviewRequest = d.object<T.ResourcePreviewRequest>({
   members: d.array(resourceDraft),
@@ -671,9 +748,18 @@ export const catalogModel = d.object<T.CatalogModel>({
   downloads: maybeNumber,
   likes: maybeNumber,
   pipeline_tag: maybeString,
+  capabilities: opt(
+    d.object({
+      input: stringArray,
+      output: stringArray,
+      decision_model: d.boolean,
+    }),
+  ),
   gated: opt(d.nullable(d.union(d.boolean, d.string))),
 });
 const catalogFile = d.object<import('./variants').CatalogFile>({
+  role: opt(d.string),
+  quantization: opt(d.string),
   name: d.string,
   size: d.nullable(d.number),
   sha256: maybeString,
@@ -684,18 +770,74 @@ export const catalogFiles = d.object<T.CatalogFiles>({
   capabilities: opt(
     d.object({
       input: stringArray,
+      output: opt(stringArray),
+      decision_model: opt(d.boolean),
       tools: opt(d.boolean),
       reasoning: opt(reasoning),
       evidence: stringArray,
       note: opt(d.string),
       warnings: opt(stringArray),
-      dependencies: d.array(catalogFile),
+      dependencies: d.array(
+        d.object({
+          name: d.string,
+          size: d.nullable(d.number),
+          sha256: maybeString,
+          suggested: opt(d.boolean),
+          matched_weights: opt(stringArray),
+          match_reason: opt(d.string),
+          modalities: opt(stringArray),
+          kind: opt(d.string),
+          status: opt(d.string),
+        }),
+      ),
     }),
   ),
 });
 export const catalogRevision = d.object<T.CatalogRevision>({
   name: d.string,
   kind: d.string,
+});
+
+const acquisitionStatus = d.oneOf(
+  'not_downloaded',
+  'downloading',
+  'downloaded',
+  'failed',
+  'missing',
+);
+const manifestFile = d.object<T.ManifestFile>({
+  name: d.string,
+  size: d.nullable(d.number),
+  sha256: maybeString,
+  status: acquisitionStatus,
+  local_path: opt(d.nullable(d.string)),
+  error: opt(d.nullable(d.string)),
+});
+const manifestGroup = d.object<T.ManifestGroup>({
+  id: d.string,
+  name: d.string,
+  kind: d.oneOf('gguf_split', 'safetensors', 'companion', 'standalone'),
+  required: stringArray,
+  complete: d.boolean,
+  local_status: d.record(acquisitionStatus),
+  downloaded_count: d.number,
+  failed_count: d.number,
+  downloading_count: d.number,
+});
+export const repositoryManifest = d.object<T.RepositoryManifest>({
+  repo: d.string,
+  revision: d.string,
+  files: d.array(manifestFile),
+  groups: d.array(manifestGroup),
+  selected: opt(stringArray),
+  required_files: opt(stringArray),
+  pending: opt(stringArray),
+  retry_targets: opt(stringArray),
+});
+export const repositoryReadme = d.object<T.RepositoryReadme>({
+  repo: d.string,
+  revision: d.string,
+  content: d.string,
 });
 export const historySession = d.object<T.HistorySession>({
   id: d.string,
@@ -704,7 +846,7 @@ export const historySession = d.object<T.HistorySession>({
     const input = d.recordValue(value, path);
     return {
       ...deployment(value, path),
-      profile_snapshot: profile(
+      profile_snapshot: profileSnapshot(
         input.profile_snapshot,
         `${path}.profile_snapshot`,
       ),
@@ -734,10 +876,11 @@ export const historyActivation = d.object<T.HistoryActivation>({
 });
 export const logs = d.object<{ text: string }>({ text: d.string });
 export const backup = d.object<{ path: string }>({ path: d.string });
-export const integration = d.object<{ endpoint: string }>({
-  endpoint: d.string,
-});
 export const identity = d.object<{ id: string }>({ id: d.string });
+export const configurationSave = d.object<{
+  id: string;
+  changes_pending?: boolean;
+}>({ id: d.string, changes_pending: opt(d.boolean) });
 export const sourceBuildPlan = d.object<T.SourceBuildPlan>({
   warning: d.string,
   commands: d.array(stringArray),

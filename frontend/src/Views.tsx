@@ -1,3 +1,8 @@
+import {
+  clientModelId,
+  deploymentPresentation,
+  runtimeOwner,
+} from './deployment-presentation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,7 +33,6 @@ import {
   active,
   api,
   CopyButton,
-  Dialog,
   Empty,
   Field,
   Menu,
@@ -40,9 +44,9 @@ import {
   Status,
   Tabs,
   templateKindLabel,
-  visible,
   type Registry,
 } from './ui';
+import { ModelDetailHeader } from '@/components/model-detail-header';
 import { ModelCard } from './ModelCard';
 import { ResourceHistory } from '@/components/resource-history';
 import { InstalledVariants } from '@/components/installed-variants';
@@ -50,10 +54,12 @@ import { CapabilityBadges } from '@/components/capability-badges';
 import { EventFeed } from '@/components/event-feed';
 import { DeploymentConfiguration } from '@/components/deployment-configuration';
 import { DeploymentPerformance } from '@/components/deployment-performance';
+import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
+import { DeploymentMemoryPlacement } from '@/components/deployment-memory-placement';
+import { DeploymentLiveCards } from '@/components/deployment-live-cards';
 import { RequestHistory } from '@/components/request-history';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
-import { memory } from '@/lib/formatters';
 import { EngineCatalog } from './EngineCatalog';
 import { byteSize, parameterSize, quantization } from './variants';
 import { useConfirmation } from '@/hooks/use-confirmation';
@@ -66,14 +72,13 @@ import type {
   Job,
   MetricSample,
   OperationEvent,
-  Profile,
   Runtime,
   TemplateAssetPublic,
   TemplateSelection,
   TemplateSource,
 } from './types';
 
-import { go } from './navigation';
+import { go, repoPath } from './navigation';
 import { readApi } from './ui';
 import * as contracts from './contracts';
 function InspectModel({ id }: { id: string }) {
@@ -107,7 +112,6 @@ function InspectModel({ id }: { id: string }) {
 }
 type Actions = DeploymentActions & {
   inspect: (title: string, value: unknown) => void;
-  revisions: (row: Profile) => void;
 };
 export function ActivityFeed({
   events,
@@ -231,8 +235,9 @@ export function DeploymentDetail({
   tab,
   data,
   host,
-  inflight,
+  metricsDelayed,
   actions,
+  connect,
   events,
   saved,
 }: {
@@ -240,12 +245,15 @@ export function DeploymentDetail({
   tab: string;
   data: Registry;
   host: HostSnapshot;
-  inflight: number;
+  metricsDelayed?: boolean;
   actions: Actions;
+  connect: (alias: string) => void;
   events: OperationEvent[];
   saved: () => void;
 }) {
   const profile = d.profile_snapshot;
+  const modelArtifact =
+    data.models?.find((m) => m.id === profile?.artifact_id) || undefined;
   const [logs, setLogs] = useState(''),
     [error, setError] = useState('');
   const logRun = new URLSearchParams(window.location.hash.split('?')[1]).get(
@@ -275,7 +283,12 @@ export function DeploymentDetail({
       clearInterval(timer);
     };
   }, [tab, d.id, logRun]);
-  const process = host.deployments?.[d.id] || {};
+  const owner = runtimeOwner(d, data.serving || []);
+  const display = deploymentPresentation(d, owner);
+  const alias = clientModelId(d);
+  const ownerActive = Boolean(
+    owner && (active(owner) || owner.members.some(active)),
+  );
   return (
     <>
       <a className="back-link" href="#/deployments">
@@ -285,21 +298,27 @@ export function DeploymentDetail({
       <div className="page-head">
         <div>
           <h1>{d.name}</h1>
-          <Status value={state(d)} />
+          <Status value={display.memory} />
         </div>
         <div className="actions">
-          {d.enabled && !active(d) && (
+          {display.canLoad && (
             <Button
-              variant="default"
               type="button"
               onClick={() => actions.load('deployments', d)}
             >
-              Load now
+              Review and load
             </Button>
           )}
-          {['READY', 'DEGRADED', 'LOADING', 'STARTING', 'QUEUED'].includes(
-            d.state,
-          ) && (
+          {owner && ownerActive && (
+            <Button
+              variant="outline"
+              type="button"
+              onClick={() => actions.stop('serving-deployments', owner)}
+            >
+              Unload shared runtime
+            </Button>
+          )}
+          {!display.shared && active(d) && d.state !== 'STOPPING' && (
             <Button
               variant="outline"
               type="button"
@@ -308,17 +327,29 @@ export function DeploymentDetail({
               Unload
             </Button>
           )}
-          {!d.enabled && (
+          {display.canToggle && (
             <Button
-              variant="default"
+              variant={d.enabled ? 'outline' : 'default'}
               type="button"
-              onClick={() => actions.enable(d, true)}
+              onClick={() => actions.enable(d, !d.enabled)}
             >
-              Enable for clients
+              {d.enabled ? 'Disable for clients' : 'Enable for clients'}
             </Button>
           )}
         </div>
       </div>
+      {owner && (
+        <p className="muted mb-4">
+          Shares a runtime with {Math.max(0, owner.member_ids.length - 1)} other{' '}
+          {owner.member_ids.length === 2 ? 'model' : 'models'}.{' '}
+          <a
+            className="underline underline-offset-4"
+            href={`#/deployments/${owner.id}`}
+          >
+            Manage shared runtime
+          </a>
+        </p>
+      )}
       {d.lifecycle?.failure && (
         <Alert variant="destructive" className="mb-5" role="alert">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
@@ -339,15 +370,45 @@ export function DeploymentDetail({
       />
       {tab === 'Overview' && (
         <>
-          <div className="stats">
-            <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-              <CardHeader className="p-0 pb-3">
-                <CardDescription>VRAM</CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3 p-0">
-                <strong>{active(d) ? memory(process.gpu_mib) : 'N/A'}</strong>
+          <DeploymentLiveCards
+            key={d.id}
+            deployment={d}
+            delayed={Boolean(metricsDelayed)}
+          >
+            <DeploymentMemoryPlacement
+              deployment={d}
+              delayed={Boolean(metricsDelayed)}
+            />
+          </DeploymentLiveCards>
+          {!owner?.multi_model && (
+            <DeploymentLiveUsage
+              deployment={d}
+              host={host}
+              delayed={metricsDelayed}
+            />
+          )}
+          {display.published && (
+            <Card className="mb-5 gap-2 p-4">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-0">
+                <div className="min-w-0">
+                  <h2 className="font-semibold">Available to clients</h2>
+                  <p className="muted">
+                    {display.clientHint
+                      ? 'Connect now. Menagerie loads the model when a client sends its first request.'
+                      : 'Use the model ID and gateway address in your client.'}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => connect(alias)}
+                >
+                  Connect this model
+                </Button>
               </CardContent>
             </Card>
+          )}
+          <div className="stats">
             <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
               <CardHeader className="p-0 pb-3">
                 <CardDescription>Context / request</CardDescription>
@@ -356,14 +417,6 @@ export function DeploymentDetail({
                 <strong>
                   {number(profile?.catalog?.model?.limit?.context, 0)}
                 </strong>
-              </CardContent>
-            </Card>
-            <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
-              <CardHeader className="p-0 pb-3">
-                <CardDescription>Active requests</CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3 p-0">
-                <strong>{inflight}</strong>
               </CardContent>
             </Card>
           </div>
@@ -376,13 +429,41 @@ export function DeploymentDetail({
                 <dl className="properties">
                   <dt>API model</dt>
                   <dd className="copy-value">
-                    <code>{d.alias}</code>
-                    <CopyButton value={d.alias} label="Copy API model" />
+                    <code>{alias}</code>
+                    <CopyButton value={alias} label="Copy API model" />
                   </dd>
                   <dt>Client discovery</dt>
-                  <dd>{visible(d) ? 'Available' : 'Not listed'}</dd>
+                  <dd>
+                    {display.clientLabel}
+                    {display.clientHint ? ' · ' + display.clientHint : ''}
+                  </dd>
                   <dt>Mode</dt>
                   <dd>{mode(d)}</dd>
+                  {modelArtifact?.repo ? (
+                    <>
+                      <dt>Model</dt>
+                      <dd className="copy-value">
+                        <code>{modelArtifact.repo || modelArtifact.name}</code>
+                        <button
+                          type="button"
+                          className="view-model"
+                          onClick={() =>
+                            go(
+                              repoPath(modelArtifact.repo || '', {
+                                revision:
+                                  modelArtifact.source_revision || undefined,
+                                returnTo:
+                                  window.location.hash.slice(2) ||
+                                  'deployments',
+                              }),
+                            )
+                          }
+                        >
+                          View model
+                        </button>
+                      </dd>
+                    </>
+                  ) : null}
                   {d.residency === 'on-demand' && (
                     <>
                       <dt>Unload after idle</dt>
@@ -452,27 +533,33 @@ export function DeploymentDetail({
 
 export function ModelLibrary({
   data,
+  selectedId,
   query,
   setQuery,
   create,
   inspect,
   addFromFile,
   discover,
+  removed,
 }: {
   data: Registry;
+  selectedId?: string;
   query: string;
   setQuery: (q: string) => void;
   create: (id: string) => void;
   inspect: (title: string, value: Artifact) => void;
   addFromFile: () => void;
   discover: () => void;
+  removed: () => void;
 }) {
   const [format, setFormat] = useState(''),
-    [capability, setCapability] = useState(''),
-    [selected, setSelected] = useState(
-      () => window.location.hash.slice(2).split('/')[2] || '',
-    );
+    [capability, setCapability] = useState('');
+  const selected = selectedId || '';
+  const selectVariant = (id: string) => go('models/installed/' + id);
+  const [modelSection, setModelSection] = useState('Overview');
   const { confirm, confirmation } = useConfirmation();
+  const [modelBusy, setModelBusy] = useState(false),
+    [modelError, setModelError] = useState('');
   const [modelDefault, setModelDefault] = useState<
       TemplateSelection | null | undefined
     >(undefined),
@@ -524,6 +611,29 @@ export function ModelLibrary({
     groups.set(key, [...(groups.get(key) || []), row]);
   }
   const current = data.models?.find((m) => m.id === selected);
+  const companionFiles = new Map<
+    string,
+    { name: string; size_bytes?: number | null; status: string }
+  >();
+  for (const file of current?.discovered_capabilities?.dependencies || []) {
+    companionFiles.set(file.name, {
+      name: file.name,
+      size_bytes: file.size,
+      status: 'candidate',
+    });
+  }
+  const projector = current?.metadata?.projector;
+  if (projector)
+    companionFiles.set(projector.name, {
+      name: projector.name,
+      status: 'downloaded',
+    });
+  for (const file of current?.companion_files || [])
+    companionFiles.set(file.name, file);
+  const deploymentsUsingModel = (data.deployments || []).filter(
+    (d) => d.profile_snapshot?.artifact_id === current?.id,
+  );
+  const referenced = deploymentsUsingModel.length > 0;
   const siblings = current
     ? (data.models || []).filter((m) =>
         current.repo
@@ -540,6 +650,7 @@ export function ModelLibrary({
       setTemplateContent('');
       setTemplateError('');
       setTemplateNotice('');
+      setModelError('');
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [current?.id],
@@ -559,6 +670,27 @@ export function ModelLibrary({
       </Empty>
     );
   const templates = current?.templates || [];
+  async function deleteModel() {
+    if (!current || modelBusy) return;
+    if (
+      !(await confirm(
+        `Delete “${current.name}” from Installed? Downloaded model and companion files and history will be kept. Models referenced by deployments or pending configuration cannot be deleted.`,
+        'Delete model',
+      ))
+    )
+      return;
+    setModelBusy(true);
+    setModelError('');
+    try {
+      await api(`/api/registry/models/${current.id}/delete`, {});
+      go('models/installed');
+      removed();
+    } catch (e) {
+      setModelError(message(e));
+    } finally {
+      setModelBusy(false);
+    }
+  }
   async function applyModelDefault(
     source: TemplateSource,
     asset_id: string | null,
@@ -652,327 +784,488 @@ export function ModelLibrary({
   return (
     <>
       {confirmation}
-      <div className="toolbar">
-        <Input
-          className="search"
-          type="search"
-          aria-label="Search installed models"
-          placeholder="Search models…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <NativeSelect
-          aria-label="Filter model format"
-          value={format}
-          onChange={(e) => setFormat(e.target.value)}
-        >
-          <NativeSelectOption value="">All formats</NativeSelectOption>
-          {[...new Set((data.models || []).map((m) => m.format))].map((f) => (
-            <NativeSelectOption key={f}>{f}</NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          aria-label="Filter model capability"
-          value={capability}
-          onChange={(e) => setCapability(e.target.value)}
-        >
-          <NativeSelectOption value="">All capabilities</NativeSelectOption>
-          {['reasoning', 'tools', 'image', 'audio', 'video'].map((c) => (
-            <NativeSelectOption key={c}>{c}</NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
-      <div className="catalog-grid">
-        {[...groups].map(([key, models]) => {
-          const m = models[0];
-          return (
-            <ModelCard
-              key={key}
-              name={m.repo || m.name}
-              url={
-                m.source === 'huggingface' && m.repo
-                  ? `https://huggingface.co/${m.repo}`
-                  : undefined
-              }
-              chips={
-                models.length === 1
-                  ? chips(m)
-                  : [...new Set(models.flatMap(chips))]
-              }
-              footer={`${models.length} installed variant${models.length === 1 ? '' : 's'}`}
-            >
-              <div className="actions">
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() =>
-                    models.length === 1 ? create(m.id) : setSelected(m.id)
-                  }
-                >
-                  {models.length === 1 ? 'Create deployment' : 'Choose variant'}
-                </Button>
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => setSelected(m.id)}
-                >
-                  Details
-                </Button>
-              </div>
-            </ModelCard>
-          );
-        })}
-      </div>
-      {!rows.length && <Empty title="No matching models" />}
-      {current && (
-        <Dialog
-          title={current.repo || current.name}
-          close={() => {
-            setSelected('');
-            if (window.location.hash.split('/')[3]) go('models/installed');
-          }}
-          wide
-        >
-          <InstalledVariants
-            models={siblings}
-            selected={selected}
-            select={setSelected}
-          />
-          <div className="catalog-chips">
-            {chips(current)
-              .filter(
-                (c) =>
-                  ![
-                    'text',
-                    'image',
-                    'audio',
-                    'video',
-                    'reasoning',
-                    'tools',
-                  ].includes(c),
-              )
-              .map((c) => (
-                <Badge
-                  variant="secondary"
-                  className="max-w-full whitespace-normal break-words"
-                  key={c}
-                >
-                  {c}
-                </Badge>
-              ))}
-          </div>
-          <section className="model-section">
-            <h3>Capabilities</h3>
-            <CapabilityBadges hints={current.discovered_capabilities} />
-            {!!current.discovered_capabilities?.dependencies?.length && (
-              <>
-                <h3>Companion files</h3>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>File</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {current.discovered_capabilities.dependencies.map((d) => (
-                      <TableRow key={d.name}>
-                        <TableCell>{d.name}</TableCell>
-                        <TableCell>Projector</TableCell>
-                        <TableCell>
-                          {current.metadata?.projector?.name === d.name
-                            ? 'Downloaded'
-                            : 'Candidate'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </>
-            )}
-            <InspectModel key={current.id} id={current.id} />
-          </section>
-          <ResourceHistory
-            key={'history-' + current.id}
-            artifactId={current.id}
-          />
-          <h3>Deployments</h3>
-          {(data.deployments || [])
-            .filter((d) => d.profile_snapshot?.artifact_id === current.id)
-            .map((d) => (
-              <p key={d.id}>
-                <a
-                  href={`#/deployments/${d.id}`}
-                  onClick={() => setSelected('')}
-                >
-                  {d.name}
-                </a>{' '}
-                · {d.state}
-              </p>
-            ))}
-          <h3>Chat templates</h3>
-          <Field label="Model default">
+      {!current && !selected && (
+        <>
+          <div className="toolbar">
+            <Input
+              className="search"
+              type="search"
+              aria-label="Search installed models"
+              placeholder="Search models…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
             <NativeSelect
-              value={
-                modelDefault && modelDefault.source !== 'automatic'
-                  ? (modelDefault.asset_id ?? 'automatic')
-                  : 'automatic'
-              }
-              onChange={(e) => {
-                const value = e.target.value;
-                if (value === 'automatic') {
-                  applyModelDefault('automatic', null);
-                } else {
-                  const t = templates.find((x) => x.id === value);
-                  if (t) applyModelDefault(t.kind, t.id);
-                }
-              }}
+              aria-label="Filter model format"
+              value={format}
+              onChange={(e) => setFormat(e.target.value)}
             >
-              <NativeSelectOption value="automatic">
-                Automatic (engine default)
-              </NativeSelectOption>
-              {templates.map((t) => (
-                <NativeSelectOption key={t.id} value={t.id}>
-                  {templateKindLabel(t.kind)} · {t.name}
-                </NativeSelectOption>
+              <NativeSelectOption value="">All formats</NativeSelectOption>
+              {[...new Set((data.models || []).map((m) => m.format))].map(
+                (f) => (
+                  <NativeSelectOption key={f}>{f}</NativeSelectOption>
+                ),
+              )}
+            </NativeSelect>
+            <NativeSelect
+              aria-label="Filter model capability"
+              value={capability}
+              onChange={(e) => setCapability(e.target.value)}
+            >
+              <NativeSelectOption value="">All capabilities</NativeSelectOption>
+              {['reasoning', 'tools', 'image', 'audio', 'video'].map((c) => (
+                <NativeSelectOption key={c}>{c}</NativeSelectOption>
               ))}
             </NativeSelect>
-          </Field>
-          {templates.length === 0 ? (
-            <p className="muted">
-              No chat templates available. Refresh after download or add a
-              custom template.
-            </p>
-          ) : (
-            <ul className="template-list mb-3">
-              {templates.map((t) => (
-                <li key={t.id} className="text-sm">
-                  <span className="mr-2 text-muted-foreground">
-                    {templateKindLabel(t.kind)}
-                  </span>
-                  {t.name}
-                  {t.status && t.status !== 'available' && (
-                    <span className="ml-2 text-destructive-foreground">
-                      ({t.status})
-                    </span>
-                  )}
-                  {t.kind === 'custom' && (
-                    <span className="ml-4 inline-flex gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => startEditing(t)}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => deleteTemplate(t)}
-                      >
-                        Delete
-                      </Button>
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              type="button"
-              disabled={refreshingTemplates}
-              onClick={refreshTemplates}
-            >
-              {refreshingTemplates ? 'Refreshing…' : 'Refresh templates'}
-            </Button>
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => startEditing(null)}
-            >
-              New custom template
-            </Button>
           </div>
-          {(templateError || templateNotice) && (
-            <p
-              role="status"
-              className={
-                templateError
-                  ? 'text-destructive-foreground'
-                  : 'text-success-foreground'
-              }
-            >
-              {templateError || templateNotice}
-            </p>
-          )}
-          {templateOpen && (
-            <details
-              className="mt-2"
-              open
-              onToggle={(e) =>
-                setTemplateOpen((e.target as HTMLDetailsElement).open)
-              }
-            >
-              <summary>
-                {editingTemplate
-                  ? `Edit “${editingTemplate.name}”`
-                  : 'New custom template'}
-              </summary>
-              <textarea
-                className="mb-2 h-48 w-full rounded-md border border-neutral-300 bg-white p-2 font-mono text-sm"
-                placeholder='Paste a Jinja chat template, e.g. {{" - prompt }}{{ - ... }}'
-                value={templateContent}
-                onChange={(e) => setTemplateContent(e.target.value)}
-              />
-              <div className="dialog-actions">
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => {
-                    setEditingTemplate(null);
-                    setTemplateOpen(false);
-                  }}
+          <div className="catalog-grid">
+            {[...groups].map(([key, models]) => {
+              const m = models[0];
+              return (
+                <ModelCard
+                  key={key}
+                  name={m.repo || m.name}
+                  url={
+                    m.source === 'huggingface' && m.repo
+                      ? `https://huggingface.co/${m.repo}`
+                      : undefined
+                  }
+                  chips={
+                    models.length === 1
+                      ? chips(m)
+                      : [...new Set(models.flatMap(chips))]
+                  }
+                  footer={`${models.length} installed variant${models.length === 1 ? '' : 's'}`}
                 >
-                  Cancel
+                  <div className="actions">
+                    <Button
+                      variant="outline"
+                      type="button"
+                      onClick={() =>
+                        models.length === 1
+                          ? create(m.id)
+                          : go('models/installed/' + m.id)
+                      }
+                    >
+                      {models.length === 1 ? 'Deploy model' : 'Choose variant'}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      type="button"
+                      onClick={() => go('models/installed/' + m.id)}
+                    >
+                      Details
+                    </Button>
+                    {m.repo ? (
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        onClick={() =>
+                          go(
+                            repoPath(m.repo || m.name, {
+                              revision: m.source_revision || undefined,
+                              returnTo: 'models/installed',
+                            }),
+                          )
+                        }
+                      >
+                        Browse repository files
+                      </Button>
+                    ) : null}
+                  </div>
+                </ModelCard>
+              );
+            })}
+          </div>
+          {!rows.length && <Empty title="No matching models" />}
+        </>
+      )}
+      {!current && selected && (
+        <Empty title="Installed model not found">
+          <a href="#/models/installed">Back to installed models</a>
+        </Empty>
+      )}
+      {current && (
+        <section aria-label="Installed model details" className="max-w-6xl">
+          <ModelDetailHeader
+            title={current.repo?.split('/').at(-1) || current.name}
+            eyebrow="Installed model"
+            detail={current.repo && <span>{current.repo}</span>}
+            returnTo="models/installed"
+            backLabel="Installed models"
+            actions={
+              <>
+                {current.repo && (
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() =>
+                      go(
+                        repoPath(current.repo!, {
+                          revision: current.source_revision || undefined,
+                          returnTo: 'models/installed/' + current.id,
+                        }),
+                      )
+                    }
+                  >
+                    Explore repository
+                  </Button>
+                )}
+                <Button type="button" onClick={() => create(current.id)}>
+                  Deploy model
                 </Button>
-                <Button
-                  variant="default"
-                  type="button"
-                  disabled={templateBusy || !templateContent.trim()}
-                  onClick={saveTemplate}
-                >
-                  {templateBusy ? 'Saving…' : 'Save template'}
-                </Button>
+              </>
+            }
+          />
+          <Tabs
+            label="Model detail sections"
+            items={['Overview', 'Files', 'Chat templates', 'Resource history']}
+            value={modelSection}
+            onChange={setModelSection}
+          />
+          {modelSection === 'Overview' && (
+            <>
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>
+                      {siblings.length > 1
+                        ? 'Choose installed weights'
+                        : 'Installed weights'}
+                    </CardTitle>
+                    <CardDescription>
+                      Choose a variant to inspect or deploy.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <InstalledVariants
+                      models={siblings}
+                      selected={selected}
+                      select={selectVariant}
+                    />
+                    <div className="catalog-chips">
+                      {chips(current)
+                        .filter(
+                          (c) =>
+                            ![
+                              'text',
+                              'image',
+                              'audio',
+                              'video',
+                              'reasoning',
+                              'tools',
+                            ].includes(c),
+                        )
+                        .map((c) => (
+                          <Badge
+                            variant="secondary"
+                            className="max-w-full whitespace-normal break-words"
+                            key={c}
+                          >
+                            {c}
+                          </Badge>
+                        ))}
+                    </div>
+                  </CardContent>
+                </Card>
+                <div className="space-y-5">
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Capabilities</CardTitle>
+                      <CardDescription>
+                        Model and publisher evidence. A deployment still needs
+                        the right companion and a compatible runtime.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <CapabilityBadges
+                        hints={current.discovered_capabilities}
+                      />
+                      {current.discovered_capabilities?.decision_model && (
+                        <p className="mt-3 text-sm text-muted-foreground">
+                          Typed decisions use <code>/v1/systemone</code>, not
+                          chat completions.
+                        </p>
+                      )}
+                      {current.discovered_capabilities?.output?.includes(
+                        'audio',
+                      ) && (
+                        <p className="mt-3 text-sm text-muted-foreground">
+                          For native speech streaming, use{' '}
+                          <code>/v1/realtime</code> with a compatible llama.cpp
+                          deployment.
+                        </p>
+                      )}
+                      {projector && (
+                        <p className="mt-3 text-sm">
+                          <strong>Multimodal projector downloaded</strong>
+                          <span className="block break-all text-muted-foreground">
+                            {projector.name} · ready to select for a deployment.
+                          </span>
+                        </p>
+                      )}
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Deployments</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {referenced ? (
+                        deploymentsUsingModel.map((d) => (
+                          <div
+                            key={d.id}
+                            className="flex items-center justify-between gap-2 border-b py-2 last:border-b-0"
+                          >
+                            <a
+                              className="underline underline-offset-4"
+                              href={`#/deployments/${d.id}`}
+                            >
+                              {d.name}
+                            </a>
+                            <Status value={state(d)} />
+                          </div>
+                        ))
+                      ) : (
+                        <p className="muted">
+                          This variant has no deployments yet.
+                        </p>
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
               </div>
-            </details>
+            </>
           )}
-          <details>
-            <summary>Local file</summary>
-            <code>{current.local_path}</code>
-          </details>
-          <div className="dialog-actions">
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => inspect(current.name, current)}
-            >
-              Inspect metadata
-            </Button>
-            <Button
-              variant="default"
-              type="button"
-              onClick={() => {
-                setSelected('');
-                create(current.id);
-              }}
-            >
-              Create deployment
-            </Button>
-          </div>
-        </Dialog>
+          {modelSection === 'Files' && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Model files</CardTitle>
+                <CardDescription>
+                  Manage the selected variant and view its on-disk files.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div>
+                  <h3>Weights</h3>
+                  <code className="break-all">{current.local_path}</code>
+                </div>
+                {companionFiles.size > 0 && (
+                  <>
+                    <h3>Companion files</h3>
+                    <p className="muted">
+                      Files from the same repository revision. Downloaded does
+                      not imply selected or verified compatible.
+                    </p>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>File</TableHead>
+                          <TableHead>Type</TableHead>
+                          <TableHead>Size</TableHead>
+                          <TableHead>Status</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {[...companionFiles.values()].map((d) => (
+                          <TableRow key={d.name}>
+                            <TableCell>{d.name}</TableCell>
+                            <TableCell>Projector</TableCell>
+                            <TableCell>
+                              {byteSize(d.size_bytes ?? null)}
+                            </TableCell>
+                            <TableCell>
+                              {d.status.charAt(0).toUpperCase() +
+                                d.status.slice(1).replaceAll('_', ' ')}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <InspectModel key={current.id} id={current.id} />
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => inspect(current.name, current)}
+                  >
+                    Inspect metadata
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    type="button"
+                    disabled={modelBusy || referenced}
+                    onClick={() => void deleteModel()}
+                  >
+                    {modelBusy ? 'Deleting…' : 'Delete model'}
+                  </Button>
+                </div>
+                {referenced && (
+                  <p className="muted">
+                    Remove the deployments using this variant before deleting
+                    it.
+                  </p>
+                )}
+                {modelError && <p role="alert">{modelError}</p>}
+              </CardContent>
+            </Card>
+          )}
+          {modelSection === 'Resource history' && (
+            <ResourceHistory key={current.id} artifactId={current.id} />
+          )}
+          {modelSection === 'Chat templates' && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Chat templates</CardTitle>
+                <CardDescription>
+                  Change how messages are formatted for this model. Existing
+                  deployment overrides are unaffected.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <Field label="Model default">
+                  <NativeSelect
+                    value={
+                      modelDefault && modelDefault.source !== 'automatic'
+                        ? (modelDefault.asset_id ?? 'automatic')
+                        : 'automatic'
+                    }
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === 'automatic') {
+                        applyModelDefault('automatic', null);
+                      } else {
+                        const t = templates.find((x) => x.id === value);
+                        if (t) applyModelDefault(t.kind, t.id);
+                      }
+                    }}
+                  >
+                    <NativeSelectOption value="automatic">
+                      Automatic (engine default)
+                    </NativeSelectOption>
+                    {templates.map((t) => (
+                      <NativeSelectOption key={t.id} value={t.id}>
+                        {templateKindLabel(t.kind)} · {t.name}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                {templates.length === 0 ? (
+                  <p className="muted">
+                    No chat templates available. Refresh after download or add a
+                    custom template.
+                  </p>
+                ) : (
+                  <ul className="template-list mb-3">
+                    {templates.map((t) => (
+                      <li key={t.id} className="text-sm">
+                        <span className="mr-2 text-muted-foreground">
+                          {templateKindLabel(t.kind)}
+                        </span>
+                        {t.name}
+                        {t.status && t.status !== 'available' && (
+                          <span className="ml-2 text-destructive-foreground">
+                            ({t.status})
+                          </span>
+                        )}
+                        {t.kind === 'custom' && (
+                          <span className="ml-4 inline-flex gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => startEditing(t)}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => deleteTemplate(t)}
+                            >
+                              Delete
+                            </Button>
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={refreshingTemplates}
+                    onClick={refreshTemplates}
+                  >
+                    {refreshingTemplates ? 'Refreshing…' : 'Refresh templates'}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => startEditing(null)}
+                  >
+                    New custom template
+                  </Button>
+                </div>
+                {(templateError || templateNotice) && (
+                  <p
+                    role="status"
+                    className={
+                      templateError
+                        ? 'text-destructive-foreground'
+                        : 'text-success-foreground'
+                    }
+                  >
+                    {templateError || templateNotice}
+                  </p>
+                )}
+                {templateOpen && (
+                  <details
+                    className="mt-2"
+                    open
+                    onToggle={(e) =>
+                      setTemplateOpen((e.target as HTMLDetailsElement).open)
+                    }
+                  >
+                    <summary>
+                      {editingTemplate
+                        ? `Edit “${editingTemplate.name}”`
+                        : 'New custom template'}
+                    </summary>
+                    <textarea
+                      className="mb-2 h-48 w-full rounded-md border border-neutral-300 bg-white p-2 font-mono text-sm"
+                      placeholder='Paste a Jinja chat template, e.g. {{" - prompt }}{{ - ... }}'
+                      value={templateContent}
+                      onChange={(e) => setTemplateContent(e.target.value)}
+                    />
+                    <div className="dialog-actions">
+                      <Button
+                        variant="outline"
+                        type="button"
+                        onClick={() => {
+                          setEditingTemplate(null);
+                          setTemplateOpen(false);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        variant="default"
+                        type="button"
+                        disabled={templateBusy || !templateContent.trim()}
+                        onClick={saveTemplate}
+                      >
+                        {templateBusy ? 'Saving…' : 'Save template'}
+                      </Button>
+                    </div>
+                  </details>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </section>
       )}
     </>
   );
@@ -1022,6 +1315,7 @@ export function SettingsPage({
   backup,
   install,
   pull,
+  engineQueued,
 }: {
   tab: string;
   data: Registry;
@@ -1032,6 +1326,7 @@ export function SettingsPage({
   backup: () => void;
   install: () => void;
   pull: () => void;
+  engineQueued?: (recipeId: string) => void;
 }) {
   const { confirm, confirmation } = useConfirmation();
   const [notice, setNotice] = useState(''),
@@ -1065,6 +1360,7 @@ export function SettingsPage({
         <>
           <EngineCatalog
             runtimes={data.runtimes || []}
+            installQueued={engineQueued}
             actions={
               <>
                 <Button

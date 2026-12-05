@@ -93,15 +93,15 @@ test('projectors and MTP heads use matching inventory and None clears both draft
     page.getByLabel('Minimum draft tokens', { exact: true }),
   ).toBeDisabled();
   await projector.selectOption('');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect
     .poll(
       () => fixture.registry.deployments.find((d) => d.id === 'idle')?.revision,
     )
     .toBe(2);
   const saved = deploymentDraft(
-    fixture.writes.find((w) => w.path === '/api/deployments?expected=1')!.body,
-  ).configuration!.config;
+    fixture.writes.find((w) => w.path === '/api/model-setups?expected=1')!.body,
+  ).config;
   expect(saved).toMatchObject({ 'spec-type': 'none', extension: 'keep' });
   for (const key of [
     'spec-draft-model',
@@ -234,15 +234,15 @@ test('numeric flags are absent until added and seed engine rather than policy de
   await expect(page.getByLabel('Batch threads', { exact: true })).toHaveValue(
     '-1',
   );
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect
     .poll(
       () => fixture.registry.deployments.find((d) => d.id === 'idle')?.revision,
     )
     .toBe(2);
   const saved = deploymentDraft(
-    fixture.writes.find((w) => w.path === '/api/deployments?expected=1')!.body,
-  ).configuration!.config;
+    fixture.writes.find((w) => w.path === '/api/model-setups?expected=1')!.body,
+  ).config;
   expect(saved).toMatchObject({
     temp: 0.81,
     threads: 4,
@@ -363,11 +363,11 @@ for (const width of [1440, 576, 320]) {
     await expect(minInput).toBeVisible();
     await expect(maxInput).toBeVisible();
     const writesBefore = fixture.writes.filter(
-      (w) => w.path === '/api/deployments?expected=1',
+      (w) => w.path === '/api/model-setups?expected=1',
     ).length;
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
     expect(
-      fixture.writes.filter((w) => w.path === '/api/deployments?expected=1'),
+      fixture.writes.filter((w) => w.path === '/api/model-setups?expected=1'),
     ).toHaveLength(writesBefore);
     await minInput.fill('1');
     await maxInput.fill('8');
@@ -396,7 +396,7 @@ for (const width of [1440, 576, 320]) {
     await expect(
       page.getByRole('slider', { name: 'Min-p range', exact: true }),
     ).toHaveCount(1);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
     await expect
       .poll(
         () =>
@@ -404,9 +404,9 @@ for (const width of [1440, 576, 320]) {
       )
       .toBe(2);
     const saved = deploymentDraft(
-      fixture.writes.find((w) => w.path === '/api/deployments?expected=1')!
+      fixture.writes.find((w) => w.path === '/api/model-setups?expected=1')!
         .body,
-    ).configuration!.config;
+    ).config;
     expect(saved).toMatchObject({ [keys[0]]: 1, [keys[1]]: 8 });
     await openCard(page, 'model');
     await page
@@ -421,3 +421,55 @@ for (const width of [1440, 576, 320]) {
     await expect(minimum).toBeEnabled();
   });
 }
+
+test('only advertises the installed speculative modes and switching to lookup removes the draft path', async ({
+  page,
+  fixture,
+}) => {
+  const model = fixture.registry.models[0];
+  model.metadata = {
+    'example.block_count': 32,
+    'example.nextn_predict_layers': 1,
+    draft_head: { name: 'Downloaded companion', path: '/models/head.gguf' },
+  };
+  const schema = fixture.registry.runtimes[0].capabilities!.schema!;
+  Object.assign(schema, {
+    'spec-type': {
+      type: 'string',
+      choices: ['none', 'draft-mtp', 'ngram-simple'],
+    },
+    'spec-draft-model': { type: 'string' },
+  });
+  const config = fixture.registry.deployments.find((d) => d.id === 'idle')!
+    .profile_snapshot!.config;
+  Object.assign(config, {
+    'spec-type': 'draft-mtp',
+    'spec-draft-model': '/models/head.gguf',
+  });
+  await page.goto('/#/deployments/idle/configuration');
+  const mode = page.getByLabel('Speculative decoding method', { exact: true });
+  await expect(mode).toHaveValue('draft-mtp');
+  await expect(page.getByLabel('MTP head source')).toHaveValue(
+    '/models/head.gguf',
+  );
+  await expect(mode.locator('option')).toHaveText([
+    'Engine default',
+    'Off',
+    'Multi-token prediction (MTP)',
+    'N-gram lookup',
+  ]);
+  await mode.selectOption('ngram-simple');
+  await expect(page.getByText(/No extra file/)).toBeVisible();
+  await expect(page.getByLabel('MTP head source')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
+  await expect
+    .poll(
+      () => fixture.registry.deployments.find((d) => d.id === 'idle')?.revision,
+    )
+    .toBe(2);
+  const saved = deploymentDraft(
+    fixture.writes.find((w) => w.path === '/api/model-setups?expected=1')!.body,
+  ).config;
+  expect(saved['spec-type']).toBe('ngram-simple');
+  expect(saved).not.toHaveProperty('spec-draft-model');
+});

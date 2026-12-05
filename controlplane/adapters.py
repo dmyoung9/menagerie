@@ -12,10 +12,11 @@ from pathlib import Path
 
 import psutil
 
-from . import runtime_protocol, templates
+from . import expert_activity, runtime_protocol, speculation, templates
 from .schema import ParameterPresentation
 
 FIELDS = {
+    expert_activity.OPTION: {"type": "boolean", "label": "Sample expert activity"},
     "mmproj": {"type": "string", "label": "Multimodal projector path"},
     "ctx-size": {
         "type": "integer",
@@ -127,7 +128,7 @@ FIELDS = {
         "max": 10,
         "label": "Repetition penalty",
     },
-    "spec-type": {"type": "string", "label": "Speculative decoding type (MTP)"},
+    "spec-type": {"type": "string", "label": "Speculative decoding method"},
     "spec-draft-model": {"type": "string", "label": "MTP / draft model path"},
     "model-draft": {"type": "string", "label": "Draft model path (legacy alias)"},
     "spec-draft-n-max": {
@@ -171,6 +172,10 @@ FIELDS = {
     },
 }
 OPTION_HELP = {
+    expert_activity.OPTION: (
+        "Show a sampled heatmap of expert selections during inference. "
+        "Off by default. Supports one slot on the experimental CUDA runtime."
+    ),
     "fit": "Let the engine adjust unspecified settings to available device memory. Explicit overrides still constrain fitting.",
     "fit-target": "Free memory to leave on each device, in MiB. A larger margin leaves more room for the desktop or other models; comma-separated values set different device margins.",
     "fit-ctx": "Smallest context automatic fitting may choose. Raise this when your workload needs a minimum usable context.",
@@ -367,6 +372,10 @@ async def probe(runtime):
 
 def help_defaults(text, schema, runtime):
     """Read only advertised defaults, scoped to their own option's help block."""
+    if runtime["engine"] == "llama.cpp" and "spec-type" in schema:
+        methods = speculation.advertised_methods(text)
+        if methods:
+            schema["spec-type"]["choices"] = methods
     for block in re.split(r"(?m)(?=^-)", text):
         header = block.split("\n", 1)[0]
         header = re.sub(r"^-[^-][^ ,]*,\s+", "", header)
@@ -537,6 +546,8 @@ def option_schema(runtime, flags=None, help_text=None):
             for name in ("engine_default", "default_note", "default_from"):
                 if name in saved:
                     field[name] = saved[name]
+            if key == "spec-type" and isinstance(saved.get("choices"), list):
+                field["choices"] = list(saved["choices"])
             if (
                 field.get("type") in {"string", "enum"}
                 and saved.get("default_note")
@@ -661,70 +672,142 @@ def inspect_artifact(path, checksum=False):
     }
 
 
+def projector_modalities(path):
+    """Read GGUF CLIP flags; names alone never prove audio or video support."""
+    try:
+        meta = gguf_metadata(Path(path))
+    except (ValueError, TypeError, OSError, EOFError):
+        return []
+    return projector_metadata_modalities(meta)
+
+
+def projector_metadata_modalities(meta):
+    if meta.get("general.architecture") != "clip":
+        return []
+    return [
+        modality
+        for key, modality in (
+            ("clip.has_vision_encoder", "input_image"),
+            ("clip.has_audio_encoder", "input_audio"),
+            ("clip.has_gen_audio_encoder", "output_audio"),
+        )
+        if meta.get(key) is True
+    ]
+
+
 def gguf_metadata(path):
     """Bounded GGUF header reader. Skip tokenizer arrays without materializing them."""
     with open(path, "rb") as f:
+        return gguf_header(f)
 
-        def read(n):
-            if n > 64 * 1024 * 1024 or f.tell() + n > 128 * 1024 * 1024:
-                raise ValueError("GGUF metadata exceeds inspection limit")
-            value = f.read(n)
-            if len(value) != n:
-                raise ValueError("Truncated GGUF")
-            return value
 
-        def unpack(fmt):
-            return struct.unpack("<" + fmt, read(struct.calcsize("<" + fmt)))[0]
+class IncompleteGgufHeader(ValueError):
+    pass
 
-        def string():
-            return read(unpack("Q")).decode("utf-8", errors="replace")
 
-        def value(kind, keep=True, depth=0):
-            if depth > 2:
-                raise ValueError("Invalid nested GGUF metadata")
-            formats = {
-                0: "B",
-                1: "b",
-                2: "H",
-                3: "h",
-                4: "I",
-                5: "i",
-                6: "f",
-                7: "?",
-                10: "Q",
-                11: "q",
-                12: "d",
-            }
-            if kind in formats:
-                return unpack(formats[kind])
-            if kind == 8:
-                return string()
-            if kind == 9:
-                subtype, count = unpack("I"), unpack("Q")
-                if count > 2_000_000:
-                    raise ValueError("Oversized GGUF metadata array")
-                for _ in range(count):
-                    value(subtype, False, depth + 1)
-                return {"array_length": count}
-            raise ValueError(f"Unknown GGUF value type {kind}")
+def gguf_header(f, max_bytes=128 * 1024 * 1024, *, prefix=False):
+    def read(n):
+        if n > 64 * 1024 * 1024 or f.tell() + n > max_bytes:
+            raise IncompleteGgufHeader("GGUF metadata exceeds inspection limit")
+        value = f.read(n)
+        if len(value) != n:
+            raise IncompleteGgufHeader("Truncated GGUF")
+        return value
 
-        if read(4) != b"GGUF" or unpack("I") not in (2, 3):
-            raise ValueError("Unsupported GGUF header")
-        unpack("Q")
-        count = unpack("Q")
-        if count > 10000:
-            raise ValueError("Oversized GGUF metadata table")
-        result = {}
-        for _ in range(count):
+    def unpack(fmt):
+        return struct.unpack("<" + fmt, read(struct.calcsize("<" + fmt)))[0]
+
+    def string():
+        return read(unpack("Q")).decode("utf-8", errors="replace")
+
+    def value(kind, keep=True, depth=0):
+        if depth > 2:
+            raise ValueError("Invalid nested GGUF metadata")
+        formats = {
+            0: "B",
+            1: "b",
+            2: "H",
+            3: "h",
+            4: "I",
+            5: "i",
+            6: "f",
+            7: "?",
+            10: "Q",
+            11: "q",
+            12: "d",
+        }
+        if kind in formats:
+            return unpack(formats[kind])
+        if kind == 8:
+            return string()
+        if kind == 9:
+            subtype, count = unpack("I"), unpack("Q")
+            if count > 2_000_000:
+                raise ValueError("Oversized GGUF metadata array")
+            for _ in range(count):
+                value(subtype, False, depth + 1)
+            return {"array_length": count}
+        raise ValueError(f"Unknown GGUF value type {kind}")
+
+    if read(4) != b"GGUF" or unpack("I") not in (2, 3):
+        raise ValueError("Unsupported GGUF header")
+    tensors = unpack("Q")
+    count = unpack("Q")
+    if count > 10000:
+        raise ValueError("Oversized GGUF metadata table")
+    result = {}
+    for _ in range(count):
+        try:
             key = string()
             v = value(unpack("I"))
-            if not key.startswith("tokenizer.") or key == "tokenizer.chat_template":
-                result[key] = v
-        return result
+        except IncompleteGgufHeader:
+            if prefix:
+                break
+            raise
+        if not key.startswith("tokenizer.") or key == "tokenizer.chat_template":
+            result[key] = v
+    result.pop("menagerie.mtp_tensor_layout", None)
+    # Some head-only files keep the original block count. The tensor directory
+    # is sufficient to distinguish these from full target checkpoints locally.
+    architecture = result.get("general.architecture")
+    n = result.get(f"{architecture}.nextn_predict_layers")
+    total = result.get(f"{architecture}.block_count")
+    if (
+        not prefix
+        and type(n) is int
+        and type(total) is int
+        and 0 < n < total
+        and 0 < tensors <= 250000
+    ):
+        regular = False
+        head = False
+        for _ in range(tensors):
+            name = string()
+            dims = unpack("I")
+            if dims > 8:
+                raise ValueError("Invalid GGUF tensor dimensionality")
+            read(dims * 8 + 12)
+            block = re.match(r"blk\.(\d+)\.", name)
+            if block:
+                if int(block[1]) < total - n:
+                    regular = True
+                    break
+                else:
+                    head = True
+        if head and not regular:
+            result["menagerie.mtp_tensor_layout"] = "head-only"
+    return result
 
 
 def validate_profile(profile, artifact, runtime, selection=None):
     errors = []
+    if (
+        artifact.get("format") == "gguf"
+        and speculation.mtp_role(artifact.get("metadata", {})) == "detached-head"
+    ):
+        errors.append(
+            "This GGUF is an MTP head, not a standalone model. Attach it to its target."
+        )
     if artifact["format"] != "unknown" and artifact["format"] not in runtime.get(
         "capabilities", {}
     ).get("formats", []):
@@ -754,14 +837,35 @@ def validate_profile(profile, artifact, runtime, selection=None):
                 errors.append(f"{k} is outside the typed range")
         if field.get("choices") and v not in field["choices"]:
             errors.append(f"Invalid {k}")
+    option = profile["config"].get(expert_activity.OPTION)
+    if option is not None and type(option) is not bool:
+        errors.append("Sample expert activity requires a boolean setting")
+    if option is True:
+        if not runtime_protocol.mechanisms(runtime, flags)["expert_activity"]:
+            errors.append(
+                "Sample expert activity requires the compatible experimental CUDA runtime"
+            )
+        if expert_activity.layout(artifact, flags) is None:
+            errors.append(
+                "This experimental runtime cannot sample experts for these weights"
+            )
+        if profile["config"].get("parallel") != 1:
+            errors.append("Sample expert activity requires exactly one parallel slot")
     for arg in profile["raw_args"]:
         if (
             "\x00" in arg
             or arg.startswith("-")
-            and arg.lstrip("-").split("=")[0] in OWNED | IGNORED
+            and arg.lstrip("-").split("=")[0]
+            in OWNED
+            | IGNORED
+            | {expert_activity.OPTION, "no-" + expert_activity.OPTION}
         ):
             errors.append("Advanced flags may not override supervisor-owned options")
     config = profile["config"]
+    if runtime.get("engine") == "llama.cpp":
+        errors.extend(
+            speculation.validate(config, schema.get("spec-type", {}).get("choices", []))
+        )
     if config.get("parallel") == 0:
         errors.append("Parallel slots must be positive or -1 for automatic selection")
     meta, arch = artifact.get("metadata", {}), artifact.get("architecture", "")
@@ -959,7 +1063,7 @@ def launch_spec(deployment, profile, artifact, runtime, workdir, store):
     if template_info and container:
         extra_mounts.append((template_info["native"], template_info["container"]))
     for key, value in sorted(profile["config"].items()):
-        if key == "metrics":
+        if key in {"metrics", expert_activity.OPTION}:
             continue
         if container and key in {
             "mmproj",

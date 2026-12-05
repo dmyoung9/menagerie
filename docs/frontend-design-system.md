@@ -98,6 +98,21 @@ are retained. Their palette now comes from semantic/chart tokens. MemoryChart
 remains a small, responsive SVG: introducing Recharts would add machinery
 without improving its existing time-series behavior.
 
+## Loading and freshness
+
+A failed first read is not an empty result. Keep the relevant section in its
+loading/recovery state until a current result arrives. After a successful read,
+retain the last good content through transient failures, with a visible
+recovering state. Stale measurements must not be described as live, and must
+not reset editors or move unrelated controls. Reserve space for labels and
+graphs that change with live readings.
+
+Use the status snapshot for deployment state rather than polling the same
+deployment data from a second endpoint. Keep live status, active-job progress,
+and inventory on separate refresh cadences. Fetch historical charts when their
+view is opened; live events and action-specific invalidation complement the
+periodic fallback.
+
 ## Verification
 
 Configuration has six domain cards: Model & runtime, Resources & context,
@@ -218,3 +233,49 @@ ignored `frontend/test-results/`; CI retains them as fixture-only artifacts.
 Automated accessibility checks are not a substitute for testing with an actual
 screen reader. GPU compatibility and live inference remain outside this
 frontend migration's verification boundary.
+
+### Model details and deployment creation
+
+Installed weights and remote repositories have addressable detail pages. Keep
+the model identity and next action visible while readers move among the model
+card, weights, companion files, and variants. Neither page should require a
+modal to read the details. A repository can link to weights already installed
+from that repository; returning to Discover preserves its search.
+
+Quick deploy exposes only the identity, context and client availability needed
+to create a deployment. Customize moves the same unsaved draft into a full
+workspace. Hardware groups context with concurrency, memory/placement with the
+advisory preview, and cache precision with attention. Generation puts common
+sampling controls directly on the page. Compatibility puts image input next to
+its projector, with the template in prompt formatting. These views never
+submit, load, or interrupt a deployment implicitly. Keep typed overrides absent
+until edited, and do not reset other sections on navigation.
+
+### Day-to-day deployment status
+
+Client publication is different from enablement, process health, and memory
+residency. Use the same publication rule for the gateway and dashboard. Keep
+the applied API model ID until a rename takes effect, and do not treat a
+ready router as evidence that its model weights are resident. If a native
+router has not reported residency, display it as unknown. A shared-runtime
+unload names the affected models before offering a graceful unload or immediate
+interruption. Disabling client access does not unload weights.
+
+### Automatic refresh
+
+Retry failed read-only inventory requests independently. Refresh promptly after
+reconnection or returning to the tab, without aborting a read just to start
+another background read. A write can invalidate and replace an older read.
+Never turn a background failure into a global toast or substitute an empty
+inventory for a response that never arrived. Explain an unavailable initial
+view inline and automatically replace it when the first valid data arrives.
+Measured telemetry carries its own sample timestamp.
+
+### Model workspace and hardware
+
+Overview is where people decide what to do next. Distinguish first download,
+installed weights that need deployment, and models that are already available
+to clients. Keep diagnostics accessible directly from Overview and the main
+navigation, while putting utilization, processes, and time series on Hardware.
+Link load failures to the affected deployment instead of explaining them as a
+host-wide problem. The model-specific client shortcut must keep the active ID.

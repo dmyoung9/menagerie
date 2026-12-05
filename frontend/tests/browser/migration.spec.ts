@@ -12,7 +12,11 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
     page.getByText('Unload Example idle', { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('cell', { name: '—', exact: true }).first(),
+    page.getByRole('heading', { name: '2 models available to clients' }),
+  ).toBeVisible();
+  await navigate(page, 'Hardware');
+  await expect(
+    page.getByRole('heading', { name: 'Live resource trends' }),
   ).toBeVisible();
   expect(
     await page.locator('[data-slot="chart"] svg path').count(),
@@ -35,23 +39,26 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
     id: 'polled',
     name: 'Polled deployment',
   });
+  // The member table re-serves a new member only after a refetch, and the SPA
+  // caches the registry slice — reload before expecting it to render.
+  fixture.sets[0].member_ids.push('polled');
+  await page.reload();
+  await page.goto('/#/deployments');
   await expect(
     page.getByRole('link', { name: 'Polled deployment' }).first(),
   ).toBeVisible({ timeout: 8000 });
 });
 
-test('dialogs trap and restore focus; menus use keyboard navigation and fit the viewport', async ({
-  page,
-  fixture,
-}) => {
-  await page.goto('/#/overview');
-  const connect = page.getByRole('button', { name: 'Connect client' });
-  await connect.click();
+test('dialogs trap and restore focus', async ({ page }) => {
+  await page.goto('/#/models');
+  const trigger = page.getByRole('button', {
+    name: 'Add from File',
+    exact: true,
+  });
+  await trigger.first().focus();
+  await trigger.first().press('Enter');
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'OpenCode', exact: true }).click();
-  await expect(
-    dialog.getByText('menagerie plugin install', { exact: false }),
-  ).toBeVisible();
+  await expect(dialog).toBeVisible();
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press('Tab');
     await expect
@@ -60,17 +67,22 @@ test('dialogs trap and restore focus; menus use keyboard navigation and fit the 
   }
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(connect).toBeFocused();
-  await navigate(page, 'Deployments');
+  await expect(trigger.first()).toBeFocused();
+});
+
+test('deployment menus support keyboard focus, stay on screen and open configuration', async ({
+  page,
+  fixture,
+}) => {
+  await page.goto('/#/deployments');
   const trigger = page.getByRole('button', {
     name: 'Actions for Example idle',
     exact: true,
   });
-  await trigger.focus();
-  await page.keyboard.press('ArrowDown');
+  await trigger.press('ArrowDown');
   const menu = page.getByRole('menu');
   await expect(
-    menu.getByRole('menuitem', { name: 'Edit', exact: true }),
+    menu.getByRole('menuitem', { name: 'Edit settings', exact: true }),
   ).toBeFocused();
   const box = (await menu.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
@@ -78,7 +90,9 @@ test('dialogs trap and restore focus; menus use keyboard navigation and fit the 
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   await trigger.click();
-  await menu.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await menu
+    .getByRole('menuitem', { name: 'Edit settings', exact: true })
+    .click();
   await expect(page).toHaveURL(/\/idle\/configuration$/);
   await openIdentity(page);
   await expect(page.getByLabel('Display name', { exact: true })).toBeVisible();
@@ -111,18 +125,25 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
   page,
   fixture,
 }) => {
+  const opener = page
+    .locator('.page-head')
+    .getByRole('button', { name: 'Deploy model', exact: true });
   await page.goto('/#/deployments');
-  const opener = page.getByRole('button', {
-    name: 'New deployment',
-    exact: true,
-  });
+
+  // No changes yet: Escape closes the wizard and returns focus to the trigger.
   await opener.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
   await expect(opener).toBeFocused();
+
+  // Editing makes dismissal ask to discard, and the guard is visible to beforeunload.
   await opener.click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Name', { exact: true }).fill('Unsaved deployment');
+  await dialog
+    .getByLabel('Deployment name', { exact: true })
+    .fill('Unsaved deployment');
+  // The sole eligible pool is suggested without an infrastructure step.
   expect(
     await page.evaluate(() => {
       const event = new Event('beforeunload', { cancelable: true });
@@ -136,19 +157,20 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
     confirm.getByRole('heading', { name: 'Discard unsaved changes?' }),
   ).toBeVisible();
   await confirm.getByRole('button', { name: 'Keep editing' }).click();
-  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue(
-    'Unsaved deployment',
-  );
-  await dialog.getByRole('button', { name: 'Add model', exact: true }).click();
   await expect(
-    dialog.getByRole('heading', { name: 'Resource preview', exact: true }),
-  ).toBeVisible();
+    dialog.getByLabel('Deployment name', { exact: true }),
+  ).toHaveValue('Unsaved deployment');
+
+  // A submission in flight locks the close button; the write still lands.
   fixture.holdSave = true;
   await dialog
-    .getByRole('button', { name: 'Save deployment', exact: true })
+    .getByRole('button', {
+      name: 'Deploy model',
+      exact: true,
+    })
     .click();
   await expect
-    .poll(() => fixture.writes.some((w) => w.path === '/api/deployments'))
+    .poll(() => fixture.writes.some((w) => w.path === '/api/model-setups'))
     .toBe(true);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
@@ -157,82 +179,124 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
   ).toBeDisabled();
   fixture.releaseSave();
   await expect(dialog).toBeHidden();
-  await expect(
-    page.getByText('Deployment saved', { exact: true }),
-  ).toBeVisible();
 });
 
-test('multi-model controls preserve payloads, failed input, invalid JSON and slider semantics', async ({
+test('deployment form keeps edits after a failed save and shares a selected runtime', async ({
   page,
   fixture,
 }) => {
+  // Seed the pool the pair will share. The wizard joins it rather than
+  // creating one inline; the pool owns the runtime, device and port.
+  fixture.sets[0].gpu = 1;
+  fixture.sets.push({
+    id: 'buffered-pair',
+    revision: 1,
+    name: 'Buffered pair',
+    engine_pool: true,
+    runtime_id: 'engine',
+    gpu: 0,
+    port: 9120,
+    max_loaded: 4,
+    residency: 'on-demand',
+    priority: 50,
+    idle_timeout: 300,
+    allow_eviction: false,
+    queue_timeout: 300,
+    enabled: true,
+    state: 'STOPPED',
+    multi_model: true,
+    member_ids: [],
+    members: [],
+    lifecycle: { serving: false },
+  });
+
+  // First run: join the pool with the first member (context 32K, tools on).
   await page.goto('/#/deployments');
   await page
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .locator('.page-head')
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Name', { exact: true }).fill('Pair');
-  await dialog.getByRole('button', { name: 'Add model', exact: true }).click();
-  const context = dialog.getByLabel('ctx-size', { exact: true });
-  await context.fill('16384');
-  await dialog.getByRole('button', { name: '32K', exact: true }).click();
-  await expect(context).toHaveValue('32768');
-  await dialog
-    .locator('[data-settings-section="model"] summary')
-    .filter({ visible: true })
+
+  await dialog.getByLabel('Deployment name', { exact: true }).fill('Pair');
+  const pick = dialog.getByLabel('Runtime', { exact: true });
+  if (await pick.count()) await pick.selectOption('pool:buffered-pair');
+  await dialog.getByLabel('Context per request').fill('32768');
+  await dialog.getByRole('button', { name: 'Customize deployment' }).click();
+  const editor = page.getByRole('region', { name: 'Configure deployment' });
+  await editor
+    .getByRole('button', { name: 'Compatibility', exact: true })
     .click();
-  await dialog.getByRole('button', { name: 'Tools', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Add model', exact: true }).click();
-  const secondMember = dialog.locator('[data-model-index="1"]');
-  await expect(secondMember).toBeVisible();
-  await secondMember
-    .getByLabel('Model display name', { exact: true })
-    .fill('Second member');
+  const tools = editor.getByRole('button', { name: 'Tools', exact: true });
+  if ((await tools.getAttribute('aria-pressed')) !== 'true')
+    await tools.click();
+  // Failed input: alias collision keeps the form intact.
   fixture.failSave = true;
-  await dialog
-    .getByRole('button', { name: 'Save deployment', exact: true })
+  await editor
+    .getByRole('button', {
+      name: 'Deploy model',
+      exact: true,
+    })
     .click();
-  await expect(dialog.getByRole('alert')).toContainText('Alias already exists');
-  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('Pair');
-  await dialog
-    .locator('[data-slot="toggle-group"][aria-label="Models"]')
-    .getByRole('button')
-    .first()
-    .click();
-  await expect(context.filter({ visible: true })).toHaveValue('32768');
-  await dialog
-    .locator('[data-settings-section="diagnostics"] summary')
-    .filter({ visible: true })
-    .click();
-  const json = dialog
-    .getByLabel('Runtime options (JSON)', { exact: true })
-    .filter({ visible: true });
-  await json.fill('{invalid');
+  await expect(editor.getByText('Alias already exists')).toBeVisible();
+  await editor.getByRole('button', { name: 'Deployment', exact: true }).click();
   await expect(
-    dialog.getByRole('button', { name: 'Save deployment', exact: true }),
-  ).toBeDisabled();
-  await json.fill('{"ctx-size":32768,"parallel":1,"gpu-layers":"all"}');
+    editor.getByLabel('Deployment name', { exact: true }),
+  ).toHaveValue('Pair');
   fixture.failSave = false;
-  await dialog
-    .getByRole('button', { name: 'Save deployment', exact: true })
+
+  await editor
+    .getByRole('button', { name: 'Hardware & context', exact: true })
     .click();
-  await expect(dialog).toBeHidden();
-  const saved = contracts.deploymentSetDraft(
-    fixture.writes.filter((w) => w.path === '/api/deployment-sets').at(-1)!
-      .body,
-  );
-  expect(saved.members).toHaveLength(2);
-  expect(saved.members[0].configuration?.config['ctx-size']).toBe(32768);
-  expect(
-    saved.members[0].configuration?.catalog.model?.capabilities?.tools,
-  ).toBe(true);
-  expect(saved.members[1].name).toBe('Second member');
-  expect(
-    new Set(saved.members.map((m: { alias: string }) => m.alias)).size,
-  ).toBe(2);
-  expect(new Set(saved.members.map((m: { port: number }) => m.port)).size).toBe(
-    2,
-  );
+  await editor.getByLabel('Context per request').fill('0');
+  await expect(
+    editor.getByRole('button', { name: 'Deploy model', exact: true }),
+  ).toBeDisabled();
+  await editor.getByLabel('Context per request').fill('32768');
+  await editor
+    .getByRole('button', { name: 'Deploy model', exact: true })
+    .click();
+  await expect(editor).toBeHidden();
+  await expect(fixture.sets).toHaveLength(2);
+  let pool = fixture.sets.find((s) => s.id === 'buffered-pair')!;
+
+  // Exit to the deployments list, then join the pool as the second member.
+  await navigate(page, 'Deployments');
+  await page
+    .locator('.page-head')
+    .getByRole('button', { name: 'Deploy model', exact: true })
+    .click();
+  const wizard = page.getByRole('dialog');
+  await wizard
+    .getByLabel('Deployment name', { exact: true })
+    .fill('Second member');
+  const secondPick = wizard.getByLabel('Runtime', { exact: true });
+  if (await secondPick.count())
+    await secondPick.selectOption('pool:' + pool.id);
+  await wizard
+    .getByRole('button', {
+      name: 'Deploy model',
+      exact: true,
+    })
+    .click();
+  await expect(wizard).toBeHidden();
+
+  // The join handler rebuilds fixture.sets (a fresh map), so the pool reference
+  // captured before the join is stale — resolve it fresh before asserting.
+  pool = fixture.sets.find((s) => s.id === 'buffered-pair')!;
+
+  // The pool holds two pooled members: member 0 carries the reviewed context and
+  // tools; every pooled member shares one engine/device and carries no port.
+  await expect(pool.members).toHaveLength(2);
+  expect(pool.id).toBe('buffered-pair');
+  const [first, second] = pool.members;
+  expect(first.unit_id).toBe(pool.id);
+  expect(second.unit_id).toBe(pool.id);
+  expect(first.config['ctx-size']).toBe(32768);
+  expect(first.catalog.model?.capabilities?.tools).toBe(true);
+  expect(second.name).toBe('Second member');
+  expect(new Set(pool.members.map((m) => m.alias)).size).toBe(2);
+  expect(pool.members.every((m) => m.port === null)).toBe(true);
 });
 
 test('launch warnings remain advisory and submit the plan token; local files use the original endpoint', async ({
@@ -240,7 +304,9 @@ test('launch warnings remain advisory and submit the plan token; local files use
   fixture,
 }) => {
   await page.goto('/#/deployments/idle');
-  await page.getByRole('button', { name: 'Load now', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Review and load', exact: true })
+    .click();
   const dialog = page.getByRole('dialog');
   await expect(
     dialog.getByRole('button', { name: 'Load', exact: true }),
@@ -248,7 +314,9 @@ test('launch warnings remain advisory and submit the plan token; local files use
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Load', exact: true }).click();
   await expect(dialog).toBeHidden();
-  expect(fixture.writes.find((w) => w.path.endsWith('/start'))!.body).toEqual({
+  expect(
+    fixture.writes.find((w) => w.path.endsWith('/load-model'))!.body,
+  ).toEqual({
     plan_token: 'review-token',
   });
   await navigate(page, 'Models');
@@ -283,28 +351,18 @@ for (const width of [1440, 390])
       name: 'Download',
       exact: true,
     });
-    await expect(download).toBeDisabled();
-    await expect(
-      dialog.getByRole('button', { name: 'Q5_K', exact: true }),
-    ).toBeDisabled();
-    await dialog.getByRole('button', { name: 'Q4_K', exact: true }).click();
+    const q8 = dialog.getByRole('radio', { name: /model-7B-Q8_0\.gguf/ });
+    const q4 = dialog.getByRole('radio', { name: /model-7B-Q4_K_M\.gguf/ });
+    await q8.check();
+    await expect(q8).toBeChecked();
+    await q4.check();
+    await expect(q4).toBeChecked();
     await expect(download).toBeEnabled();
-    // The default button transitions opacity from 0.5 (disabled) to 1 when it
-    // becomes enabled. While that transition is in flight, the button's
-    // effective (composited-over-the-dialog) contrast dips well below 4.5:1,
-    // so axe-core can report a spurious color-contrast violation. Wait until
-    // the button is fully rendered before analyzing. (Locators cannot be
-    // serialized as waitForFunction arguments, so the button is located in-page
-    // by role + text.)
-    await page.waitForFunction(() => {
-      const dialog = document.querySelector('[role="dialog"]');
-      if (!dialog) return false;
-      const download = Array.from(dialog.querySelectorAll('button')).find(
-        (b) => b.textContent.trim() === 'Download',
-      );
-      if (!download) return false;
-      return window.getComputedStyle(download).opacity === '1';
-    });
+    expect(fixture.writes.filter((w) => w.path === '/api/downloads')).toEqual(
+      [],
+    );
+    await dialog.getByText('1 file included', { exact: true }).click();
+    await expect(download).toHaveCSS('opacity', '1');
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
@@ -334,7 +392,9 @@ for (const width of [1440, 390])
       filename: 'model-7B-Q4_K_M.gguf',
     });
     await expect(
-      page.getByText('Download queued', { exact: true }),
+      page
+        .locator('.operation-notifications')
+        .getByText(/Download fixture\/model/),
     ).toBeVisible();
   });
 
@@ -362,23 +422,26 @@ test('engine-reset confirmation is cancellable and recovery retains its existing
   page,
   fixture,
 }) => {
+  // The engine is a shared pool setting: it lives on the pool's Configuration
+  // page, where it is editable (members render it as locked pool policy).
   fixture.registry.runtimes.push({
     ...fixture.registry.runtimes[0],
     id: 'engine-two',
     name: 'Second engine',
+    // The pool's engine picker lists native llama.cpp runtimes that advertise
+    // the models-preset flag; mark the second engine as such so it is offered.
+    capabilities: {
+      ...fixture.registry.runtimes[0].capabilities,
+      flags: ['models-preset'],
+    },
   });
-  await page.goto('/#/deployments/idle/configuration');
-  const editor = page.locator('main');
-  const dialog = page.getByRole('dialog');
-  const engine = editor.getByLabel('Engine', { exact: true });
-  await engine.selectOption('engine-two');
+  await page.goto('/#/deployments/pool/configuration');
+  const engine = page.getByLabel('Shared installed engine', { exact: true });
   const confirm = page.getByRole('alertdialog');
-  await expect(confirm).toContainText('Engine-specific settings');
+  await engine.selectOption('engine-two');
+  await expect(confirm).toContainText('Engine-specific options');
   await page.keyboard.press('Escape');
   await expect(confirm).toBeHidden();
-  await expect(
-    editor.getByRole('button', { name: 'Save', exact: true }),
-  ).toBeVisible();
   await expect(engine).toHaveValue('engine');
   await engine.selectOption('engine-two');
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -386,23 +449,37 @@ test('engine-reset confirmation is cancellable and recovery retains its existing
   await engine.selectOption('engine-two');
   await confirm.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(engine).toHaveValue('engine-two');
-  await editor.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect
-    .poll(
-      () => fixture.registry.deployments.find((d) => d.id === 'idle')?.revision,
-    )
-    .toBe(2);
+  await page
+    .getByRole('button', { name: 'Apply and Reload', exact: true })
+    .click();
+  await expect(
+    fixture.writes.find((w) => w.path === '/api/deployment-sets?expected=1'),
+  ).toBeDefined();
   expect(
-    contracts.deploymentDraft(
-      fixture.writes.find((w) => w.path === '/api/deployments?expected=1')!
+    contracts.deploymentSetDraft(
+      fixture.writes.find((w) => w.path === '/api/deployment-sets?expected=1')!
         .body,
-    ).configuration?.runtime_id,
+    ).runtime_id,
   ).toBe('engine-two');
-  await navigate(page, 'Settings');
+  await expect(confirm).toContainText('Cached context will be lost');
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // Cancelling reload preserves the draft; leaving still uses the route guard.
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('link', { name: 'Settings', exact: true })
+    .click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Continue', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'Settings', exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Recovery', exact: true }).click();
   await page
     .getByRole('button', { name: 'Create backup', exact: true })
     .click();
+  const dialog = page.getByRole('dialog');
   await dialog
     .getByRole('button', { name: 'Create backup', exact: true })
     .click();
@@ -414,14 +491,13 @@ test('engine-reset confirmation is cancellable and recovery retains its existing
   await expect(page.getByRole('button', { name: 'Save policy' })).toBeVisible();
 });
 
-test('empty installation and connection errors remain actionable', async ({
+test('a failed host read does not interrupt an independent Models page', async ({
   page,
   fixture,
 }) => {
   fixture.registry = {
     models: [],
     runtimes: [],
-    profiles: [],
     deployments: [],
     jobs: [],
   };
@@ -437,45 +513,61 @@ test('empty installation and connection errors remain actionable', async ({
     }),
   );
   await page.reload();
-  await expect(page.getByRole('alert')).toContainText('Connection lost');
-  await page.unroute('**/api/status');
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.getByRole('alert')).toBeHidden();
   await expect(
     page.getByRole('heading', { name: 'No models yet' }),
   ).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.goto('/#/overview');
+  await expect(
+    page.getByText('Couldn’t load overview yet. Retrying automatically.'),
+  ).toBeVisible();
+  await page.unroute('**/api/status');
+  await expect(
+    page.getByText('Couldn’t load overview yet.', { exact: false }),
+  ).toBeHidden();
+  await expect(
+    page.getByRole('heading', { name: 'Find a model to run', exact: true }),
+  ).toBeVisible();
 });
 
-test('Base UI Select, Switch, outside dismissal and discard actions preserve policy values', async ({
+test('wizard select and switch drafts are discarded without writes; outside dismissal closes dialogs', async ({
   page,
   fixture,
 }) => {
-  await page.goto('/#/overview');
-  await page.getByRole('button', { name: 'Connect client' }).click();
+  // Outside-click dismissal of an unrelated dialog.
+  await page.goto('/#/models');
+  await page
+    .getByRole('button', { name: 'Add from File', exact: true })
+    .first()
+    .click();
+  await expect(page.getByRole('dialog')).toBeVisible();
   await page.mouse.click(1, 1);
   await expect(page.getByRole('dialog')).toBeHidden();
+
   await navigate(page, 'Deployments');
   await page
-    .getByRole('button', { name: 'New deployment', exact: true })
+    .locator('.page-head')
+    .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Add model', exact: true }).click();
-  const mode = dialog.getByRole('combobox', { name: 'Mode', exact: true });
-  await mode.click();
-  await page.getByRole('option', { name: 'Pinned', exact: true }).click();
-  await expect(mode).toContainText('Pinned');
-  const enabled = dialog.getByRole('switch', {
-    name: 'Enabled for clients',
-    exact: true,
-  });
-  await enabled.uncheck();
-  await expect(enabled).not.toBeChecked();
-  await dialog.getByRole('button', { name: 'Close dialog' }).click();
+  await dialog.getByRole('button', { name: 'Customize deployment' }).click();
+  const editor = page.getByRole('region', { name: 'Configure deployment' });
+  await editor
+    .getByRole('button', { name: 'Compatibility', exact: true })
+    .click();
+  const tools = editor.getByRole('button', { name: 'Tools', exact: true });
+  const initial = await tools.getAttribute('aria-pressed');
+  await tools.click();
+  await expect(tools).toHaveAttribute(
+    'aria-pressed',
+    initial === 'true' ? 'false' : 'true',
+  );
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await page
     .getByRole('button', { name: 'Discard changes', exact: true })
     .click();
-  await expect(dialog).toBeHidden();
+  await expect(editor).toBeHidden();
   expect(
     fixture.writes.filter(
       (w) =>
@@ -520,20 +612,17 @@ for (const width of [1440, 390])
     }
     await navigate(page, 'Deployments');
     await page
-      .getByRole('button', { name: 'New deployment', exact: true })
+      .locator('.page-head')
+      .getByRole('button', { name: 'Deploy model', exact: true })
       .click();
     const dialog = page.getByRole('dialog');
-    await dialog
-      .getByRole('button', { name: 'Add model', exact: true })
-      .click();
-    await expect(
-      dialog.getByRole('heading', { name: 'Resource preview', exact: true }),
-    ).toBeVisible();
+    await dialog.getByLabel('Deployment name', { exact: true }).fill('Surface');
+
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
     const save = dialog.getByRole('button', {
-      name: 'Save deployment',
+      name: 'Deploy model',
       exact: true,
     });
     await expect(save).toBeEnabled();
@@ -544,7 +633,7 @@ for (const width of [1440, 390])
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
     const inputBox = (await dialog
-      .getByLabel('Name', { exact: true })
+      .getByLabel('Deployment name', { exact: true })
       .boundingBox())!;
     expect(inputBox.x + inputBox.width).toBeLessThanOrEqual(width);
     const result = await new AxeBuilder({ page })
@@ -561,3 +650,63 @@ for (const width of [1440, 390])
       fullPage: true,
     });
   });
+
+test('an automatically suggested runtime can be changed and the selected download projector carries through', async ({
+  page,
+  fixture,
+}) => {
+  const runtime = fixture.registry.runtimes[0];
+  runtime.capabilities!.schema!.mmproj = { type: 'path' };
+  fixture.registry.runtimes.push({
+    ...runtime,
+    id: 'mainline',
+    name: 'Mainline CUDA',
+  });
+  const model = fixture.registry.models[0];
+  model.discovered_capabilities = { input: ['text'] };
+  model.metadata = {
+    projector: {
+      name: 'mmproj-fixture-Q8_0.gguf',
+      path: '/models/mmproj-fixture.gguf',
+    },
+  };
+  fixture.sets[0].member_ids = ['ready', 'idle', 'inactive'];
+  await page.goto('/#/models/installed/model');
+  await expect(page.getByText('Multimodal projector downloaded')).toBeVisible();
+  await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Example engine');
+  await expect(dialog).toContainText(
+    'Image input is on with mmproj-fixture-Q8_0.gguf',
+  );
+  await dialog.getByRole('button', { name: 'Change engine' }).click();
+  const editor = page.getByRole('region', { name: 'Configure deployment' });
+  await editor.getByLabel('Runtime', { exact: true }).selectOption('new');
+  await editor.getByLabel('Engine', { exact: true }).selectOption('mainline');
+  await editor
+    .getByRole('button', { name: 'Compatibility', exact: true })
+    .click();
+  await expect(editor.getByLabel('Projector', { exact: true })).toHaveValue(
+    '/models/mmproj-fixture.gguf',
+  );
+  const images = editor.getByRole('button', { name: 'Images', exact: true });
+  await expect(images).toHaveAttribute('aria-pressed', 'true');
+  const projector = editor.getByLabel('Projector', { exact: true });
+  await projector.selectOption('');
+  await expect(images).toHaveAttribute('aria-pressed', 'false');
+  await projector.selectOption('/models/mmproj-fixture.gguf');
+  await expect(images).toHaveAttribute('aria-pressed', 'true');
+  await editor
+    .getByRole('button', { name: 'Deploy model', exact: true })
+    .click();
+  await expect(editor).toBeHidden();
+  const body = recordValue(
+    fixture.writes.find((w) => w.path === '/api/model-setups')!.body,
+  );
+  expect(body.runtime_id).toBe('mainline');
+  expect(recordValue(body.config).mmproj).toBe('/models/mmproj-fixture.gguf');
+  expect(
+    recordValue(recordValue(recordValue(body.catalog).model).capabilities)
+      .input,
+  ).toEqual(['text', 'image']);
+});

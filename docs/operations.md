@@ -75,8 +75,11 @@ overhead or margin is invented. Launch review rechecks actual admission.
 Overview shows each GPU separately, OS-available RAM, a process ownership filter,
 and live memory/activity/temperature trends. Decode throughput appears only when
 reported by the runtime. Select a deployment block or its label to open its detail
-page. GPU trend charts identify each device with a legend. Deployment performance
-charts include retained runs of the same configuration, with gaps between runs.
+page. GPU trend charts identify each device with a legend. On deployment details,
+prefill and generation throughput show up to 300 recent gateway requests with
+runtime-reported timings for that model. Requests without timings are not
+estimated. Process charts include retained runs of the same configuration, with
+gaps between runs.
 Deployment/model details show retained GPU and RSS peak summaries, grouped by
 configuration, with measured counts, mean/max and dates. **Settings → History**
 contains formatted individual-run and telemetry-sample tables.

@@ -73,6 +73,7 @@ function VariantHarness() {
     <>
       <output aria-label="API calls">{calls.join(',')}</output>
       <VariantDialog
+        host={{}}
         source="hf"
         name="fixture/model"
         api={request}
@@ -105,6 +106,10 @@ function WizardHarness() {
     <>
       <output aria-label="Registry snapshot">{snapshot}</output>
       <DeploymentWizard
+        workspace
+        openWorkspace={() => undefined}
+        installEngine={() => undefined}
+        acquireModel={() => undefined}
         data={{
           models: [
             { id: 'model', revision: 1, name: 'Example', format: 'gguf' },
@@ -115,9 +120,18 @@ function WizardHarness() {
               revision: 1,
               name: 'Engine',
               engine: 'llama.cpp',
+              execution_kind: 'native',
               capabilities: {
+                flags: ['models-preset'],
                 formats: ['gguf'],
                 schema: {
+                  temp: {
+                    type: 'number',
+                    label: 'Temperature',
+                    default: 0.8,
+                    min: 0,
+                    max: 2,
+                  },
                   'gpu-layers': {
                     type: 'string',
                     default: 'all',
@@ -137,13 +151,11 @@ function WizardHarness() {
             },
           ],
           deployments: [],
-          profiles: [],
           host: [],
           jobs: [],
         }}
         close={() => {}}
         created={() => {}}
-        setupEngine={() => {}}
       />
     </>
   );

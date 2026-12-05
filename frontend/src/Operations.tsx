@@ -29,7 +29,7 @@ import type {
   LaunchModal,
   LaunchPlan,
 } from './types';
-import { api, CopyButton, Dialog, Field, Json, message, Tabs } from './ui';
+import { api, Dialog, Field, Json, message } from './ui';
 
 export function LaunchReview({
   modal,
@@ -71,6 +71,15 @@ export function LaunchReview({
   return (
     <Dialog title="Review launch" close={close} busy={busy} wide>
       <h3>{modal.row.name}</h3>
+      {modal.kind === 'deployments' &&
+        modal.row.unit_id &&
+        modal.row.unit_id !== modal.row.id && (
+          <p className="muted">
+            Load this model into its shared runtime. The engine can replace
+            another resident model if it needs a slot. This does not disable any
+            model for clients.
+          </p>
+        )}
       {error && (
         <Alert variant="destructive" className="mb-5" role="alert">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
@@ -195,9 +204,12 @@ export function LaunchReview({
                 setBusy(true);
                 setError('');
                 try {
-                  await api(`/api/${modal.kind}/${modal.row.id}/start`, {
-                    plan_token: plan.plan_token,
-                  });
+                  await api(
+                    `/api/${modal.kind}/${modal.row.id}/${modal.kind === 'deployments' ? 'load-model' : 'start'}`,
+                    {
+                      plan_token: plan.plan_token,
+                    },
+                  );
                   done();
                 } catch (e) {
                   setError(message(e));
@@ -210,129 +222,6 @@ export function LaunchReview({
             </Button>
           </div>
         </>
-      )}
-    </Dialog>
-  );
-}
-
-export function Connect({
-  endpoint,
-  deployments,
-  close,
-}: {
-  endpoint: string;
-  deployments: Deployment[];
-  close: () => void;
-}) {
-  const [tab, setTab] = useState('Example request'),
-    [alias, setAlias] = useState(
-      deployments.find((d) => d.lifecycle?.serving)?.alias || '',
-    ),
-    [error, setError] = useState(''),
-    [notice, setNotice] = useState('');
-  const available = deployments.filter((d) => d.lifecycle?.serving);
-  const pluginCommand = `menagerie plugin install --gateway-port ${new URL(endpoint || 'http://127.0.0.1:8001/v1').port || '80'}`;
-  const request = [
-    `curl ${endpoint}/chat/completions`,
-    `  -H 'Content-Type: application/json'`,
-    `  -d '${JSON.stringify({ model: alias, messages: [{ role: 'user', content: 'Hello' }], stream: true })}'`,
-  ].join(' \\\n');
-  return (
-    <Dialog title="Connect client" close={close} wide>
-      <div className="endpoint-field">
-        <span>Base URL</span>
-        <code>{endpoint || 'Loading…'}</code>
-        {endpoint && <CopyButton value={endpoint} label="Copy base URL" />}
-      </div>
-      <Field label="Model">
-        <div className="copy-value">
-          <NativeSelect
-            value={alias}
-            onChange={(e) => setAlias(e.target.value)}
-          >
-            {available.map((d) => (
-              <NativeSelectOption key={d.id} value={d.alias}>
-                {d.alias}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          {alias && <CopyButton value={alias} label="Copy model" />}
-        </div>
-      </Field>
-      {!available.length && (
-        <p className="muted">No models are available to clients yet.</p>
-      )}
-      <p className="muted">
-        Use this endpoint on the machine running Menagerie. Inference is
-        loopback-only.
-      </p>
-      <Tabs
-        items={['Example request', 'OpenCode']}
-        value={tab}
-        onChange={setTab}
-      />
-      {tab === 'Example request' && alias && (
-        <div className="code-block">
-          <CopyButton value={request} label="Copy example request" />
-          <pre>{request}</pre>
-        </div>
-      )}
-      {tab === 'OpenCode' && (
-        <>
-          <p>
-            Install Menagerie's bundled discovery plugin on the machine running
-            OpenCode:
-          </p>
-          <div className="code-block">
-            <CopyButton
-              value={pluginCommand}
-              label="Copy plugin install command"
-            />
-            <pre>{pluginCommand}</pre>
-          </div>
-          <p className="muted">
-            For source installations use .venv/bin/menagerie. Then restart the
-            owning OpenCode server and reconnect OpenChamber. Existing client
-            settings and model defaults are preserved.
-          </p>
-          <p>
-            Without the plugin, export a static provider fragment to merge into
-            your configuration:
-          </p>
-          <Button
-            variant="outline"
-            type="button"
-            onClick={async () => {
-              try {
-                const r = await readApi(
-                  '/api/integration/opencode/export',
-                  contracts.backup,
-                  {},
-                );
-                setNotice('Saved to ' + r.path);
-                setError('');
-              } catch (e) {
-                setError(message(e));
-              }
-            }}
-          >
-            Export configuration
-          </Button>
-          <p className="muted">
-            Do not combine static model overrides with discovery unless
-            intentional.
-          </p>
-        </>
-      )}
-      {notice && (
-        <p role="status" className="muted path">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="error-text">
-          {error}
-        </p>
       )}
     </Dialog>
   );

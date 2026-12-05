@@ -7,36 +7,51 @@ import configparser
 import io
 import json
 
-from . import templates
+from . import expert_activity, templates
 
 
 def validate(unit, store):
     if not unit.get("engine_pool"):
         return []
     errors = []
-    members = unit["members"]
-    runtimes = {m["profile_snapshot"]["runtime_id"] for m in members}
-    if len(runtimes) != 1 or len({m.get("gpu") for m in members}) != 1:
-        errors.append(
-            "A runtime pool requires one runtime installation and shared device visibility"
-        )
-    if unit["residency"] != "on-demand":
-        errors.append(
-            "Runtime pools require on-demand policy; use supervised deployments for pinned or atomic residency"
-        )
-    for member in members:
-        profile = member["profile_snapshot"]
-        runtime = store.get("runtime", profile["runtime_id"])
+    # The pool is the owner of the shared serving settings: one runtime
+    # installation, one device, one port.
+    if not unit.get("runtime_id"):
+        errors.append("A runtime pool requires a runtime installation")
+    if unit.get("port") is None:
+        errors.append("A runtime pool requires a single serving port")
+    if unit.get("runtime_id"):
+        runtime = store.get("runtime", unit["runtime_id"])
         if runtime["execution_kind"] != "native" or not runtime.get(
             "capabilities", {}
         ).get("mechanisms", {}).get("router"):
             errors.append(
                 "Runtime pool requires a native installation advertising model routing"
             )
+    if unit["residency"] != "on-demand":
+        errors.append("Native router pools require on-demand policy")
+    for member in unit.get("members") or []:
+        profile = member["profile_snapshot"]
+        if profile.get("runtime_id") != unit.get("runtime_id") or member.get(
+            "gpu"
+        ) != unit.get("gpu"):
+            errors.append(
+                "Pool members must mirror the pool's runtime installation and device"
+            )
         if profile.get("raw_args"):
             errors.append(
                 "Runtime pools require named configuration options rather than raw arguments"
             )
+        if profile.get("config", {}).get(expert_activity.OPTION) is True:
+            runtime = store.get("runtime", profile["runtime_id"])
+            if (
+                not runtime.get("capabilities", {})
+                .get("mechanisms", {})
+                .get("expert_activity")
+            ):
+                errors.append(
+                    "Sample expert activity requires the compatible experimental CUDA runtime"
+                )
         shared = {
             "models-preset",
             "models-dir",
@@ -63,13 +78,26 @@ def preset(unit, store):
     for member in unit["members"]:
         profile = member["profile_snapshot"]
         artifact = store.get("artifact", profile["artifact_id"])
-        values = {"model": artifact["local_path"]} | profile["config"]
+        values = {"model": artifact["local_path"]} | {
+            key: value
+            for key, value in profile["config"].items()
+            if key != expert_activity.OPTION
+        }
         selection = templates.effective_selection(member, artifact, store)
         if selection.get("source") not in (None, "automatic") and selection.get(
             "asset"
         ):
             values["chat-template-file"] = selection["asset"]["file_path"]
         runtime = store.get("runtime", profile["runtime_id"])
+        if (
+            (runtime.get("managed") or {}).get("source") == "prism"
+            and "log-verbosity" in runtime.get("capabilities", {}).get("flags", [])
+            and not {"log-disable", "log-verbosity", "verbose", "log-verbose"}
+            & values.keys()
+        ):
+            # Enable the worker's allocation reports at trace level, without
+            # debug token traces. Preserve explicit logging preferences.
+            values["log-verbosity"] = 4
         if unit["idle_timeout"] and runtime.get("capabilities", {}).get(
             "mechanisms", {}
         ).get("native_idle_sleep"):
@@ -94,17 +122,27 @@ def preset(unit, store):
 def launch_spec(unit, store, spec, settings, member_id):
     """Render router startup at the adapter boundary, not in the lifecycle owner."""
     owner = unit["members"][0]
-    runtime = store.get("runtime", owner["profile_snapshot"]["runtime_id"])
+    runtime = store.get("runtime", unit["runtime_id"])
     folder = store.root / "deployments" / owner["id"]
     folder.mkdir(parents=True, exist_ok=True)
     cache = folder / "engine-cache"
     cache.mkdir(exist_ok=True)
     # Presets supplement the default cache; a private cache preserves membership.
     spec["env"]["LLAMA_CACHE"] = str(cache)
+    aliases = [
+        member["alias"]
+        for member in unit["members"]
+        if member["profile_snapshot"]["config"].get(expert_activity.OPTION) is True
+    ]
+    if aliases:
+        spec["env"][expert_activity.ALIASES_ENV] = ",".join(aliases)
     path = folder / "models.ini"
     if member_id == owner["id"]:
         path.write_text(preset(unit, store), encoding="utf-8")
         path.chmod(0o600)
+    swap_limit = unit.get("router_swap_limit")
+    if swap_limit is None:
+        swap_limit = unit.get("max_loaded", 4) if unit["allow_eviction"] else 0
     spec["argv"] = [
         runtime["executable"],
         "--models-preset",
@@ -112,17 +150,17 @@ def launch_spec(unit, store, spec, settings, member_id):
         "--host",
         "127.0.0.1",
         "--port",
-        str(owner["port"]),
+        str(unit["port"]),
         "--no-ui",
         "--metrics",
         "--models-max",
-        str(unit.get("max_loaded", 4) if unit["allow_eviction"] else 0),
+        str(swap_limit),
         "--models-autoload",
     ]
     if "models-memory-margin" in runtime.get("capabilities", {}).get("flags", []):
         spec["argv"] += [
             "--models-memory-margin",
-            str(settings["gpu_headroom_mib"] if unit["allow_eviction"] else 0),
+            str(settings["gpu_headroom_mib"] if swap_limit else 0),
         ]
     return spec
 

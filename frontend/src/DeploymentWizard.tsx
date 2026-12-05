@@ -1,186 +1,247 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { ArrowLeft, Settings2 } from 'lucide-react';
+import { SettingsSection } from '@/components/settings-section';
+import { useConfirmation } from '@/hooks/use-confirmation';
+import { setNavigationGuard } from './navigation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { FieldSet, FieldGroup } from '@/components/ui/field';
+import { Button } from '@/components/ui/button';
+import { FieldSet } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type SetStateAction,
-} from 'react';
-import { reconcileRuntimeOptions } from './runtime-options';
-import { readApi } from './ui';
-import { deployment } from './contracts';
-import { jsonObject, stringArray } from './contracts';
-import { Dialog, Field, JsonEdit, message, type Registry } from './ui';
-import { defaults } from './editor-state';
-import { Choices, RuntimeSettings } from './FormControls';
-import { DraftResources } from './Resources';
-import { useResourcePreview } from './hooks/use-resource-preview';
 import { Capabilities } from './Capabilities';
 import { Variants } from './ReasoningVariants';
 import { defaultReasoningOptions } from './capabilityOptions';
-import { SettingsSection } from '@/components/settings-section';
+import { useResourcePreview } from './hooks/use-resource-preview';
+import { DraftResources } from './Resources';
+import { ChatTemplateSettings } from './ChatTemplateSettings';
+import { ModelCompanions } from './ModelCompanions';
+import {
+  SAMPLING_KEYS,
+  ATTENTION_KEYS,
+  BATCH_KEYS,
+} from './configuration-sections';
+import { RuntimeControl } from './FormControls';
+import { RuntimeFlagCard } from './RuntimeFlagCard';
+import { DraftFormProvider, useDraftForm } from './use-draft-form';
+import { defaults } from './editor-state';
+import {
+  capabilityPreview,
+  deployment,
+  runtimeCapabilities,
+} from './contracts';
+import { setupPlacement } from './setup-placement';
+import { useSuggestedAlias } from './hooks/use-suggested-alias';
+import { localAliasFallback } from './alias-suggestion';
+import { Dialog, Field, Tabs, message, readApi, type Registry } from './ui';
+import {
+  deploymentName,
+  detectedCapabilities,
+  capabilityOverrides,
+} from './deployment-form';
 import type {
+  CapabilityPreview,
   Deployment,
   DeploymentDraft,
-  JsonValue,
   ModelCatalog,
-  ProfileDraft,
+  ModelCapabilities,
+  RuntimeCapabilities,
   TemplateSelection,
 } from './types';
-import { ChatTemplateSettings } from './ChatTemplateSettings';
-import { DraftFormProvider, useDraftForm } from './use-draft-form';
+
+const hardwareGroups = [
+  {
+    title: 'Model placement',
+    description:
+      'Choose how much of this model goes on the GPU and how work is split across devices.',
+    keys: [
+      'gpu-layers',
+      'fit',
+      'fit-target',
+      'fit-ctx',
+      'device',
+      'split-mode',
+      'tensor-split',
+      'override-tensor',
+      'cpu-moe',
+      'n-cpu-ffn',
+      'n-cpu-moe',
+      'gpu-memory-utilization',
+    ],
+  },
+  {
+    title: 'Attention & cache',
+    description:
+      'Trade memory and speed for cache precision and attention settings.',
+    keys: ATTENTION_KEYS,
+  },
+  {
+    title: 'CPU & batching',
+    description:
+      'Tune threads and batches for prompt processing and generation.',
+    keys: BATCH_KEYS,
+  },
+];
+const dedicatedKeys = [
+  'ctx-size',
+  'max-model-len',
+  'parallel',
+  'mmproj',
+  'spec-type',
+  'spec-draft-model',
+  'model-draft',
+  ...SAMPLING_KEYS,
+];
 
 export function DeploymentWizard({
   data,
   modelId,
+  poolId,
   close,
   created,
-  setupEngine,
+  acquireModel,
+  installEngine,
+  suspended = false,
+  workspace = false,
+  openWorkspace,
 }: {
   data: Registry;
   modelId?: string;
+  poolId?: string;
   close: () => void;
-  created: (row: Deployment, load: boolean) => void;
-  setupEngine: () => void;
+  created: (row: Deployment) => void;
+  acquireModel: (local: boolean) => void;
+  installEngine: () => void;
+  suspended?: boolean;
+  workspace?: boolean;
+  openWorkspace: () => void;
 }) {
-  const [step, setStep] = useState(0),
-    [artifactId, setArtifactId] = useState(
-      modelId || data.models?.[0]?.id || '',
-    );
+  const formId = useId();
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [section, setSection] = useState('Deployment');
+  const { confirm, confirmation } = useConfirmation();
+  useEffect(() => {
+    if (workspace && !suspended) heading.current?.focus();
+  }, [workspace, suspended]);
+  const [selected, select] = useState(modelId ?? '');
+  const artifactId = selected || data.models?.[0]?.id || '';
+  const artifact = data.models?.find((row) => row.id === artifactId);
+  const [name, setName] = useState<string | null>(null);
+  const [customAlias, setCustomAlias] = useState<string | null>(null);
   const [runtimeId, setRuntimeId] = useState('');
-  const [name, setName] = useState(''),
-    [alias, setAlias] = useState('');
-  const [context, setContext] = useState(8192),
-    [parallel, setParallel] = useState(1),
-    [custom, setCustom] = useState(false);
-  const [automatic, setAutomatic] = useState(true);
-  const [residency, setResidency] = useState('on-demand'),
-    [idle, setIdle] = useState(300);
-  const [catalog, setCatalog] = useState<ModelCatalog>({
-    model: {
-      capabilities: {
-        tools: false,
-        reasoning: false,
-        input: ['text'],
-        output: ['text'],
-      },
-      limit: { output: 1024 },
-    },
+  const [placement, setPlacement] = useState('');
+  const [projectorChoice, setProjectorChoice] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState(true);
+  const [context, setContext] = useState('');
+  const [parallel, setParallel] = useState('');
+  const [template, setTemplate] = useState<TemplateSelection | null>(null);
+  const [manualCaps, setManualCaps] = useState<Partial<ModelCapabilities>>({});
+  const [manualCatalog, setManualCatalog] = useState<ModelCatalog>(() => ({
     reasoning: { presets: defaultReasoningOptions() },
-  });
+  }));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [invalid, setInvalid] = useState<Record<string, boolean>>({});
+  const [engineInfo, setEngineInfo] = useState<{
+    key: string;
+    value: RuntimeCapabilities;
+  }>();
+  const [evidence, setEvidence] = useState<{
+    key: string;
+    value?: CapabilityPreview;
+  }>();
+
+  const options = setupPlacement(
+    artifact?.format,
+    data.runtimes || [],
+    data.serving || [],
+  );
+  const choice = placement || (poolId ? 'pool:' + poolId : options.placement);
+  const owner = options.pools.find((p) => choice === 'pool:' + p.id);
+  const runtime = options.engines.find(
+    (r) => r.id === (owner?.runtime_id || runtimeId || options.runtimeId),
+  );
+  const runtimeKey = runtime ? runtime.id + ':' + runtime.revision : '';
+  useEffect(() => {
+    if (!runtimeKey || suspended) return;
+    let cancelled = false;
+    const id = runtimeKey.split(':')[0];
+    void readApi(
+      '/api/runtimes/' + encodeURIComponent(id) + '/capabilities',
+      runtimeCapabilities,
+    )
+      .then((value) => {
+        if (!cancelled) setEngineInfo({ key: runtimeKey, value });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [runtimeKey, suspended]);
+  const schema = {
+    ...runtime?.capabilities?.schema,
+    ...(engineInfo?.key === runtimeKey ? engineInfo.value.schema : undefined),
+  };
+  const displayName =
+    name ??
+    deploymentName(artifact, data.deployments?.map((d) => d.name) || []);
+  const suggested = useSuggestedAlias(displayName, customAlias === null);
+  const alias =
+    customAlias === null
+      ? suggested.alias || localAliasFallback(displayName)
+      : customAlias.trim();
   const {
     form,
-    value: extraDraft,
-    setValue: setExtraDraft,
-  } = useDraftForm<ProfileDraft>(
-    { ...defaults.profiles, config: {} },
-    (draft) => {
-      setExtraDraft(draft);
-      advance();
-    },
+    value: draft,
+    setValue: setDraft,
+  } = useDraftForm<DeploymentDraft>(
+    { ...defaults.deployments, config: {}, raw_args: [] },
+    () => {},
   );
-  const extra = extraDraft.config;
-  const setExtra = useCallback(
-    (update: SetStateAction<Record<string, JsonValue>>) =>
-      setExtraDraft((draft) => ({
-        ...draft,
-        config: typeof update === 'function' ? update(draft.config) : update,
-      })),
-    [setExtraDraft],
-  );
-  const [args, setArgs] = useState<string[]>([]),
-    [invalid, setInvalid] = useState<Record<string, boolean>>({});
-  const [templateOverride, setTemplateOverride] =
-    useState<TemplateSelection | null>(null);
-  const usedPorts = new Set((data.deployments || []).map((d) => d.port));
-  const [advanced, setAdvanced] = useState<DeploymentDraft>({
-    ...defaults.deployments,
-    port:
-      Array.from({ length: 50000 }, (_, i) => 8120 + i).find(
-        (p) => !usedPorts.has(p),
-      ) ?? 0,
-  });
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
-  const artifact = data.models?.find((m) => m.id === artifactId);
-  const engines = (data.runtimes || []).filter(
-    (r) =>
-      artifact !== undefined &&
-      r.capabilities?.formats?.includes(artifact.format),
-  );
-  const runtime = engines.find((r) => r.id === runtimeId) || engines[0];
-  const schema = runtime?.capabilities?.schema || {};
-  const schemaKeys = JSON.stringify(Object.keys(schema).sort());
-  const previousRuntime = useRef<{ id?: string; keys: string[] } | undefined>(
-    undefined,
-  );
-  // Depend on supported defaults, not polling-created schema object identities.
-  const extraDefaults = JSON.stringify(
-    Object.fromEntries(
-      Object.entries(defaults.profiles.config || {}).filter(
-        ([key]) => schema[key] && !['ctx-size', 'parallel'].includes(key),
-      ),
-    ),
-  );
+  const setConfig = (config: DeploymentDraft['config']) =>
+    setDraft((d) => ({ ...d, config }));
+  const previousEngine = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const previous = previousRuntime.current;
-    const keys = stringArray(JSON.parse(schemaKeys) as unknown);
-    const nextDefaults = jsonObject(JSON.parse(extraDefaults) as unknown);
-    previousRuntime.current = { id: runtime?.id, keys };
-    setExtraDraft((draft) => ({
-      ...draft,
-      runtime_id: runtime?.id || '',
-      artifact_id: artifactId,
-      config:
-        !previous || previous.id !== runtime?.id
-          ? nextDefaults
-          : reconcileRuntimeOptions(
-              draft.config,
-              nextDefaults,
-              previous.keys,
-              keys,
-            ),
-    }));
-  }, [runtime?.id, artifactId, extraDefaults, schemaKeys, setExtraDraft]);
-  const contextKey = runtime?.engine === 'vllm' ? 'max-model-len' : 'ctx-size';
-  const hasContext = Boolean(schema[contextKey]),
-    hasParallel = Boolean(schema.parallel);
-  const displayName = name || artifact?.name || 'New deployment';
-  const apiAlias =
-    alias ||
-    displayName
-      .toLowerCase()
-      .replace(/[^a-z0-9_.-]+/g, '-')
-      .replace(/^-+/, '')
-      .slice(0, 140) ||
-    'model';
-  const draftConfig = {
-    ...extra,
-    ...(!automatic && hasContext
-      ? { [contextKey]: context * (hasParallel ? parallel : 1) }
-      : {}),
-    ...(!automatic && hasParallel ? { parallel } : {}),
+    if (previousEngine.current && previousEngine.current !== runtime?.id)
+      setDraft((d) => ({ ...d, config: {} }));
+    previousEngine.current = runtime?.id;
+  }, [runtime?.id, setDraft]);
+  const ctx = runtime?.engine === 'vllm' ? 'max-model-len' : 'ctx-size';
+  const concurrency = parallel ? Number(parallel) : 1;
+  const total = context
+    ? Number(context) * (schema.parallel ? concurrency : 1)
+    : 0;
+  const available = Boolean(
+    artifact &&
+    runtime &&
+    (owner || (choice === 'new' && options.port !== undefined)),
+  );
+  const downloadedProjector = artifact?.metadata?.projector;
+  const projectorPath = schema.mmproj
+    ? (projectorChoice ?? downloadedProjector?.path)
+    : undefined;
+  const config: DeploymentDraft['config'] = {
+    ...draft.config,
+    ...(projectorPath ? { mmproj: projectorPath } : {}),
+    ...(context && schema[ctx] ? { [ctx]: total } : {}),
+    ...(parallel && schema.parallel ? { parallel: concurrency } : {}),
   };
-  const preview = useResourcePreview(
-    runtime
+  const resources = useResourcePreview(
+    runtime && artifact && !suspended
       ? [
           {
-            ...advanced,
+            ...defaults.deployments,
             name: displayName,
+            gpu: owner?.gpu ?? null,
             configuration: {
               name: displayName,
-              artifact_id: artifactId,
+              artifact_id: artifact.id,
               runtime_id: runtime.id,
-              config: draftConfig,
-              raw_args: args,
+              config,
+              raw_args: [],
               catalog: {},
             },
           },
@@ -188,517 +249,843 @@ export function DeploymentWizard({
       : [],
     data.host?.[0]?.ts,
   );
-  const recommendation = preview.data?.members?.[0]?.recommendation;
-  const recommendedContext = recommendation?.context_default;
-  const suggestedContext =
-    recommendation?.context_recommended_max == null
-      ? undefined
-      : Math.floor(
-          recommendation.context_recommended_max / (hasParallel ? parallel : 1),
-        );
-  async function submit(load: boolean) {
+  const previewKey =
+    runtime && artifact && !suspended
+      ? JSON.stringify({
+          configuration: {
+            name: 'Capability preview',
+            artifact_id: artifact.id,
+            runtime_id: runtime.id,
+            // The capability endpoint uses the projector, not sampling or context.
+            config: config.mmproj ? { mmproj: config.mmproj } : {},
+            raw_args: [],
+          },
+          template_override: template,
+        })
+      : '';
+  useEffect(() => {
+    if (!previewKey) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void readApi(
+        '/api/capabilities/preview',
+        capabilityPreview,
+        JSON.parse(previewKey),
+      )
+        .then((value) => {
+          if (!cancelled) setEvidence({ key: previewKey, value });
+        })
+        .catch(() => {
+          if (!cancelled) setEvidence({ key: previewKey });
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [previewKey]);
+  const evidencePending = Boolean(previewKey && evidence?.key !== previewKey);
+  const findings = evidence?.key === previewKey ? evidence.value : undefined;
+  const selectedDownloadedProjector = Boolean(
+    projectorPath && downloadedProjector?.path === projectorPath,
+  );
+  const detected = detectedCapabilities(
+    artifact,
+    findings,
+    Boolean(config.mmproj),
+    Boolean(schema.mmproj),
+    selectedDownloadedProjector,
+  );
+  const catalog: ModelCatalog = {
+    ...manualCatalog,
+    model: {
+      ...manualCatalog.model,
+      capabilities: {
+        ...detected,
+        ...manualCaps,
+        input: (manualCaps.input ?? detected.input)?.filter(
+          (modality) =>
+            modality !== 'image' || Boolean(schema.mmproj && config.mmproj),
+        ),
+      },
+    },
+  };
+  const changeCatalog = (next: ModelCatalog) => {
+    setManualCaps(
+      capabilityOverrides(detected, next.model?.capabilities || {}),
+    );
+    const model = { ...next.model };
+    delete model.capabilities;
+    setManualCatalog({ ...next, model });
+  };
+  const resetEngine = () => {
+    setConfig({});
+    setContext('');
+    setParallel('');
+    setInvalid({});
+  };
+  const hasConflict =
+    customAlias !== null &&
+    (data.deployments || []).some((d) => d.alias === alias);
+  const invalidContext =
+    context !== '' &&
+    (!Number.isSafeInteger(total) ||
+      total < (schema[ctx]?.min || 1) ||
+      total > (schema[ctx]?.max || 1048576));
+  const invalidParallel =
+    parallel !== '' &&
+    (!Number.isSafeInteger(concurrency) ||
+      concurrency < 1 ||
+      concurrency > (schema.parallel?.max || 64));
+
+  async function save() {
+    if (!artifact || !runtime || !available || busy) return;
+    if (
+      !displayName.trim() ||
+      !alias ||
+      hasConflict ||
+      invalidContext ||
+      invalidParallel ||
+      Object.values(invalid).some(Boolean)
+    ) {
+      setError('Check the name, API model ID, and settings before deploying.');
+      return;
+    }
     setBusy(true);
     setError('');
+    const policy = {
+      residency: owner?.residency ?? 'on-demand',
+      priority: owner?.priority ?? 50,
+      idle_timeout: owner?.idle_timeout ?? 300,
+      allow_eviction: owner?.allow_eviction ?? true,
+      queue_timeout: owner?.queue_timeout ?? 300,
+    };
     try {
-      const config: Record<string, JsonValue> = { ...extra };
-      if (hasContext)
-        config[contextKey] = context * (hasParallel ? parallel : 1);
-      if (hasParallel) config.parallel = parallel;
-      const configuration = {
-        name: displayName,
-        artifact_id: artifactId,
+      const row = await readApi('/api/model-setups', deployment, {
+        name: displayName.trim(),
+        artifact_id: artifact.id,
         runtime_id: runtime.id,
         config,
-        raw_args: args,
+        raw_args: [],
         catalog,
-      };
-      const saved = await readApi('/api/deployments', deployment, {
-        ...advanced,
-        name: displayName,
-        configuration,
-        alias: apiAlias,
-        residency,
-        idle_timeout: idle,
-        template_override: templateOverride,
-        enabled: true,
+        alias,
+        identifier_mode: customAlias === null ? 'generated' : 'custom',
+        runtime_assignment: 'automatic',
+        gpu: owner?.gpu ?? null,
+        port: null,
+        enabled,
+        template_override: template,
+        ...policy,
+        ...(owner
+          ? { pool_id: owner.id }
+          : {
+              pool: {
+                name: displayName.trim() + ' runtime',
+                runtime_id: runtime.id,
+                gpu: null,
+                port: options.port,
+                enabled: true,
+                ...policy,
+              },
+            }),
       });
-      created(saved, load);
-    } catch (e) {
-      setError(message(e));
+      guard.current = async () => true;
+      created(row);
+    } catch (cause) {
+      setError(message(cause));
     } finally {
       setBusy(false);
     }
   }
-  const advance = () => {
-    if (
-      step === 1 &&
-      hasContext &&
-      (context * (hasParallel ? parallel : 1) >
-        (schema[contextKey].max || 1048576) ||
-        context < (schema[contextKey].min || 512))
-    ) {
-      setError(
-        'Context and concurrency exceed this engine’s supported context pool.',
-      );
-      return;
-    }
-    setError('');
-    setStep((s) => s + 1);
+  const changed =
+    name !== null ||
+    selected !== (modelId ?? '') ||
+    Boolean(
+      placement ||
+      runtimeId ||
+      !enabled ||
+      context ||
+      parallel ||
+      customAlias ||
+      projectorChoice !== null ||
+      template ||
+      Object.keys(draft.config).length ||
+      Object.keys(manualCaps).length ||
+      manualCatalog.reasoning?.default_mode ||
+      Object.keys(manualCatalog.model || {}).length ||
+      JSON.stringify(manualCatalog.reasoning?.presets) !==
+        JSON.stringify(defaultReasoningOptions()),
+    );
+  const guard = useRef<() => Promise<boolean>>(async () => true);
+  const mayLeave = async () =>
+    !busy &&
+    (!changed ||
+      (await confirm(
+        'Leave without creating this deployment? Your changes will be discarded.',
+        'Discard changes',
+      )));
+  guard.current = async () => {
+    if (!(await mayLeave())) return false;
+    close();
+    return true;
   };
-  return (
-    <Dialog
-      title={['New deployment', 'Configuration', 'Review deployment'][step]}
-      close={close}
-      busy={busy}
-      wide
+  useEffect(() => {
+    if (workspace && !suspended)
+      return setNavigationGuard(() => guard.current());
+  }, [workspace, suspended]);
+
+  if (suspended) return null;
+  const generation = SAMPLING_KEYS.filter((key) => schema[key]);
+  const extraSchema = Object.fromEntries(
+    Object.entries(schema).filter(
+      ([key]) =>
+        !dedicatedKeys.includes(key) &&
+        !hardwareGroups.some(({ keys }) => keys.includes(key)) &&
+        !['reasoning-budget', 'draft-min', 'draft-max'].includes(key) &&
+        !key.startsWith('spec-draft-n-'),
+    ),
+  );
+  const imageEvidence =
+    findings?.model.input_image?.status === 'supported' ||
+    artifact?.discovered_capabilities?.findings?.input_image?.status ===
+      'supported' ||
+    artifact?.discovered_capabilities?.input?.includes('image') ||
+    Boolean(artifact?.metadata?.projector || config.mmproj);
+  const projector = schema.mmproj ? (
+    <ModelCompanions
+      model={artifact}
+      models={data.models || []}
+      value={{
+        ...draft,
+        config: {
+          ...draft.config,
+          ...(projectorPath ? { mmproj: projectorPath } : {}),
+        },
+      }}
+      schema={{ mmproj: schema.mmproj }}
+      change={(d) =>
+        setProjectorChoice(
+          typeof d.config.mmproj === 'string' ? d.config.mmproj : '',
+        )
+      }
+      allowProjectorPath
+    />
+  ) : null;
+  const blocked =
+    !available ||
+    busy ||
+    evidencePending ||
+    hasConflict ||
+    invalidContext ||
+    invalidParallel ||
+    Object.values(invalid).some(Boolean);
+
+  const footer = (dismiss: () => void) => (
+    <footer
+      className={
+        workspace
+          ? 'sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-between gap-3 border-t bg-background p-4'
+          : 'flex shrink-0 flex-wrap items-center justify-between gap-3 border-t px-5 py-3'
+      }
     >
-      <ol className="steps" aria-label="Deployment setup">
-        {['Model & engine', 'Configuration', 'Review'].map((s, i) => (
-          <li
-            key={s}
-            aria-current={i === step ? 'step' : undefined}
-            className={i <= step ? 'current' : ''}
-          >
-            <span>{i + 1}</span>
-            {s}
-          </li>
-        ))}
-      </ol>
+      {workspace ? (
+        <p className="muted text-sm" role="status">
+          {hasConflict
+            ? 'That API model ID is already in use.'
+            : invalidContext || invalidParallel
+              ? 'Review the values in Hardware & context.'
+              : Object.values(invalid).some(Boolean)
+                ? 'Review the highlighted fields under Compatibility.'
+                : evidencePending
+                  ? 'Checking what this engine supports…'
+                  : available
+                    ? 'Settings take effect when the model loads.'
+                    : 'Choose an available engine or runtime under Deployment.'}
+        </p>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            setSection('Deployment');
+            openWorkspace();
+          }}
+          disabled={busy || !artifact}
+        >
+          <Settings2 data-icon="inline-start" /> Customize deployment
+        </Button>
+      )}
+      <div className="ml-auto flex gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={dismiss}
+          disabled={busy}
+        >
+          Cancel
+        </Button>
+        <Button type="submit" form={formId} disabled={blocked}>
+          {busy ? 'Deploying…' : 'Deploy model'}
+        </Button>
+      </div>
+    </footer>
+  );
+  const identity = !workspace || !runtime || section === 'Deployment';
+  const content = (
+    <>
+      {!workspace && (
+        <p className="muted mb-4">
+          {enabled
+            ? (owner?.residency ?? 'on-demand') === 'on-demand'
+              ? 'Save to make the model available to clients. The first request loads it.'
+              : 'Save the configuration here, then manage loading from the deployment page.'
+            : 'This deployment will be saved but hidden from clients until you enable it.'}
+        </p>
+      )}
       {error && (
-        <Alert variant="destructive" className="mb-5" role="alert">
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
-            {error}
-          </AlertDescription>
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       <DraftFormProvider value={form}>
         <form
+          id={formId}
+          className={
+            workspace
+              ? 'deployment-create max-w-5xl'
+              : 'deployment-create space-y-5'
+          }
           onSubmit={(e) => {
             e.preventDefault();
-            if (step < 2) void form.handleSubmit();
+            void save();
           }}
         >
           <FieldSet disabled={busy}>
-            {step === 0 && (
-              <>
-                <>
+            {identity && (
+              <SettingsSection
+                name="deployment"
+                title="Deployment identity"
+                description="Choose the model and how clients will find it."
+              >
+                <section
+                  className="grid gap-x-5 gap-y-3 sm:grid-cols-2"
+                  aria-label="Model and deployment"
+                >
                   <Field label="Model">
                     <NativeSelect
-                      required
                       value={artifactId}
                       onChange={(e) => {
-                        setArtifactId(e.target.value);
+                        select(e.target.value);
+                        setName(null);
+                        setCustomAlias(null);
                         setRuntimeId('');
-                        setExtra({});
-                        setTemplateOverride(null);
+                        setPlacement('');
+                        setProjectorChoice(null);
+                        setTemplate(null);
+                        setManualCaps({});
+                        setManualCatalog({
+                          reasoning: { presets: defaultReasoningOptions() },
+                        });
+                        resetEngine();
                       }}
                     >
-                      <NativeSelectOption value="" disabled>
-                        Select model…
-                      </NativeSelectOption>
+                      {!artifact && (
+                        <NativeSelectOption value="">
+                          Select an installed model
+                        </NativeSelectOption>
+                      )}
                       {(data.models || []).map((m) => (
                         <NativeSelectOption key={m.id} value={m.id}>
-                          {m.name}
+                          {deploymentName(m, [])}
                         </NativeSelectOption>
                       ))}
                     </NativeSelect>
                   </Field>
-                  {engines.length ? (
-                    <Field label="Engine">
+                  <Field label="Deployment name">
+                    <Input
+                      required
+                      value={displayName}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </Field>
+                </section>
+                {!artifact && (
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => acquireModel(false)}
+                    >
+                      Discover models
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => acquireModel(true)}
+                    >
+                      Add from file
+                    </Button>
+                  </div>
+                )}
+                {artifact && !options.engines.length && (
+                  <Alert>
+                    <AlertDescription>
+                      <p>No compatible runtime is installed for this model.</p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={installEngine}
+                      >
+                        Install engine
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {artifact &&
+                  options.running.length > 0 &&
+                  !options.pools.length &&
+                  !choice && (
+                    <Alert>
+                      <AlertDescription>
+                        <p>
+                          A compatible runtime is running. Unload it in
+                          Deployments to reuse it, or use a separate runtime
+                          without interrupting it.
+                        </p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setPlacement('new')}
+                        >
+                          Use a separate runtime
+                        </Button>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                {!workspace && owner && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                    <span className="min-w-0 break-words">
+                      <span className="text-muted-foreground">Engine:</span>{' '}
+                      {runtime?.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="underline underline-offset-2"
+                      onClick={() => {
+                        setSection('Deployment');
+                        openWorkspace();
+                      }}
+                    >
+                      Change engine
+                    </button>
+                  </div>
+                )}
+                {options.pools.length > 0 &&
+                  (workspace || (!owner && choice !== 'new')) && (
+                    <Field
+                      label="Runtime"
+                      hint="Reuse a runtime or start a separate one to choose a different engine."
+                    >
                       <NativeSelect
-                        value={runtime?.id}
+                        value={choice}
                         onChange={(e) => {
-                          setRuntimeId(e.target.value);
-                          setExtra({});
+                          setPlacement(e.target.value);
+                          resetEngine();
                         }}
                       >
-                        {engines.map((r) => (
-                          <NativeSelectOption key={r.id} value={r.id}>
-                            {r.name}
+                        <NativeSelectOption value="">
+                          Choose a runtime
+                        </NativeSelectOption>
+                        {options.pools.map((p) => (
+                          <NativeSelectOption key={p.id} value={'pool:' + p.id}>
+                            {p.name}
+                            {p.runtime_id
+                              ? ` · ${options.engines.find((r) => r.id === p.runtime_id)?.name || 'llama.cpp'}`
+                              : ''}
                           </NativeSelectOption>
                         ))}
+                        <NativeSelectOption value="new">
+                          Separate runtime
+                        </NativeSelectOption>
                       </NativeSelect>
                     </Field>
-                  ) : (
-                    <div className="empty">
-                      <h3>No compatible engine</h3>
-                      <Button
-                        variant="outline"
-                        type="button"
-                        onClick={setupEngine}
-                      >
-                        Set up engine
-                      </Button>
-                    </div>
                   )}
-                  {artifact && (
+                {choice === 'new' && options.engines.length > 1 && (
+                  <Field label="Engine">
+                    <NativeSelect
+                      value={runtimeId}
+                      onChange={(e) => {
+                        setRuntimeId(e.target.value);
+                        resetEngine();
+                      }}
+                    >
+                      <NativeSelectOption value="">
+                        Choose an installed engine
+                      </NativeSelectOption>
+                      {options.engines.map((r) => (
+                        <NativeSelectOption key={r.id} value={r.id}>
+                          {r.name}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                )}
+
+                {workspace && (
+                  <Field
+                    label="API model ID"
+                    hint="Leave blank to generate an ID from the deployment name."
+                  >
+                    <Input
+                      value={customAlias || ''}
+                      placeholder={alias || 'Generated from name'}
+                      aria-invalid={hasConflict}
+                      onChange={(e) => setCustomAlias(e.target.value || null)}
+                    />
+                  </Field>
+                )}
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => setEnabled(e.target.checked)}
+                  />
+                  Available to clients
+                </label>
+                {!workspace && schema[ctx] && (
+                  <Field
+                    label="Context per request"
+                    hint="Leave blank to use the engine default."
+                  >
+                    <Input
+                      type="number"
+                      min={1}
+                      step={1}
+                      placeholder="Engine default"
+                      value={context}
+                      aria-invalid={invalidContext}
+                      onChange={(e) => setContext(e.target.value)}
+                    />
+                  </Field>
+                )}
+              </SettingsSection>
+            )}
+            {!workspace && projector && imageEvidence && (
+              <Alert>
+                <AlertDescription>
+                  {projectorPath
+                    ? catalog.model?.capabilities?.input?.includes('image')
+                      ? selectedDownloadedProjector && downloadedProjector
+                        ? `Image input is on with ${downloadedProjector.name}. `
+                        : 'Image input is on. '
+                      : 'A projector is selected, but image input is off. '
+                    : 'This model has an image input option. '}
+                  <button
+                    type="button"
+                    className="underline underline-offset-2"
+                    onClick={() => {
+                      setSection('Compatibility');
+                      openWorkspace();
+                    }}
+                  >
+                    {projectorPath ? 'Change projector' : 'Choose a projector'}
+                  </button>
+                  {!projectorPath && ' to enable it.'}
+                </AlertDescription>
+              </Alert>
+            )}
+            {workspace &&
+              artifact &&
+              runtime &&
+              section === 'Hardware & context' && (
+                <>
+                  <SettingsSection
+                    name="context"
+                    title="Context & concurrency"
+                    description="Set how much each request can see and how many can run at once."
+                  >
+                    <div className="grid gap-x-5 sm:grid-cols-2">
+                      {schema[ctx] && (
+                        <Field
+                          label="Context per request"
+                          hint="Tokens per request. Blank uses the engine default."
+                        >
+                          <Input
+                            type="number"
+                            min={1}
+                            step={1}
+                            placeholder="Engine default"
+                            value={context}
+                            aria-invalid={invalidContext}
+                            onChange={(e) => setContext(e.target.value)}
+                          />
+                        </Field>
+                      )}
+                      {schema.parallel && (
+                        <Field
+                          label="Concurrent requests"
+                          hint="Blank uses the engine default."
+                        >
+                          <Input
+                            type="number"
+                            min={1}
+                            step={1}
+                            placeholder="Engine default"
+                            value={parallel}
+                            aria-invalid={invalidParallel}
+                            onChange={(e) => setParallel(e.target.value)}
+                          />
+                        </Field>
+                      )}
+                    </div>
+                    {context &&
+                      parallel &&
+                      !invalidContext &&
+                      !invalidParallel && (
+                        <p className="muted">
+                          {total.toLocaleString()} total tokens across{' '}
+                          {concurrency} requests.
+                        </p>
+                      )}
+                  </SettingsSection>
+                  <SettingsSection
+                    name="hardware"
+                    title="Hardware & memory"
+                    description={
+                      owner
+                        ? 'Device and loading policy come from ' +
+                          owner.name +
+                          '. Tune the allocation for this model below.'
+                        : 'The engine manages placement by default. Override it here when you need to.'
+                    }
+                  >
+                    <DraftResources
+                      preview={resources.data}
+                      error={resources.error}
+                    />
+                  </SettingsSection>
+                  {hardwareGroups.map(
+                    ({ title, description, keys }) =>
+                      keys.some((key) => schema[key]) && (
+                        <SettingsSection
+                          key={title}
+                          name={title}
+                          title={title}
+                          description={description}
+                        >
+                          <div className="grid items-start gap-4 sm:grid-cols-2">
+                            {keys
+                              .filter((key) => schema[key])
+                              .map((key) => (
+                                <RuntimeControl
+                                  key={key}
+                                  configKey={key}
+                                  schema={schema}
+                                  value={draft.config}
+                                  change={setConfig}
+                                  host={data.host?.[0]}
+                                  recommendation={
+                                    resources.data?.members?.[0]?.recommendation
+                                  }
+                                  compact
+                                />
+                              ))}
+                          </div>
+                        </SettingsSection>
+                      ),
+                  )}
+                  <RuntimeFlagCard
+                    name="engine-options"
+                    disabled={busy}
+                    formPath="config"
+                    title="Other engine options"
+                    keys={Object.keys(extraSchema)}
+                    schema={extraSchema}
+                    value={draft.config}
+                    change={setConfig}
+                    host={data.host?.[0] || {}}
+                    showEmpty={false}
+                  />
+                </>
+              )}
+            {workspace && artifact && runtime && section === 'Generation' && (
+              <>
+                <SettingsSection
+                  name="sampling"
+                  title="Sampling"
+                  description="Blank controls use engine defaults. Clients can override these per request."
+                >
+                  {generation.length ? (
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
+                      {generation.map((key) => (
+                        <RuntimeControl
+                          key={key}
+                          configKey={key}
+                          schema={schema}
+                          value={draft.config}
+                          change={setConfig}
+                          compact
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="muted">
+                      This engine does not advertise sampling controls.
+                    </p>
+                  )}
+                  {schema['reasoning-budget'] && (
+                    <RuntimeControl
+                      configKey="reasoning-budget"
+                      schema={schema}
+                      value={draft.config}
+                      change={setConfig}
+                      compact
+                    />
+                  )}
+                </SettingsSection>
+                <Variants catalog={catalog} change={changeCatalog} />
+                {(schema['spec-type'] ||
+                  schema['spec-draft-model'] ||
+                  schema['model-draft']) && (
+                  <SettingsSection
+                    name="speculative"
+                    title="Speculative decoding"
+                    description="Use a draft model or built-in prediction for faster generation when supported."
+                  >
+                    <ModelCompanions
+                      model={artifact}
+                      models={data.models || []}
+                      value={draft}
+                      schema={Object.fromEntries(
+                        Object.entries(schema).filter(
+                          ([key]) => key !== 'mmproj',
+                        ),
+                      )}
+                      change={(d) => setConfig(d.config)}
+                    />
+                  </SettingsSection>
+                )}
+              </>
+            )}
+            {workspace &&
+              artifact &&
+              runtime &&
+              section === 'Compatibility' && (
+                <>
+                  <SettingsSection
+                    name="client-capabilities"
+                    title="Client capabilities"
+                    description="What your clients can send to this deployment and what they can expect back."
+                  >
+                    {projector}
+                    <p className="muted" role="status">
+                      {evidencePending
+                        ? 'Checking model and runtime evidence…'
+                        : selectedDownloadedProjector &&
+                            detected.input?.includes('image')
+                          ? 'Image input is suggested because you downloaded a projector with these weights. Not verified by a request.'
+                          : findings
+                            ? 'Suggested from the model and engine metadata. Not verified by a request.'
+                            : 'Engine capability check unavailable. Using model metadata.'}
+                    </p>
+                    {findings?.warnings.map((warning) => (
+                      <p key={warning} className="muted">
+                        {warning}
+                      </p>
+                    ))}
+                    <Capabilities
+                      catalog={catalog}
+                      change={changeCatalog}
+                      valid={(key, valid) =>
+                        setInvalid((v) => ({ ...v, [key]: !valid }))
+                      }
+                      showOutputLimit={false}
+                      imageInputUnavailable={
+                        !schema.mmproj
+                          ? 'The selected engine does not advertise projector support.'
+                          : !projectorPath
+                            ? 'Choose a projector to enable image input.'
+                            : undefined
+                      }
+                    />
+                  </SettingsSection>
+                  <SettingsSection
+                    name="prompt-format"
+                    title="Prompt format"
+                    description="Keep the model’s chat template unless it needs a different prompt format."
+                  >
                     <ChatTemplateSettings
                       label="Chat template"
                       model={artifact}
-                      override={templateOverride}
-                      onChange={setTemplateOverride}
+                      override={template}
+                      onChange={setTemplate}
                     />
-                  )}
+                  </SettingsSection>
                 </>
-              </>
-            )}
-            {step === 1 && (
-              <>
-                <Field label="Name">
-                  <Input
-                    required
-                    value={displayName}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </Field>
-                <Field label="API model">
-                  <Input
-                    required
-                    pattern="[a-zA-Z0-9][a-zA-Z0-9_.\/\-]{0,159}"
-                    value={apiAlias}
-                    onChange={(e) => setAlias(e.target.value)}
-                  />
-                </Field>
-                <>
-                  <Field label="Configuration">
-                    <NativeSelect
-                      value={automatic ? 'automatic' : 'explicit'}
-                      onChange={(e) =>
-                        setAutomatic(e.target.value === 'automatic')
-                      }
-                    >
-                      <NativeSelectOption value="automatic">
-                        Engine defaults and automatic fit
-                      </NativeSelectOption>
-                      <NativeSelectOption value="explicit">
-                        Explicit context and concurrency
-                      </NativeSelectOption>
-                    </NativeSelect>
-                  </Field>
-                  {!automatic && hasContext && (
-                    <Field
-                      label="Context / request"
-                      hint={
-                        suggestedContext
-                          ? `Suggested ceiling: ${suggestedContext.toLocaleString()} tokens per request (estimated)`
-                          : 'Capacity recommendation unavailable or minimum context does not fit'
-                      }
-                    >
-                      <Choices
-                        label="Context size"
-                        value={custom ? 'custom' : String(context)}
-                        options={[
-                          ...[8192, 16384, 32768].map((n) => ({
-                            value: String(n),
-                            label: `${n / 1024}K${suggestedContext && n > suggestedContext ? ' ⚠' : ''}`,
-                            disabled:
-                              n * (hasParallel ? parallel : 1) >
-                              (schema[contextKey].max || 1048576),
-                          })),
-                          { value: 'custom', label: 'Custom' },
-                        ]}
-                        change={(next) => {
-                          setCustom(next === 'custom');
-                          if (next !== 'custom') setContext(Number(next));
-                        }}
-                      />
-                      {typeof recommendedContext === 'number' && (
-                        <Button
-                          variant="outline"
-                          type="button"
-                          onClick={() => {
-                            setContext(
-                              Math.max(
-                                schema[contextKey].min || 512,
-                                Math.floor(
-                                  recommendedContext /
-                                    (hasParallel ? parallel : 1),
-                                ),
-                              ),
-                            );
-                            setCustom(true);
-                          }}
-                        >
-                          Use suggested default
-                        </Button>
-                      )}
-                      {custom && (
-                        <Input
-                          aria-label="Custom context / request"
-                          type="number"
-                          required
-                          min={schema[contextKey].min || 512}
-                          max={
-                            (schema[contextKey].max || 1048576) /
-                            (hasParallel ? parallel : 1)
-                          }
-                          value={context}
-                          onChange={(e) => setContext(Number(e.target.value))}
-                        />
-                      )}
-                    </Field>
-                  )}
-                  {!automatic && hasParallel && (
-                    <Field
-                      label="Concurrent requests"
-                      hint={`Shared context pool: ${(context * parallel).toLocaleString()} tokens`}
-                    >
-                      <Input
-                        type="number"
-                        min={1}
-                        max={schema.parallel.max || 64}
-                        required
-                        value={parallel}
-                        onChange={(e) => setParallel(Number(e.target.value))}
-                      />
-                    </Field>
-                  )}
-                  {!hasContext && (
-                    <p className="muted">
-                      This engine requires manual context configuration in
-                      Advanced.
-                    </p>
-                  )}
-                </>
-                <Field label="Mode">
-                  <NativeSelect
-                    value={residency}
-                    onChange={(e) => setResidency(e.target.value)}
-                  >
-                    <NativeSelectOption value="on-demand">
-                      On demand
-                    </NativeSelectOption>
-                    <NativeSelectOption value="pinned">
-                      Pinned
-                    </NativeSelectOption>
-                    <NativeSelectOption value="evictable">
-                      Evictable
-                    </NativeSelectOption>
-                  </NativeSelect>
-                  <small>
-                    {residency === 'on-demand'
-                      ? 'Loads when a client sends a request.'
-                      : residency === 'pinned'
-                        ? 'Never automatically unloaded to make room.'
-                        : 'Loads manually; can make room when idle and authorized.'}
-                  </small>
-                </Field>
-                {residency === 'on-demand' && (
-                  <Field label="Unload after idle">
-                    <NativeSelect
-                      value={idle}
-                      onChange={(e) => setIdle(Number(e.target.value))}
-                    >
-                      {[60, 300, 900, 1800, 0].map((s) => (
-                        <NativeSelectOption key={s} value={s}>
-                          {s ? s / 60 + ' minutes' : 'Never'}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </Field>
-                )}
-                <SettingsSection
-                  name="capabilities"
-                  title="Modalities & capabilities"
-                >
-                  <Capabilities
-                    key={artifactId + ':' + runtime?.id}
-                    catalog={catalog}
-                    change={setCatalog}
-                    valid={(key, ok) =>
-                      setInvalid((v) => ({ ...v, [key]: !ok }))
-                    }
-                  />
-                </SettingsSection>
-                <Variants catalog={catalog} change={setCatalog} />
-                {artifact?.metadata?.projector && schema.mmproj && (
-                  <Button
-                    variant="outline"
-                    type="button"
-                    onClick={() =>
-                      setExtra({
-                        ...extra,
-                        mmproj: artifact.metadata?.projector?.path || '',
-                      })
-                    }
-                  >
-                    Use downloaded projector:{' '}
-                    {artifact.metadata?.projector?.name}
-                  </Button>
-                )}
-                <details>
-                  <summary>Advanced</summary>
-                  <>
-                    <RuntimeSettings
-                      engineSelected={Boolean(runtime)}
-                      formPath="config"
-                      schema={Object.fromEntries(
-                        Object.entries(schema).filter(
-                          ([key]) =>
-                            !['ctx-size', 'max-model-len', 'parallel'].includes(
-                              key,
-                            ),
-                        ),
-                      )}
-                      value={extra}
-                      change={setExtra}
-                      host={data.host?.[0]}
-                      recommendation={recommendation}
-                    />
-                    {!hasContext && (
-                      <JsonEdit
-                        label="Runtime options (JSON)"
-                        decode={jsonObject}
-                        value={extra}
-                        onChange={setExtra}
-                        onValid={(valid) =>
-                          setInvalid((v) => ({ ...v, config: !valid }))
-                        }
-                      />
-                    )}
-                    <JsonEdit
-                      label="Additional engine arguments"
-                      decode={stringArray}
-                      value={args}
-                      onChange={setArgs}
-                      onValid={(valid) =>
-                        setInvalid((v) => ({ ...v, args: !valid }))
-                      }
-                    />
-                  </>
-                  <FieldGroup className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
-                    {(
-                      [
-                        ['port', 'Private port', 1024, 65535],
-                        ['gpu', 'GPU index', 0, 31],
-                        ['priority', 'Priority', 0, 100],
-                        ['queue_timeout', 'Queue timeout (seconds)', 1, 1800],
-                      ] as const
-                    ).map(([key, label, min, max]) => (
-                      <Field key={String(key)} label={String(label)}>
-                        <Input
-                          required={key !== 'gpu'}
-                          type="number"
-                          min={min}
-                          max={max}
-                          placeholder={
-                            key === 'gpu' ? 'Engine selected' : undefined
-                          }
-                          value={advanced[key] ?? ''}
-                          onChange={(e) =>
-                            setAdvanced({
-                              ...advanced,
-                              [key]:
-                                key === 'gpu' && e.target.value === ''
-                                  ? null
-                                  : Number(e.target.value),
-                            })
-                          }
-                        />
-                      </Field>
-                    ))}
-                  </FieldGroup>
-                  {residency !== 'pinned' && (
-                    <label className="check">
-                      <Checkbox
-                        checked={advanced.allow_eviction}
-                        onCheckedChange={(checked) =>
-                          setAdvanced({ ...advanced, allow_eviction: checked })
-                        }
-                      />
-                      Allow automatic unloading when idle
-                    </label>
-                  )}
-                </details>
-              </>
-            )}
-            {step === 2 && (
-              <>
-                <h3>{displayName}</h3>
-                <dl className="properties">
-                  <dt>API model</dt>
-                  <dd>
-                    <code>{apiAlias}</code>
-                  </dd>
-                  <dt>Engine</dt>
-                  <dd>{runtime?.name}</dd>
-                  {hasContext && (
-                    <>
-                      <dt>Context / request</dt>
-                      <dd>{context.toLocaleString()}</dd>
-                    </>
-                  )}
-                  <dt>Mode</dt>
-                  <dd>
-                    {residency === 'on-demand'
-                      ? 'On demand'
-                      : residency === 'pinned'
-                        ? 'Pinned'
-                        : 'Evictable'}
-                  </dd>
-                  {residency === 'on-demand' && (
-                    <>
-                      <dt>Unload after idle</dt>
-                      <dd>{idle ? idle / 60 + ' minutes' : 'Never'}</dd>
-                    </>
-                  )}
-                </dl>
-                <p className="muted">
-                  Loading requires a capacity review. Creating without loading
-                  leaves this enabled for clients
-                  {residency === 'on-demand'
-                    ? '; the first request can trigger loading'
-                    : ''}
-                  .
-                </p>
-              </>
-            )}
+              )}
           </FieldSet>
-          {step > 0 && (
-            <DraftResources preview={preview.data} error={preview.error} />
-          )}
-          <div className="dialog-actions">
-            {step > 0 && (
-              <Button
-                variant="outline"
-                type="button"
-                disabled={busy}
-                onClick={() => setStep((s) => s - 1)}
-              >
-                Back
-              </Button>
-            )}
-            {step < 2 ? (
-              <Button
-                variant="default"
-                type="submit"
-                disabled={Object.values(invalid).some(Boolean) || !runtime}
-              >
-                Next
-              </Button>
-            ) : (
-              <>
-                <Button
-                  variant="outline"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void submit(false)}
-                >
-                  Create without loading
-                </Button>
-                <Button
-                  variant="default"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void submit(true)}
-                >
-                  {busy ? 'Creating…' : 'Create & review launch'}
-                </Button>
-              </>
-            )}
-          </div>
         </form>
       </DraftFormProvider>
-    </Dialog>
+    </>
+  );
+
+  if (!workspace)
+    return (
+      <Dialog
+        title="Deploy model"
+        close={close}
+        busy={busy}
+        changed={changed}
+        footer={footer}
+      >
+        {content}
+      </Dialog>
+    );
+
+  const discard = async () => {
+    if (await mayLeave()) close();
+  };
+  return (
+    <section aria-labelledby={headingId} className="max-w-5xl space-y-5">
+      {confirmation}
+      <Button
+        type="button"
+        variant="ghost"
+        onClick={() => void discard()}
+        disabled={busy}
+        className="-ml-2"
+      >
+        <ArrowLeft data-icon="inline-start" /> Back
+      </Button>
+      <header>
+        <p className="muted text-sm">
+          {artifact ? deploymentName(artifact, []) : 'New deployment'}
+        </p>
+        <h1 ref={heading} tabIndex={-1} id={headingId}>
+          Configure deployment
+        </h1>
+        <p className="muted">
+          Change what you need, then deploy. Unchanged settings use their
+          defaults.
+        </p>
+      </header>
+      <Tabs
+        items={
+          runtime
+            ? [
+                'Deployment',
+                'Hardware & context',
+                'Generation',
+                'Compatibility',
+              ]
+            : ['Deployment']
+        }
+        value={section}
+        onChange={setSection}
+        label="Deployment settings"
+      />
+      {content}
+      {footer(() => void discard())}
+    </section>
   );
 }

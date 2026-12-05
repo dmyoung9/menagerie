@@ -8,36 +8,44 @@ import {
 } from '@/components/ui/card';
 import { TrendChart } from './charts/trend-chart';
 import { TimeWindow } from './charts/telemetry-series';
-import { memory, percent, finite } from '@/lib/formatters';
+import { memory, percent, finite, tokenRate } from '@/lib/formatters';
 import { readApi, message } from '@/ui';
 import { array } from '@/decode';
-import { host } from '@/contracts';
-import type { Deployment, HostSnapshot } from '@/types';
+import { host, requestThroughput } from '@/contracts';
+import type { Deployment, HostSnapshot, RequestThroughput } from '@/types';
 
 export function DeploymentPerformance({
   deployment,
+  showModelName = false,
 }: {
   deployment: Deployment;
+  showModelName?: boolean;
 }) {
   const [minutes, setMinutes] = useState(1440),
     [samples, setSamples] = useState<HostSnapshot[]>([]),
+    [requests, setRequests] = useState<RequestThroughput[]>([]),
     [error, setError] = useState('');
   useEffect(() => {
     let alive = true;
-    const load = () =>
-      readApi(
-        `/api/deployments/${deployment.id}/performance?hours=${Math.max(1, Math.ceil(minutes / 60))}`,
-        array(host),
-      )
-        .then((rows) => {
-          if (alive) {
-            setSamples(rows);
-            setError('');
-          }
-        })
-        .catch((e) => {
-          if (alive) setError(message(e));
-        });
+    const base = `/api/deployments/${encodeURIComponent(deployment.id)}`;
+    const hours = Math.max(1, Math.ceil(minutes / 60));
+    const load = async () => {
+      const [process, throughput] = await Promise.allSettled([
+        readApi(`${base}/performance?hours=${hours}`, array(host)),
+        readApi(`${base}/throughput?hours=${hours}`, array(requestThroughput)),
+      ]);
+      if (!alive) return;
+      if (process.status === 'fulfilled') setSamples(process.value);
+      if (throughput.status === 'fulfilled') setRequests(throughput.value);
+      setError(
+        [process, throughput]
+          .map((result) =>
+            result.status === 'rejected' ? message(result.reason) : '',
+          )
+          .filter(Boolean)
+          .join(' · '),
+      );
+    };
     void load();
     const timer = setInterval(load, 5000);
     return () => {
@@ -45,35 +53,20 @@ export function DeploymentPerformance({
       clearInterval(timer);
     };
   }, [deployment.id, deployment.revision, minutes]);
-  const rate = (s: HostSnapshot, tokens: string, seconds: string) => {
-    const metrics = Object.entries(s.runtime_metrics?.[deployment.id] || {});
-    const sum = (name: string) => {
-      const entries = metrics.filter(
-        ([key]) => key.split('{')[0].replace(/^(llamacpp|llama):/, '') === name,
-      );
-      return entries.length ? entries.reduce((n, [, v]) => n + v, 0) : null;
-    };
-    const count = sum(tokens),
-      elapsed = sum(seconds);
-    return count != null && elapsed != null && elapsed > 0
-      ? count / elapsed
-      : null;
-  };
-  const metrics = [
+  const throughputMetrics = [
     {
       label: 'Prefill throughput',
-      value: (s: HostSnapshot) =>
-        rate(s, 'prompt_tokens_total', 'prompt_seconds_total'),
+      field: 'prefill_tok_s',
       format: (v: unknown) =>
         finite(v) ? `${v.toFixed(1)} prompt tokens/s` : '—',
     },
     {
       label: 'Generation throughput',
-      value: (s: HostSnapshot) =>
-        rate(s, 'tokens_predicted_total', 'tokens_predicted_seconds_total'),
-      format: (v: unknown) =>
-        finite(v) ? `${v.toFixed(1)} output tokens/s` : '—',
+      field: 'generation_tok_s',
+      format: tokenRate,
     },
+  ] as const;
+  const processMetrics = [
     {
       label: 'Process RAM',
       value: (s: HostSnapshot) => s.deployments?.[deployment.id]?.rss_mib,
@@ -90,17 +83,34 @@ export function DeploymentPerformance({
   return (
     <Card className="mb-5 min-w-0">
       <CardHeader>
-        <CardTitle>Performance</CardTitle>
+        <CardTitle>
+          {showModelName ? `Performance · ${deployment.name}` : 'Performance'}
+        </CardTitle>
         <CardDescription>
-          Retained runs of this configuration. Throughput is the runtime average
-          since loading.
+          Throughput shows up to 300 recent requests with runtime-reported
+          timings for this model. Process charts show retained runs of the
+          current configuration.
         </CardDescription>
         <TimeWindow minutes={minutes} change={setMinutes} />
       </CardHeader>
       <CardContent>
         {error && <p role="alert">{error}</p>}
         <div className="resource-grid">
-          {metrics.map((m) => (
+          {throughputMetrics.map((m) => (
+            <TrendChart
+              discrete
+              key={m.label}
+              label={m.label}
+              format={m.format}
+              points={requests
+                .filter((row) => row.ts >= cutoff && row[m.field] != null)
+                .map((row) => ({ ts: row.ts, value: row[m.field] }))}
+              lines={[
+                { key: 'value', label: m.label, color: 'var(--chart-1)' },
+              ]}
+            />
+          ))}
+          {processMetrics.map((m) => (
             <TrendChart
               interval={Math.max(2, (minutes * 60) / 500)}
               key={m.label}

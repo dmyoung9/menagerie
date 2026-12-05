@@ -28,7 +28,7 @@ async function expectPrimary(
 }
 
 for (const width of [1440, 576, 320]) {
-  test(`catalog variant selections use primary color without checkmarks at ${width}px`, async ({
+  test(`catalog selects exact builds by keyboard and highlights only the chosen row at ${width}px`, async ({
     page,
     fixture,
   }, testInfo) => {
@@ -53,69 +53,39 @@ for (const width of [1440, 576, 320]) {
     await page.getByRole('button', { name: 'Choose variant' }).click();
     const dialog = page.getByRole('dialog');
     const colors = await primaryColors(page);
-    const format = dialog.getByRole('group', { name: 'Format', exact: true });
-    const parameters = dialog.getByRole('group', {
-      name: 'Parameter size',
-      exact: true,
-    });
-    const quant = dialog.getByRole('group', {
-      name: 'Quantization',
-      exact: true,
-    });
-    const suffix = dialog.getByRole('group', {
-      name: 'Size / quality suffix',
-      exact: true,
+    const medium = dialog.getByRole('radio', { name: /model-7B-Q4_K_M\.gguf/ });
+    const small = dialog.getByRole('radio', { name: /model-7B-Q4_K_S\.gguf/ });
+    const safetensors = dialog.getByRole('radio', {
+      name: /Complete safetensors snapshot/,
     });
     const download = dialog.getByRole('button', {
       name: 'Download',
       exact: true,
     });
-    await expect(download).toBeDisabled();
-    await expect(
-      quant.getByRole('button', { name: 'Q4_K', exact: true }),
-    ).toBeDisabled();
-    await format.getByRole('button', { name: 'GGUF', exact: true }).click();
-    await parameters.getByRole('button', { name: '7B', exact: true }).click();
-    await expect(download).toBeDisabled();
-    const medium = suffix.getByRole('button', { name: 'M', exact: true });
     await medium.focus();
     await page.keyboard.press('Space');
-    await page.mouse.move(0, 0);
-    await expect(download).toBeEnabled();
-    const selected = dialog.locator('button[aria-pressed="true"]');
-    await expect(selected).toHaveCount(4);
-    for (const button of await selected.all())
-      await expectPrimary(button, colors);
+    await expect(medium).toBeChecked();
     await expect(
-      dialog.locator('[data-slot="toggle-group-item"] svg'),
-    ).toHaveCount(0);
+      dialog.locator('label').filter({
+        has: page.getByRole('radio', { name: /model-7B-Q4_K_M\.gguf/ }),
+      }),
+    ).toHaveCSS('border-top-color', colors.background);
+    await expect(small).not.toBeChecked();
     await expect(
-      quant.getByRole('button', { name: 'Q5_K', exact: true }),
-    ).toBeDisabled();
-    await parameters.getByRole('button', { name: '14B', exact: true }).click();
-    await page.mouse.move(0, 0);
-    await expectPrimary(
-      quant.getByRole('button', { name: 'Q8_0', exact: true }),
-      colors,
-    );
-    await expectPrimary(
-      suffix.getByRole('button', { name: 'No suffix', exact: true }),
-      colors,
-    );
+      dialog.locator('label').filter({
+        has: page.getByRole('radio', { name: /model-7B-Q4_K_S\.gguf/ }),
+      }),
+    ).not.toHaveCSS('border-top-color', colors.background);
+    await safetensors.check();
+    await expect(safetensors).toBeChecked();
+    await expect(medium).not.toBeChecked();
     await expect(
-      quant.getByRole('button', { name: 'Q4_K', exact: true }),
-    ).not.toHaveCSS('background-color', colors.background);
-    await expect(medium).toBeDisabled();
-    await format
-      .getByRole('button', { name: 'Safetensors', exact: true })
-      .click();
-    await page.mouse.move(0, 0);
-    for (const button of await selected.all())
-      await expectPrimary(button, colors);
-    await expectPrimary(
-      quant.getByRole('button', { name: 'As published', exact: true }),
-      colors,
-    );
+      dialog.locator('label').filter({
+        has: page.getByRole('radio', {
+          name: /Complete safetensors snapshot/,
+        }),
+      }),
+    ).toHaveCSS('border-top-color', colors.background);
     await expect(download).toBeEnabled();
     await expect(download).toHaveCSS('opacity', '1');
     expect(
@@ -147,9 +117,7 @@ for (const width of [1440, 576, 320]) {
     fixture,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 1000 });
-    fixture.registry.deployments.find(
-      (d) => d.id === 'idle',
-    )!.profile_snapshot!.catalog = {
+    fixture.registry.deployments.find((d) => d.id === 'idle')!.catalog = {
       model: {
         capabilities: {
           tools: true,
@@ -251,7 +219,12 @@ for (const width of [1440, 576, 320]) {
       .getByRole('button', { name: 'Details', exact: true })
       .first()
       .click();
-    const dialog = page.getByRole('dialog');
+    // The detail page can put a variant underneath the previous Details button.
+    // Compare resting colors, not the intentional hover color.
+    await page.mouse.move(0, 0);
+    const dialog = page.getByRole('region', {
+      name: 'Installed model details',
+    });
     const quants = dialog.getByRole('group', {
       name: 'Installed quant',
       exact: true,

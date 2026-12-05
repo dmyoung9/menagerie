@@ -5,7 +5,7 @@ import time
 
 import httpx
 import pytest
-from test_controlplane import baseline, seed
+from test_controlplane import baseline, port, seed
 
 from controlplane import adapters, lifecycle, runtime_pool, runtime_protocol
 from controlplane.api import create_app
@@ -116,14 +116,22 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(tmp_pat
     store, manager = app.state.store, app.state.manager
     await seed(store, tmp_path)
     manager.host = baseline()
+    # Pooled members carry no port of their own; the single serving port and
+    # the runtime/device are the pool's.
     for member in store.list("deployment"):
-        store.put("deployment", member | {"residency": "on-demand", "gpu": None})
+        store.put(
+            "deployment",
+            member | {"residency": "on-demand", "gpu": None, "port": None},
+        )
     unit = store.put(
         "deployment_set",
         {
             "id": "pool",
             "name": "Pool",
             "engine_pool": True,
+            "runtime_id": "runtime",
+            "gpu": None,
+            "port": port(),
             "max_loaded": 2,
             "member_ids": ["a", "b"],
             "residency": "on-demand",
@@ -144,17 +152,25 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(tmp_pat
         assert a["pid"] == b["pid"]
         assert a["log_path"] == b["log_path"]
         assert len(manager.processes) == 1
-        assert manager.runtime_port(b) == a["port"]
+        assert manager.runtime_port(b) == unit["port"]
         assert runtime_protocol.observation(store, b)["residency"] == "unloaded"
         session = store.get("session", a["session_id"])
         assert session["pool_aggregate"]
         assert "--models-autoload" in session["argv"]
         assert session["argv"][session["argv"].index("--models-max") + 1] == "0"
-        response = await manager.client.post(
-            f"http://127.0.0.1:{manager.runtime_port(b)}/v1/chat/completions",
-            json={"model": "b", "messages": []},
-        )
-        assert response.status_code == 200
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/v1/chat/completions",
+                json={"model": "b", "messages": [], "stream": True},
+            )
+            assert response.status_code == 200
+            assert "[DONE]" in response.text
+            assert (await client.get("/api/deployments/a/throughput")).json() == []
+            (sample,) = (await client.get("/api/deployments/b/throughput")).json()
+            assert sample["prefill_tok_s"] == 200
+            assert sample["generation_tok_s"] == 50
         assert await manager.ready(b)
         b = store.get("deployment", "b")
         assert runtime_protocol.observation(store, b)["residency"] == "resident"
@@ -231,7 +247,16 @@ async def test_pool_api_rejects_incompatible_policy_atomically(tmp_path):
                     "name": "Invalid pool",
                     "member_ids": ["a", "b"],
                     "engine_pool": True,
+                    "runtime_id": "runtime",
+                    "gpu": 0,
+                    "port": port(),
                     "residency": "pinned",
+                    "max_loaded": 4,
+                    "priority": 50,
+                    "idle_timeout": 300,
+                    "allow_eviction": False,
+                    "queue_timeout": 300,
+                    "enabled": True,
                 },
             )
             assert response.status_code == 400
@@ -277,5 +302,171 @@ async def test_sleep_observation_never_wakes_model_or_changes_configuration_revi
         observation = runtime_protocol.observation(store, d)
         assert observation["residency"] == "sleeping"
         assert "not retained" not in str(observation)
+    finally:
+        await manager.close()
+
+
+async def test_live_pool_throughput_uses_matching_active_slot_token_counts(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path / "state")
+    store, manager = app.state.store, app.state.manager
+    await seed(store, tmp_path)
+    d = store.get("deployment", "a")
+    d = store.put("deployment", d | {"state": "READY", "session_id": "session"})
+    feed = store.put(
+        "runtime_observation",
+        {"id": "a", "session_id": "session", "facts": {"residency": "resident"}},
+    )
+    serving_port = port()
+    monkeypatch.setattr(
+        manager, "unit", lambda _: {"engine_pool": True, "port": serving_port}
+    )
+    tasks = [
+        {
+            "id": 0,
+            "id_task": 14,
+            "is_processing": True,
+            "next_token": [{"n_decoded": 40}],
+        },
+        {
+            "id": 1,
+            "id_task": 11,
+            "is_processing": False,
+            "next_token": [{"n_decoded": 500}],
+        },
+    ]
+    calls = []
+
+    async def upstream(url, *, params, timeout):
+        assert url == f"http://127.0.0.1:{serving_port}/slots"
+        assert params == {"model": "a"}
+        calls.append(url)
+        return httpx.Response(200, json=tasks)
+
+    monkeypatch.setattr(manager.client, "get", upstream)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+
+            async def current():
+                return (await client.get("/api/status")).json()[
+                    "current_request_throughput"
+                ]
+
+            await manager.sample_slot_throughput([d])
+            assert not calls  # Never poll an idle pool member.
+            manager.inflight["a"] = 1
+            await manager.sample_slot_throughput([d])
+            assert await current() is None
+
+            tasks[0]["next_token"][0]["n_decoded"] += 18
+            manager.slot_samples["a"] = ("session", time.monotonic() - 2, {(0, 14): 40})
+            await manager.sample_slot_throughput([d])
+            sample = await current()
+            assert sample["deployment_id"] == "a"
+            assert sample["generation_tok_s"] == pytest.approx(9, abs=0.5)
+            assert sample["prefill_tok_s"] is None
+
+            tasks[0]["id_task"] = 15  # The slot was reused, not the same request.
+            await manager.sample_slot_throughput([d])
+            assert await current() is None
+
+            manager.slot_throughput["a"] = sample
+            manager.release(d)
+            assert await current() is None
+            store.put(
+                "runtime_observation", feed | {"facts": {"residency": "unloaded"}}
+            )
+            manager.inflight["a"] = 1
+            await manager.sample_slot_throughput([d])
+            assert len(calls) == 3  # Do not probe unloaded members.
+    finally:
+        store.put("deployment", d | {"state": "STOPPED"})
+        await manager.close()
+
+
+async def test_switch_between_different_runtime_builds_without_changing_model_ids(
+    tmp_path, monkeypatch
+):
+    """A compatible router is an optimization, not a prerequisite to switch."""
+    app = create_app(tmp_path / "state")
+    store, manager = app.state.store, app.state.manager
+    await seed(store, tmp_path)
+    manager.host = baseline()
+    base = store.get("runtime", "runtime")
+    store.put("runtime", base | {"id": "alternate-runtime", "name": "Alternate build"})
+    for alias, runtime, pool in (
+        ("a", "runtime", "first-router"),
+        ("b", "alternate-runtime", "second-router"),
+    ):
+        d = store.get("deployment", alias)
+        store.put(
+            "deployment",
+            d
+            | {
+                "runtime_id": runtime,
+                "residency": "on-demand",
+                "gpu": 0,
+                "port": None,
+                "allow_eviction": True,
+                "profile_snapshot": d["profile_snapshot"] | {"runtime_id": runtime},
+            },
+        )
+        store.put(
+            "deployment_set",
+            {
+                "id": pool,
+                "name": pool,
+                "member_ids": [alias],
+                "engine_pool": True,
+                "runtime_id": runtime,
+                "gpu": 0,
+                "port": port(),
+                "residency": "on-demand",
+                "max_loaded": 1,
+                "allow_eviction": True,
+                "enabled": True,
+                "priority": 50,
+                "idle_timeout": 300,
+                "queue_timeout": 15,
+            },
+        )
+
+    # This test exercises orchestration and rollback boundaries, not a real
+    # hardware capacity estimate or the compatibility of any named fork.
+    original_estimate = manager.estimate
+    monkeypatch.setattr(
+        manager,
+        "estimate",
+        lambda d: original_estimate(d) | {"peak_mib": None},
+    )
+    snapshots = []
+
+    def after_unload():
+        snapshots.append(set(manager.processes))
+        return baseline() | {"ts": time.time()}
+
+    monkeypatch.setattr("controlplane.telemetry.sample", after_unload)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            for active_model, previous in (("a", None), ("b", "a"), ("a", "b")):
+                if previous:
+                    manager.host["gpus"][0]["free_mib"] = 1800
+                    manager.host["deployments"] = {
+                        previous: {"gpu_mib": 6000, "gpu_by_device_mib": {"0": 6000}},
+                    }
+                response = await client.post(
+                    "/v1/chat/completions", json={"model": active_model, "messages": []}
+                )
+                assert response.status_code == 200, response.text
+                assert set(manager.processes) == {active_model}
+                assert store.get("deployment", active_model)["alias"] == active_model
+                if previous:
+                    assert store.get("deployment", previous)["state"] == "STOPPED"
+        assert snapshots == [set(), set()]
     finally:
         await manager.close()
