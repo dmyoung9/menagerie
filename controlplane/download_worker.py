@@ -19,6 +19,9 @@ from tqdm.auto import tqdm
 def _download_child(pipe, method, options):
     parent = mp.parent_process()
     wire_lock = threading.Lock()
+    # tqdm's default process-shared lock allocates a named semaphore. This
+    # worker can be killed, so keep progress serialization thread-local.
+    tqdm.set_lock(threading.RLock())
 
     def send(value):
         with wire_lock:
