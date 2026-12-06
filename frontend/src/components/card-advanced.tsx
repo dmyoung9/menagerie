@@ -45,7 +45,7 @@ export function CardAdvanced({
             variant="secondary"
             title={`Explicit: ${overrides.join(', ')}`}
           >
-            {overrides.length}
+            {overrides.length} override{overrides.length === 1 ? '' : 's'}
           </Badge>
         )}
       </summary>

@@ -812,6 +812,19 @@ meter::-moz-meter-bar {
 .configuration-editor [data-slot='card'] {
   overflow: clip;
 }
+/* Put the upper inset on the sticky surface instead of the card so it
+ * scrolls with the heading and covers the content behind it. */
+.configuration-editor
+  [data-settings-section]
+  > [data-slot='card']:has(> [data-slot='card-header']) {
+  padding-block-start: 0;
+}
+.configuration-editor
+  [data-settings-section]
+  > [data-slot='card']
+  > [data-slot='card-header'] {
+  padding-block: var(--card-spacing) 12px;
+}
 .configuration-editor
   [data-settings-section]
   > [data-slot='card']
@@ -822,15 +835,17 @@ meter::-moz-meter-bar {
   > [data-slot='card']
   > [data-slot='card-header'] {
   position: sticky;
-  top: 0;
+  top: 8px;
   z-index: 5;
+  background-color: var(--card);
+  border-bottom: 1px solid var(--border);
   scroll-margin-top: 8px;
   scroll-margin-bottom: 12px;
 }
 /* Keep focused controls and anchors clear of the sticky header. */
 #main,
 .editor-page .dialog-body {
-  scroll-padding-top: 64px;
+  scroll-padding-top: 88px;
   scroll-padding-bottom: 16px;
 }
 .settings-disclosure > summary {

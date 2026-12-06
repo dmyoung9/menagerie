@@ -106,3 +106,87 @@ test('uses presets with exact context input, a temperature slider and a flag dro
     fixture.writes.some((w) => w.path.startsWith('/api/model-setups')),
   ).toBe(false);
 });
+
+for (const width of [1440, 390]) {
+  test(`override picker stays in one responsive drawer and supports direct removal at ${width}px`, async ({
+    page,
+    fixture,
+  }) => {
+    Object.assign(fixture.registry.runtimes[0].capabilities!.schema!, {
+      'ctx-size': { type: 'integer', min: 0, max: 262144, presentation },
+      'split-mode': {
+        type: 'string',
+        label: 'Device split mode',
+        choices: ['layer', 'row'],
+        description: 'How to distribute work across multiple GPUs.',
+      },
+      'cache-type-k': {
+        type: 'string',
+        label: 'Key cache format',
+        choices: ['f16', 'q4_0'],
+      },
+    });
+    const initial = fixture.registry.deployments.find(
+      (row) => row.id === 'idle',
+    )!;
+    const config = { ...initial.config, 'cache-type-k': 'q4_0' };
+    initial.config = config;
+    initial.profile_snapshot = { ...initial.profile_snapshot!, config };
+    await page.route('**/api/deployments/idle/effective-settings', (route) =>
+      route.fulfill({ json: { revision: 1, context: null } }),
+    );
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/#/deployments/idle/configuration');
+    const card = page.getByRole('region', { name: 'Resources & context' });
+    const add = card
+      .locator('[data-slot="card-header"]')
+      .getByRole('button', { name: 'Add Hardware and context override' });
+    await expect(add).toBeVisible();
+    await expect(card.getByText('Advanced placement & memory')).toHaveCount(0);
+    await card
+      .getByRole('button', { name: 'Remove Key cache format override' })
+      .click();
+    await expect(card.locator('[data-setting="cache-type-k"]')).toHaveCount(0);
+
+    await add.click();
+    const drawer = page.getByRole('dialog');
+    const direction = width > 767 ? 'right' : 'down';
+    await expect(drawer).toHaveAttribute('data-swipe-direction', direction);
+    await drawer
+      .getByRole('textbox', { name: 'Find a setting' })
+      .fill('distribute work');
+    await drawer
+      .getByRole('button', { name: 'Choose Device split mode' })
+      .click();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await expect(drawer).toHaveAttribute('data-swipe-direction', direction);
+    await expect(card.locator('[data-setting="split-mode"]')).toHaveCount(0);
+    await drawer.getByRole('button', { name: 'All settings' }).click();
+    await expect(
+      drawer.getByRole('textbox', { name: 'Find a setting' }),
+    ).toBeVisible();
+    await drawer
+      .getByRole('button', { name: 'Choose Device split mode' })
+      .click();
+    await drawer
+      .getByRole('combobox', { name: 'Value' })
+      .selectOption({ label: 'layer' });
+    await drawer.getByRole('button', { name: 'Set override' }).click();
+    await expect(drawer).toBeHidden();
+    const row = card.locator('[data-setting="split-mode"]');
+    await expect(row).toContainText('layer');
+    await expect(
+      row.getByRole('button', { name: 'Edit Device split mode' }),
+    ).toBeVisible();
+    expect(
+      fixture.writes.some((record) =>
+        record.path.startsWith('/api/model-setups'),
+      ),
+    ).toBe(false);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+  });
+}

@@ -1,4 +1,6 @@
+import { useOverrideDrawer } from '@/hooks/use-override-drawer';
 import {
+  AddOverride,
   EffectiveSettingGroup,
   type SettingObservation,
 } from '@/components/effective-setting';
@@ -325,6 +327,8 @@ export function ConfigurationFields({
     : schema['max-model-len']
       ? 'max-model-len'
       : undefined;
+  const hardwareDrawer = useOverrideDrawer();
+  const responsesDrawer = useOverrideDrawer();
   const deviceKey = schema['gpu-layers']
     ? 'gpu-layers'
     : schema['gpu-memory-utilization']
@@ -339,6 +343,14 @@ export function ConfigurationFields({
   const attentionKeys = ATTENTION_KEYS.filter((key) => schema[key]);
   const batchKeys = BATCH_KEYS.filter((key) => schema[key]);
   const generationKeys = GENERATION_KEYS.filter((key) => schema[key]);
+  const hardwareOverrides = [
+    ...(contextKey ? [contextKey] : []),
+    'parallel',
+    'fit',
+    ...advancedResourceKeys,
+    ...attentionKeys,
+    ...batchKeys,
+  ];
   const advancedGenerationKeys = generationKeys.filter((key) => key !== 'temp');
   const modelTuningKeys = MODEL_TUNING_KEYS.filter((key) => schema[key]);
   const knownConfigKeys = new Set([
@@ -530,7 +542,11 @@ export function ConfigurationFields({
           change={set}
         />
         <CardAdvanced
-          title="Capabilities, tuning & model details"
+          title={
+            effectiveContext === undefined
+              ? 'Capabilities, tuning & model details'
+              : 'Model details & capabilities'
+          }
           overrides={[
             ...overrides(modelTuningKeys),
             ...(catalog.model?.capabilities ? ['client declarations'] : []),
@@ -591,6 +607,17 @@ export function ConfigurationFields({
         title="Resources & context"
         description="Capacity and placement."
         hidden={resourcesHidden}
+        action={
+          effectiveContext !== undefined && (
+            <AddOverride
+              title="Hardware and context"
+              options={hardwareOverrides}
+              schema={schema}
+              config={value.config}
+              drawer={hardwareDrawer}
+            />
+          )
+        }
         summary={
           <OverrideBadge
             keys={overrides([
@@ -617,7 +644,8 @@ export function ConfigurationFields({
             <EffectiveSettingGroup
               title="Hardware and context"
               common={contextKey ? [contextKey] : []}
-              options={['parallel', 'fit', ...attentionKeys, ...batchKeys]}
+              options={hardwareOverrides}
+              drawer={hardwareDrawer}
               schema={schema}
               config={value.config}
               set={setConfig}
@@ -736,85 +764,86 @@ export function ConfigurationFields({
             )}
           </FieldGroup>
         )}
-        {(advancedResourceKeys.length > 0 ||
-          (effectiveContext === undefined &&
-            (attentionKeys.length > 0 || batchKeys.length > 0))) && (
-          <CardAdvanced
-            title="Advanced placement & memory"
-            overrides={overrides([
-              ...advancedResourceKeys,
-              ...attentionKeys,
-              ...batchKeys,
-            ])}
-            forceOpen={Boolean(
-              query &&
-              matches(
-                'placement memory offload cache attention batching threads',
-                ...describe([
-                  ...advancedResourceKeys,
-                  ...attentionKeys,
-                  ...batchKeys,
-                ]),
-              ),
-            )}
-          >
-            {advancedResourceKeys.length > 0 && (
-              <>
-                <h4>Placement & memory</h4>
-                <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {advancedResourceKeys.map((key) => (
-                    <RuntimeControl
-                      key={key}
-                      configKey={key}
-                      schema={schema}
-                      value={value.config}
-                      change={(config) => set({ ...value, config })}
-                      recommendation={recommendation}
-                      compact
-                    />
-                  ))}
-                </FieldGroup>
-              </>
-            )}
-            {effectiveContext === undefined && attentionKeys.length > 0 && (
-              <>
-                <h4>Attention & cache</h4>
-                <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {attentionKeys.map((key) => (
-                    <RuntimeControl
-                      key={key}
-                      configKey={key}
-                      schema={schema}
-                      value={value.config}
-                      change={(config) => set({ ...value, config })}
-                      recommendation={recommendation}
-                      compact
-                    />
-                  ))}
-                </FieldGroup>
-              </>
-            )}
-            {effectiveContext === undefined && batchKeys.length > 0 && (
-              <>
-                <h4>CPU & batching</h4>
-                <RuntimeFlagCard
-                  bare
-                  name="performance"
-                  title="CPU and batching"
-                  keys={batchKeys}
-                  schema={schema}
-                  value={value.config}
-                  change={(config) => set({ ...value, config })}
-                  host={data.host?.[0] || {}}
-                  disabled={!runtime}
-                  formPath={formPath}
-                  engineSelected={Boolean(runtime)}
-                  showEmpty={false}
-                />
-              </>
-            )}
-          </CardAdvanced>
-        )}
+        {effectiveContext === undefined &&
+          (advancedResourceKeys.length > 0 ||
+            attentionKeys.length > 0 ||
+            batchKeys.length > 0) && (
+            <CardAdvanced
+              title="Advanced placement & memory"
+              overrides={overrides([
+                ...advancedResourceKeys,
+                ...attentionKeys,
+                ...batchKeys,
+              ])}
+              forceOpen={Boolean(
+                query &&
+                matches(
+                  'placement memory offload cache attention batching threads',
+                  ...describe([
+                    ...advancedResourceKeys,
+                    ...attentionKeys,
+                    ...batchKeys,
+                  ]),
+                ),
+              )}
+            >
+              {advancedResourceKeys.length > 0 && (
+                <>
+                  <h4>Placement & memory</h4>
+                  <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {advancedResourceKeys.map((key) => (
+                      <RuntimeControl
+                        key={key}
+                        configKey={key}
+                        schema={schema}
+                        value={value.config}
+                        change={(config) => set({ ...value, config })}
+                        recommendation={recommendation}
+                        compact
+                      />
+                    ))}
+                  </FieldGroup>
+                </>
+              )}
+              {effectiveContext === undefined && attentionKeys.length > 0 && (
+                <>
+                  <h4>Attention & cache</h4>
+                  <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {attentionKeys.map((key) => (
+                      <RuntimeControl
+                        key={key}
+                        configKey={key}
+                        schema={schema}
+                        value={value.config}
+                        change={(config) => set({ ...value, config })}
+                        recommendation={recommendation}
+                        compact
+                      />
+                    ))}
+                  </FieldGroup>
+                </>
+              )}
+              {effectiveContext === undefined && batchKeys.length > 0 && (
+                <>
+                  <h4>CPU & batching</h4>
+                  <RuntimeFlagCard
+                    bare
+                    name="performance"
+                    title="CPU and batching"
+                    keys={batchKeys}
+                    schema={schema}
+                    value={value.config}
+                    change={(config) => set({ ...value, config })}
+                    host={data.host?.[0] || {}}
+                    disabled={!runtime}
+                    formPath={formPath}
+                    engineSelected={Boolean(runtime)}
+                    showEmpty={false}
+                  />
+                </>
+              )}
+            </CardAdvanced>
+          )}
         <p className="text-muted-foreground text-sm">
           Startup settings apply on the next load.
         </p>
@@ -862,6 +891,17 @@ export function ConfigurationFields({
           effectiveContext === undefined ? 'Response defaults.' : undefined
         }
         hidden={generationHidden}
+        action={
+          effectiveContext !== undefined && (
+            <AddOverride
+              title="Responses"
+              options={generationKeys}
+              schema={schema}
+              config={value.config}
+              drawer={responsesDrawer}
+            />
+          )
+        }
         summary={
           <OverrideBadge
             keys={[
@@ -912,6 +952,7 @@ export function ConfigurationFields({
             title="Responses"
             common={['temp']}
             options={generationKeys}
+            drawer={responsesDrawer}
             schema={schema}
             config={value.config}
             set={setConfig}
@@ -995,14 +1036,7 @@ export function ConfigurationFields({
               .filter(
                 ([key]) =>
                   effectiveContext === undefined ||
-                  ![
-                    contextKey,
-                    'parallel',
-                    'fit',
-                    ...attentionKeys,
-                    ...batchKeys,
-                    ...generationKeys,
-                  ].includes(key),
+                  ![...hardwareOverrides, ...generationKeys].includes(key),
               )
               .map(([key, current]) => (
                 <div className="property-pair" key={key}>

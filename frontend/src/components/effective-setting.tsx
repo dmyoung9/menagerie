@@ -1,12 +1,16 @@
-import { useId, useRef, useState } from 'react';
+import type { useOverrideDrawer } from '@/hooks/use-override-drawer';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ArrowLeft, Minus, Pencil, Plus, Search } from 'lucide-react';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { Button } from './ui/button';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-} from './ui/dialog';
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from './ui/drawer';
 import { Input } from './ui/input';
 import { NativeSelect, NativeSelectOption } from './ui/native-select';
 import { Slider } from './ui/slider';
@@ -122,29 +126,35 @@ export type SettingObservation = {
   pin: boolean;
 };
 
-export function EffectiveSetting({
+function settingCopy(name: string, spec: RuntimeField) {
+  return (
+    help[name] ?? [
+      spec.label ?? name,
+      spec.description ?? 'Applies the next time this model loads.',
+    ]
+  );
+}
+
+function EffectiveSetting({
   name,
   schema,
   config,
   set,
   observation,
-  startOpen = false,
+  edit,
+  remove,
 }: {
   name: string;
   schema: Record<string, RuntimeField>;
   config: Record<string, JsonValue>;
   set: (value: JsonValue | undefined) => void;
   observation?: SettingObservation;
-  startOpen?: boolean;
+  edit: (button: HTMLButtonElement) => void;
+  remove: () => void;
 }) {
-  const [open, setOpen] = useState(startOpen);
-  const trigger = useRef<HTMLButtonElement>(null);
   const spec = schema[name];
   if (!spec) return null;
-  const [title, description] = help[name] ?? [
-    spec.label ?? name,
-    spec.description ?? 'Applies the next time this model loads.',
-  ];
+  const [title] = settingCopy(name, spec);
   const value = config[name];
   const auto = spec.presentation?.automatic_value;
   const isAuto = value === undefined || (auto != null && value === auto);
@@ -160,17 +170,22 @@ export function EffectiveSetting({
         : 'Default'
     : prettyValue(value);
   return (
-    <div className="flex min-w-0 items-center gap-3 py-2" data-setting={name}>
-      <dt className="min-w-0 flex-1 text-sm font-medium">{title}</dt>
-      <dd className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-        <span className="text-right text-sm">
-          <span className="block tabular-nums">{label}</span>
+    <div
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,max-content)] items-center gap-2 py-2"
+      data-setting={name}
+    >
+      <dt className="min-w-0 break-words text-sm font-medium">{title}</dt>
+      <dd className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+        <span className="max-w-[30vw] min-w-0 break-words text-right text-sm md:max-w-48">
+          <span className="block truncate tabular-nums" title={label}>
+            {label}
+          </span>
           <span className="block text-xs text-muted-foreground">
             {isAuto && measured
               ? measured.state === 'live'
                 ? 'Auto · Live'
                 : 'Auto · Last run'
-              : !isAuto
+              : value !== undefined
                 ? 'Override'
                 : ''}
           </span>
@@ -193,40 +208,34 @@ export function EffectiveSetting({
           </Button>
         )}
         <Button
-          ref={trigger}
+          data-override-edit
           type="button"
-          size="sm"
+          size="icon-sm"
           variant="ghost"
           aria-label={`Edit ${title}`}
-          onClick={() => setOpen(true)}
+          title={`Edit ${title}`}
+          onClick={(event) => edit(event.currentTarget)}
         >
-          Edit
+          <Pencil aria-hidden="true" />
         </Button>
+        {value !== undefined && (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={`Remove ${title} override`}
+            title={`Remove ${title} override`}
+            onClick={remove}
+          >
+            <Minus aria-hidden="true" />
+          </Button>
+        )}
       </dd>
-      {open && (
-        <SettingDialog
-          name={name}
-          spec={spec}
-          title={title}
-          description={description}
-          value={value}
-          observed={isAuto ? observation?.value : undefined}
-          close={() => setOpen(false)}
-          finalFocus={trigger}
-          validate={(next) =>
-            flagError(name, next, schema, { ...config, [name]: next })
-          }
-          choose={(next) => {
-            set(next);
-            setOpen(false);
-          }}
-        />
-      )}
     </div>
   );
 }
 
-function SettingDialog({
+function SettingEditor({
   name,
   spec,
   title,
@@ -234,7 +243,7 @@ function SettingDialog({
   value,
   observed,
   close,
-  finalFocus,
+  back,
   validate,
   choose,
 }: {
@@ -245,7 +254,7 @@ function SettingDialog({
   value?: JsonValue;
   observed?: number;
   close: () => void;
-  finalFocus: React.RefObject<HTMLButtonElement | null>;
+  back?: () => void;
   validate: (value: JsonValue) => string | undefined;
   choose: (value: JsonValue | undefined) => void;
 }) {
@@ -294,14 +303,26 @@ function SettingDialog({
           ? 'Enter a finite number.'
           : validate(next);
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent finalFocus={finalFocus} className="sm:max-w-md">
-        <DialogHeaderText title={title} description={description} name={name} />
+    <>
+      <DrawerHeader>
+        {back && (
+          <Button
+            type="button"
+            className="self-start"
+            variant="ghost"
+            size="sm"
+            onClick={back}
+          >
+            <ArrowLeft /> All settings
+          </Button>
+        )}
+        <DrawerTitle>
+          {back ? 'Set' : 'Edit'} {title}
+        </DrawerTitle>
+        <DrawerDescription>{description}</DrawerDescription>
+        <code className="text-xs text-muted-foreground">--{name}</code>
+      </DrawerHeader>
+      <div className="grid min-h-0 gap-4 overflow-y-auto overscroll-contain p-5">
         {preset.length > 0 && (
           <div
             className="flex flex-wrap gap-1"
@@ -398,42 +419,144 @@ function SettingDialog({
             </p>
           )}
         </div>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => choose(undefined)}
-            disabled={value === undefined}
-          >
-            Use default
-          </Button>
-          <Button type="button" variant="outline" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="button" disabled={!!error} onClick={() => choose(next)}>
-            Set override
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </div>
+      <DrawerFooter>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => choose(undefined)}
+          disabled={value === undefined}
+        >
+          Use default
+        </Button>
+        <Button type="button" variant="outline" onClick={close}>
+          Cancel
+        </Button>
+        <Button type="button" disabled={!!error} onClick={() => choose(next)}>
+          Set override
+        </Button>
+      </DrawerFooter>
+    </>
   );
 }
 
-function DialogHeaderText({
+export function AddOverride({
   title,
-  description,
-  name,
+  options,
+  schema,
+  config,
+  drawer,
 }: {
   title: string;
-  description: string;
-  name: string;
+  options: string[];
+  schema: Record<string, RuntimeField>;
+  config: Record<string, JsonValue>;
+  drawer: ReturnType<typeof useOverrideDrawer>;
 }) {
+  if (!options.some((key) => schema[key])) return null;
   return (
-    <div className="grid gap-2">
-      <DialogTitle>Edit {title}</DialogTitle>
-      <DialogDescription>{description}</DialogDescription>
-      <code className="text-xs text-muted-foreground">--{name}</code>
-    </div>
+    <Button
+      ref={drawer.add}
+      type="button"
+      size="sm"
+      variant="outline"
+      aria-label={`Add ${title} override`}
+      disabled={
+        !options.some((key) => schema[key] && config[key] === undefined)
+      }
+      onClick={(event) => drawer.openPicker(event.currentTarget)}
+    >
+      <Plus aria-hidden="true" /> Add override
+    </Button>
+  );
+}
+
+function OverridePicker({
+  available,
+  schema,
+  title,
+  choose,
+  close,
+}: {
+  available: string[];
+  schema: Record<string, RuntimeField>;
+  title: string;
+  choose: (key: string) => void;
+  close: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const availableRows = available
+    .map((key) => {
+      const [label, description] = settingCopy(key, schema[key]);
+      return { key, label, description };
+    })
+    .filter(({ key, label, description }) =>
+      [key, label, description]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    );
+  return (
+    <>
+      <DrawerHeader>
+        <DrawerTitle>Add {title.toLowerCase()} override</DrawerTitle>
+        <DrawerDescription>
+          Find a setting by what it does or by its engine flag.
+        </DrawerDescription>
+        <div className="relative mt-2">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            aria-label="Find a setting"
+            placeholder="Search settings…"
+            className="pl-9"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+      </DrawerHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-1">
+        {availableRows.length > 0 ? (
+          <ul className="divide-y">
+            {availableRows.map(({ key, label, description }) => (
+              <li key={key}>
+                <Button
+                  type="button"
+                  className="h-auto w-full justify-between gap-3 py-3 whitespace-normal text-left"
+                  variant="ghost"
+                  aria-label={`Choose ${label}`}
+                  onClick={() => choose(key)}
+                >
+                  <span className="grid min-w-0 gap-1">
+                    <span className="text-sm font-medium">
+                      {label}{' '}
+                      <code className="text-xs text-muted-foreground">
+                        --{key}
+                      </code>
+                    </span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {description}
+                    </span>
+                  </span>
+                  <Plus aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="p-3 text-sm text-muted-foreground" role="status">
+            No matching settings.
+          </p>
+        )}
+      </div>
+      <DrawerFooter>
+        <Button type="button" variant="outline" onClick={close}>
+          Cancel
+        </Button>
+      </DrawerFooter>
+    </>
   );
 }
 
@@ -445,6 +568,7 @@ export function EffectiveSettingGroup({
   config,
   set,
   observation,
+  drawer,
 }: {
   title: string;
   common: string[];
@@ -453,82 +577,105 @@ export function EffectiveSettingGroup({
   config: Record<string, JsonValue>;
   set: (name: string, value: JsonValue | undefined) => void;
   observation?: SettingObservation;
+  drawer: ReturnType<typeof useOverrideDrawer>;
 }) {
-  const [adding, setAdding] = useState(false);
-  const [active, setActive] = useState<string>();
+  const mobile = useIsMobile();
+  const group = useRef<HTMLDivElement>(null);
   const supported = [...new Set([...common, ...options])].filter(
     (key) => schema[key],
   );
   const listed = supported.filter(
-    (key) =>
-      common.includes(key) || config[key] !== undefined || key === active,
+    (key) => common.includes(key) || config[key] !== undefined,
   );
-  const available = supported.filter((key) => !listed.includes(key));
+  const available = supported.filter((key) => config[key] === undefined);
+  const { panel, setPanel, trigger, add } = drawer;
+  const key = panel?.key;
+  const spec = key ? schema[key] : undefined;
+  const activeTitle = key && spec ? settingCopy(key, spec) : null;
+  const close = () => setPanel(null);
+  useEffect(() => {
+    if (panel?.key && !spec) setPanel(null);
+  }, [panel?.key, spec, setPanel]);
   if (!supported.length) return null;
   return (
-    <div className="grid gap-2">
-      <dl className="divide-y border-y" aria-label={title}>
-        {listed.map((key) => (
-          <EffectiveSetting
-            key={key}
-            name={key}
-            schema={schema}
-            config={config}
-            set={(value) => {
-              set(key, value);
-              if (value === undefined && key === active) setActive(undefined);
-            }}
-            observation={key === 'ctx-size' ? observation : undefined}
-            startOpen={key === active}
-          />
-        ))}
-      </dl>
-      {available.length > 0 && (
-        <Button
-          type="button"
-          className="justify-self-start"
-          size="sm"
-          variant="outline"
-          aria-label={`Add ${title} override`}
-          onClick={() => setAdding(true)}
-        >
-          Add override
-        </Button>
+    <div className="grid gap-2" ref={group}>
+      {listed.length ? (
+        <dl className="divide-y border-y" aria-label={title}>
+          {listed.map((key) => (
+            <EffectiveSetting
+              key={key}
+              name={key}
+              schema={schema}
+              config={config}
+              set={(value) => set(key, value)}
+              observation={key === 'ctx-size' ? observation : undefined}
+              edit={(button) => drawer.edit(key, button)}
+              remove={() => {
+                const edit = group.current?.querySelector<HTMLButtonElement>(
+                  `[data-setting="${key}"] [data-override-edit]`,
+                );
+                set(key, undefined);
+                window.requestAnimationFrame(() => {
+                  (edit?.isConnected ? edit : add.current)?.focus();
+                });
+              }}
+            />
+          ))}
+        </dl>
+      ) : (
+        <p className="text-sm text-muted-foreground">Using engine defaults.</p>
       )}
-      {adding && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setAdding(false);
-          }}
-        >
-          <DialogContent className="sm:max-w-md">
-            <DialogTitle>Add {title.toLowerCase()} override</DialogTitle>
-            <DialogDescription>
-              Only adjust settings you want to change.
-            </DialogDescription>
-            <div className="grid max-h-[50vh] gap-1 overflow-auto">
-              {available.map((key) => (
-                <Button
-                  type="button"
-                  className="h-auto justify-start whitespace-normal text-left"
-                  variant="ghost"
-                  key={key}
-                  onClick={() => {
-                    setAdding(false);
-                    setActive(key);
-                  }}
-                >
-                  <span>
-                    {help[key]?.[0] ?? schema[key].label ?? key}{' '}
-                    <code className="text-muted-foreground">--{key}</code>
-                  </span>
-                </Button>
-              ))}
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
+      <Drawer
+        open={panel !== null}
+        swipeDirection={mobile ? 'down' : 'right'}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        {panel && (
+          <DrawerContent
+            finalFocus={() =>
+              trigger.current?.isConnected ? trigger.current : add.current
+            }
+          >
+            {key && spec && activeTitle ? (
+              <SettingEditor
+                key={key}
+                name={key}
+                spec={spec}
+                title={activeTitle[0]}
+                description={activeTitle[1]}
+                value={config[key]}
+                observed={key === 'ctx-size' ? observation?.value : undefined}
+                close={close}
+                back={
+                  panel.fromPicker
+                    ? () => setPanel({ key: null, fromPicker: true })
+                    : undefined
+                }
+                validate={(candidate) =>
+                  flagError(key, candidate, schema, {
+                    ...config,
+                    [key]: candidate,
+                  })
+                }
+                choose={(value) => {
+                  set(key, value);
+                  close();
+                }}
+              />
+            ) : (
+              <OverridePicker
+                available={available}
+                schema={schema}
+                title={title}
+                choose={(key) => setPanel({ key, fromPicker: true })}
+                close={close}
+              />
+            )}
+          </DrawerContent>
+        )}
+      </Drawer>
     </div>
   );
 }
