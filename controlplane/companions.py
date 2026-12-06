@@ -52,7 +52,7 @@ _FILE_TYPES = {
     42: "F8_E4M3",
 }
 _ALT_PROJECTOR = re.compile(
-    r"(?:^|[-_.])(?:(?:mm|vision|audio|multimodal)[-_.]?)?projector(?:[-_.]|$)",
+    r"(?:^|[-_.])(?:mmproj|(?:(?:mm|vision|audio|multimodal)[-_.]?)?projector)(?:[-_.]|$)",
     re.I,
 )
 

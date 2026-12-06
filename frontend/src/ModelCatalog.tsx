@@ -23,6 +23,8 @@ import type { HostSnapshot, HostSettings } from './types';
 import { array } from './decode';
 import { catalogModel } from './contracts';
 import { go, repoPath } from '@/navigation';
+const HF_MODEL_URL =
+  /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/i;
 const PAGE_SIZE = 24;
 const MAX_OFFSET = 240;
 
@@ -63,9 +65,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
   };
   let hf = new URL('https://huggingface.co/models');
   const resultQuery = results?.query ?? query.trim();
-  const repoLink = resultQuery.match(
-    /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/i,
-  );
+  const repoLink = resultQuery.match(HF_MODEL_URL);
   const label = repoLink?.[1] ?? resultQuery;
   if (repoLink) hf = new URL(repoLink[1], 'https://huggingface.co');
   if (resultQuery && !repoLink) hf.searchParams.set('search', resultQuery);
@@ -90,7 +90,8 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
       offset: String(offset),
       limit: String(PAGE_SIZE + 1),
     });
-    if (selection.format) params.set('format', selection.format);
+    const exactLink = HF_MODEL_URL.test(selection.query);
+    if (selection.format && !exactLink) params.set('format', selection.format);
     try {
       const path = '/api/catalog/hf?' + params;
       const response = await api(path, undefined, controller.signal);
@@ -229,8 +230,8 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
             ? 'Searching Hugging Face…'
             : results
               ? rows.length
-                ? `${isTrending ? 'Trending on Hugging Face · ' : ''}Showing ${rows.length} ${rows.length === 1 ? 'result' : 'results'}${resultQuery ? ` for “${label}”` : ''}${results.format ? ` · ${results.format === 'gguf' ? 'GGUF' : 'Safetensors'}` : ''}`
-                : `No matching models${resultQuery ? ` for “${label}”` : ''}. Try another name or choose All formats.`
+                ? `${isTrending ? 'Trending on Hugging Face · ' : ''}Showing ${rows.length} ${rows.length === 1 ? 'result' : 'results'}${resultQuery ? ` for “${label}”` : ''}${results.format && !repoLink ? ` · ${results.format === 'gguf' ? 'GGUF' : 'Safetensors'}` : ''}`
+                : `No matching models${resultQuery ? ` for “${label}”` : ''}. ${repoLink ? 'Check the link and whether you can access the repository.' : 'Try another name or choose All formats.'}`
               : error
                 ? 'Search again to retry.'
                 : 'Loading trending models…'}

@@ -74,7 +74,8 @@ export function hfVariants(files: CatalogFile[]): Variant[] {
       file.role === 'projector-candidate'
     )
       continue;
-    if (/(?:^|\/)(?:mmproj|imatrix|mtp)(?:[-_./]|$)/i.test(file.name)) continue;
+    const basename = file.name.split('/').at(-1) ?? file.name;
+    if (/^(?:mmproj|imatrix|mtp)(?:[-_.]|$)/i.test(basename)) continue;
     const split = file.name.match(splitName);
     // The unsplit file and sharded export are distinct even with the same stem.
     const group = split ? `split:${split[1]}:${split[3]}` : `file:${file.name}`;

@@ -52,8 +52,8 @@ components, styling, contracts, or accessibility behavior.
 
 Discovery uses the Hub's trending order by default, rather than ranking by
 download count. Format and publisher filters go upstream before results are
-limited. A pasted model URL is a repository query and is never fetched as an
-arbitrary URL. The app requests bounded pages and keeps the last good result
+limited. A pasted model URL looks up the exact repository without applying browse
+filters and is never fetched as an arbitrary URL. The app requests bounded pages and keeps the last good result
 set on transient errors. Since the Hub ranking can change between pages, the
 dashboard deduplicates repositories; its direct Hub link covers deeper browsing.
 

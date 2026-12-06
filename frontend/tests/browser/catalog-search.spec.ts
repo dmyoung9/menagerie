@@ -169,3 +169,36 @@ test('a slow default browse response cannot replace a submitted query', async ({
     page.getByLabel('Open fixture/late-trending supplier page'),
   ).toHaveCount(0);
 });
+
+test('a pasted repository URL bypasses a leftover browse format filter', async ({
+  page,
+}) => {
+  const calls: URLSearchParams[] = [];
+  await page.route('**/api/catalog/hf?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    calls.push(params);
+    if (params.get('q')?.startsWith('https://')) {
+      await route.fulfill({
+        json: params.has('format') ? [] : [{ id: 'fixture/model-gguf' }],
+      });
+      return;
+    }
+    await route.fulfill({ json: [{ id: 'fixture/browse-result' }] });
+  });
+  await page.goto('/#/models/discover');
+  const format = page.getByRole('combobox', { name: 'Format', exact: true });
+  await format.selectOption('safetensors');
+  await expect.poll(() => calls.at(-1)?.get('format')).toBe('safetensors');
+  const search = page.getByRole('textbox', { name: 'Catalog search' });
+  await search.fill('https://huggingface.co/fixture/model-gguf/tree/main');
+  await search.press('Enter');
+  await expect(
+    page.getByLabel('Open fixture/model-gguf supplier page'),
+  ).toBeVisible();
+  expect(calls.at(-1)?.has('format')).toBe(false);
+  await expect(format).toHaveValue('safetensors');
+  await search.fill('another model');
+  await search.press('Enter');
+  await expect.poll(() => calls.at(-1)?.get('q')).toBe('another model');
+  expect(calls.at(-1)?.get('format')).toBe('safetensors');
+});

@@ -12,6 +12,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+from huggingface_hub.errors import RepositoryNotFoundError
 from tqdm.auto import tqdm
 
 from . import adapters, host, manifests, templates
@@ -174,6 +175,7 @@ class Jobs:
         self, query, *, sort="trending_score", file_format=None, offset=0, limit=30
     ):
         query = " ".join(query.split())
+        exact_repo = None
         if "://" in query:
             url = urlsplit(query)
             parts = unquote(url.path).strip("/").split("/")
@@ -181,6 +183,10 @@ class Jobs:
                 url.scheme != "https"
                 or url.netloc.lower() != "huggingface.co"
                 or len(parts) < 2
+                or not all(
+                    re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", part)
+                    for part in parts[:2]
+                )
                 or parts[0] in {"datasets", "spaces", "collections", "api"}
                 or (
                     len(parts) > 2
@@ -191,7 +197,7 @@ class Jobs:
                 raise ValueError(
                     "Paste a Hugging Face model URL or search by model name"
                 )
-            query = "/".join(parts[:2])
+            exact_repo = "/".join(parts[:2])
         author = (
             query[:-1] if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/", query) else None
         )
@@ -205,12 +211,23 @@ class Jobs:
                 options["author"] = author
             if file_format:
                 options["filter"] = file_format
-            models = HfApi().list_models(
-                search=None if author or not query else query,
-                limit=offset + limit,
-                sort=sort,
-                **options,
-            )
+            api = HfApi()
+            if exact_repo:
+                # A pasted model link identifies a repository, not a browse
+                # query. Stale browse filters must not hide the exact target.
+                if offset:
+                    return []
+                try:
+                    models = [api.model_info(exact_repo)]
+                except RepositoryNotFoundError:
+                    return []
+            else:
+                models = api.list_models(
+                    search=None if author or not query else query,
+                    limit=offset + limit,
+                    sort=sort,
+                    **options,
+                )
             for model in islice(models, offset, offset + limit):
                 task = getattr(model, "pipeline_tag", None)
                 inputs, outputs = hub_task_io(task)
@@ -399,7 +416,11 @@ class Jobs:
                 )
                 for file, header in zip(probes, headers, strict=True):
                     header_name = header.get("general.name")
-                    if isinstance(header_name, str) and 0 < len(header_name) < 160:
+                    if (
+                        isinstance(header_name, str)
+                        and 0 < len(header_name) < 160
+                        and header_name.strip().casefold() not in {"", "hf", "model"}
+                    ):
                         header_names[file["name"]] = header_name
                     if has_projector_header(header):
                         file["role"] = "projector"
