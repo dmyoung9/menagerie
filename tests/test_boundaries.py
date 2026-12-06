@@ -63,6 +63,10 @@ async def test_hf_search_contract_and_offline_error(tmp_path, monkeypatch):
         id, downloads, gated, tags = "org/model", 12, False, []
 
     class API:
+        def model_info(self, repo):
+            self.__class__.exact = repo
+            return Model()
+
         def list_models(self, *, search, limit, sort, **kwargs):
             self.__class__.last_call = (search, limit, sort, kwargs)
             return [Model()] * limit
@@ -75,10 +79,15 @@ async def test_hf_search_contract_and_offline_error(tmp_path, monkeypatch):
         "https://huggingface.co/org/model/tree/main?foo=bar",
         sort="last_modified",
         file_format="gguf",
-        offset=3,
         limit=2,
     )
-    assert len(page) == 2
+    assert [row["id"] for row in page] == ["org/model"]
+    assert API.exact == "org/model"
+    assert API.last_call == ("a model", 30, "trending_score", {})
+    assert await jobs.hf_search("https://huggingface.co/org/model", offset=1) == []
+    await jobs.hf_search(
+        "org/model", sort="last_modified", file_format="gguf", offset=3, limit=2
+    )
     assert API.last_call == ("org/model", 5, "last_modified", {"filter": "gguf"})
     await jobs.hf_search("org/")
     assert API.last_call == (None, 30, "trending_score", {"author": "org"})

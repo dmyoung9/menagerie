@@ -39,3 +39,15 @@ test('label modifiers and folders are hints; a guessed label never controls visi
     'header',
   );
 });
+
+test('classifies the file, not the MTP directory containing weights', () => {
+  const variants = hfVariants([
+    { name: 'MTP/Model-Q4_K_M.gguf', size: 400 },
+    { name: 'MTP/mtp-Model-Q8_0.gguf', size: 50 },
+    { name: 'Model-mmproj-Q8_0.gguf', size: 20, role: 'projector' },
+  ]);
+  assert.deepEqual(
+    variants.map(({ id }) => id),
+    ['MTP/Model-Q4_K_M.gguf'],
+  );
+});
