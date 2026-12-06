@@ -37,6 +37,7 @@ from . import (
     lifecycle,
     manifests,
     model_setup,
+    native_picker,
     pool_edit,
     runtime_protocol,
     templates,
@@ -183,6 +184,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
     jobs = Jobs(manager)
     csrf = secrets.token_urlsafe(32)
+    picker_lock = asyncio.Lock()
     runtime_schema_tasks = {}
     current_stream_timings = {}
 
@@ -1236,6 +1238,40 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     c,
                 )
             return {"deleted": unit["name"], "members": [m["name"] for m in members]}
+
+    @app.post("/api/models/local/pick")
+    async def pick_local_model(request: Request, kind: Literal["file", "directory"]):
+        # This opens GUI on the daemon host. Token and same-origin middleware
+        # still apply; the peer, listener, Host, and browser Origin must also
+        # describe a direct local dashboard request, not the LAN listener.
+        server, port = request.scope.get("server") or (None, None)
+        peer = request.client
+        origin = request.headers.get("origin")
+        page = urlsplit(origin or "")
+        if (
+            server not in {"127.0.0.1", "::1"}
+            or not peer
+            or peer.host not in {"127.0.0.1", "::1"}
+            or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or (request.url.port or 80) != port
+            or page.scheme != "http"
+            or page.netloc != request.headers.get("host")
+            or any(
+                header.startswith("x-forwarded-") or header == "forwarded"
+                for header in request.headers
+            )
+        ):
+            raise HTTPException(403, "The system picker requires the local dashboard")
+        if picker_lock.locked():
+            raise HTTPException(
+                409, "Close the open system picker before opening another"
+            )
+
+        async with picker_lock:
+            try:
+                return {"path": await native_picker.choose_model_path(kind)}
+            except native_picker.PickerUnavailable as exc:
+                raise HTTPException(503, str(exc)) from exc
 
     @app.post("/api/models/local")
     async def add_local_model(request: Request):

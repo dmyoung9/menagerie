@@ -54,6 +54,7 @@ import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
 import { Downloads } from '@/components/downloads';
+import { LocalModelForm } from '@/components/local-model-form';
 import { pendingFirstDownload } from '@/lib/model-downloads';
 import { ProcessResources } from '@/components/process-resources';
 import { TelemetrySeries } from '@/components/charts/telemetry-series';
@@ -1868,41 +1869,25 @@ export default function App() {
               </>
             )}
             {modal.type === 'local-model' && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
+              <LocalModelForm
+                path={modal.path}
+                busy={busy}
+                onPath={(path) =>
+                  setModal((current) =>
+                    current?.type === 'local-model'
+                      ? { ...current, path }
+                      : current,
+                  )
+                }
+                onSubmit={() =>
                   void perform(
                     () => api('/api/models/local', { path: modal.path }),
                     '',
                     true,
                     ['models', 'jobs'],
-                  );
-                }}
-              >
-                <Field
-                  label="Path on the Menagerie host"
-                  hint="GGUF file or safetensors directory. Files stay in place; this does not upload files from your browser."
-                >
-                  <Input
-                    autoFocus
-                    required
-                    placeholder="/path/to/model.gguf"
-                    value={modal.path}
-                    onChange={(e) =>
-                      setModal({ ...modal, path: e.target.value })
-                    }
-                  />
-                </Field>
-                <div className="dialog-actions">
-                  <Button
-                    variant="default"
-                    type="submit"
-                    disabled={busy || !modal.path}
-                  >
-                    Add from File
-                  </Button>
-                </div>
-              </form>
+                  )
+                }
+              />
             )}
             {modal.type === 'inspect' && (
               <StructuredDetails value={modal.value} />
