@@ -67,6 +67,7 @@ class Manager:
         self.lock = asyncio.Lock()
         self.processes = {}
         self.inflight = {}
+        self.request_sequence = 0
         self.request_started_at = {}
         self.worker_placements = {}
         self.expert_reports = {}
@@ -1633,15 +1634,20 @@ class Manager:
                             m["state"] == "READY" for m in unit["members"]
                         ):
                             d = self.store.get("deployment", d["id"])
-                            if not self.inflight.get(d["id"]):
-                                self.request_started_at[d["id"]] = time.time()
-                            self.inflight[d["id"]] = self.inflight.get(d["id"], 0) + 1
-                            self.live_feed.notify(d["id"], "activity")
-                            self.last_use[d["id"]] = time.monotonic()
-                            return d
+                            return self.reserve_request(d)
                     await self.wait_for_requests()
         finally:
             self.waiting -= 1
+
+    def reserve_request(self, d):
+        """Shared gateway accounting; caller has validated admission under lock."""
+        self.request_sequence += 1
+        if not self.inflight.get(d["id"]):
+            self.request_started_at[d["id"]] = time.time()
+        self.inflight[d["id"]] = self.inflight.get(d["id"], 0) + 1
+        self.live_feed.notify(d["id"], "activity")
+        self.last_use[d["id"]] = time.monotonic()
+        return d
 
     def release(self, d):
         self.inflight[d["id"]] = max(0, self.inflight.get(d["id"], 1) - 1)

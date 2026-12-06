@@ -43,6 +43,7 @@ from . import (
 )
 from . import apply_ops as aops
 from . import queued_apply as qa
+from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
 from .jobs import Jobs
 from .manager import ACTIVE, Conflict, Manager, redact
@@ -427,6 +428,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    mount_benchmarks(app, manager)
 
     @app.post("/api/resources/preview")
     async def resource_preview(body: ResourcePreview):

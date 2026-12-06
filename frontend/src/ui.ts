@@ -60,6 +60,7 @@ export async function api(
         : {}
       : {
           method: 'POST',
+          signal,
           headers: {
             'Content-Type': 'application/json',
             'X-Menagerie-Token': token,

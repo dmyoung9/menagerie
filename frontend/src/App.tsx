@@ -1,10 +1,11 @@
+import { CompareDeployments } from './CompareDeployments';
 import {
   clientModelId,
   deploymentPresentation,
   runtimeOwner,
 } from './deployment-presentation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Card,
   CardHeader,
@@ -819,9 +820,12 @@ export default function App() {
           : [modal.row]
       : [];
   const newPool = () => open({ type: 'pool-wizard' });
+  const compareRoute = page === 'deployments' && route[1] === 'compare';
   const depView = route[1] === 'disabled' ? 'inactive' : route[1] || 'enabled',
     detail =
-      page === 'deployments' && !['enabled', 'inactive'].includes(depView);
+      page === 'deployments' &&
+      !compareRoute &&
+      !['enabled', 'inactive'].includes(depView);
   const selected = detail
     ? configured.find((d) => d.id === depView) ||
       serving.find((d) => d.id === depView)
@@ -1012,8 +1016,14 @@ export default function App() {
                           Add from File
                         </Button>
                       )}
-                      {page === 'deployments' && (
+                      {page === 'deployments' && !compareRoute && (
                         <>
+                          <a
+                            className={buttonVariants({ variant: 'outline' })}
+                            href="#/deployments/compare"
+                          >
+                            Compare models
+                          </a>
                           <PasteShareButton />
                           <Button
                             variant="default"
@@ -1289,7 +1299,9 @@ export default function App() {
                     </>
                   )}
                   {page === 'deployments' &&
-                    (detail ? (
+                    (compareRoute ? (
+                      <CompareDeployments deployments={deployments} />
+                    ) : detail ? (
                       selected ? (
                         selected.multi_model ? (
                           <MultiDeploymentDetail
