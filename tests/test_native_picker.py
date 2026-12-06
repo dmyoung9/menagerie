@@ -122,3 +122,106 @@ async def test_picker_preserves_unicode_and_spaces_and_validates_file_kind(
     assert await native_picker.choose_model_path("file") == str(file)
     with pytest.raises(native_picker.PickerUnavailable, match="Choose a GGUF"):
         await native_picker.choose_model_path("directory")
+
+
+async def test_browser_disconnect_cancels_picker_and_releases_lock(
+    tmp_path, monkeypatch
+):
+    started, disconnect, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def pick(kind):
+        if kind == "directory":
+            return None
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaned.set()
+
+    monkeypatch.setattr(native_picker, "choose_model_path", pick)
+    app = create_app(tmp_path)
+    local = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=local
+    ) as client:
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        body_sent = False
+
+        async def receive():
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": b"{}", "more_body": False}
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            pass
+
+        target = "/api/models/local/pick"
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": target,
+            "raw_path": target.encode(),
+            "root_path": "",
+            "query_string": b"kind=file",
+            "client": ("127.0.0.1", 45201),
+            "server": ("127.0.0.1", 8017),
+            "headers": [
+                (b"host", b"127.0.0.1:8017"),
+                (b"origin", local.encode()),
+                (b"content-length", b"2"),
+                (b"x-menagerie-token", token.encode()),
+            ],
+        }
+        async with asyncio.timeout(3):
+            task = asyncio.create_task(app(scope, receive, send))
+            try:
+                await started.wait()
+                disconnect.set()
+                await cleaned.wait()
+                await task
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        result = await client.post(
+            target + "?kind=directory",
+            headers={"Origin": local, "X-Menagerie-Token": token},
+            json={},
+        )
+        assert result.json() == {"path": None}
+
+
+async def test_cancelling_native_picker_kills_and_reaps_its_child(monkeypatch):
+    monkeypatch.setattr(native_picker, "picker_command", lambda kind: ["example"])
+    launched = asyncio.Event()
+    actions = []
+
+    class Child:
+        returncode = None
+
+        async def communicate(self):
+            launched.set()
+            await asyncio.Event().wait()
+
+        def kill(self):
+            actions.append("kill")
+
+        async def wait(self):
+            actions.append("wait")
+            self.returncode = -1
+
+    async def launch(*args, **kwargs):
+        return Child()
+
+    monkeypatch.setattr(native_picker.asyncio, "create_subprocess_exec", launch)
+    task = asyncio.create_task(native_picker.choose_model_path("file"))
+    await asyncio.wait_for(launched.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert actions == ["kill", "wait"]

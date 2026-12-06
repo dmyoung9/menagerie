@@ -29,6 +29,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from . import (
     adapters,
@@ -1269,9 +1270,30 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
         async with picker_lock:
             try:
-                return {"path": await native_picker.choose_model_path(kind)}
+                # Consume the small POST body before waiting for disconnect;
+                # only this task reads ASGI receive while the picker is open.
+                await request.body()
+            except ClientDisconnect:
+                return {"path": None}
+            monitor = asyncio.create_task(request.receive())
+            picker = asyncio.create_task(native_picker.choose_model_path(kind))
+            try:
+                done, _ = await asyncio.wait(
+                    {picker, monitor}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if monitor in done:
+                    # The body was consumed, so the next ASGI event is the
+                    # browser closing/aborting the request.
+                    monitor.result()
+                    return {"path": None}
+                return {"path": picker.result()}
             except native_picker.PickerUnavailable as exc:
                 raise HTTPException(503, str(exc)) from exc
+            finally:
+                monitor.cancel()
+                if not picker.done():
+                    picker.cancel()
+                await asyncio.gather(monitor, picker, return_exceptions=True)
 
     @app.post("/api/models/local")
     async def add_local_model(request: Request):
