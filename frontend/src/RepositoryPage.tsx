@@ -31,6 +31,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { ModelShareButton } from './Sharing';
 import { decodeShare, sharedFileGroups } from './share-links';
+import { DownloadStop } from '@/components/download-stop';
 import { ModelDetailHeader } from '@/components/model-detail-header';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -41,6 +42,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { bytes } from '@/lib/formatters';
+import { downloadActive, modelDownloads } from '@/lib/model-downloads';
 import {
   STATUS_FILTER_LABELS,
   buildGroupRows,
@@ -72,6 +74,7 @@ interface RepositoryPageProps {
   jobs?: Job[];
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
+  refreshJobs?: () => void;
   initialSection?: 'About' | 'Files';
   installed?: { id: string; name: string }[];
 }
@@ -110,6 +113,7 @@ export function RepositoryPage({
   returnTo,
   jobs = [],
   onJobFinished,
+  refreshJobs,
   initialSection = 'Files',
   installed = [],
 }: RepositoryPageProps) {
@@ -261,18 +265,23 @@ export function RepositoryPage({
     adopt,
   ]);
 
+  const currentJob = useMemo(() => {
+    const related = modelDownloads(jobs).filter(
+      (job) => job.repo === repo && job.operation === 'download_files',
+    );
+    return related.find(downloadActive) ?? related[0];
+  }, [jobs, repo]);
+
   // When the in-flight acquisition for this repo reaches a terminal state,
   // refresh the manifest to pick up the new local statuses.
   useEffect(() => {
-    const job = jobs.find(
-      (j) => j.repo === repo && j.operation === 'download_files',
-    );
+    const job = currentJob;
     if (!job) {
       processedJob.current = null;
       return;
     }
     if (
-      (job.state === 'SUCCEEDED' || job.state === 'FAILED') &&
+      ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(job.state) &&
       processedJob.current !== job.id
     ) {
       processedJob.current = job.id;
@@ -281,7 +290,14 @@ export function RepositoryPage({
       void loadManifest(repo, rev);
       loadReadme(repo, rev);
     }
-  }, [jobs, repo, requestedRevision, onJobFinished, loadManifest, loadReadme]);
+  }, [
+    currentJob,
+    repo,
+    requestedRevision,
+    onJobFinished,
+    loadManifest,
+    loadReadme,
+  ]);
 
   const rows = useMemo(
     () => (manifest ? buildGroupRows(manifest) : []),
@@ -314,11 +330,6 @@ export function RepositoryPage({
       ? summaryFor(manifest, selected)
       : undefined;
   const retryIds = manifest ? retryGroups(manifest, selected) : [];
-
-  const currentJob = useMemo(
-    () => jobs.find((j) => j.repo === repo && j.operation === 'download_files'),
-    [jobs, repo],
-  );
 
   function isBundle(row: GroupRow) {
     return row.kind === 'gguf_split' || row.kind === 'safetensors';
@@ -425,6 +436,10 @@ export function RepositoryPage({
         return `Downloading ${repo}`;
       case 'SUCCEEDED':
         return `Download complete: ${repo}`;
+      case 'STOPPING':
+        return `Stopping download: ${repo}`;
+      case 'CANCELLED':
+        return `Download stopped: ${repo}`;
       default:
         return `Download failed: ${repo}`;
     }
@@ -875,6 +890,13 @@ export function RepositoryPage({
                   <AlertDescription>{jobDesc(currentJob)}</AlertDescription>
                 ) : null}
               </div>
+              {refreshJobs && (
+                <DownloadStop
+                  key={currentJob.id}
+                  job={currentJob}
+                  refresh={refreshJobs}
+                />
+              )}
             </Alert>
           )}
         </>

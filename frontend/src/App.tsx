@@ -230,7 +230,7 @@ const affectedSlices = (kind?: string): SliceKey[] => {
   }
 };
 
-const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING'];
+const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING', 'STOPPING'];
 
 const completedJobSlices = (job: Job): SliceKey[] => {
   if (
@@ -1237,6 +1237,7 @@ export default function App() {
                         )
                         .map(({ id, name }) => ({ id, name }))}
                       onJobFinished={onRepoJobFinished}
+                      refreshJobs={() => void refreshSlices(['jobs'])}
                     />
                   )}
                   {page === 'models' && route[1] !== 'repo' && (
@@ -1271,6 +1272,7 @@ export default function App() {
                           deployments={data.deployments}
                           deploy={newDeployment}
                           discover={() => go('models/discover')}
+                          refresh={() => void refreshSlices(['jobs'])}
                           retry={async (id) => {
                             await api(
                               `/api/downloads/${encodeURIComponent(id)}/retry`,
@@ -1538,7 +1540,12 @@ export default function App() {
                 <a
                   key={job.id}
                   className="operation-indicator"
-                  href="#/activity/events"
+                  href={
+                    job.operation === 'download' ||
+                    job.operation === 'download_files'
+                      ? '#/models/downloads'
+                      : '#/activity/events'
+                  }
                 >
                   <RefreshCw
                     size={14}

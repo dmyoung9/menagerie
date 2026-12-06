@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { OperationProgress } from './operation-progress';
+import { DownloadStop } from './download-stop';
 import { date } from '@/ui';
 import { repoPath } from '@/navigation';
 import { downloadActive, modelDownloads } from '@/lib/model-downloads';
@@ -21,6 +22,7 @@ export function Downloads({
   deploy,
   discover,
   retry,
+  refresh,
 }: {
   jobs: Job[];
   models: Artifact[];
@@ -28,6 +30,7 @@ export function Downloads({
   deploy: (modelId: string) => void;
   discover: () => void;
   retry: (id: string) => Promise<void>;
+  refresh: () => void;
 }) {
   const downloads = modelDownloads(jobs);
   const retried = new Set(downloads.map((job) => job.retry_of));
@@ -101,16 +104,17 @@ export function Downloads({
                   typeof job.result.failed === 'number' &&
                   job.result.failed > 0;
                 const failed = job.state === 'FAILED';
+                const stopped = job.state === 'CANCELLED';
                 const selection = job.download_selection;
                 const canRetry =
-                  failed &&
+                  (failed || stopped) &&
                   !retried.has(job.id) &&
                   Boolean(
                     selection &&
                     /^[a-f0-9]{40}$/.test(selection.source_revision),
                   );
                 const returnToRepo =
-                  (failed || Boolean(partial)) &&
+                  (failed || stopped || Boolean(partial)) &&
                   !retried.has(job.id) &&
                   !canRetry &&
                   repo;
@@ -158,7 +162,9 @@ export function Downloads({
                                   ? model && !serving.length
                                     ? 'Installed · ready to deploy'
                                     : 'Download complete'
-                                  : 'Download failed'}
+                                  : stopped
+                                    ? 'Download stopped'
+                                    : 'Download failed'}
                               {' · '}
                               <time
                                 dateTime={new Date(
@@ -178,6 +184,7 @@ export function Downloads({
                             Could not retry. {errors[job.id]}
                           </p>
                         )}
+                        <DownloadStop job={job} refresh={refresh} />
                         {canRetry && (
                           <Button
                             size="sm"
