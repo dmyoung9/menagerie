@@ -281,6 +281,10 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
   });
   await unknown.check();
   await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
+  await dialog
+    .getByRole('textbox', { name: 'Filter builds' })
+    .fill('silver IQ4-XS');
+  await expect(dialog.getByRole('radio')).toHaveCount(1);
   await dialog.getByRole('radio', { name: /silver-build/ }).check();
   await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
     files[3].name,
