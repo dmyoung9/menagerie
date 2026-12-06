@@ -44,6 +44,7 @@ import { ModelCatalog } from './ModelCatalog';
 import { ModelHome } from './ModelHome';
 import { OverviewLive } from './OverviewLive';
 import { useCatalogSearch } from './hooks/use-catalog-search';
+import { PasteShareButton, SharedDeploymentPage } from './Sharing';
 import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
@@ -158,15 +159,7 @@ function useRoute() {
   // and `returnTo`.
   const readHashQuery = (): Record<string, string> => {
     const raw = window.location.hash.slice(2).split('?')[1] || '';
-    const out: Record<string, string> = {};
-    for (const pair of raw.split('&')) {
-      const idx = pair.indexOf('=');
-      if (idx === -1) continue;
-      const key = decodeURIComponent(pair.slice(0, idx));
-      const value = decodeURIComponent(pair.slice(idx + 1));
-      out[key] = value;
-    }
-    return out;
+    return Object.fromEntries(new URLSearchParams(raw));
   };
   const [route, setRoute] = useState(() => readRoute());
   const [hashQuery, setHashQuery] = useState<Record<string, string>>(() =>
@@ -623,6 +616,7 @@ export default function App() {
   // not unmount a last-good page, discard its draft, or notify the whole app.
   const pageKeys: Record<string, SliceKey[]> = {
     overview: ['status'],
+    share: ['status', 'models', 'runtimes'],
     hardware: ['status'],
     models:
       route[1] === 'downloads'
@@ -638,7 +632,10 @@ export default function App() {
     activity: route[1] === 'requests' ? [] : ['jobs'],
     settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
   };
-  const pageName = navigation.find((n) => n.id === page)?.label || 'Workspace';
+  const pageName =
+    page === 'share'
+      ? 'Shared deployment'
+      : navigation.find((n) => n.id === page)?.label || 'Workspace';
   const missing = (pageKeys[page] || []).filter(
     (key) => slices[key].updatedAt === null,
   );
@@ -991,6 +988,7 @@ export default function App() {
           {!(modal?.type === 'wizard' && deploymentWorkspace) && (
             <>
               {!detail &&
+                page !== 'share' &&
                 !(
                   page === 'models' &&
                   (route[1] === 'repo' ||
@@ -1016,6 +1014,7 @@ export default function App() {
                       )}
                       {page === 'deployments' && (
                         <>
+                          <PasteShareButton />
                           <Button
                             variant="default"
                             type="button"
@@ -1074,6 +1073,20 @@ export default function App() {
                         Low memory headroom. Review running deployments.
                       </AlertDescription>
                     </Alert>
+                  )}
+                  {page === 'share' && (
+                    <SharedDeploymentPage
+                      payload={hashQuery.deployment || ''}
+                      data={data}
+                      host={host}
+                      onCreated={(row) => {
+                        completed(
+                          'Shared deployment saved',
+                          affectedSlices('deployments'),
+                        );
+                        go('deployments/' + row.id);
+                      }}
+                    />
                   )}
                   {page === 'overview' && (
                     <>

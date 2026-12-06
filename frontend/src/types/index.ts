@@ -362,6 +362,7 @@ export type ProcessSample = {
   gpu_mib: number | null;
 };
 export type HostSnapshot = {
+  os_family?: 'Linux' | 'Windows' | 'macOS' | null;
   ts?: number;
   age_seconds?: number;
   stale?: boolean;
@@ -515,6 +516,13 @@ export type ResourcePreviewMember = {
   name: string;
   gpu: number | null;
   estimate: ResourceEstimate;
+  native_fit_evidence?: {
+    context_tokens: number;
+    sample_count: number;
+    gpu_mib: number;
+    gpu_name: string;
+    available_mib: number | null;
+  };
   recommendation?: RuntimeRecommendation & {
     context_default?: number | null;
     context_recommended_max?: number | null;

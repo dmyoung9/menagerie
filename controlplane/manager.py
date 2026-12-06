@@ -1398,6 +1398,28 @@ class Manager:
                 )
                 if saved.get("session_id"):
                     session = self.store.get("session", saved["session_id"])
+                    previous = session.get("worker_buffers")
+                    if observation.get("residency") == "resident":
+                        hardware = (
+                            resource_history.fit_hardware(self.host)
+                            if runtime.get("capabilities", {}).get("sha256")
+                            else None
+                        )
+                        context = resource_history.observed_context(observation)
+                        if (
+                            session.get("worker_fit_hardware") != hardware
+                            or session.get("worker_fit_context") != context
+                        ):
+                            previous = None
+                        worker_buffers = resource_history.retain_worker_buffers(
+                            previous, observation
+                        )
+                        if worker_buffers is not None:
+                            session.update(
+                                worker_buffers=worker_buffers,
+                                worker_fit_hardware=hardware,
+                                worker_fit_context=context,
+                            )
                     self.store.put(
                         "session",
                         session

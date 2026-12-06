@@ -91,11 +91,16 @@ def host_view(manager, sample_seconds):
     # is true when sampling stopped (missing/old ts) or when the collector
     # is alive but failing (registry work blocked), so a locked store shows
     # as stale rather than presenting a fresh-but-partial snapshot as live.
-    ts = manager.host.get("ts")
+    host = manager.host | {
+        "os_family": {"linux": "Linux", "win32": "Windows", "darwin": "macOS"}.get(
+            sys.platform
+        ),
+    }
+    ts = host.get("ts")
     if not ts:
-        return manager.host | {"age_seconds": None, "stale": True}
+        return host | {"age_seconds": None, "stale": True}
     age = max(0.0, time.time() - float(ts))
-    return manager.host | {
+    return host | {
         "age_seconds": round(age, 1),
         "stale": (
             manager.collector["consecutive_errors"] > 0

@@ -6,6 +6,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -181,6 +182,14 @@ def parser():
         help="OpenCode config directory (default: OPENCODE_CONFIG_DIR or XDG_CONFIG_HOME/opencode)",
     )
     plugin.add_argument("--gateway-port", type=int, default=8001)
+    for action, help_text in (
+        ("open-link", "Open a Menagerie share in this device's chosen dashboard"),
+        ("register-links", "Opt in to Menagerie links on this Linux desktop"),
+    ):
+        links = commands.add_parser(action, parents=[common], help=help_text)
+        links.add_argument("--dashboard", help="Recipient dashboard HTTP(S) origin")
+        if action == "open-link":
+            links.add_argument("uri", help="The menagerie:// link to open")
     cleanup = commands.add_parser(
         "remove-data",
         parents=[common],
@@ -229,7 +238,18 @@ def main(argv=None):
 
             asyncio.run(serve(args))
             return 0
-        if args.action == "plugin":
+        if args.action in ("open-link", "register-links"):
+            from .share_handler import install, open_link
+
+            dashboard = args.dashboard or Client(args.port).base
+            if args.action == "open-link":
+                result = open_link(args.uri, dashboard)
+            else:
+                try:
+                    result = install(dashboard, sys.argv[0])
+                except subprocess.CalledProcessError as exc:
+                    raise RuntimeError("Desktop link registration failed.") from exc
+        elif args.action == "plugin":
             from .plugin_install import manage
 
             result = manage(args.operation, args.config_dir, args.gateway_port)

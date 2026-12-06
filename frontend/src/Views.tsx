@@ -46,6 +46,7 @@ import {
   templateKindLabel,
   type Registry,
 } from './ui';
+import { DeploymentShareButton, ModelShareButton } from './Sharing';
 import { ModelDetailHeader } from '@/components/model-detail-header';
 import { ModelCard } from './ModelCard';
 import { ResourceHistory } from '@/components/resource-history';
@@ -301,6 +302,7 @@ export function DeploymentDetail({
           <Status value={display.memory} />
         </div>
         <div className="actions">
+          <DeploymentShareButton row={d} data={data} host={host} />
           {display.canLoad && (
             <Button
               type="button"
@@ -895,6 +897,10 @@ export function ModelLibrary({
             backLabel="Installed models"
             actions={
               <>
+                <ModelShareButton
+                  repo={current.repo}
+                  revision={current.source_revision}
+                />
                 {current.repo && (
                   <Button
                     variant="outline"

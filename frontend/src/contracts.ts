@@ -460,6 +460,7 @@ const deploymentMetrics = d.object<T.HostDeploymentMetrics>({
   pids: opt(d.array(d.number)),
 });
 export const host = d.object<T.HostSnapshot>({
+  os_family: d.optional(d.nullable(d.oneOf('Linux', 'Windows', 'macOS'))),
   ts: opt(d.number),
   age_seconds: opt(d.number),
   stale: opt(d.boolean),
@@ -675,6 +676,15 @@ export const resourcePreview = d.object<T.ResourcePreview>({
       name: d.string,
       gpu: d.nullable(d.number),
       estimate: resourceEstimate,
+      native_fit_evidence: opt(
+        d.object({
+          context_tokens: d.number,
+          sample_count: d.number,
+          gpu_mib: d.number,
+          gpu_name: d.string,
+          available_mib: d.nullable(d.number),
+        }),
+      ),
       recommendation: opt(recommendation),
     }),
   ),

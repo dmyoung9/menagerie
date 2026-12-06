@@ -1,6 +1,7 @@
 """Resource facts and advisory accounting. Estimates never reserve or gate memory."""
 
 import math
+import time
 
 from .schema import profile_view
 from .store import identity
@@ -154,7 +155,11 @@ def estimate(artifact, config, measured=()):
 
 
 def preview(manager, drafts):
+    from . import resource_history
+
     host, settings = manager.host, manager.settings()
+    hardware = resource_history.fit_hardware(host)
+    retained = resource_history.retained(manager.store, settings) if hardware else ()
     members = []
     for index, draft in enumerate(drafts):
         profile = draft["configuration"]
@@ -167,13 +172,31 @@ def preview(manager, drafts):
                 raise ValueError(
                     f"{key} must be a positive integer within the preview range"
                 )
+        estimate = manager.estimate(draft | {"profile_snapshot": profile})
+        evidence = resource_history.fit_worker_evidence(
+            retained, estimate["profile_hash"], profile["config"], hardware
+        )
+        if evidence:
+            gpu = host["gpus"][0]
+            ts = host.get("ts")
+            free = gpu.get("free_mib")
+            budget = (
+                max(0.0, free - settings["gpu_headroom_mib"])
+                if type(ts) in (int, float)
+                and 0 <= time.time() - ts <= max(10, settings["sample_seconds"] * 2)
+                and type(free) in (int, float)
+                and 0 <= free <= gpu["total_mib"]
+                else None
+            )
+            evidence |= {"gpu_name": gpu["name"], "available_mib": budget}
         members.append(
             {
                 "key": str(index),
                 "name": draft["name"],
                 "gpu": draft["gpu"],
-                "estimate": manager.estimate(draft | {"profile_snapshot": profile}),
+                "estimate": estimate,
                 "recommendation": {},
+                **({"native_fit_evidence": evidence} if evidence else {}),
             }
         )
     gpus = []

@@ -57,6 +57,35 @@ curl http://127.0.0.1:8001/v1/chat/completions \
   -d '{"model":"my-model","messages":[{"role":"user","content":"Hello!"}],"stream":true}'
 ```
 
+## Share a model or deployment
+
+From an installed Hugging Face model or its Discover page, use **Copy Hugging
+Face link** or **Copy Menagerie link**. A `menagerie://` link contains no
+dashboard address. Share the same link with anyone. They can paste it into
+**Deployments → Open shared link** in their own instance.
+
+For one-click opening on a Linux desktop, the **recipient** can run
+`menagerie register-links` once. It opens links in that device's dashboard at
+`http://127.0.0.1:8017`. For a separate server, run the same command with
+`--dashboard https://your-dashboard.example` using your own dashboard address.
+This does not change network listeners or start a daemon. If the message app or
+browser won't open a custom link, copy and paste it into Menagerie instead.
+
+**Copy deployment link** is available for configured Hugging Face GGUF models
+with pinned, verified weights served by native llama.cpp. It includes the
+pinned model and build identity when known, and portable settings. **Include
+hardware summary** adds OS family, logical CPU count and rounded memory
+capacities. Links omit paths, network settings, raw flags, custom templates, and
+credentials. Anyone with the link can read the data you chose to include. A
+deployment link shares one model, not its whole pool.
+
+The recipient reviews the settings, chooses an installed engine if necessary,
+and sees an advisory fit check against their own hardware. If the pinned model
+or associated projector is missing, open the repository at the shared revision
+and install the matching files. Nothing is downloaded or started merely by
+opening the link. **Save as disabled** makes an editable local copy; enable it
+and review a load just like any other deployment.
+
 ## Connections
 
 Open **Connections** in the dashboard to copy the local API base URL and a model

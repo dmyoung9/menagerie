@@ -29,6 +29,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { ModelShareButton } from './Sharing';
+import { decodeShare, sharedFileGroups } from './share-links';
 import { ModelDetailHeader } from '@/components/model-detail-header';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -301,6 +303,12 @@ export function RepositoryPage({
   const hiddenSelected =
     selected.length - visibleIds.filter((id) => selected.includes(id)).length;
 
+  const resumeShare = returnTo?.startsWith('share?deployment=')
+    ? decodeShare(returnTo.slice('share?deployment='.length))
+    : undefined;
+  const matchedShareFiles =
+    resumeShare && manifest && sharedFileGroups(resumeShare.model, manifest);
+
   const summary: AcquisitionSummary | undefined =
     manifest && selected.length > 0
       ? summaryFor(manifest, selected)
@@ -446,16 +454,45 @@ export function RepositoryPage({
         returnTo={returnTo || 'models'}
         backLabel="Back to models"
         actions={
-          <a
-            className={buttonVariants({ variant: 'outline' })}
-            href={`https://huggingface.co/${repo}`}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            View on Hugging Face
-          </a>
+          <>
+            <ModelShareButton repo={repo} revision={resolvedRevision} />
+            <a
+              className={buttonVariants({ variant: 'outline' })}
+              href={`https://huggingface.co/${repo}`}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              View on Hugging Face
+            </a>
+          </>
         }
       />
+      {resumeShare && (
+        <Alert>
+          <AlertTitle>Files for the shared deployment</AlertTitle>
+          <AlertDescription>
+            {matchedShareFiles
+              ? 'The pinned manifest identifies the matching weights and any shared projector. Review the selection before downloading.'
+              : 'Select the shared variant manually if the manifest can’t verify it. Return to the deployment review after installing the files.'}
+            <div className="mt-2 flex flex-wrap gap-2">
+              {matchedShareFiles && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setSelected(matchedShareFiles);
+                    setSection('Files');
+                  }}
+                >
+                  Select shared files
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => go(returnTo!)}>
+                Back to deployment review
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
+      )}
       <Tabs
         label="Model detail sections"
         items={['About', 'Files']}
