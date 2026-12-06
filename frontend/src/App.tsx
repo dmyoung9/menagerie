@@ -1682,7 +1682,7 @@ export default function App() {
                       );
                       if (editor.kind === 'deployments') {
                         const row = contracts.deployment(result);
-                        if (row.changes_pending)
+                        if (row.changes_pending && mode !== 'stage')
                           await applyConfiguration(row.id, mode, confirmApply);
                       }
                       return result;

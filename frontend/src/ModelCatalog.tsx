@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { ModelCard } from './ModelCard';
 import { VariantDialog } from './VariantDialog';
+import { DiscoverGuide, type StarterChoice } from './DiscoverGuide';
 import { parameterSize } from './variants';
 import './catalog.css';
 
@@ -49,6 +50,11 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
     request,
   } = catalog;
   const [model, setModel] = useState<string | null>(null);
+  const [starter, setStarter] = useState<StarterChoice>();
+  function openModel(repo: string, choice?: StarterChoice) {
+    setStarter(choice);
+    setModel(repo);
+  }
   const rows = results?.rows ?? [];
   const sortLink = {
     trending_score: 'trending',
@@ -129,6 +135,12 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
       className="mb-5 min-w-0 model-catalog"
       aria-label="Model catalog"
     >
+      <DiscoverGuide
+        api={api}
+        host={host}
+        settings={settings}
+        open={openModel}
+      />
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -304,7 +316,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
                 <Button
                   variant="outline"
                   type="button"
-                  onClick={() => setModel(name)}
+                  onClick={() => openModel(name)}
                 >
                   Choose variant
                 </Button>
@@ -333,7 +345,8 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
           api={api}
           close={() => setModel(null)}
           queued={queued}
-          openModel={setModel}
+          openModel={openModel}
+          starter={starter?.repo === model ? starter : undefined}
         />
       )}
     </section>

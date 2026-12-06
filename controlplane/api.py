@@ -2080,6 +2080,19 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             store.list("session"), key=lambda x: x["started_at"], reverse=True
         )
 
+    @app.get("/api/deployments/{ident}/effective-settings")
+    async def effective_settings(ident: str):
+        from .effective_settings import context_for
+
+        deployment = store.get("deployment", ident)
+        profile = deployment["profile_snapshot"]
+        runtime = store.get("runtime", profile["runtime_id"])
+        artifact = store.get("artifact", profile["artifact_id"])
+        context = await asyncio.to_thread(
+            context_for, store, deployment, runtime, artifact, manager.host
+        )
+        return {"revision": deployment["revision"], "context": context}
+
     @app.get("/api/history/resources")
     async def resource_history(artifact_id: str | None = None):
         from .resource_history import summaries

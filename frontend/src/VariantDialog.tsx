@@ -31,6 +31,7 @@ import { array } from './decode';
 import { catalogFiles, catalogRevision, catalogModel } from './contracts';
 type Props = {
   source: 'hf';
+  starter?: { revision: string; file: string };
   host: HostSnapshot;
   settings?: Pick<HostSettings, 'gpu_headroom_mib' | 'sample_seconds'>;
   name: string;
@@ -48,10 +49,11 @@ export function VariantDialog({
   close,
   queued,
   openModel,
+  starter,
 }: Props) {
   const [data, setData] = useState<CatalogFiles | null>(null),
     [refs, setRefs] = useState<CatalogRevision[]>([]),
-    [revision, setRevision] = useState('main');
+    [revision, setRevision] = useState(starter?.revision ?? 'main');
   const [exact, setExact] = useState(''),
     [filter, setFilter] = useState(''),
     [limit, setLimit] = useState(8),
@@ -76,7 +78,13 @@ export function VariantDialog({
     budget && variants.length > 1 && variants.some((v) => v.format === 'GGUF')
       ? recommendVariant(variants, dependencies, budget.bytes)
       : null;
-  const suggestedId = fit?.candidate?.id;
+  const starterId =
+    starter &&
+    data?.revision === starter.revision &&
+    variants.some((v) => v.id === starter.file && v.complete)
+      ? starter.file
+      : undefined;
+  const suggestedId = starterId ?? fit?.candidate?.id;
   const selected =
     variants.length === 1
       ? variants[0]
@@ -245,6 +253,11 @@ export function VariantDialog({
                 setRevision(e.target.value);
               }}
             >
+              {starter && (
+                <NativeSelectOption value={starter.revision}>
+                  Checked version · {starter.revision.slice(0, 7)}
+                </NativeSelectOption>
+              )}
               {!refs.some((r) => r.name === 'main') && (
                 <NativeSelectOption value="main">main</NativeSelectOption>
               )}
@@ -289,7 +302,7 @@ export function VariantDialog({
                   <FieldLegend>
                     Available builds · {variants.length}
                   </FieldLegend>
-                  {fit && budget && (
+                  {!starterId && fit && budget && (
                     <p className="mb-2 text-sm text-muted-foreground">
                       {fit.candidate
                         ? `Largest build within the ${byteSize(budget.bytes)} budget on ${budget.gpu}${fit.candidate.companionBytes ? ', allowing for a projector' : ''}.`
@@ -341,7 +354,9 @@ export function VariantDialog({
                             {variant.id === suggestedId && (
                               <span className="mt-1 block">
                                 <Badge variant="secondary">
-                                  Recommended for this GPU
+                                  {variant.id === starterId
+                                    ? 'From starter list'
+                                    : 'Recommended for this GPU'}
                                 </Badge>
                               </span>
                             )}

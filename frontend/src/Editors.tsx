@@ -1,3 +1,7 @@
+import {
+  EffectiveSettingGroup,
+  type SettingObservation,
+} from '@/components/effective-setting';
 import { usesDraftTokenRange } from './companion-options';
 import {
   ATTENTION_KEYS,
@@ -131,6 +135,7 @@ export function ConfigurationFields({
   runtimeLocked = false,
   observed,
   observedAt,
+  effectiveContext,
   deploymentId,
   search = '',
   availability,
@@ -148,6 +153,7 @@ export function ConfigurationFields({
   runtimeLocked?: boolean;
   observed?: Record<string, number>;
   observedAt?: number;
+  effectiveContext?: SettingObservation | null;
   deploymentId?: string;
   search?: string;
   availability?: ReactNode;
@@ -606,14 +612,37 @@ export function ConfigurationFields({
             Choose an engine to see supported context and memory options.
           </p>
         )}
-        {!contextKey &&
-        !schema.parallel &&
-        !schema.fit &&
-        !deviceKey &&
-        !placementFields &&
-        !advancedResourceKeys.length &&
-        !attentionKeys.length &&
-        !batchKeys.length ? (
+        {effectiveContext !== undefined ? (
+          <>
+            <EffectiveSettingGroup
+              title="Hardware and context"
+              common={contextKey ? [contextKey] : []}
+              options={['parallel', 'fit', ...attentionKeys, ...batchKeys]}
+              schema={schema}
+              config={value.config}
+              set={setConfig}
+              observation={effectiveContext ?? undefined}
+            />
+            {placementFields}
+            {deviceKey && (
+              <RuntimeControl
+                configKey={deviceKey}
+                schema={schema}
+                value={value.config}
+                change={(config) => set({ ...value, config })}
+                recommendation={recommendation}
+                compact
+              />
+            )}
+          </>
+        ) : !contextKey &&
+          !schema.parallel &&
+          !schema.fit &&
+          !deviceKey &&
+          !placementFields &&
+          !advancedResourceKeys.length &&
+          !attentionKeys.length &&
+          !batchKeys.length ? (
           <p className="text-muted-foreground text-sm">
             This engine manages context and memory automatically.
           </p>
@@ -708,8 +737,8 @@ export function ConfigurationFields({
           </FieldGroup>
         )}
         {(advancedResourceKeys.length > 0 ||
-          attentionKeys.length > 0 ||
-          batchKeys.length > 0) && (
+          (effectiveContext === undefined &&
+            (attentionKeys.length > 0 || batchKeys.length > 0))) && (
           <CardAdvanced
             title="Advanced placement & memory"
             overrides={overrides([
@@ -747,7 +776,7 @@ export function ConfigurationFields({
                 </FieldGroup>
               </>
             )}
-            {attentionKeys.length > 0 && (
+            {effectiveContext === undefined && attentionKeys.length > 0 && (
               <>
                 <h4>Attention & cache</h4>
                 <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -765,7 +794,7 @@ export function ConfigurationFields({
                 </FieldGroup>
               </>
             )}
-            {batchKeys.length > 0 && (
+            {effectiveContext === undefined && batchKeys.length > 0 && (
               <>
                 <h4>CPU & batching</h4>
                 <RuntimeFlagCard
@@ -828,8 +857,10 @@ export function ConfigurationFields({
 
       <SettingsSection
         name="generation"
-        title="Generation"
-        description="Response defaults."
+        title={effectiveContext === undefined ? 'Generation' : 'Responses'}
+        description={
+          effectiveContext === undefined ? 'Response defaults.' : undefined
+        }
         hidden={generationHidden}
         summary={
           <OverrideBadge
@@ -849,7 +880,7 @@ export function ConfigurationFields({
             catalog={catalog}
             change={(catalog) => set({ ...value, catalog })}
           />
-          {schema.temp && (
+          {effectiveContext === undefined && schema.temp && (
             <div className="configuration-primary">
               <RuntimeControl
                 configKey="temp"
@@ -876,7 +907,17 @@ export function ConfigurationFields({
             change={(catalog) => set({ ...value, catalog })}
           />
         </FieldGroup>
-        {generationKeys.length > 0 || capabilityData?.recommendations.length ? (
+        {effectiveContext !== undefined ? (
+          <EffectiveSettingGroup
+            title="Responses"
+            common={['temp']}
+            options={generationKeys}
+            schema={schema}
+            config={value.config}
+            set={setConfig}
+          />
+        ) : generationKeys.length > 0 ||
+          capabilityData?.recommendations.length ? (
           <CardAdvanced
             title="Advanced sampling"
             overrides={overrides(advancedGenerationKeys)}
@@ -950,12 +991,25 @@ export function ConfigurationFields({
         <h4>Requested configuration</h4>
         {Object.keys(value.config).length ? (
           <dl className="properties">
-            {Object.entries(value.config).map(([key, current]) => (
-              <div className="property-pair" key={key}>
-                <dt>{key}</dt>
-                <dd>{String(current)}</dd>
-              </div>
-            ))}
+            {Object.entries(value.config)
+              .filter(
+                ([key]) =>
+                  effectiveContext === undefined ||
+                  ![
+                    contextKey,
+                    'parallel',
+                    'fit',
+                    ...attentionKeys,
+                    ...batchKeys,
+                    ...generationKeys,
+                  ].includes(key),
+              )
+              .map(([key, current]) => (
+                <div className="property-pair" key={key}>
+                  <dt>{key}</dt>
+                  <dd>{String(current)}</dd>
+                </div>
+              ))}
           </dl>
         ) : (
           <p className="text-muted-foreground text-sm">
@@ -978,12 +1032,16 @@ export function ConfigurationFields({
               changes do not update these facts.
             </p>
             <dl className="properties">
-              {Object.entries(observed).map(([key, current]) => (
-                <div className="property-pair" key={key}>
-                  <dt>{key} · observed</dt>
-                  <dd>{current.toLocaleString()}</dd>
-                </div>
-              ))}
+              {Object.entries(observed)
+                .filter(
+                  ([key]) => effectiveContext === undefined || key !== 'n_ctx',
+                )
+                .map(([key, current]) => (
+                  <div className="property-pair" key={key}>
+                    <dt>{key} · observed</dt>
+                    <dd>{current.toLocaleString()}</dd>
+                  </div>
+                ))}
             </dl>
           </>
         )}
@@ -1070,9 +1128,10 @@ function OverrideBadge({ keys }: { keys: string[] }) {
 
 type EditorProps = {
   initial: EditorState;
-  save: (value: EditorState, mode?: ApplyMode) => void;
+  save: (value: EditorState, mode?: ApplyMode | 'stage') => void;
   applicationStatus?: (dirty: boolean) => ReactNode;
   applyActions?: boolean;
+  effectiveContext?: SettingObservation | null;
   applicationOwnsActions?: boolean;
   data: Registry;
   remove?: () => void;
@@ -1099,7 +1158,7 @@ export function Editor(props: EditorProps) {
         )
       : undefined;
   const memberOnly = props.memberOnly || Boolean(owner);
-  const applicationMode = useRef<ApplyMode | null>(null);
+  const applicationMode = useRef<ApplyMode | 'stage' | null>(null);
   const loaded = owner?.members.some((m) =>
     ['READY', 'DEGRADED', 'LOADING', 'STARTING', 'QUEUED', 'STOPPING'].includes(
       m.state,
@@ -1166,7 +1225,8 @@ export function Editor(props: EditorProps) {
         return;
       props.save(
         { kind, value: { ...draft, alias } },
-        applicationMode.current ?? defaultApplyMode,
+        applicationMode.current ??
+          (props.effectiveContext !== undefined ? 'stage' : defaultApplyMode),
       );
       applicationMode.current = null;
     } else props.save({ kind, value: runtimeDraft(value) });
@@ -1575,6 +1635,20 @@ export function Editor(props: EditorProps) {
                       (entry) => entry.id === deployment.id,
                     )?.runtime_observation?.observed_at
                   }
+                  effectiveContext={
+                    props.effectiveContext &&
+                    deployment.config &&
+                    deployment.runtime_id ===
+                      deploymentDraft(initial.value).runtime_id &&
+                    deployment.artifact_id ===
+                      deploymentDraft(initial.value).artifact_id &&
+                    (deployment.config.parallel ?? null) ===
+                      (deploymentDraft(initial.value).config.parallel ?? null)
+                      ? props.effectiveContext
+                      : props.effectiveContext === undefined
+                        ? undefined
+                        : null
+                  }
                   data={data}
                   set={(configuration) => setValue(configuration)}
                   onValid={(valid) =>
@@ -1757,17 +1831,22 @@ export function Editor(props: EditorProps) {
               variant="default"
               type="submit"
               onClick={() => {
-                applicationMode.current = defaultApplyMode;
+                applicationMode.current =
+                  props.effectiveContext !== undefined
+                    ? 'stage'
+                    : defaultApplyMode;
               }}
               disabled={
                 busy || props.disabled || Object.values(invalid).some(Boolean)
               }
             >
               {busy
-                ? 'Applying…'
-                : props.applyActions
-                  ? applyLabels[defaultApplyMode]
-                  : 'Save'}
+                ? 'Saving…'
+                : props.effectiveContext !== undefined
+                  ? 'Save changes'
+                  : props.applyActions
+                    ? applyLabels[defaultApplyMode]
+                    : 'Save'}
             </Button>
           )}
         </div>

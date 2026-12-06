@@ -308,6 +308,13 @@ export const test = base.extend<{ fixture: Fixture }>({
               ([key]) => key === path.split('/').at(-1),
             )?.[1] || [],
           );
+        // Most tests exercise the baseline layout. New settings tests
+        // explicitly advertise the effective-settings capability above this route.
+        if (/^\/api\/deployments\/[^/]+\/effective-settings$/.test(path))
+          return send(
+            { error: 'Endpoint unavailable on baseline fixture' },
+            404,
+          );
         if (path === '/api/integration/opencode')
           return send({ endpoint: 'http://127.0.0.1:8001/v1' });
         if (/^\/api\/deployments\/[^/]+\/live$/.test(path))

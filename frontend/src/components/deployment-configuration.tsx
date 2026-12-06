@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Editor } from '@/Editors';
 import { editable } from '@/editor-state';
 import { readApi, message } from '@/ui';
@@ -6,8 +6,23 @@ import { deployment as deploymentDecoder } from '@/contracts';
 import { PendingChanges } from './pending-changes';
 import { applyConfiguration } from '@/configuration-apply';
 import { useConfirmation } from '@/hooks/use-confirmation';
-import { array } from '@/decode';
+import { array, object, nullable, number, boolean, oneOf } from '@/decode';
+import type { SettingObservation } from './effective-setting';
 import type { Deployment, Registry } from '@/types';
+
+const effectiveSettings = object<{
+  revision: number;
+  context: SettingObservation | null;
+}>({
+  revision: number,
+  context: nullable(
+    object<SettingObservation>({
+      value: number,
+      pin: boolean,
+      state: oneOf('live', 'last'),
+    }),
+  ),
+});
 
 export function DeploymentConfiguration({
   deployment,
@@ -26,6 +41,38 @@ export function DeploymentConfiguration({
   const [applying, setApplying] = useState(false);
   const [pending, setPending] = useState(false);
   const { confirm, confirmation } = useConfirmation();
+  const [facts, setFacts] = useState<{
+    key: string;
+    context: SettingObservation | null;
+  }>();
+  const factKey = `${deployment.id}:${deployment.revision}:${deployment.session_id ?? ''}:${deployment.state}`;
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const data = await readApi(
+          `/api/deployments/${deployment.id}/effective-settings`,
+          effectiveSettings,
+        );
+        if (active && data.revision === deployment.revision)
+          setFacts({ key: factKey, context: data.context });
+      } catch {
+        if (active)
+          setFacts((previous) =>
+            previous ? { key: factKey, context: null } : undefined,
+          );
+      }
+    }
+    void load();
+    const timer = ['READY', 'LOADING', 'DEGRADED'].includes(deployment.state)
+      ? window.setInterval(() => void load(), 5000)
+      : undefined;
+    return () => {
+      active = false;
+      if (timer !== undefined) clearInterval(timer);
+    };
+  }, [deployment.id, deployment.state, deployment.revision, factKey]);
+
   const refreshed = async () => {
     const rows = await readApi(
       '/api/registry/deployments',
@@ -53,6 +100,9 @@ export function DeploymentConfiguration({
         busy={busy}
         embedded
         applyActions
+        effectiveContext={
+          facts ? (facts.key === factKey ? facts.context : null) : undefined
+        }
         applicationOwnsActions={pending}
         disabled={applying}
         applicationStatus={(dirty) => (
@@ -82,7 +132,7 @@ export function DeploymentConfiguration({
               editor.value,
             );
             setBaseline(updated);
-            if (updated.changes_pending)
+            if (updated.changes_pending && mode !== 'stage')
               await applyConfiguration(updated.id, mode, confirm);
             saved();
             setPendingRevision(null);
