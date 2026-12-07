@@ -1241,7 +1241,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             return {"deleted": unit["name"], "members": [m["name"] for m in members]}
 
     @app.post("/api/models/local/pick")
-    async def pick_local_model(request: Request, kind: Literal["file", "directory"]):
+    async def pick_local_model(
+        request: Request, kind: Literal["file", "directory", "model"]
+    ):
         # This opens GUI on the daemon host. Token and same-origin middleware
         # still apply; the peer, listener, Host, and browser Origin must also
         # describe a direct local dashboard request, not the LAN listener.
@@ -1275,8 +1277,16 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 await request.body()
             except ClientDisconnect:
                 return {"path": None}
+            initial = None
+            if kind == "model":
+                initial = store.root / "models"
+                initial.mkdir(mode=0o700, exist_ok=True)
             monitor = asyncio.create_task(request.receive())
-            picker = asyncio.create_task(native_picker.choose_model_path(kind))
+            picker = asyncio.create_task(
+                native_picker.choose_model_path(kind, initial)
+                if initial is not None
+                else native_picker.choose_model_path(kind)
+            )
             try:
                 done, _ = await asyncio.wait(
                     {picker, monitor}, return_when=asyncio.FIRST_COMPLETED
