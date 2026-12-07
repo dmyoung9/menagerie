@@ -519,14 +519,25 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   page,
   fixture,
 }) => {
-  // Outside-click dismissal of an unrelated dialog.
+  // Full-screen registration has no outside to click; Escape closes it.
   await page.goto('/#/settings/engines');
   await page
     .getByRole('button', { name: 'Register existing engine', exact: true })
     .first()
     .click();
+  await expect(page.getByRole('dialog', { name: 'New engine' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+
+  // The centered engine details dialog still dismisses on a backdrop click.
+  await page
+    .getByRole('button', { name: 'Details', exact: true })
+    .first()
+    .click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await page.mouse.click(1, 1);
+  await page.locator('[data-slot="dialog-overlay"]').click({
+    position: { x: 8, y: 8 },
+  });
   await expect(page.getByRole('dialog')).toBeHidden();
 
   await navigate(page, 'Deployments');
