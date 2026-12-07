@@ -94,3 +94,32 @@ test('malformed input stays an exact literal leaf, not a path traversal', () => 
     paths.map((path) => ['file', path, path]),
   );
 });
+
+test('branch guides continue across expanded children and end at the last sibling', () => {
+  const guidesFor = (paths: string[]) =>
+    flattenRepositoryFileTree(build(paths), new Set(), { expandAll: true }).map(
+      ({ node, guides }) => [node.path, guides],
+    );
+  assert.deepEqual(
+    guidesFor([
+      'decoders/dong/config.json',
+      'decoders/dong/model.gguf',
+      'decoders/other/config.json',
+      'README.md',
+    ]),
+    [
+      ['decoders', []],
+      ['decoders/dong', [true]],
+      ['decoders/dong/config.json', [true, true]],
+      ['decoders/dong/model.gguf', [true, false]],
+      ['decoders/other', [false]],
+      ['decoders/other/config.json', [false, false]],
+      ['README.md', []],
+    ],
+  );
+  assert.deepEqual(guidesFor(['decoders/dong/config.json']), [
+    ['decoders', []],
+    ['decoders/dong', [false]],
+    ['decoders/dong/config.json', [false, false]],
+  ]);
+});

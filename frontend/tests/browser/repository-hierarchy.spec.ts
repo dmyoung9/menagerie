@@ -50,6 +50,44 @@ for (const width of [1440, 360]) {
     expect((await nestedFolder.boundingBox())!.x).toBeGreaterThan(
       (await rootFolder.boundingBox())!.x + 9,
     );
+    const lastChild = table.getByRole('row').filter({
+      has: page.getByRole('checkbox', {
+        name: 'Select decoders/dong/model.safetensors',
+        exact: true,
+      }),
+    });
+    const firstChild = table
+      .getByRole('row')
+      .filter({
+        has: page.getByRole('checkbox', {
+          name: 'Select decoders/dong/config.json',
+          exact: true,
+        }),
+      });
+    const remainingFolder = table.getByRole('row').filter({
+      has: page.getByRole('button', {
+        name: 'Expand decoders/other',
+        exact: true,
+      }),
+    });
+    await expect(firstChild.locator('[data-tree-guide="tee"]')).toHaveCount(1);
+    await expect(lastChild.locator('[data-tree-guide="elbow"]')).toHaveCount(1);
+    const trunk = lastChild.locator('[data-tree-guide="trunk"]');
+    const end = remainingFolder.locator('[data-tree-guide="elbow"]');
+    const trunkBox = (await trunk.boundingBox())!;
+    const endBox = (await end.boundingBox())!;
+    expect(Math.abs(trunkBox.x - endBox.x)).toBeLessThan(1);
+    expect(trunkBox.y + trunkBox.height).toBeGreaterThanOrEqual(endBox.y);
+    const rootRow = table
+      .getByRole('row')
+      .filter({
+        has: page.getByRole('checkbox', {
+          name: 'Select config.json',
+          exact: true,
+        }),
+      });
+    await expect(rootRow.locator('[data-tree-guide]')).toHaveCount(0);
+
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);

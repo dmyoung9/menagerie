@@ -57,14 +57,18 @@ export function buildRepositoryFileTree<T>(
   return root;
 }
 
-/** Flatten only visible nodes, with zero-based indentation. */
+/** Flatten only visible nodes, with zero-based indentation and branch continuation. */
 export function flattenRepositoryFileTree<T>(
   tree: readonly RepositoryFileNode<T>[],
   expandedPaths: ReadonlySet<string>,
   { expandAll = false }: { expandAll?: boolean } = {},
-): { node: RepositoryFileNode<T>; depth: number }[] {
-  const result: { node: RepositoryFileNode<T>; depth: number }[] = [];
-  const stack = [{ nodes: tree, index: 0 }];
+): { node: RepositoryFileNode<T>; depth: number; guides: boolean[] }[] {
+  const result: {
+    node: RepositoryFileNode<T>;
+    depth: number;
+    guides: boolean[];
+  }[] = [];
+  const stack = [{ nodes: tree, index: 0, guides: [] as boolean[] }];
   while (stack.length > 0) {
     const frame = stack[stack.length - 1];
     if (frame.index === frame.nodes.length) {
@@ -72,9 +76,13 @@ export function flattenRepositoryFileTree<T>(
       continue;
     }
     const node = frame.nodes[frame.index++];
-    result.push({ node, depth: stack.length - 1 });
+    const guides =
+      stack.length === 1
+        ? frame.guides
+        : [...frame.guides, frame.index < frame.nodes.length];
+    result.push({ node, depth: stack.length - 1, guides });
     if (node.kind === 'folder' && (expandAll || expandedPaths.has(node.path))) {
-      stack.push({ nodes: node.children, index: 0 });
+      stack.push({ nodes: node.children, index: 0, guides });
     }
   }
   return result;

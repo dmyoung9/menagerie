@@ -112,27 +112,62 @@ function repositoryRepoPath(repo: string) {
   return 'models/repo/' + repo;
 }
 
-/** Only the name column expresses folder depth; action columns stay fixed. */
+/** Connect sibling rows continuously, without moving the checkbox column. */
 function FileTreeName({
-  depth,
+  guides,
+  open = false,
   children,
 }: {
-  depth: number;
+  guides: readonly boolean[];
+  open?: boolean;
   children: ReactNode;
 }) {
+  const maxIndent = 5;
+  const lanes = guides.slice(0, maxIndent);
+  const step = 'clamp(0.75rem, 3vw, 1.125rem)';
+  const guideInset = (lane: number) => `calc(0.9375rem + ${lane} * ${step})`;
+
   return (
     <div
-      className="relative min-w-0"
-      style={{
-        marginInlineStart: `calc(${Math.min(depth, 5)} * clamp(0.75rem, 3vw, 1.125rem))`,
-      }}
+      className="min-w-0"
+      style={{ marginInlineStart: `calc(${lanes.length} * ${step})` }}
     >
-      {depth > 0 && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -start-2.5 -top-2 h-[calc(50%+0.5rem)] w-2.5 rounded-es-sm border-b border-s border-muted-foreground/50"
-        />
-      )}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0">
+        {lanes.map((continues, lane) => {
+          const current = lane === guides.length - 1;
+          if (!current && !continues) return null;
+          return (
+            <span
+              key={lane}
+              data-tree-guide={
+                current ? (continues ? 'tee' : 'elbow') : 'trunk'
+              }
+              className="absolute -top-px border-s border-muted-foreground/65"
+              style={{
+                insetInlineStart: guideInset(lane),
+                bottom: continues ? '-1px' : '50%',
+              }}
+            >
+              {current && (
+                <span
+                  className="absolute start-0 border-t border-muted-foreground/65"
+                  style={{
+                    top: continues ? '50%' : '100%',
+                    width: `calc(${step} - 0.25rem)`,
+                  }}
+                />
+              )}
+            </span>
+          );
+        })}
+        {open && guides.length < maxIndent && (
+          <span
+            data-tree-guide="stem"
+            className="absolute -bottom-px top-[calc(50%+0.5rem)] border-s border-muted-foreground/65"
+            style={{ insetInlineStart: guideInset(lanes.length) }}
+          />
+        )}
+      </span>
       {children}
     </div>
   );
@@ -791,14 +826,14 @@ export function RepositoryPage({
                     </TableCell>
                   </TableRow>
                 )}
-                {visibleNodes.map(({ node, depth }) => {
+                {visibleNodes.map(({ node, guides }) => {
                   if (node.kind === 'folder') {
                     const open = expandedPaths.has(node.path);
                     return (
                       <TableRow key={node.key} className="bg-muted/35">
                         <TableCell className="px-0" />
-                        <TableCell colSpan={6}>
-                          <FileTreeName depth={depth}>
+                        <TableCell colSpan={6} className="relative">
+                          <FileTreeName guides={guides} open={open}>
                             <button
                               type="button"
                               className="flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-sm text-left font-semibold text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
@@ -856,7 +891,10 @@ export function RepositoryPage({
                           onChange: () => toggleSelected(row.id),
                         }}
                         name={
-                          <FileTreeName depth={depth}>
+                          <FileTreeName
+                            guides={guides}
+                            open={isRowBundle && isExpanded}
+                          >
                             {isRowBundle ? (
                               <button
                                 type="button"
@@ -949,12 +987,17 @@ export function RepositoryPage({
                       />
                       {isRowBundle &&
                         isExpanded &&
-                        row.files.map((f) => (
+                        row.files.map((f, index) => (
                           <FileEntryRow
                             key={f.name}
                             secondary
                             name={
-                              <FileTreeName depth={depth + 1}>
+                              <FileTreeName
+                                guides={[
+                                  ...guides,
+                                  index < row.files.length - 1,
+                                ]}
+                              >
                                 <span className="flex items-center gap-1.5">
                                   <span
                                     className="w-3.5 shrink-0"

@@ -219,7 +219,9 @@ export function FileEntryRow({
           />
         )}
       </TableCell>
-      <TableCell className="whitespace-normal break-words">{name}</TableCell>
+      <TableCell className="relative whitespace-normal break-words">
+        {name}
+      </TableCell>
       <TableCell>
         <FileTypeChip role={role} />
       </TableCell>
