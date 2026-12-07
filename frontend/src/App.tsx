@@ -54,11 +54,6 @@ import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
 import { Downloads } from '@/components/downloads';
-import {
-  localModelPickerAvailable,
-  pickLocalModel,
-} from './local-model-picker';
-import { LocalModelForm } from '@/components/local-model-form';
 import { pendingFirstDownload } from '@/lib/model-downloads';
 import { ProcessResources } from '@/components/process-resources';
 import { TelemetrySeries } from '@/components/charts/telemetry-series';
@@ -217,7 +212,6 @@ const affectedSlices = (kind?: string): SliceKey[] => {
   switch (kind) {
     case 'models':
     case 'artifacts':
-    case 'local-model':
       return ['models'];
     case 'runtimes':
       return ['runtimes'];
@@ -538,31 +532,6 @@ export default function App() {
   const close = () => {
     if (!busy) open(null);
   };
-  const modelPickerRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => modelPickerRequest.current?.abort(), []);
-  function addLocalModel() {
-    if (modelPickerRequest.current) return;
-    if (!localModelPickerAvailable()) {
-      open({ type: 'local-model', path: '' });
-      return;
-    }
-    const controller = new AbortController();
-    modelPickerRequest.current = controller;
-    void pickLocalModel(controller.signal)
-      .then((path) => {
-        if (path !== null && !controller.signal.aborted)
-          open({ type: 'local-model', path });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) {
-          open({ type: 'local-model', path: '' });
-          setModalError(message(error));
-        }
-      })
-      .finally(() => {
-        modelPickerRequest.current = null;
-      });
-  }
   useEffect(() => {
     if (modal || !modalOrigin.current) return;
     const target = modalOrigin.current;
@@ -998,11 +967,10 @@ export default function App() {
                   setSuspendedWizard(null);
                   close();
                 }}
-                acquireModel={(local) => {
+                acquireModel={() => {
                   if (modal?.type === 'wizard') setSuspendedWizard(modal);
                   close();
-                  go(local ? 'models' : 'models/discover');
-                  if (local) addLocalModel();
+                  go('models/discover');
                 }}
                 installEngine={() => {
                   if (modal?.type === 'wizard') setSuspendedWizard(modal);
@@ -1038,16 +1006,6 @@ export default function App() {
                         'Page not found'}
                     </h1>
                     <div className="actions">
-                      {page === 'models' && (
-                        <Button
-                          variant="outline"
-                          type="button"
-                          onClick={addLocalModel}
-                        >
-                          <Plus size={16} />
-                          Add from File
-                        </Button>
-                      )}
                       {page === 'deployments' && !compareRoute && (
                         <>
                           <a
@@ -1146,11 +1104,13 @@ export default function App() {
                           slices.models.updatedAt === null ||
                           slices.jobs.updatedAt === null
                             ? null
-                            : data.models.length > 0
+                            : data.models.some(
+                                (m) => !m.storage_missing?.length,
+                              )
                         }
                         actions={actions}
                         connect={connect}
-                        addFile={addLocalModel}
+
                         discover={() => go('models/discover')}
                         deploy={() => newDeployment()}
                       />
@@ -1291,7 +1251,7 @@ export default function App() {
                           inspect={(title, value) =>
                             open({ type: 'model', title, value })
                           }
-                          addFromFile={addLocalModel}
+
                           discover={() => go('models/discover')}
                           removed={() => void refreshSlices(['models'])}
                         />
@@ -1674,17 +1634,15 @@ export default function App() {
                       '?'
                     : modal.type === 'delete'
                       ? 'Remove ' + modal.value.name + '?'
-                      : modal.type === 'local-model'
-                        ? 'Add from File'
-                        : modal.type === 'policy'
-                          ? 'Host policy'
-                          : modal.type === 'purge'
-                            ? 'Purge telemetry'
-                            : modal.type === 'backup'
-                              ? 'Registry backup'
-                              : modal.type === 'restore'
-                                ? 'Restore configuration?'
-                                : ('title' in modal && modal.title) || 'Details'
+                      : modal.type === 'policy'
+                        ? 'Host policy'
+                        : modal.type === 'purge'
+                          ? 'Purge telemetry'
+                          : modal.type === 'backup'
+                            ? 'Registry backup'
+                            : modal.type === 'restore'
+                              ? 'Restore configuration?'
+                              : ('title' in modal && modal.title) || 'Details'
             }
             close={close}
             busy={busy}
@@ -1903,27 +1861,6 @@ export default function App() {
                   </Button>
                 </div>
               </>
-            )}
-            {modal.type === 'local-model' && (
-              <LocalModelForm
-                path={modal.path}
-                busy={busy}
-                onPath={(path) =>
-                  setModal((current) =>
-                    current?.type === 'local-model'
-                      ? { ...current, path }
-                      : current,
-                  )
-                }
-                onSubmit={() =>
-                  void perform(
-                    () => api('/api/models/local', { path: modal.path }),
-                    '',
-                    true,
-                    ['models', 'jobs'],
-                  )
-                }
-              />
             )}
             {modal.type === 'inspect' && (
               <StructuredDetails value={modal.value} />

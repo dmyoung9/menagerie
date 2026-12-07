@@ -1,0 +1,173 @@
+import hashlib
+
+import httpx
+import pytest
+
+from controlplane import model_storage, storage_usage
+from controlplane.api import create_app
+from controlplane.store import Store
+
+pytestmark = pytest.mark.skipif(
+    not storage_usage.partial_cleanup_supported(), reason="dir fd required"
+)
+REV = "a" * 40
+CONTENT = b"synthetic-model"
+
+
+def inventory(tmp_path, fmt="gguf", *, split=False):
+    store = Store(tmp_path / "state")
+    cache = store.root / "models" / "hf"
+    repo = cache / "models--example--test"
+    snapshot = repo / "snapshots" / REV
+    snapshot.mkdir(parents=True)
+    (repo / "blobs").mkdir()
+    (cache / ".locks" / repo.name).mkdir(parents=True)
+    names = (
+        ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+        if fmt == "safetensors"
+        else ["model-00001-of-00002.gguf", "model-00002-of-00002.gguf"]
+        if split
+        else ["weights.gguf"]
+    )
+    digests = {}
+    for i, name in enumerate(names):
+        data = CONTENT + bytes([i])
+        digest = hashlib.sha256(data).hexdigest()
+        digests[name] = digest
+        blob = repo / "blobs" / digest
+        blob.write_bytes(data)
+        pointer = snapshot / name
+        pointer.symlink_to(blob)
+        store.put(
+            "downloaded_file",
+            {
+                "id": "weight-" + str(i),
+                "name": name,
+                "repo": "example/test",
+                "source_revision": REV,
+                "sha256": digest,
+                "status": "downloaded",
+                "local_path": str(pointer),
+                "registered_artifact_id": "model",
+            },
+        )
+    metadata = (
+        {"file_sha256": digests}
+        if fmt == "safetensors"
+        else (
+            {
+                "shards": [
+                    {"path": str(snapshot / n), "size": len(CONTENT) + 1} for n in names
+                ]
+            }
+            if split
+            else {}
+        )
+    )
+    model = store.put(
+        "artifact",
+        {
+            "id": "model",
+            "name": "Fixture",
+            "format": fmt,
+            "source": "huggingface",
+            "repo": "example/test",
+            "source_revision": REV,
+            "local_path": str(
+                snapshot if fmt == "safetensors" else snapshot / names[0]
+            ),
+            "metadata": metadata,
+        },
+    )
+    return store, model, snapshot, names
+
+
+@pytest.mark.parametrize(
+    ("fmt", "split"), [("gguf", False), ("gguf", True), ("safetensors", True)]
+)
+async def test_remove_and_restore_exact_weights_preserves_identity(
+    tmp_path, fmt, split
+):
+    store, model, snapshot, names = inventory(tmp_path, fmt, split=split)
+    config = snapshot / "config.json"
+    config.write_text("{}")
+    deployment = store.put(
+        "deployment",
+        {
+            "id": "saved",
+            "name": "Saved deployment",
+            "state": "STOPPED",
+            "profile_snapshot": {"artifact_id": "model"},
+        },
+    )
+    preview, _, _ = model_storage.plan(store, model)
+    assert preview["deployments"] == ["Saved deployment"]
+    assert model_storage.remove(store, model, preview["token"])["removed"] == len(names)
+    assert config.is_file() and not any((snapshot / name).is_file() for name in names)
+    assert store.get("artifact", "model")["storage_missing"]
+    assert store.get("deployment", "saved") == deployment
+
+    class Jobs:
+        def __init__(self, store):
+            self.store = store
+
+        def progress(self, *args):
+            pass
+
+        async def transfer(
+            self, ident, method, *, filename, cache_dir, repo_id, revision, report
+        ):
+            assert repo_id == "example/test" and revision == REV
+            pointer = snapshot / filename
+            pointer.resolve().write_bytes(CONTENT + bytes([names.index(filename)]))
+            return str(pointer)
+
+    await model_storage.restore(Jobs(store), "job", model)
+    assert not store.get("artifact", "model").get("storage_missing")
+    assert store.get("deployment", "saved") == deployment
+    assert all((snapshot / name).is_file() for name in names)
+    assert all(row["status"] == "downloaded" for row in store.list("downloaded_file"))
+
+
+def test_shared_snapshot_external_models_and_stale_reviews_are_protected(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path)
+    original = snapshot / names[0]
+    preview, _, _ = model_storage.plan(store, model)
+    second = snapshot.parent / ("b" * 40)
+    second.mkdir()
+    link = second / names[0]
+    link.symlink_to(original.resolve())
+    with pytest.raises(ValueError, match="Another snapshot"):
+        model_storage.remove(store, model, preview["token"])
+    link.unlink()
+    store.put(
+        "artifact",
+        {
+            "id": "another",
+            "source": "local",
+            "local_path": str(original),
+        },
+    )
+    with pytest.raises(ValueError, match="still uses"):
+        model_storage.remove(store, model, preview["token"])
+    assert original.is_file()
+
+
+async def test_review_is_read_only_and_remove_requires_same_origin_token(tmp_path):
+    store, _, snapshot, names = inventory(tmp_path)
+    app = create_app(store.root)
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=origin
+    ) as client:
+        root = "/api/models/model/storage/"
+        review = (await client.get(root + "removal")).json()
+        assert review["available"]
+        assert (snapshot / names[0]).is_file()
+        remove = root + "remove?token=" + review["plan"]["token"]
+        assert (await client.post(remove, json={})).status_code == 403
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        headers = {"Origin": origin, "X-Menagerie-Token": token}
+        result = await client.post(remove, json={}, headers=headers)
+        assert result.status_code == 200, result.text
+        assert result.json()["removed"] == 1

@@ -146,7 +146,7 @@ test('installed model details show acquired companions and confirmed deletion', 
     .filter({ hasText: 'example.mmproj' });
   await expect(companion).toContainText('Downloaded');
   await dialog
-    .getByRole('button', { name: 'Delete model', exact: true })
+    .getByRole('button', { name: 'Remove from library', exact: true })
     .click();
   const confirmation = page.getByRole('alertdialog');
   await expect(confirmation).toContainText(
@@ -157,10 +157,10 @@ test('installed model details show acquired companions and confirmed deletion', 
     .click();
   expect(deletes).toBe(0);
   await dialog
-    .getByRole('button', { name: 'Delete model', exact: true })
+    .getByRole('button', { name: 'Remove from library', exact: true })
     .click();
   await confirmation
-    .getByRole('button', { name: 'Delete model', exact: true })
+    .getByRole('button', { name: 'Remove from library', exact: true })
     .click();
   await expect(page.getByText('No models yet', { exact: true })).toBeVisible();
   expect(deletes).toBe(1);
@@ -175,7 +175,7 @@ test('installed model deletion preserves references and reports API rejection', 
   const dialog = page.getByRole('region', { name: 'Installed model details' });
   await dialog.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(
-    dialog.getByRole('button', { name: 'Delete model', exact: true }),
+    dialog.getByRole('button', { name: 'Remove from library', exact: true }),
   ).toBeDisabled();
   await expect(
     dialog.getByText(
@@ -192,17 +192,17 @@ test('installed model deletion preserves references and reports API rejection', 
     }),
   );
   await dialog
-    .getByRole('button', { name: 'Delete model', exact: true })
+    .getByRole('button', { name: 'Remove from library', exact: true })
     .click();
   await page
     .getByRole('alertdialog')
-    .getByRole('button', { name: 'Delete model', exact: true })
+    .getByRole('button', { name: 'Remove from library', exact: true })
     .click();
   await expect(dialog.getByRole('alert')).toContainText(
     'Scheduled configuration still references this record',
   );
   await expect(
-    dialog.getByRole('button', { name: 'Delete model', exact: true }),
+    dialog.getByRole('button', { name: 'Remove from library', exact: true }),
   ).toBeEnabled();
 });
 

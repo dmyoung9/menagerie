@@ -1,3 +1,4 @@
+import { ModelStorageActions } from './ModelStorageActions';
 import { StoragePage } from './StoragePage';
 import {
   clientModelId,
@@ -541,7 +542,6 @@ export function ModelLibrary({
   setQuery,
   create,
   inspect,
-  addFromFile,
   discover,
   removed,
 }: {
@@ -551,7 +551,6 @@ export function ModelLibrary({
   setQuery: (q: string) => void;
   create: (id: string) => void;
   inspect: (title: string, value: Artifact) => void;
-  addFromFile: () => void;
   discover: () => void;
   removed: () => void;
 }) {
@@ -665,10 +664,6 @@ export function ModelLibrary({
           <Button variant="default" type="button" onClick={discover}>
             Discover models
           </Button>
-          <Button variant="outline" type="button" onClick={addFromFile}>
-            <Plus size={16} />
-            Add from File
-          </Button>
         </div>
       </Empty>
     );
@@ -678,7 +673,7 @@ export function ModelLibrary({
     if (
       !(await confirm(
         `Delete “${current.name}” from Installed? Downloaded model and companion files and history will be kept. Models referenced by deployments or pending configuration cannot be deleted.`,
-        'Delete model',
+        'Remove from library',
       ))
     )
       return;
@@ -824,6 +819,9 @@ export function ModelLibrary({
           <div className="catalog-grid">
             {[...groups].map(([key, models]) => {
               const m = models[0];
+              const missing = models.filter(
+                (item) => item.storage_missing?.length,
+              ).length;
               return (
                 <ModelCard
                   key={key}
@@ -838,19 +836,27 @@ export function ModelLibrary({
                       ? chips(m)
                       : [...new Set(models.flatMap(chips))]
                   }
-                  footer={`${models.length} installed variant${models.length === 1 ? '' : 's'}`}
+                  footer={
+                    missing
+                      ? `${missing} of ${models.length} need a download`
+                      : `${models.length} installed variant${models.length === 1 ? '' : 's'}`
+                  }
                 >
                   <div className="actions">
                     <Button
                       variant="outline"
                       type="button"
                       onClick={() =>
-                        models.length === 1
+                        models.length === 1 && !m.storage_missing?.length
                           ? create(m.id)
                           : go('models/installed/' + m.id)
                       }
                     >
-                      {models.length === 1 ? 'Deploy model' : 'Choose variant'}
+                      {models.length === 1
+                        ? m.storage_missing?.length
+                          ? 'Download required'
+                          : 'Deploy model'
+                        : 'Choose variant'}
                     </Button>
                     <Button
                       variant="outline"
@@ -918,12 +924,25 @@ export function ModelLibrary({
                     Explore repository
                   </Button>
                 )}
-                <Button type="button" onClick={() => create(current.id)}>
-                  Deploy model
-                </Button>
+                {current.storage_missing?.length ? (
+                  <Badge variant="secondary">Download required</Badge>
+                ) : (
+                  <Button type="button" onClick={() => create(current.id)}>
+                    Deploy model
+                  </Button>
+                )}
               </>
             }
           />
+          {!!current.storage_missing?.length && (
+            <div className="mb-4">
+              <ModelStorageActions
+                key={current.id}
+                model={current}
+                refresh={removed}
+              />
+            </div>
+          )}
           <Tabs
             label="Model detail sections"
             items={['Overview', 'Files', 'Chat templates', 'Resource history']}
@@ -1091,8 +1110,17 @@ export function ModelLibrary({
                     </Table>
                   </>
                 )}
+                {!current.storage_missing?.length && (
+                  <ModelStorageActions
+                    key={current.id}
+                    model={current}
+                    refresh={removed}
+                  />
+                )}
                 <div className="flex flex-wrap gap-2">
-                  <InspectModel key={current.id} id={current.id} />
+                  {!current.storage_missing?.length && (
+                    <InspectModel key={current.id} id={current.id} />
+                  )}
                   <Button
                     variant="outline"
                     type="button"
@@ -1106,7 +1134,7 @@ export function ModelLibrary({
                     disabled={modelBusy || referenced}
                     onClick={() => void deleteModel()}
                   >
-                    {modelBusy ? 'Deleting…' : 'Delete model'}
+                    {modelBusy ? 'Removing…' : 'Remove from library'}
                   </Button>
                 </div>
                 {referenced && (

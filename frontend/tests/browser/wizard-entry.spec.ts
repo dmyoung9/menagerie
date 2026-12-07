@@ -85,6 +85,9 @@ test('empty library detour retains deployment intent', async ({
     .getByRole('button', { name: 'Return to deployment', exact: true })
     .click();
   await expect(
-    dialogOf(page).getByRole('button', { name: 'Add from file', exact: true }),
+    dialogOf(page).getByRole('button', {
+      name: 'Discover models',
+      exact: true,
+    }),
   ).toBeVisible();
 });

@@ -162,6 +162,7 @@ export type Artifact = {
   discovered_capabilities?: DiscoveredCapabilities;
   template_default?: TemplateSelection | null;
   templates?: TemplateAssetPublic[];
+  storage_missing?: string[];
   companion_files?: {
     name: string;
     size_bytes?: number | null;
@@ -628,7 +629,6 @@ export type ModalState =
   | DeleteModal
   | { type: 'inspect'; title: string; value: unknown }
   | { type: 'model'; title: string; value: Artifact }
-  | { type: 'local-model'; path: string }
   | { type: 'policy' }
   | { type: 'purge'; days: number }
   | { type: 'backup'; path?: string }

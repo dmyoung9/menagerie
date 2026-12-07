@@ -38,6 +38,7 @@ from . import (
     lifecycle,
     manifests,
     model_setup,
+    model_storage,
     native_picker,
     pool_edit,
     runtime_protocol,
@@ -2465,6 +2466,66 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     c=c,
                 )
             return {"deleted": ident, "disk_files_preserved": not remove_files}
+
+    @app.get("/api/models/{ident}/storage/removal")
+    async def model_storage_plan(ident: str):
+        artifact = store.get("artifact", ident)
+        try:
+            plan, _, _ = await asyncio.to_thread(model_storage.plan, store, artifact)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {
+                "available": False,
+                "reason": str(exc)
+                if isinstance(exc, ValueError)
+                else "Managed file state could not be verified.",
+            }
+        return {"available": True, "plan": plan}
+
+    @app.post("/api/models/{ident}/storage/remove")
+    async def remove_model_storage(
+        ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+    ):
+        async with manager.lock:
+            if any(
+                j.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+                for j in store.list("job")
+            ):
+                raise Conflict(
+                    "Wait for active operations before removing model files."
+                )
+            if any(d["state"] in ACTIVE for d in store.list("deployment")):
+                raise Conflict("Unload running models before removing model files.")
+            artifact = store.get("artifact", ident)
+            try:
+                result = await asyncio.to_thread(
+                    model_storage.remove, store, artifact, token
+                )
+            except (OSError, RuntimeError) as exc:
+                raise Conflict(
+                    "The model files are busy or changed. Review them again."
+                ) from exc
+            store.event("model_storage_removed", {"artifact_id": ident, **result})
+            return result
+
+    @app.post("/api/models/{ident}/storage/restore")
+    async def restore_model_storage(ident: str):
+        artifact = store.get("artifact", ident)
+        if not artifact.get("storage_missing"):
+            raise Conflict("This model does not need its files restored.")
+        for job in store.list("job"):
+            if job.get("restore_artifact_id") == ident and job.get("state") in {
+                "QUEUED",
+                "RUNNING",
+                "STOPPING",
+            }:
+                return job
+        return jobs.submit(
+            f"Re-download {artifact['name']}",
+            lambda job: model_storage.restore(jobs, job, artifact),
+            operation="download_files",
+            restore_artifact_id=ident,
+            repo=artifact.get("repo"),
+        )
 
     @app.get("/api/storage")
     async def storage():

@@ -53,3 +53,58 @@ test('storage shows measured usage and clears only a reviewed set of old partial
   await expect(page.getByText('0 MiB', { exact: true })).toBeVisible();
   expect(calls).toBe(1);
 });
+
+test('managed model removal keeps the model and offers a pinned re-download', async ({
+  page,
+  fixture,
+}) => {
+  const model = fixture.registry.models[0];
+  Object.assign(model, { source: 'huggingface', repo: 'example/model' });
+  const token = 'b'.repeat(64);
+  let removes = 0;
+  let restores = 0;
+  await page.route('**/api/models/model/storage/removal', (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        plan: { bytes: 8 * 1024 ** 3, deployments: ['Example idle'], token },
+      },
+    }),
+  );
+  await page.route('**/api/models/model/storage/remove?*', (route) => {
+    removes++;
+    model.storage_missing = ['weight-0'];
+    expect(new URL(route.request().url()).searchParams.get('token')).toBe(
+      token,
+    );
+    return route.fulfill({
+      json: { removed: 1, bytes: 8 * 1024 ** 3, skipped: 0 },
+    });
+  });
+  await page.route('**/api/models/model/storage/restore', (route) => {
+    restores++;
+    return route.fulfill({ json: { id: 'restore-job', state: 'QUEUED' } });
+  });
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  const review = page.getByRole('button', { name: 'Review file removal' });
+  await review.click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Example idle');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(removes).toBe(0);
+  await review.click();
+  await dialog.getByRole('button', { name: 'Remove downloaded files' }).click();
+  await expect(
+    page.getByText('Download required', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Deploy model', exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Re-download model files' }).click();
+  await expect(
+    page.getByText('Re-download queued. Follow its progress in Downloads.'),
+  ).toBeVisible();
+  expect(removes).toBe(1);
+  expect(restores).toBe(1);
+});

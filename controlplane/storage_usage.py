@@ -208,18 +208,13 @@ def partial_plan(root, blocked=()):
     }, candidates
 
 
-def clear_partials(root, expected, blocked=()):
-    if not partial_cleanup_supported():
-        raise ValueError("Partial download cleanup is unavailable on this host")
+def lock_blob(stack, root, repo, name, prior):
+    """Return a managed blobs directory handle while holding the Hub file lock."""
     import fcntl
 
-    plan, candidates = partial_plan(root, blocked)
-    if not hmac.compare_digest(plan["token"], expected):
-        raise ValueError("Storage changed. Review the files again before clearing.")
-    removed = size = 0
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
-    def open_chain(stack, parts):
+    def open_chain(parts):
         descriptor = os.open(root, flags)
         stack.callback(os.close, descriptor)
         device = os.fstat(descriptor).st_dev
@@ -230,45 +225,49 @@ def clear_partials(root, expected, blocked=()):
                 raise OSError("Storage crosses a filesystem boundary")
         return descriptor, device
 
+    folders = ("models", "hf")
+    blobs, device = open_chain((*folders, repo, "blobs"))
+    locks, _ = open_chain((*folders, ".locks", repo))
+    lock_name = name.removesuffix(".incomplete") + ".lock"
+    lock = os.open(
+        lock_name,
+        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+        0o600,
+        dir_fd=locks,
+    )
+    stack.callback(os.close, lock)
+    if not stat.S_ISREG(os.fstat(lock).st_mode):
+        raise OSError("Hub lock is not a regular file")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if not os.path.samestat(
+        os.fstat(lock), os.stat(lock_name, dir_fd=locks, follow_symlinks=False)
+    ):
+        raise OSError("Hub lock changed")
+    info = os.stat(name, dir_fd=blobs, follow_symlinks=False)
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_dev != device
+        or info.st_nlink != 1
+        or _identity(info) != prior
+    ):
+        raise OSError("Managed file changed")
+    return blobs
+
+
+def clear_partials(root, expected, blocked=()):
+    if not partial_cleanup_supported():
+        raise ValueError("Partial download cleanup is unavailable on this host")
+    plan, candidates = partial_plan(root, blocked)
+    if not hmac.compare_digest(plan["token"], expected):
+        raise ValueError("Storage changed. Review the files again before clearing.")
+    removed = size = 0
     for repo, name, prior in candidates:
         try:
             with ExitStack() as stack:
-                folders = ("models", "hf")
-                blobs, device = open_chain(stack, (*folders, repo, "blobs"))
-                locks, _ = open_chain(stack, (*folders, ".locks", repo))
-                lock = os.open(
-                    name.removesuffix(".incomplete") + ".lock",
-                    os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-                    0o600,
-                    dir_fd=locks,
-                )
-                stack.callback(os.close, lock)
-                if not stat.S_ISREG(os.fstat(lock).st_mode):
-                    continue
-                # Same advisory lock as the Hub download client. Do not unlink its
-                # lock file: another process may already have opened that inode.
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if not os.path.samestat(
-                    os.fstat(lock),
-                    os.stat(
-                        name.removesuffix(".incomplete") + ".lock",
-                        dir_fd=locks,
-                        follow_symlinks=False,
-                    ),
-                ):
-                    continue
-                info = os.stat(name, dir_fd=blobs, follow_symlinks=False)
-                if (
-                    not stat.S_ISREG(info.st_mode)
-                    or info.st_dev != device
-                    or info.st_nlink != 1
-                    or _identity(info) != prior
-                ):
-                    continue
+                blobs = lock_blob(stack, root, repo, name, prior)
                 os.unlink(name, dir_fd=blobs)
                 removed += 1
                 size += prior[2]
         except OSError:
-            # A busy, missing, linked or inaccessible file is never forced.
             continue
     return {"removed": removed, "bytes": size, "skipped": len(candidates) - removed}

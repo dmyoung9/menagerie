@@ -112,7 +112,7 @@ export function DeploymentWizard({
   poolId?: string;
   close: () => void;
   created: (row: Deployment) => void;
-  acquireModel: (local: boolean) => void;
+  acquireModel: () => void;
   installEngine: () => void;
   suspended?: boolean;
   workspace?: boolean;
@@ -127,8 +127,11 @@ export function DeploymentWizard({
     if (workspace && !suspended) heading.current?.focus();
   }, [workspace, suspended]);
   const [selected, select] = useState(modelId ?? '');
-  const artifactId = selected || data.models?.[0]?.id || '';
-  const artifact = data.models?.find((row) => row.id === artifactId);
+  const artifactId =
+    selected || data.models?.find((m) => !m.storage_missing?.length)?.id || '';
+  const artifact = data.models?.find(
+    (row) => row.id === artifactId && !row.storage_missing?.length,
+  );
   const [name, setName] = useState<string | null>(null);
   const [customAlias, setCustomAlias] = useState<string | null>(null);
   const [runtimeId, setRuntimeId] = useState('');
@@ -594,11 +597,13 @@ export function DeploymentWizard({
                           Select an installed model
                         </NativeSelectOption>
                       )}
-                      {(data.models || []).map((m) => (
-                        <NativeSelectOption key={m.id} value={m.id}>
-                          {deploymentName(m, [])}
-                        </NativeSelectOption>
-                      ))}
+                      {(data.models || [])
+                        .filter((m) => !m.storage_missing?.length)
+                        .map((m) => (
+                          <NativeSelectOption key={m.id} value={m.id}>
+                            {deploymentName(m, [])}
+                          </NativeSelectOption>
+                        ))}
                     </NativeSelect>
                   </Field>
                   <Field label="Deployment name">
@@ -614,16 +619,9 @@ export function DeploymentWizard({
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => acquireModel(false)}
+                      onClick={acquireModel}
                     >
                       Discover models
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => acquireModel(true)}
-                    >
-                      Add from file
                     </Button>
                   </div>
                 )}

@@ -230,6 +230,7 @@ export const artifact = d.object<T.Artifact>({
   discovered_capabilities: opt(discoveredCapabilities),
   template_default: opt(d.nullable(templateSelection)),
   templates: opt(d.array(templateAssetPublic)),
+  storage_missing: opt(d.array(d.string)),
   companion_files: opt(
     d.array(
       d.object({

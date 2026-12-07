@@ -7,10 +7,9 @@ deployment usage, unattributed usage, and free capacity.
 Select a block/legend to inspect it. Stale telemetry is labeled. GPU process
 attribution is shown only on single-GPU hosts because process samples aggregate devices.
 
-Models supports **Discover** (Hugging Face) and
-**+ Add from File** (host-local GGUF or safetensors). Variant selection requires a
-complete choice; split GGUF shards are registered together. Existing
-files are referenced in place, not copied or uploaded by the browser.
+Use **Models → Discover** to find and download builds from Hugging Face.
+Split GGUF builds are registered together. Previously registered local models
+remain in place and keep their existing deployment settings.
 
 **Settings → Storage** shows file sizes in Menagerie’s model, engine, and
 cache folders and the free space on that drive. This is not an estimate of
@@ -184,3 +183,10 @@ per-request measurements.
 Restoring a session creates an inactive deployment. Restoring an activation creates
 an inactive deployment with new aliases/ports for review. Unrelated historical
 files are not automatically removed. See [backup/recovery](installation.md#upgrade-and-rollback).
+
+On an eligible pinned Hugging Face model, **Models → Installed → Files →
+Review file removal** shows the bytes and affected deployments before
+confirmation. Removing files leaves the model and deployments registered.
+Use **Re-download model files** to restore the same files from the pinned
+revision. File removal is unavailable for externally registered files, cache
+layouts Menagerie cannot verify, and hosts without supported file locking.

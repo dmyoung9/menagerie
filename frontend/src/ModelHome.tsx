@@ -1,11 +1,4 @@
-import {
-  ArrowRight,
-  ArrowUpRight,
-  Compass,
-  FolderOpen,
-  Link2,
-  Server,
-} from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Compass, Link2, Server } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -27,7 +20,6 @@ export function ModelHome({
   pendingDownload,
   actions,
   connect,
-  addFile,
   discover,
   deploy,
 }: {
@@ -37,7 +29,6 @@ export function ModelHome({
   pendingDownload?: Job;
   actions: DeploymentActions;
   connect: (id?: string) => void;
-  addFile: () => void;
   discover: () => void;
   deploy: () => void;
 }) {
@@ -124,9 +115,6 @@ export function ModelHome({
                   onClick={discover}
                 >
                   <Compass data-icon="inline-start" /> Discover models
-                </Button>
-                <Button variant="outline" onClick={addFile}>
-                  <FolderOpen data-icon="inline-start" /> Add from File
                 </Button>
               </>
             )}
