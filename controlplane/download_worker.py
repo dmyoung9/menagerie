@@ -108,9 +108,17 @@ async def run_transfer(method, options, report, *, target=_download_child):
         read.close()
         if process.is_alive():
             process.terminate()
-            process.join(timeout=0.2)
-            if process.is_alive():
-                process.kill()
+            # A slow teardown must not block the dashboard event loop.
+            deadline = asyncio.get_running_loop().time() + 0.2
+            try:
+                while process.is_alive():
+                    remaining = deadline - asyncio.get_running_loop().time()
+                    if remaining <= 0:
+                        break
+                    await asyncio.sleep(min(remaining, 0.05))
+            finally:
+                if process.is_alive():
+                    process.kill()
             while process.is_alive():
                 await asyncio.sleep(0.05)
         process.join()

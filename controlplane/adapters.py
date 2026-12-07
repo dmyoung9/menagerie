@@ -615,8 +615,15 @@ def runtime_observation(properties):
     }
 
 
-def inspect_artifact(path, checksum=False, progress=None):
-    """Inspect an artifact, optionally reporting aggregate bytes hashed."""
+def inspect_artifact(path, checksum=False, progress=None, *, hash_file=None):
+    """Inspect with measured progress or reuse hashes from a verified acquisition."""
+    if progress is not None and hash_file is not None:
+        raise ValueError("Inspection cannot report bytes read for reused hashes")
+
+    def hash_artifact_file(file, advance):
+        if hash_file is not None:
+            return hash_file(file)
+        return file_hash(file, advance) if progress is not None else file_hash(file)
 
     def tracker(total):
         done = 0
@@ -658,7 +665,7 @@ def inspect_artifact(path, checksum=False, progress=None):
         manifest = {}
         if checksum:
             advance = tracker(size)
-            manifest = {str(f.relative_to(p)): file_hash(f, advance) for f in contents}
+            manifest = {str(f.relative_to(p)): hash_artifact_file(f, advance) for f in contents}
         digest = (
             hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
             if manifest
@@ -680,7 +687,7 @@ def inspect_artifact(path, checksum=False, progress=None):
         "name": Path(path).stem,
         "format": "gguf",
         "size_bytes": size,
-        "sha256": file_hash(p, tracker(size)) if checksum else None,
+        "sha256": hash_artifact_file(p, tracker(size)) if checksum else None,
         "architecture": metadata.get("general.architecture"),
         "quantization": str(metadata.get("general.file_type", "unknown")),
         "metadata": metadata,
