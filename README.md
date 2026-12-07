@@ -41,7 +41,9 @@ small starter-model option. After saving and loading a deployment, send a test
 prompt there without installing a separate client. Existing local models work too.
 
 1. **Models → Discover:** search Hugging Face, choose a variant, and download.
-   **+ Add from File** also accepts existing local GGUF files or safetensors folders.
+   **+ Add from File** accepts an existing GGUF file or Safetensors model folder.
+   On a supported desktop, browse with the system picker from the local dashboard.
+   For remote or headless use, enter the path on the Menagerie host. Files stay in place.
 2. Create a deployment and add the model. Install an engine from its configuration
    or **Settings → Engines**: llama.cpp for GGUF, vLLM for supported safetensors,
    or another compatible build registered with the same adapter. Model names do not

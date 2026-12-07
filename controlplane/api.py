@@ -29,6 +29,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from . import (
     adapters,
@@ -37,6 +38,7 @@ from . import (
     lifecycle,
     manifests,
     model_setup,
+    native_picker,
     pool_edit,
     runtime_protocol,
     templates,
@@ -183,6 +185,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
     jobs = Jobs(manager)
     csrf = secrets.token_urlsafe(32)
+    picker_lock = asyncio.Lock()
     runtime_schema_tasks = {}
     current_stream_timings = {}
 
@@ -1236,6 +1239,71 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     c,
                 )
             return {"deleted": unit["name"], "members": [m["name"] for m in members]}
+
+    @app.post("/api/models/local/pick")
+    async def pick_local_model(
+        request: Request, kind: Literal["file", "directory", "model"]
+    ):
+        # This opens GUI on the daemon host. Token and same-origin middleware
+        # still apply; the peer, listener, Host, and browser Origin must also
+        # describe a direct local dashboard request, not the LAN listener.
+        server, port = request.scope.get("server") or (None, None)
+        peer = request.client
+        origin = request.headers.get("origin")
+        page = urlsplit(origin or "")
+        if (
+            server not in {"127.0.0.1", "::1"}
+            or not peer
+            or peer.host not in {"127.0.0.1", "::1"}
+            or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or (request.url.port or 80) != port
+            or page.scheme != "http"
+            or page.netloc != request.headers.get("host")
+            or any(
+                header.startswith("x-forwarded-") or header == "forwarded"
+                for header in request.headers
+            )
+        ):
+            raise HTTPException(403, "The system picker requires the local dashboard")
+        if picker_lock.locked():
+            raise HTTPException(
+                409, "Close the open system picker before opening another"
+            )
+
+        async with picker_lock:
+            try:
+                # Consume the small POST body before waiting for disconnect;
+                # only this task reads ASGI receive while the picker is open.
+                await request.body()
+            except ClientDisconnect:
+                return {"path": None}
+            initial = None
+            if kind == "model":
+                initial = store.root / "models"
+                initial.mkdir(mode=0o700, exist_ok=True)
+            monitor = asyncio.create_task(request.receive())
+            picker = asyncio.create_task(
+                native_picker.choose_model_path(kind, initial)
+                if initial is not None
+                else native_picker.choose_model_path(kind)
+            )
+            try:
+                done, _ = await asyncio.wait(
+                    {picker, monitor}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if monitor in done:
+                    # The body was consumed, so the next ASGI event is the
+                    # browser closing/aborting the request.
+                    monitor.result()
+                    return {"path": None}
+                return {"path": picker.result()}
+            except native_picker.PickerUnavailable as exc:
+                raise HTTPException(503, str(exc)) from exc
+            finally:
+                monitor.cancel()
+                if not picker.done():
+                    picker.cancel()
+                await asyncio.gather(monitor, picker, return_exceptions=True)
 
     @app.post("/api/models/local")
     async def add_local_model(request: Request):
