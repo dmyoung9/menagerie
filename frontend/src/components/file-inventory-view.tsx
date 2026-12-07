@@ -132,7 +132,7 @@ export function FileEntriesTable<K extends string>({
     <FileInventoryTable label={label}>
       <TableHeader>
         <TableRow>
-          <TableHead className="w-10 min-w-10">
+          <TableHead className="w-10 min-w-10 px-0 text-center">
             <Checkbox
               aria-label="Select all visible files"
               checked={selection.checked}
@@ -209,7 +209,7 @@ export function FileEntryRow({
       data-state={selection?.checked ? 'selected' : undefined}
       className={secondary ? 'bg-muted/20 text-muted-foreground' : undefined}
     >
-      <TableCell>
+      <TableCell className="px-0 text-center">
         {selection && (
           <Checkbox
             aria-label={selection.label}

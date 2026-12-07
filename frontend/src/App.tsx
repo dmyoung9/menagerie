@@ -1216,6 +1216,16 @@ export default function App() {
                       repo={repo}
                       revision={repoRevision}
                       returnTo={repoReturnTo}
+                      host={host}
+                      settings={status?.settings}
+                      partialOffloadSupported={
+                        data.runtimes.some(
+                          (runtime) =>
+                            runtime.engine === 'llama.cpp' &&
+                            !!runtime.capabilities?.schema?.['gpu-layers'] &&
+                            !runtime.capabilities.schema['gpu-layers'].cpu_only,
+                        ) || undefined
+                      }
                       jobs={jobs}
                       initialSection={
                         hashQuery.view === 'about' ? 'About' : 'Files'

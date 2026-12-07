@@ -40,7 +40,13 @@ export interface GroupRow {
   downloaded_count: number;
   failed_count: number;
   downloading_count: number;
-  files: { name: string; size: number | null; status: string }[];
+  available_locally: boolean;
+  files: {
+    name: string;
+    size: number | null;
+    status: string;
+    available_locally: boolean;
+  }[];
 }
 
 /**
@@ -171,8 +177,10 @@ const TYPE_ORDER: Record<string, number> = {
  * required files (null if any member has an unknown size). */
 export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
   const sizeBy = new Map<string, number | null>();
+  const localAliases = new Set<string>();
   for (const f of manifest.files) {
     sizeBy.set(f.name, f.size);
+    if (f.available_locally) localAliases.add(f.name);
   }
   return manifest.groups.map((group) => {
     let size: number | null = null;
@@ -186,11 +194,19 @@ export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
       size = (size || 0) + s;
     }
     if (unknown) size = null;
-    const files = group.required.map((name) => ({
-      name,
-      size: sizeBy.get(name) ?? null,
-      status: group.local_status[name] || 'not_downloaded',
-    }));
+    const files = group.required.map((name) => {
+      const status = group.local_status[name] || 'not_downloaded';
+      return {
+        name,
+        size: sizeBy.get(name) ?? null,
+        status,
+        available_locally: status === 'downloaded' || localAliases.has(name),
+      };
+    });
+    const available_locally =
+      files.length > 0 && files.every((file) => file.available_locally);
+    const showAsDownloaded =
+      available_locally && !group.downloading_count && !group.failed_count;
     return {
       id: group.id,
       name: group.name,
@@ -200,8 +216,9 @@ export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
       type: groupType(group),
       quantization: groupQuantization(group),
       size,
-      statusBucket: groupStatusBucket(group),
-      statusLabel: groupStatusLabel(group),
+      statusBucket: showAsDownloaded ? 'downloaded' : groupStatusBucket(group),
+      statusLabel: showAsDownloaded ? 'Downloaded' : groupStatusLabel(group),
+      available_locally,
       local_status: group.local_status,
       downloaded_count: group.downloaded_count,
       failed_count: group.failed_count,

@@ -7,6 +7,14 @@ import {
 } from '@/components/file-inventory-view';
 import { TableCell, TableRow } from '@/components/ui/table';
 import {
+  RepositoryFitBadge,
+  RepositoryFitLegend,
+} from '@/components/repository-fit-badge';
+import {
+  repositoryProjectorDependencies,
+  repositoryWeightFit,
+} from '@/variant-fit';
+import {
   buildRepositoryFileTree,
   flattenRepositoryFileTree,
 } from '@/repository-file-tree';
@@ -19,13 +27,16 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import {
   Download,
   CircleCheck,
   ChevronRight,
   ChevronDown,
+  File,
   Folder,
+  FolderOpen,
   Info,
   RefreshCw,
 } from 'lucide-react';
@@ -66,7 +77,13 @@ import {
 } from '@/repository-model';
 import { repositoryManifest, repositoryReadme } from '@/contracts';
 import { api, message, readApi, Tabs, waitForToken } from '@/ui';
-import type { Job, RepositoryManifest, RepositoryReadme } from '@/types';
+import type {
+  HostSettings,
+  HostSnapshot,
+  Job,
+  RepositoryManifest,
+  RepositoryReadme,
+} from '@/types';
 import { go } from '@/navigation';
 
 interface RepositoryPageProps {
@@ -78,6 +95,12 @@ interface RepositoryPageProps {
   returnTo?: string;
   /** Running jobs, used to surface the in-flight acquisition for this repo. */
   jobs?: Job[];
+  host?: HostSnapshot;
+  settings?: Pick<
+    HostSettings,
+    'gpu_headroom_mib' | 'ram_headroom_mib' | 'sample_seconds'
+  >;
+  partialOffloadSupported?: boolean;
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
   refreshJobs?: () => void;
@@ -87,6 +110,41 @@ interface RepositoryPageProps {
 
 function repositoryRepoPath(repo: string) {
   return 'models/repo/' + repo;
+}
+
+/** Only the name column expresses folder depth; action columns stay fixed. */
+function FileTreeName({
+  depth,
+  children,
+}: {
+  depth: number;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="relative min-w-0"
+      style={{
+        marginInlineStart: `calc(${Math.min(depth, 5)} * clamp(0.75rem, 3vw, 1.125rem))`,
+      }}
+    >
+      {depth > 0 && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -start-2.5 -top-2 h-[calc(50%+0.5rem)] w-2.5 rounded-es-sm border-b border-s border-muted-foreground/50"
+        />
+      )}
+      {children}
+    </div>
+  );
+}
+
+function FileTreeIcon() {
+  return (
+    <File
+      className="size-3.5 shrink-0 text-muted-foreground"
+      aria-hidden="true"
+    />
+  );
 }
 
 const SafeMarkdownArticle = lazy(() =>
@@ -99,6 +157,9 @@ export function RepositoryPage({
   repo,
   revision = '',
   returnTo,
+  host,
+  settings,
+  partialOffloadSupported,
   jobs = [],
   onJobFinished,
   refreshJobs,
@@ -298,6 +359,31 @@ export function RepositoryPage({
     () => (manifest ? buildGroupRows(manifest) : []),
     [manifest],
   );
+  const estimates = useMemo(() => {
+    const dependencies = repositoryProjectorDependencies(rows);
+    const options = {
+      gpuHeadroomMiB: settings?.gpu_headroom_mib,
+      ramHeadroomMiB: settings?.ram_headroom_mib,
+      sampleSeconds: settings?.sample_seconds,
+      partialOffloadSupported,
+    };
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        repositoryWeightFit(row, dependencies, host, options),
+      ]),
+    );
+  }, [
+    rows,
+    host,
+    settings?.gpu_headroom_mib,
+    settings?.ram_headroom_mib,
+    settings?.sample_seconds,
+    partialOffloadSupported,
+  ]);
+  const showFit = [...estimates.values()].some(
+    ({ kind }) => kind === 'fits' || kind === 'offload' || kind === 'exceeds',
+  );
   const filtered = useMemo(
     () => filterGroupRows(rows, filters),
     [rows, filters],
@@ -415,13 +501,15 @@ export function RepositoryPage({
       });
   }
 
-  function downloaded(status: string) {
-    return status === 'downloaded' ? (
-      <span className="inline-flex" title="Downloaded">
+  function downloaded(exact: boolean, available = false) {
+    if (!exact && !available) return null;
+    const label = exact ? 'Downloaded' : 'Available locally';
+    return (
+      <span className="inline-flex" title={label}>
         <CircleCheck className="size-4 text-emerald-400" aria-hidden="true" />
-        <span className="sr-only">Downloaded</span>
+        <span className="sr-only">{label}</span>
       </span>
-    ) : null;
+    );
   }
 
   /** Click a column header: re-sort by that column, or flip direction on repeat. */
@@ -641,6 +729,7 @@ export function RepositoryPage({
                   slowly.
                 </p>
               )}
+              {showFit && <RepositoryFitLegend />}
               {summary && (
                 <InventorySelectionBar
                   summary={
@@ -703,45 +792,52 @@ export function RepositoryPage({
                   </TableRow>
                 )}
                 {visibleNodes.map(({ node, depth }) => {
-                  const indent = Math.min(depth, 5);
                   if (node.kind === 'folder') {
                     const open = expandedPaths.has(node.path);
                     return (
-                      <TableRow key={node.key}>
-                        <TableCell />
+                      <TableRow key={node.key} className="bg-muted/35">
+                        <TableCell className="px-0" />
                         <TableCell colSpan={6}>
-                          <button
-                            type="button"
-                            className="flex w-fit max-w-full items-center gap-1.5 rounded-sm py-1 font-medium"
-                            style={{ marginInlineStart: indent * 16 }}
-                            title={node.path}
-                            aria-label={
-                              (open ? 'Collapse ' : 'Expand ') + node.path
-                            }
-                            aria-expanded={open}
-                            onClick={() =>
-                              setFolderOverrides((prev) =>
-                                new Map(prev).set(node.path, !open),
-                              )
-                            }
-                          >
-                            {open ? (
-                              <ChevronDown
-                                className="size-3.5"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <ChevronRight
-                                className="size-3.5"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <Folder
-                              className="size-4 text-muted-foreground"
-                              aria-hidden="true"
-                            />
-                            <span className="break-all">{node.name}</span>
-                          </button>
+                          <FileTreeName depth={depth}>
+                            <button
+                              type="button"
+                              className="flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-sm text-left font-semibold text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                              title={node.path}
+                              aria-label={
+                                (open ? 'Collapse ' : 'Expand ') + node.path
+                              }
+                              aria-expanded={open}
+                              onClick={() =>
+                                setFolderOverrides((prev) =>
+                                  new Map(prev).set(node.path, !open),
+                                )
+                              }
+                            >
+                              {open ? (
+                                <ChevronDown
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <ChevronRight
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {open ? (
+                                <FolderOpen
+                                  className="size-4 shrink-0 fill-primary/20 text-primary"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Folder
+                                  className="size-4 shrink-0 fill-primary/20 text-primary"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="break-all">{node.name}</span>
+                            </button>
+                          </FileTreeName>
                         </TableCell>
                       </TableRow>
                     );
@@ -760,11 +856,11 @@ export function RepositoryPage({
                           onChange: () => toggleSelected(row.id),
                         }}
                         name={
-                          <div style={{ paddingInlineStart: indent * 16 }}>
+                          <FileTreeName depth={depth}>
                             {isRowBundle ? (
                               <button
                                 type="button"
-                                className="flex flex-wrap items-center gap-1"
+                                className="flex min-h-7 items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 onClick={() =>
                                   setExpanded((prev) =>
                                     prev === row.id ? null : row.id,
@@ -779,41 +875,57 @@ export function RepositoryPage({
                               >
                                 {isExpanded ? (
                                   <ChevronDown
-                                    className="size-3.5"
+                                    className="size-3.5 shrink-0"
                                     aria-hidden="true"
                                   />
                                 ) : (
                                   <ChevronRight
-                                    className="size-3.5"
+                                    className="size-3.5 shrink-0"
                                     aria-hidden="true"
                                   />
                                 )}
-                                <strong>{node.name}</strong>
-                                <span className="text-muted-foreground">
+                                <FileTreeIcon />
+                                <strong className="min-w-0 [overflow-wrap:anywhere]">
+                                  {node.name}
+                                </strong>
+                                <span className="shrink-0 text-muted-foreground">
                                   · {row.count} files
                                 </span>
                               </button>
                             ) : (
-                              <strong title={node.path}>{node.name}</strong>
+                              <span className="flex items-center gap-1.5">
+                                <span
+                                  className="w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <FileTreeIcon />
+                                <strong
+                                  className="min-w-0 [overflow-wrap:anywhere]"
+                                  title={node.path}
+                                >
+                                  {node.name}
+                                </strong>
+                              </span>
                             )}
                             {isRowBundle && !row.complete && (
                               <p className="text-xs text-destructive">
                                 Incomplete model bundle
                               </p>
                             )}
-                          </div>
+                          </FileTreeName>
                         }
                         role={row.type}
                         quant={
-                          row.quantization === 'Unknown'
-                            ? '—'
-                            : row.quantization
+                          <RepositoryFitBadge
+                            quant={row.quantization}
+                            estimate={estimates.get(row.id)?.kind}
+                            reason={estimates.get(row.id)?.reason}
+                          />
                         }
                         size={row.size === null ? '—' : bytes(row.size)}
                         downloaded={downloaded(
-                          row.count > 0 && row.downloaded_count === row.count
-                            ? 'downloaded'
-                            : '',
+                          row.count > 0 && row.downloaded_count === row.count,
+                          row.available_locally,
                         )}
                         actions={
                           row.downloaded_count < row.count &&
@@ -823,7 +935,11 @@ export function RepositoryPage({
                               variant="outline"
                               size="icon-sm"
                               aria-label={'Download ' + row.name}
-                              title={'Download ' + row.name}
+                              title={
+                                row.available_locally
+                                  ? 'Download this repository path'
+                                  : 'Download ' + row.name
+                              }
                               onClick={() => downloadSelected([row.id])}
                             >
                               <Download />
@@ -838,14 +954,21 @@ export function RepositoryPage({
                             key={f.name}
                             secondary
                             name={
-                              <span
-                                className="text-xs"
-                                style={{
-                                  paddingInlineStart: (indent + 1) * 16,
-                                }}
-                              >
-                                {f.name}
-                              </span>
+                              <FileTreeName depth={depth + 1}>
+                                <span className="flex items-center gap-1.5">
+                                  <span
+                                    className="w-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <FileTreeIcon />
+                                  <span
+                                    className="min-w-0 [overflow-wrap:anywhere]"
+                                    title={f.name}
+                                  >
+                                    {f.name}
+                                  </span>
+                                </span>
+                              </FileTreeName>
                             }
                             role={classifyFileName(f.name)}
                             quant={
@@ -854,7 +977,10 @@ export function RepositoryPage({
                                 : row.quantization
                             }
                             size={f.size === null ? '—' : bytes(f.size)}
-                            downloaded={downloaded(f.status)}
+                            downloaded={downloaded(
+                              f.status === 'downloaded',
+                              f.available_locally,
+                            )}
                           />
                         ))}
                     </Fragment>

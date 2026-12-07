@@ -604,3 +604,66 @@ test('repository selection actions remain visible when scrolling a long file lis
     bar.getByRole('button', { name: 'Clear selection' }),
   ).toBeVisible();
 });
+
+test('confirmed identical model files share a local check without hiding either repository path', async ({
+  page,
+  fixture,
+}) => {
+  await page.goto('/#/models/repo/fixture/matching-downloads?revision=main');
+  const table = page.getByRole('table', { name: 'Repository files' });
+  const root = table.getByRole('row').filter({ hasText: 'mtp-fixture.gguf' });
+  const direct = table
+    .getByRole('row')
+    .filter({ hasText: 'mtp-fixture-Q8_0.gguf' });
+  const other = table
+    .getByRole('row')
+    .filter({ hasText: 'mtp-different.gguf' });
+  await table.getByRole('button', { name: 'Expand MTP', exact: true }).click();
+  await expect(
+    root.getByText('Available locally', { exact: true }),
+  ).toHaveCount(1);
+  await expect(direct.getByText('Downloaded', { exact: true })).toHaveCount(1);
+  await expect(other.getByText(/^(Available locally|Downloaded)$/)).toHaveCount(
+    0,
+  );
+  await page
+    .getByRole('combobox', { name: 'Local status' })
+    .selectOption({ label: 'Downloaded' });
+  await expect(root).toBeVisible();
+  await expect(direct).toBeVisible();
+  await expect(other).toHaveCount(0);
+  await root
+    .getByRole('button', { name: 'Download mtp-fixture.gguf', exact: true })
+    .click();
+  await expect
+    .poll(
+      () => fixture.writes.find((w) => w.path === '/api/downloads/files')?.body,
+    )
+    .toMatchObject({ selected: ['mtp-fixture.gguf'] });
+});
+
+test('model weight quant cells show actionable memory estimates without rating projectors', async ({
+  page,
+}) => {
+  await page.goto('/#/models/repo/fixture/fit-estimates?revision=main');
+  const table = page.getByRole('table', { name: 'Repository files' });
+  const forFile = (file: string) =>
+    table.getByRole('row').filter({ hasText: file });
+  await expect(
+    forFile('fixture-Q4_0.gguf').getByTitle(/^Likely GPU fit/),
+  ).toBeVisible();
+  await expect(
+    forFile('fixture-Q6_K.gguf').getByTitle(/^Likely partial offload/),
+  ).toBeVisible();
+  await expect(
+    forFile('fixture-Q8_0.gguf').getByTitle(/^Unlikely to fit/),
+  ).toBeVisible();
+  await expect(
+    forFile('mmproj-F16.gguf').getByTitle(/(GPU fit|offload|fit)/),
+  ).toHaveCount(0);
+  await expect(
+    forFile('fixture-Q8_0.gguf').getByRole('button', {
+      name: 'Download fixture-Q8_0.gguf',
+    }),
+  ).toBeEnabled();
+});

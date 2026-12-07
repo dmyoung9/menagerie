@@ -399,3 +399,30 @@ test('status bucket and label for a partially downloaded bundle', () => {
     'Model weights',
   );
 });
+
+test('verified alias bytes appear downloaded without changing exact-path acquisition', () => {
+  const alias = 'mmproj-00001.gguf';
+  const sample = {
+    ...manifest,
+    files: manifest.files.map((file) =>
+      file.name === alias ? { ...file, available_locally: true } : file,
+    ),
+  };
+  const rows = filterGroupRows(buildGroupRows(sample), {
+    search: '',
+    type: 'all',
+    quantization: 'all',
+    status: 'downloaded',
+  });
+  const row = rows.find((candidate) =>
+    candidate.files.some((file) => file.name === alias),
+  );
+  assert.equal(row?.available_locally, true);
+  assert.deepEqual(row?.files[0], {
+    name: alias,
+    size: 800,
+    status: 'not_downloaded',
+    available_locally: true,
+  });
+  assert.equal(summaryFor(sample, [alias]).toDownload, 1);
+});

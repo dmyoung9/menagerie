@@ -825,6 +825,7 @@ const manifestFile = d.object<T.ManifestFile>({
   size: d.nullable(d.number),
   sha256: maybeString,
   status: acquisitionStatus,
+  available_locally: opt(d.boolean),
   local_path: opt(d.nullable(d.string)),
   error: opt(d.nullable(d.string)),
 });

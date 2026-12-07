@@ -681,6 +681,8 @@ export type ManifestFile = {
   size: number | null;
   sha256?: string | null;
   status: AcquisitionStatus;
+  /** Identical bytes are available via another path at this revision. */
+  available_locally?: boolean;
   local_path?: string | null;
   error?: string | null;
 };
