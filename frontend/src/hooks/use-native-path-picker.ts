@@ -14,14 +14,20 @@ export function useNativePathPicker() {
     ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
   useEffect(() => () => request.current?.abort(), []);
 
-  async function pick(kind: PickerKind, selected: (path: string) => void) {
+  async function pick(
+    kind: PickerKind,
+    selected: (path: string) => void,
+    modelId?: string,
+  ) {
     if (!local || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setPicking(true);
     setError('');
     try {
-      const endpoint = '/api/models/local/pick?kind=' + kind;
+      const query = new URLSearchParams({ kind });
+      if (kind === 'companion' && modelId) query.set('model_id', modelId);
+      const endpoint = '/api/models/local/pick?' + query.toString();
       const result = pickedPath(
         await api(endpoint, {}, controller.signal),
         endpoint,

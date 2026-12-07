@@ -43,7 +43,7 @@ def main():
 
     subscription = subscribe(request)
     try:
-        folder = os.fsencode(sys.argv[1]) + b"\0"
+        folder = os.fsencode(sys.argv[2]) + b"\0"
         (actual,) = connection.call_sync(
             name,
             "/org/freedesktop/portal/desktop",
@@ -53,7 +53,7 @@ def main():
                 "(ssa{sv})",
                 (
                     "",
-                    "Add from File",
+                    sys.argv[1],
                     {
                         "handle_token": GLib.Variant("s", token),
                         "current_folder": GLib.Variant("ay", list(folder)),

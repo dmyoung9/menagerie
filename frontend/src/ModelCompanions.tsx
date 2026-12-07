@@ -86,6 +86,7 @@ export function ModelCompanions({
               label="Projector file path"
               browseLabel="Browse for projector"
               kind="companion"
+              modelId={model?.id}
               value={projector}
               placeholder="/path/to/mmproj.gguf"
               change={(path) => {
@@ -165,6 +166,7 @@ export function ModelCompanions({
                 label="MTP head file path"
                 browseLabel="Browse for MTP head"
                 kind="companion"
+                modelId={model?.id}
                 value={path}
                 change={(path) =>
                   change({

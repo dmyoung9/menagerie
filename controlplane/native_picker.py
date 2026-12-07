@@ -50,7 +50,11 @@ def picker_command(kind: PickerKind, initial: Path | None = None):
                 title,
                 "--getexistingdirectory" if folder else "--getopenfilename",
                 str(initial or Path.home()),
-                *(["*.gguf *.GGUF|GGUF weights"] if kind in {"file", "companion"} else []),
+                *(
+                    ["*.gguf *.GGUF|GGUF weights"]
+                    if kind in {"file", "companion"}
+                    else []
+                ),
             ]
     if os.name == "nt":
         command = (
@@ -165,7 +169,8 @@ def _model_selection(path):
 
 async def choose_model_path(kind: PickerKind, initial: Path | None = None):
     portal = (
-        kind == "model"
+        kind in {"model", "companion", "executable"}
+        and initial is not None
         and sys.platform.startswith("linux")
         and os.environ.get("DBUS_SESSION_BUS_ADDRESS")
         and Path("/usr/bin/python3").is_file()
@@ -176,6 +181,7 @@ async def choose_model_path(kind: PickerKind, initial: Path | None = None):
                 "/usr/bin/python3",
                 "-I",
                 str(Path(__file__).with_name("portal_picker.py")),
+                _TITLES[kind],
                 str(initial),
             ],
             portal=True,

@@ -121,8 +121,10 @@ test('projector and external draft pickers update only the deployment draft', as
   const projector = '/models/vision projector.gguf';
   const draft = '/models/speculative draft.gguf';
   let picks = 0;
-  await page.route('**/api/models/local/pick?kind=companion', (route) =>
-    route.fulfill({ json: { path: ++picks === 1 ? projector : draft } }),
+  await page.route(
+    '**/api/models/local/pick?kind=companion&model_id=model',
+    (route) =>
+      route.fulfill({ json: { path: ++picks === 1 ? projector : draft } }),
   );
   Object.assign(fixture.registry.runtimes[0].capabilities!.schema!, {
     mmproj: { type: 'string' },

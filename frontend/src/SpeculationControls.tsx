@@ -142,6 +142,7 @@ export function SpeculationControls({
               label="Draft file path"
               browseLabel="Browse for draft model"
               kind="companion"
+              modelId={model?.id}
               value={path}
               placeholder="/path/to/draft.gguf"
               change={setPath}

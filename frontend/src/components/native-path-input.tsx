@@ -12,6 +12,7 @@ export function NativePathInput({
   label,
   browseLabel,
   kind,
+  modelId,
   value,
   change,
   placeholder,
@@ -21,6 +22,7 @@ export function NativePathInput({
   label: string;
   browseLabel: string;
   kind: PickerKind;
+  modelId?: string;
   value: string;
   change: (path: string) => void;
   placeholder?: string;
@@ -57,7 +59,9 @@ export function NativePathInput({
             size="sm"
             aria-label={browseLabel}
             aria-busy={picking}
-            onClick={() => void pick(kind, (path) => update.current(path))}
+            onClick={() =>
+              void pick(kind, (path) => update.current(path), modelId)
+            }
             disabled={disabled || picking}
           >
             <FolderOpen data-icon="inline-start" />

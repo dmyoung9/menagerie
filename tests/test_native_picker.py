@@ -271,7 +271,10 @@ def test_one_model_picker_normalizes_safetensors_weights_and_config(tmp_path):
     assert native_picker._model_selection(snapshot) == snapshot
 
 
-async def test_model_picker_uses_desktop_portal_when_available(tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind", ["model", "companion", "executable"])
+async def test_picker_uses_desktop_portal_with_starting_folder(
+    tmp_path, monkeypatch, kind
+):
     if (
         not native_picker.sys.platform.startswith("linux")
         or not native_picker.Path("/usr/bin/python3").is_file()
@@ -279,16 +282,16 @@ async def test_model_picker_uses_desktop_portal_when_available(tmp_path, monkeyp
         pytest.skip("Linux system Python required")
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "test")
     path = tmp_path / "Example.GGUF"
-    path.touch()
+    path.touch(mode=0o755)
 
     async def run(command, initial=None, portal=False):
         import json
 
-        assert portal and command[-1] == str(tmp_path)
+        assert portal and command[-2:] == [native_picker._TITLES[kind], str(tmp_path)]
         return 0, json.dumps(str(path)).encode()
 
     monkeypatch.setattr(native_picker, "_run_picker", run)
-    assert await native_picker.choose_model_path("model", tmp_path) == str(path)
+    assert await native_picker.choose_model_path(kind, tmp_path) == str(path)
 
 
 async def test_companion_and_native_executable_use_existing_picker_boundary(
@@ -296,27 +299,56 @@ async def test_companion_and_native_executable_use_existing_picker_boundary(
 ):
     calls = []
 
-    async def pick(kind):
-        calls.append(kind)
+    async def pick(kind, initial):
+        calls.append((kind, initial))
         return str(tmp_path / kind)
 
     monkeypatch.setattr(native_picker, "choose_model_path", pick)
     app = create_app(tmp_path / "state")
+    gguf_dir = tmp_path / "weights"
+    gguf_dir.mkdir()
+    gguf = gguf_dir / "example.gguf"
+    gguf.touch()
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    for ident, path in {
+        "gguf": gguf,
+        "snapshot": snapshot,
+        "missing": gguf_dir / "missing.gguf",
+    }.items():
+        app.state.store.put("artifact", {"id": ident, "local_path": str(path)})
     local = "http://127.0.0.1:8017"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=local
     ) as client:
         token = (await client.get("/api/status")).json()["csrf_token"]
         headers = {"X-Menagerie-Token": token, "Origin": local}
-        for kind in ("companion", "executable"):
+        for kind, model_id in (
+            ("companion", "gguf"),
+            ("companion", "snapshot"),
+            ("companion", "missing"),
+            ("companion", "unknown"),
+            ("companion", None),
+            ("executable", "gguf"),
+        ):
             endpoint = f"/api/models/local/pick?kind={kind}"
+            if model_id:
+                endpoint += f"&model_id={model_id}"
             assert (await client.post(endpoint, json={})).status_code == 403
             assert (await client.post(endpoint, headers=headers, json={})).json() == {
                 "path": str(tmp_path / kind)
             }
         assert not app.state.store.list("job")
         assert not app.state.store.list("runtime")
-    assert calls == ["companion", "executable"]
+    assert calls == [
+        ("companion", gguf_dir),
+        ("companion", snapshot),
+        ("companion", app.state.store.root / "models"),
+        ("companion", app.state.store.root / "models"),
+        ("companion", app.state.store.root / "models"),
+        ("executable", app.state.store.root / "engines"),
+    ]
+    assert (app.state.store.root / "engines").is_dir()
 
 
 def test_picker_accepts_only_expected_companion_or_executable(tmp_path):
