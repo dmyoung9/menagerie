@@ -1,5 +1,7 @@
 import asyncio
+import multiprocessing as mp
 import os
+import signal
 import time
 from pathlib import Path
 
@@ -197,3 +199,38 @@ async def test_stopped_file_selection_preserves_previous_verified_files(
         assert files["engine.gguf"]["status"] == "failed"  # eligible for explicit retry
         assert not store.list("artifact")
     await app.state.manager.close()
+
+
+def slow_termination_fixture(pipe, _method, _options):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    pipe.send(("progress", {}))
+    while True:
+        time.sleep(0.025)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows terminates directly")
+async def test_slow_worker_termination_allows_other_loop_work(monkeypatch):
+    ready = asyncio.Event()
+    order = []
+    spawn_process = mp.get_context("spawn").Process
+    original_kill = spawn_process.kill
+
+    def kill(process):
+        order.append("reap")
+        return original_kill(process)
+
+    monkeypatch.setattr(spawn_process, "kill", kill)
+    task = asyncio.create_task(
+        run_transfer("file", {}, lambda _: ready.set(), target=slow_termination_fixture)
+    )
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=8)
+        task.cancel()
+        asyncio.get_running_loop().call_soon(order.append, "unrelated request")
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert order == ["unrelated request", "reap"]
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

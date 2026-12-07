@@ -613,7 +613,8 @@ def runtime_observation(properties):
     }
 
 
-def inspect_artifact(path, checksum=False):
+def inspect_artifact(path, checksum=False, *, hash_file=None):
+    hash_file = hash_file or file_hash
     p = Path(path).expanduser().resolve()
     if not p.exists():
         raise ValueError("Artifact path does not exist")
@@ -638,7 +639,7 @@ def inspect_artifact(path, checksum=False):
             hints["chat_template"] = template.read_text()
         manifest = (
             {
-                str(f.relative_to(p)): file_hash(f)
+                str(f.relative_to(p)): hash_file(f)
                 for f in sorted(p.rglob("*"))
                 if f.is_file()
             }
@@ -665,7 +666,7 @@ def inspect_artifact(path, checksum=False):
         "name": Path(path).stem,
         "format": "gguf",
         "size_bytes": p.stat().st_size,
-        "sha256": file_hash(p) if checksum else None,
+        "sha256": hash_file(p) if checksum else None,
         "architecture": metadata.get("general.architecture"),
         "quantization": str(metadata.get("general.file_type", "unknown")),
         "metadata": metadata,
