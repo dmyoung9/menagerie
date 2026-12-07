@@ -848,7 +848,7 @@ export const repositoryManifest = d.object<T.RepositoryManifest>({
 export const repositoryReadme = d.object<T.RepositoryReadme>({
   repo: d.string,
   revision: d.string,
-  content: d.string,
+  content: d.nullable(d.string),
 });
 export const historySession = d.object<T.HistorySession>({
   id: d.string,

@@ -50,6 +50,7 @@ import { DeploymentShareButton, ModelShareButton } from './Sharing';
 import { ModelDetailHeader } from '@/components/model-detail-header';
 import { ModelCard } from './ModelCard';
 import { ResourceHistory } from '@/components/resource-history';
+import { InstalledModelCard } from '@/components/installed-model-card';
 import { InstalledVariants } from '@/components/installed-variants';
 import { CapabilityBadges } from '@/components/capability-badges';
 import { EventFeed } from '@/components/event-feed';
@@ -925,7 +926,13 @@ export function ModelLibrary({
           />
           <Tabs
             label="Model detail sections"
-            items={['Overview', 'Files', 'Chat templates', 'Resource history']}
+            items={[
+              'Overview',
+              'Files',
+              'Model card',
+              'Chat templates',
+              'Resource history',
+            ]}
             value={modelSection}
             onChange={setModelSection}
           />
@@ -1042,6 +1049,12 @@ export function ModelLibrary({
                 </div>
               </div>
             </>
+          )}
+          {modelSection === 'Model card' && (
+            <InstalledModelCard
+              repo={current.source === 'huggingface' ? current.repo : undefined}
+              revision={current.source_revision}
+            />
           )}
           {modelSection === 'Files' && (
             <Card>

@@ -178,6 +178,7 @@ export function RepositoryPage({
   const loadReadme = useCallback((repoName: string, rev: string) => {
     const seq = ++readmeSeq.current;
     setReadmeLoading(true);
+    setReadme(null);
     setReadmeError('');
     readApi<RepositoryReadme>(
       '/api/catalog/hf/readme?repo=' +
@@ -911,7 +912,7 @@ export function RepositoryPage({
               <p className="p-4 text-sm text-muted-foreground">
                 Loading model card…
               </p>
-            ) : readme ? (
+            ) : readme?.content?.trim() ? (
               <Suspense
                 fallback={
                   <p className="p-4 text-sm text-muted-foreground">
@@ -934,7 +935,7 @@ export function RepositoryPage({
               </Alert>
             ) : (
               <p className="p-4 text-sm text-muted-foreground">
-                This repository has no README at this revision.
+                No model card is available for this revision.
               </p>
             )}
           </CardContent>
