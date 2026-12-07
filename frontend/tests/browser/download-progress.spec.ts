@@ -340,3 +340,34 @@ test('operation toasts and Activity share real or indeterminate progress', async
   await expect(activity.getByText('Add local model')).toBeVisible();
   await expect(activity.getByText('Complete', { exact: true })).toBeVisible();
 });
+
+test('managed engine downloads show readable transfer bars in Activity and toasts', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.jobs = [
+    {
+      id: 'engine-archive',
+      revision: 1,
+      name: 'Install llama.cpp example',
+      state: 'RUNNING',
+      created_at: 1,
+      progress: 'Downloading archive 2 of 2',
+      transfer: { done_bytes: 1048576, total_bytes: 4194304 },
+    },
+  ];
+  await page.goto('/#/activity/events');
+  for (const surface of [
+    page.locator('.event-feed'),
+    page.getByLabel('Operations running'),
+  ]) {
+    await expect(
+      surface.getByRole('progressbar', {
+        name: 'Progress for Install llama.cpp example',
+      }),
+    ).toHaveAttribute('aria-valuenow', '25');
+    await expect(
+      surface.getByText('Downloading archive 2 of 2 · 1.0 MiB / 4.0 MiB'),
+    ).toBeVisible();
+  }
+});

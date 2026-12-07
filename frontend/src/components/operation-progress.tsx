@@ -21,12 +21,12 @@ export function OperationProgress({
     ? `${bytes(transfer.done)} / ${transfer.total === null ? 'Unknown total' : bytes(transfer.total)}`
     : null;
   const phase =
-    transfer && !local && !job.progress?.startsWith('Downloading ')
+    transfer && (!job.transfer || !job.progress)
       ? 'Downloading'
       : job.progress || (job.state === 'QUEUED' ? 'Queued' : 'Working…');
   const label = compact
     ? `Progress for ${job.name}`
-    : transfer && !local
+    : transfer && !local && !job.name.startsWith('Install ')
       ? `Download ${job.name}`
       : `Progress for ${job.name}`;
   const percent = transfer?.percent ?? null;

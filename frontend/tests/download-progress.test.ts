@@ -48,3 +48,13 @@ test('download byte facts support legacy reports without guessing totals or rate
     10,
   );
 });
+
+test('legacy engine archive reports produce a determinate byte transfer', () => {
+  const transfer = downloadProgress({
+    ...job,
+    progress: 'Downloading · 271,581,184 / 594,373,526 bytes',
+  });
+  assert.equal(transfer?.done, 271581184);
+  assert.equal(transfer?.total, 594373526);
+  assert.equal(Math.floor(transfer!.percent!), 45);
+});
