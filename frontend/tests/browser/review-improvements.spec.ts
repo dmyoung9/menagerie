@@ -294,7 +294,7 @@ test('events consolidate jobs and expandable lifecycle steps with resource links
   await expect(
     page.getByText('Load Example idle', { exact: true }),
   ).toHaveCount(1);
-  await page.getByText('3 steps', { exact: true }).click();
+  await page.getByRole('button', { name: 'Show steps (2)' }).click();
   await expect(
     page.getByText('Example idle is starting', { exact: true }),
   ).toBeVisible();
