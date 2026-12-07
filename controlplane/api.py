@@ -191,7 +191,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         os.umask(0o077)
         await manager.start()
         for job in store.list("job"):
-            if job["state"] in {"RUNNING", "QUEUED"}:
+            if job["state"] in {"RUNNING", "QUEUED", "STOPPING"}:
                 store.put(
                     "job",
                     job
@@ -2496,13 +2496,20 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             selection["draft"] = body.draft
         return submit_model_download(body.repo, body.filename, selection)
 
+    @app.post("/api/downloads/{ident}/stop")
+    async def stop_download(ident: str):
+        try:
+            return jobs.stop_download(ident)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.post("/api/downloads/{ident}/retry")
     async def retry_download(ident: str):
         original = store.get("job", ident)
         selection = original.get("download_selection") or {}
         if (
             original.get("operation") != "download"
-            or original["state"] != "FAILED"
+            or original["state"] not in {"FAILED", "CANCELLED"}
             or not original.get("repo")
             or not original.get("filename")
             or not re.fullmatch(

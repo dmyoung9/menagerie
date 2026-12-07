@@ -70,6 +70,16 @@ credible suggestion is available. Once open, live telemetry does not move the
 suggestion or replace the selected file. This is download guidance only; runtime
 admission and placement remain separate.
 
+### Stopping model downloads
+
+`POST /api/downloads/{id}/stop` only stops an active model download, never a
+runtime, deployment, or unrelated job. A running request becomes `STOPPING`
+until its isolated Hub transfer process exits. `CANCELLED` means the transfer
+has stopped. If completion wins the race, its original result remains visible.
+Verified files remain in the cache; retry is explicit and partial-byte reuse
+depends on the transfer backend. Cancelling the parent coroutine alone is not
+sufficient to stop Hub's blocking or native transfer code.
+
 ### Serving deployment contracts
 
 `deployment` records retain per-model process/history identities; `deployment_set`
