@@ -1067,7 +1067,7 @@ export function ModelLibrary({
             </>
           )}
           {modelSection === 'Files' && (
-            <Card>
+            <Card className="overflow-clip">
               <CardHeader>
                 <CardTitle>Model files</CardTitle>
                 <CardDescription>

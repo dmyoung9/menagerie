@@ -1,0 +1,232 @@
+import type { ReactNode } from 'react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
+import {
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { FileInventoryTable, FileTypeChip } from './file-inventory';
+
+type Column<K> = readonly [key: K, label: string];
+
+export function InventoryFilters({
+  search,
+  searchLabel,
+  setSearch,
+  onClear,
+  active,
+  children,
+}: {
+  search: string;
+  searchLabel: string;
+  setSearch: (s: string) => void;
+  onClear: () => void;
+  active: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="grid min-w-36 flex-1 gap-1 text-xs">
+        Filename
+        <Input
+          type="search"
+          aria-label={searchLabel}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter files…"
+        />
+      </label>
+      {children}
+      <Button variant="outline" disabled={!active} onClick={onClear}>
+        Clear filters
+      </Button>
+    </div>
+  );
+}
+
+export function InventoryFilter({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: readonly (readonly [string, string])[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="grid gap-1 text-xs">
+      {label}
+      <NativeSelect
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {options.map(([key, text]) => (
+          <NativeSelectOption key={key} value={key}>
+            {text}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </label>
+  );
+}
+
+export function InventorySelectionBar({
+  summary,
+  onClear,
+  children,
+}: {
+  summary: ReactNode;
+  onClear: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      aria-label="Selected file actions"
+      role="group"
+      className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-md border bg-card p-2 shadow-sm"
+    >
+      <span className="flex-1 basis-40 text-xs" role="status">
+        {summary}
+      </span>
+      <Button variant="ghost" size="sm" onClick={onClear}>
+        Clear selection
+      </Button>
+      {children}
+    </div>
+  );
+}
+
+export function FileEntriesTable<K extends string>({
+  label,
+  columns,
+  sort,
+  onSort,
+  selection,
+  children,
+}: {
+  label: string;
+  columns: ReadonlyArray<Column<K>>;
+  sort: { key: K; desc: boolean };
+  onSort: (k: K) => void;
+  selection: {
+    checked: boolean;
+    partial: boolean;
+    disabled: boolean;
+    onChange: (checked: boolean) => void;
+  };
+  children: ReactNode;
+}) {
+  return (
+    <FileInventoryTable label={label}>
+      <TableHeader>
+        <TableRow>
+          <TableHead className="w-10 min-w-10">
+            <Checkbox
+              aria-label="Select all visible files"
+              checked={selection.checked}
+              indeterminate={selection.partial}
+              disabled={selection.disabled}
+              onCheckedChange={selection.onChange}
+            />
+          </TableHead>
+          {columns.map(([key, title]) => (
+            <TableHead
+              key={key}
+              aria-sort={
+                sort.key === key
+                  ? sort.desc
+                    ? 'descending'
+                    : 'ascending'
+                  : undefined
+              }
+              className={key === 'size' ? 'text-right' : undefined}
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-ms-2"
+                aria-label={'Sort by ' + title}
+                onClick={() => onSort(key)}
+              >
+                {title}
+                {sort.key === key &&
+                  (sort.desc ? (
+                    <ArrowDown aria-hidden="true" />
+                  ) : (
+                    <ArrowUp aria-hidden="true" />
+                  ))}
+              </Button>
+            </TableHead>
+          ))}
+          <TableHead className="w-12">
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>{children}</TableBody>
+    </FileInventoryTable>
+  );
+}
+
+export function FileEntryRow({
+  selection,
+  name,
+  role,
+  quant,
+  size,
+  downloaded,
+  actions,
+  secondary = false,
+}: {
+  selection?: {
+    label: string;
+    checked: boolean;
+    disabled?: boolean;
+    onChange: (checked: boolean) => void;
+  };
+  name: ReactNode;
+  role: string;
+  quant: ReactNode;
+  size: ReactNode;
+  downloaded?: ReactNode;
+  actions?: ReactNode;
+  secondary?: boolean;
+}) {
+  return (
+    <TableRow
+      data-state={selection?.checked ? 'selected' : undefined}
+      className={secondary ? 'bg-muted/20 text-muted-foreground' : undefined}
+    >
+      <TableCell>
+        {selection && (
+          <Checkbox
+            aria-label={selection.label}
+            checked={selection.checked}
+            disabled={selection.disabled}
+            onCheckedChange={selection.onChange}
+          />
+        )}
+      </TableCell>
+      <TableCell className="whitespace-normal break-words">{name}</TableCell>
+      <TableCell>
+        <FileTypeChip role={role} />
+      </TableCell>
+      <TableCell>{quant}</TableCell>
+      <TableCell className="text-right tabular-nums">{size}</TableCell>
+      {downloaded !== undefined && <TableCell>{downloaded}</TableCell>}
+      <TableCell>{actions}</TableCell>
+    </TableRow>
+  );
+}

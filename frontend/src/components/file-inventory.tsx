@@ -19,6 +19,9 @@ const roles: Record<string, { label: string; fill: string }> = {
     label: 'Chat template',
     fill: 'bg-sky-700',
   },
+  Configuration: { label: 'Configuration', fill: 'bg-indigo-700' },
+  Tokenizer: { label: 'Tokenizer', fill: 'bg-rose-700' },
+  Documentation: { label: 'Documentation', fill: 'bg-lime-800' },
 };
 
 export function FileTypeChip({ role }: { role: string }) {

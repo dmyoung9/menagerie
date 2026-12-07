@@ -49,14 +49,24 @@ export interface GroupRow {
  */
 export function classifyFileName(name: string): RepoType {
   const lower = name.toLowerCase();
-  // A drafting head is a distinct model identified by "draft" in its name; it
-  // wins over the generic weights buckets.
-  if (lower.includes('draft')) return 'Drafting head candidate';
-  // Extension-based classification is unambiguous and takes priority over
-  // substring guesses (so `my_model.safetensors` is weights, not config).
-  if (lower.endsWith('.safetensors')) return 'Model weights';
-  if (lower.endsWith('.gguf'))
-    return lower.includes('mmproj') ? 'Projector candidate' : 'Model weights';
+  const basename = lower.split('/').at(-1) ?? lower;
+  // Match detached MTP naming from the backend companion detector. A quant
+  // with embedded MTP (e.g. model-MTP-Q4.gguf) is still primary weights.
+  if (basename.endsWith('.gguf')) {
+    const stem = basename.slice(0, -5);
+    if (/(?:^|[-_.])mmproj(?:[-_.]|$)/.test(stem)) return 'Projector candidate';
+    if (
+      /^mtp(?:[-_.]|$)/.test(stem) ||
+      /(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)/.test(stem) ||
+      /(?:^|[-_.])draft(?:[-_.]|$)/.test(stem)
+    )
+      return 'Drafting head candidate';
+    return 'Model weights';
+  }
+  if (basename.endsWith('.safetensors'))
+    return /(?:^|[-_.])draft(?:[-_.]|$)/.test(basename)
+      ? 'Drafting head candidate'
+      : 'Model weights';
   // Tokenizer files beat config files (tokenizer_config.json is a tokenizer).
   if (
     lower.includes('tokenizer') ||
@@ -79,10 +89,9 @@ export function classifyFileName(name: string): RepoType {
 
 /** The type of a whole group (dominant kind + file classification). */
 export function groupType(group: ManifestGroup): RepoType {
-  if (group.kind === 'gguf_split' || group.kind === 'safetensors') {
-    return 'Model weights';
-  }
-  // companion / standalone: classify from the representative name.
+  if (group.kind === 'safetensors') return 'Model weights';
+  // GGUF shards share a stem; the first member carries the same role as the
+  // rest. Role is display-only: the manifest's IDs and required files stay put.
   const named = group.required[0];
   return named ? classifyFileName(named) : 'Other';
 }
@@ -151,10 +160,11 @@ const TYPE_ORDER: Record<string, number> = {
   'Model weights': 0,
   'Projector candidate': 1,
   'Drafting head candidate': 2,
-  Configuration: 3,
-  Tokenizer: 4,
-  Documentation: 5,
-  Other: 6,
+  'Chat template': 3,
+  Configuration: 4,
+  Tokenizer: 5,
+  Documentation: 6,
+  Other: 7,
 };
 
 /** Build display rows from a manifest. `size` is summed over a group's

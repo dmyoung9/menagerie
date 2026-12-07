@@ -1,20 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
+import { TableCell, TableRow } from '@/components/ui/table';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import {
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { FileInventoryTable, FileTypeChip } from './file-inventory';
+  FileEntriesTable,
+  FileEntryRow,
+  InventoryFilter,
+  InventoryFilters,
+  InventorySelectionBar,
+} from './file-inventory-view';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import { bytes } from '@/lib/formatters';
 import { detectQuant } from '@/repository-model';
@@ -197,135 +191,94 @@ export function InstalledFileInventory({
   return (
     <section className="space-y-3" aria-label="Files on this machine">
       {confirmation}
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="grid gap-1 text-xs flex-1 min-w-36">
-          Filename
-          <Input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter files…"
-          />
-        </label>
-        <label className="grid gap-1 text-xs">
-          File type
-          <NativeSelect value={role} onChange={(e) => setRole(e.target.value)}>
-            <NativeSelectOption value="">All types</NativeSelectOption>
-            {[...new Set(rows.map((r) => r.role))].map((k) => (
-              <NativeSelectOption key={k}>{k}</NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </label>
-        <label className="grid gap-1 text-xs">
-          Quantization
-          <NativeSelect
-            value={quant}
-            onChange={(e) => setQuant(e.target.value)}
-          >
-            <NativeSelectOption value="">All quants</NativeSelectOption>
-            {[...new Set(rows.map((r) => r.quant))].map((k) => (
-              <NativeSelectOption key={k}>{k}</NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </label>
-        <Button
-          variant="outline"
-          disabled={!search && !role && !quant}
-          onClick={() => {
-            setSearch('');
-            setRole('');
-            setQuant('');
-          }}
-        >
-          Clear filters
-        </Button>
-      </div>
+      <InventoryFilters
+        search={search}
+        searchLabel="Filename"
+        setSearch={setSearch}
+        active={!!(search || role || quant)}
+        onClear={() => {
+          setSearch('');
+          setRole('');
+          setQuant('');
+        }}
+      >
+        <InventoryFilter
+          label="File type"
+          value={role}
+          options={[
+            ['', 'All types'],
+            ...[...new Set(rows.map((r) => r.role))].map(
+              (k) => [k, k] as const,
+            ),
+          ]}
+          onChange={setRole}
+        />
+        <InventoryFilter
+          label="Quantization"
+          value={quant}
+          options={[
+            ['', 'All quants'],
+            ...[...new Set(rows.map((r) => r.quant))].map(
+              (k) => [k, k] as const,
+            ),
+          ]}
+          onChange={setQuant}
+        />
+      </InventoryFilters>
       {valid.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border p-2">
-          <span role="status">
-            {valid.length} selected
-            {hidden > 0 && ' · ' + hidden + ' outside current filters'}
-          </span>
-          <Button variant="ghost" onClick={() => setSelected([])}>
-            Clear selection
-          </Button>
+        <InventorySelectionBar
+          summary={
+            <>
+              {valid.length} selected
+              {hidden > 0 && ' · ' + hidden + ' outside current filters'}
+            </>
+          }
+          onClear={() => setSelected([])}
+        >
           <Button
-            className="ms-auto"
             variant="destructive"
+            size="sm"
             disabled={busy}
             onClick={() => void remove(valid)}
           >
             Delete selected
           </Button>
-        </div>
+        </InventorySelectionBar>
       )}
-      <FileInventoryTable label="Installed model files">
-        <TableHeader>
-          <TableRow>
-            <TableHead className="w-10">
-              <Checkbox
-                aria-label="Select all visible files"
-                checked={all}
-                indeterminate={partial}
-                disabled={!visible.length || busy}
-                onCheckedChange={(value) =>
-                  setSelected((items) =>
-                    value
-                      ? [...new Set([...items, ...visible])]
-                      : items.filter((id) => !visible.includes(id)),
-                  )
-                }
-              />
-            </TableHead>
-            {columns.map(([key, label]) => (
-              <TableHead
-                key={key}
-                aria-sort={
-                  sort.key === key
-                    ? sort.desc
-                      ? 'descending'
-                      : 'ascending'
-                    : 'none'
-                }
-                className={key === 'size' ? 'text-right' : undefined}
-              >
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    setSort((s) => ({
-                      key,
-                      desc: s.key === key ? !s.desc : false,
-                    }))
+      <FileEntriesTable
+        label="Installed model files"
+        columns={columns}
+        sort={sort}
+        onSort={(key) =>
+          setSort((s) => ({ key, desc: s.key === key ? !s.desc : false }))
+        }
+        selection={{
+          checked: all,
+          partial,
+          disabled: !visible.length || busy,
+          onChange: (value) =>
+            setSelected((items) =>
+              value
+                ? [...new Set([...items, ...visible])]
+                : items.filter((id) => !visible.includes(id)),
+            ),
+        }}
+      >
+        {shown.map((row) => (
+          <FileEntryRow
+            key={row.id}
+            selection={
+              row.selectable
+                ? {
+                    label: 'Select ' + row.name,
+                    checked: valid.includes(row.id),
+                    disabled: busy,
+                    onChange: (v) => update(row.id, v),
                   }
-                >
-                  {label}
-                  {sort.key === key && (sort.desc ? ' ↓' : ' ↑')}
-                </Button>
-              </TableHead>
-            ))}
-            <TableHead className="w-12">
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {shown.map((row) => (
-            <TableRow
-              key={row.id}
-              data-state={valid.includes(row.id) ? 'selected' : undefined}
-            >
-              <TableCell>
-                {row.selectable && (
-                  <Checkbox
-                    aria-label={'Select ' + row.name}
-                    checked={valid.includes(row.id)}
-                    disabled={busy}
-                    onCheckedChange={(v) => update(row.id, v)}
-                  />
-                )}
-              </TableCell>
-              <TableCell className="whitespace-normal break-words">
+                : undefined
+            }
+            name={
+              <>
                 <strong>{row.name}</strong>
                 {row.parts && (
                   <ul className="mt-1 text-xs text-muted-foreground">
@@ -334,42 +287,38 @@ export function InstalledFileInventory({
                     ))}
                   </ul>
                 )}
-              </TableCell>
-              <TableCell>
-                <FileTypeChip role={row.role} />
-              </TableCell>
-              <TableCell>{row.quant === 'Unknown' ? '—' : row.quant}</TableCell>
-              <TableCell className="text-right tabular-nums">
-                {bytes(row.size)}
-              </TableCell>
-              <TableCell>
-                {row.selectable && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-destructive"
-                    aria-label={'Delete ' + row.name}
-                    title={'Delete ' + row.name}
-                    disabled={busy}
-                    onClick={() => void remove([row.id])}
-                  >
-                    <Trash2 />
-                  </Button>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-          {!shown.length && (
-            <TableRow>
-              <TableCell colSpan={6}>
-                {rows.length
-                  ? 'No files match these filters.'
-                  : 'No files downloaded.'}
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </FileInventoryTable>
+              </>
+            }
+            role={row.role}
+            quant={row.quant === 'Unknown' ? '—' : row.quant}
+            size={bytes(row.size)}
+            actions={
+              row.selectable && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-destructive"
+                  aria-label={'Delete ' + row.name}
+                  title={'Delete ' + row.name}
+                  disabled={busy}
+                  onClick={() => void remove([row.id])}
+                >
+                  <Trash2 />
+                </Button>
+              )
+            }
+          />
+        ))}
+        {!shown.length && (
+          <TableRow>
+            <TableCell colSpan={6}>
+              {rows.length
+                ? 'No files match these filters.'
+                : 'No files downloaded.'}
+            </TableCell>
+          </TableRow>
+        )}
+      </FileEntriesTable>
       <p className="text-xs text-muted-foreground">
         {shown.length} of {rows.length} file entries
       </p>
