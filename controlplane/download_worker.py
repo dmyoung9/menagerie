@@ -11,6 +11,7 @@ import multiprocessing as mp
 import os
 import threading
 import time
+from pathlib import Path
 
 from huggingface_hub import hf_hub_download, snapshot_download
 from tqdm.auto import tqdm
@@ -68,6 +69,23 @@ def _download_child(pipe, method, options):
         pipe.close()
 
 
+class StoragePressure(RuntimeError):
+    """The transfer stopped before further competing with system storage."""
+
+
+def _io_full_total():
+    # Linux PSI is observational. No scheduler, priority or kernel settings
+    # are changed. Unavailable PSI (including Windows) is not interpreted as
+    # pressure; dashboard isolation and manual cancellation still apply.
+    try:
+        for line in Path("/proc/pressure/io").read_text().splitlines():
+            if line.startswith("full "):
+                return int(line.split("total=", 1)[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 async def run_transfer(method, options, report, *, target=_download_child):
     context = mp.get_context("spawn")
     read, write = context.Pipe(duplex=False)
@@ -82,6 +100,9 @@ async def run_transfer(method, options, report, *, target=_download_child):
     result = None
     try:
         open_pipe = True
+        pressure_at = time.monotonic()
+        pressure_total = _io_full_total()
+        congested = 0
         while True:
             while open_pipe and read.poll():
                 try:
@@ -98,6 +119,24 @@ async def run_transfer(method, options, report, *, target=_download_child):
                 if not open_pipe or not read.poll():
                     break
                 continue
+            now = time.monotonic()
+            elapsed = now - pressure_at
+            if elapsed >= 0.5:
+                total = _io_full_total()
+                if (
+                    total is not None
+                    and pressure_total is not None
+                    and total - pressure_total >= elapsed * 0.30 * 1_000_000
+                ):
+                    congested += 1
+                else:
+                    congested = 0
+                if congested >= 3:
+                    raise StoragePressure(
+                        "Download stopped because storage is under sustained pressure. "
+                        "Retry when the system is less busy; cached files are kept."
+                    )
+                pressure_at, pressure_total = now, total
             await asyncio.sleep(0.05)
         if process.exitcode != 0 or result is None:
             raise RuntimeError("Download worker stopped unexpectedly; retry explicitly")

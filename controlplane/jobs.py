@@ -16,7 +16,7 @@ from huggingface_hub.errors import RepositoryNotFoundError
 from tqdm.auto import tqdm
 
 from . import adapters, host, manifests, templates
-from .download_worker import run_transfer
+from .download_worker import StoragePressure, run_transfer
 from .manager import redact
 from .store import identity, uid
 
@@ -151,6 +151,8 @@ class Jobs:
         self.download_tasks = {}
         self.download_stop = set()
         self.download_started = set()
+        self.download_views = {}
+        self.recent_download_outcomes = {}
 
     async def transfer(self, ident, method, *, report=None, **options):
         if ident not in self.download_tasks:
@@ -167,23 +169,37 @@ class Jobs:
             report or (lambda data: self.progress(ident, "Downloading", data)),
         )
 
-    def stop_download(self, ident):
-        job = self.store.get("job", ident)
+    def dashboard_jobs(self, rows, stale=False):
+        by_id = {row["id"]: row for row in rows}
+        if stale:
+            by_id.update(self.recent_download_outcomes)
+        by_id.update(self.download_views)
+        return [by_id[ident] for ident in sorted(by_id)]
+
+    async def cancel_download(self, ident):
+        if ident in self.download_views:
+            return self.stop_download(ident)
+        job = await asyncio.to_thread(self.store.get, "job", ident)
+        return self.stop_download(ident, job)
+
+    def stop_download(self, ident, stored=None):
+        job = self.download_views.get(ident)
+        if job is None:
+            job = stored if stored is not None else self.store.get("job", ident)
         if job.get("operation") not in {"download", "download_files"}:
             raise ValueError("This job is not a model download")
         if job["state"] not in {"QUEUED", "RUNNING", "STOPPING"}:
-            return job  # a completion racing Stop keeps its true outcome
+            return job
         task = self.download_tasks.get(ident)
         if task is None:
             raise ValueError("The download worker is no longer running")
         if ident in self.download_stop:
             return job
         self.download_stop.add(ident)
-        stopped = self.store.put(
-            "job",
-            job | {"state": "STOPPING", "progress": "Cancelling download…"},
-            historical=False,
-        )
+        stopped = job | {"state": "STOPPING", "progress": "Cancelling download…"}
+        self.download_views[ident] = stopped
+        # A blocked journal must not delay signalling the transfer. Durability
+        # is needed for the final outcome, not for transient progress or intent.
         if ident in self.download_started:
             task.cancel()
         return stopped
@@ -206,14 +222,22 @@ class Jobs:
         async def run():
             from .activity import operation_id
 
-            if is_download:
-                self.download_started.add(job["id"])
             token = operation_id.set(job["id"])
             current = job | {"state": "RUNNING"}
             try:
                 if job["id"] in self.download_stop:
                     raise asyncio.CancelledError
-                self.store.put("job", current, historical=False)
+                if is_download:
+                    await asyncio.to_thread(
+                        self.store.put, "job", current, historical=False
+                    )
+                    if job["id"] in self.download_stop:
+                        raise asyncio.CancelledError
+                    current = current.copy()
+                    self.download_views[job["id"]] = current.copy()
+                    self.download_started.add(job["id"])
+                else:
+                    self.store.put("job", current, historical=False)
                 result = await action(job["id"])
                 current.update(state="SUCCEEDED", result=result, progress="Complete")
             except asyncio.CancelledError:
@@ -229,28 +253,44 @@ class Jobs:
                 current.update(state="FAILED", error=redact(str(exc)))
             finally:
                 current["ended_at"] = time.time()
-                self.store.put("job", current, historical=False)
-                self.store.event(
-                    "job",
-                    {
-                        "id": job["id"],
-                        "operation_id": job["id"],
-                        "name": name,
-                        "state": current["state"],
-                        "error": current.get("error"),
-                        **context,
-                    },
-                    context.get("deployment_id"),
-                )
+
+                def persist():
+                    self.store.put("job", current, historical=False)
+                    self.store.event(
+                        "job",
+                        {
+                            "id": job["id"],
+                            "operation_id": job["id"],
+                            "name": name,
+                            "state": current["state"],
+                            "error": current.get("error"),
+                            **context,
+                        },
+                        context.get("deployment_id"),
+                    )
+
+                if is_download:
+                    self.download_started.discard(job["id"])
+                    self.download_views[job["id"]] = current.copy()
+                    await asyncio.to_thread(persist)
+                    self.recent_download_outcomes[job["id"]] = current.copy()
+                    if len(self.recent_download_outcomes) > 32:
+                        del self.recent_download_outcomes[
+                            next(iter(self.recent_download_outcomes))
+                        ]
+                else:
+                    persist()
                 operation_id.reset(token)
 
         task = self.manager.spawn(run())
         if is_download:
             ident = job["id"]
             self.download_tasks[ident] = task
+            self.download_views[ident] = job
 
             def clear(_task):
                 self.download_tasks.pop(ident, None)
+                self.download_views.pop(ident, None)
                 self.download_stop.discard(ident)
                 self.download_started.discard(ident)
 
@@ -258,6 +298,14 @@ class Jobs:
         return job
 
     def progress(self, ident, text, transfer=None):
+        view = self.download_views.get(ident)
+        if view is not None:
+            if view["state"] == "RUNNING":
+                self.download_views[ident] = view | {
+                    "progress": text,
+                    "transfer": transfer,
+                }
+            return
         job = self.store.get("job", ident)
         if job["state"] != "RUNNING":
             return
@@ -988,6 +1036,16 @@ class Jobs:
                 ident, repo, revision, selected, bundle_map
             )
 
+    async def _commit_file(self, *args, **kwargs):
+        write = asyncio.create_task(asyncio.to_thread(self._set_file, *args, **kwargs))
+        try:
+            return await asyncio.shield(write)
+        except asyncio.CancelledError:
+            # Cancellation may stop a transfer immediately, but cannot let its
+            # preceding SQLite transition overtake the cancelled state.
+            await write
+            raise
+
     async def _download_files(self, ident, repo, revision, selected, bundle_map=None):
         """Download selected files and register complete model groups.
         Partial success: one file failing never
@@ -1042,16 +1100,16 @@ class Jobs:
                 results["skipped"] += 1
                 results["files"].append({"name": name, "status": status})
                 continue
-            self._set_file(
-                repo,
-                resolved,
-                name,
-                group_id=group_id,
-                role=file.get("role"),
-                size_bytes=file.get("size"),
-                status="downloading",
-            )
             try:
+                await self._commit_file(
+                    repo,
+                    resolved,
+                    name,
+                    group_id=group_id,
+                    role=file.get("role"),
+                    size_bytes=file.get("size"),
+                    status="downloading",
+                )
 
                 def report_file(data):
                     self.progress(
@@ -1077,7 +1135,7 @@ class Jobs:
                         raise ValueError(
                             "Downloaded checksum does not match repository metadata"
                         )
-                self._set_file(
+                await self._commit_file(
                     repo,
                     resolved,
                     name,
@@ -1089,7 +1147,7 @@ class Jobs:
                 results["downloaded"] += 1
                 results["files"].append({"name": name, "status": "downloaded"})
             except asyncio.CancelledError:
-                self._set_file(
+                await self._commit_file(
                     repo,
                     resolved,
                     name,
@@ -1097,9 +1155,20 @@ class Jobs:
                     error="Download cancelled; retry to reuse any cached bytes",
                 )
                 raise
+            except StoragePressure as exc:
+                await self._commit_file(
+                    repo,
+                    resolved,
+                    name,
+                    status="failed",
+                    error=str(exc),
+                )
+                raise
             except Exception as exc:
                 error = redact(str(exc))
-                self._set_file(repo, resolved, name, status="failed", error=error)
+                await self._commit_file(
+                    repo, resolved, name, status="failed", error=error
+                )
                 results["failed"] += 1
                 results["files"].append(
                     {"name": name, "status": "failed", "error": error}
