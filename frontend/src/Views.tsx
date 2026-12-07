@@ -1068,13 +1068,36 @@ export function ModelLibrary({
               <CardHeader>
                 <CardTitle>Model files</CardTitle>
                 <CardDescription>
-                  Manage the selected variant and view its on-disk files.
+                  See which files belong to this variant and manage its
+                  download.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div>
                   <h3>Weights</h3>
-                  <code className="break-all">{current.local_path}</code>
+                  <p className="muted">
+                    {current.format.toUpperCase()}
+                    {current.size_bytes
+                      ? ` · ${byteSize(current.size_bytes)}`
+                      : ''}
+                    {current.storage_missing?.length
+                      ? ' · Download required'
+                      : current.source === 'huggingface'
+                        ? ' · Managed by Menagerie'
+                        : ' · Local model'}
+                  </p>
+                  {!!current.weight_files?.length && (
+                    <ul
+                      className="mt-2 space-y-1 text-sm"
+                      aria-label="Weight filenames"
+                    >
+                      {current.weight_files.map((name) => (
+                        <li key={name} className="break-words">
+                          {name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
                 {companionFiles.size > 0 && (
                   <>

@@ -566,9 +566,30 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         The dashboard reads models from the registry, while API clients use
         /api/models; both must carry the templates the pickers select from."""
         acquired = store.list("downloaded_file")
+        weight_names = {}
+        for file in acquired:
+            owner = file.get("registered_artifact_id")
+            name = file.get("name")
+            if (
+                owner
+                and isinstance(name, str)
+                and not name.startswith("/")
+                and not any(part in {"", ".", ".."} for part in name.split("/"))
+                and "\\" not in name
+                and name.lower().endswith((".gguf", ".safetensors"))
+                and file.get("role") not in {"projector", "draft-head"}
+            ):
+                weight_names.setdefault(
+                    (owner, file.get("repo"), file.get("source_revision")), set()
+                ).add(name)
         return [
             row
             | {
+                "weight_files": sorted(
+                    weight_names.get(
+                        (row["id"], row.get("repo"), row.get("source_revision")), ()
+                    )
+                ),
                 "companion_files": [
                     {
                         "name": file["name"],

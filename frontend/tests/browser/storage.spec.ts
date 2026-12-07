@@ -108,3 +108,25 @@ test('managed model removal keeps the model and offers a pinned re-download', as
   expect(removes).toBe(1);
   expect(restores).toBe(1);
 });
+
+test('Files shows the published weight name instead of its backing cache path', async ({
+  page,
+  fixture,
+}) => {
+  const path = '/fixture/cache/blobs/ab/abcdef0123456789';
+  Object.assign(fixture.registry.models[0], {
+    source: 'huggingface',
+    local_path: path,
+    weight_files: ['Model-Q4_K_M.gguf'],
+  });
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await expect(
+    page.getByText('Model-Q4_K_M.gguf', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(path, { exact: true })).toHaveCount(0);
+  await page
+    .getByRole('button', { name: 'Inspect metadata', exact: true })
+    .click();
+  await expect(page.getByText(path, { exact: true })).not.toBeVisible();
+});

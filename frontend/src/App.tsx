@@ -1880,7 +1880,6 @@ export default function App() {
                       ),
                     ],
                     ['Source', modal.value.source],
-                    ['Path', modal.value.local_path],
                     [
                       'Checksum',
                       modal.value.sha256 ? 'Verified' : 'Not verified',

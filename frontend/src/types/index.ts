@@ -162,6 +162,7 @@ export type Artifact = {
   discovered_capabilities?: DiscoveredCapabilities;
   template_default?: TemplateSelection | null;
   templates?: TemplateAssetPublic[];
+  weight_files?: string[];
   storage_missing?: string[];
   companion_files?: {
     name: string;

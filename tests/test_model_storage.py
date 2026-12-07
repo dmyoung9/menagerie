@@ -171,3 +171,44 @@ async def test_review_is_read_only_and_remove_requires_same_origin_token(tmp_pat
         result = await client.post(remove, json={}, headers=headers)
         assert result.status_code == 200, result.text
         assert result.json()["removed"] == 1
+
+
+async def test_model_inventory_uses_repository_weight_names_not_blob_identifiers(
+    tmp_path,
+):
+    store, model, snapshot, names = inventory(tmp_path)
+    row = store.get("downloaded_file", "weight-0")
+    store.put(
+        "downloaded_file",
+        row
+        | {
+            "id": "draft",
+            "name": "draft.gguf",
+            "role": "draft-head",
+        },
+    )
+    store.put(
+        "downloaded_file",
+        row
+        | {
+            "id": "wrong-revision",
+            "name": "wrong.gguf",
+            "source_revision": "b" * 40,
+        },
+    )
+    store.put(
+        "downloaded_file",
+        row
+        | {
+            "id": "not-a-repo-filename",
+            "name": "/external/cache/file.gguf",
+        },
+    )
+    app = create_app(store.root)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8017"
+    ) as client:
+        for path in ("/api/models", "/api/registry/models"):
+            models = (await client.get(path)).json()
+            assert models[0]["weight_files"] == names
+            assert models[0]["local_path"] == model["local_path"]
