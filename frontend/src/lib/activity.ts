@@ -147,7 +147,13 @@ export function activityEntries(
         { label: 'Deployment', href: `#/deployments/${job.deployment_id}` },
         { label: 'Logs', href: `#/deployments/${job.deployment_id}/logs` },
       );
-    if (job.model_id || (result && download))
+    if (
+      job.model_id ||
+      (result &&
+        (download ||
+          job.operation === 'local-model' ||
+          job.name === 'Add local model'))
+    )
       links.push({
         label: 'Model',
         href: `#/models/installed/${job.model_id || result}`,

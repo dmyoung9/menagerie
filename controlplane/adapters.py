@@ -579,11 +579,13 @@ def option_schema(runtime, flags=None, help_text=None):
     return schema
 
 
-def file_hash(path):
+def file_hash(path, advance=None):
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(8 * 1024 * 1024), b""):
             h.update(block)
+            if advance is not None:
+                advance(len(block))
     return h.hexdigest()
 
 
@@ -613,7 +615,22 @@ def runtime_observation(properties):
     }
 
 
-def inspect_artifact(path, checksum=False):
+def inspect_artifact(path, checksum=False, progress=None):
+    """Inspect an artifact, optionally reporting aggregate bytes hashed."""
+
+    def tracker(total):
+        done = 0
+        if progress is not None:
+            progress(done, total)
+
+        def advance(size):
+            nonlocal done
+            done += size
+            if progress is not None:
+                progress(done, total)
+
+        return advance
+
     p = Path(path).expanduser().resolve()
     if not p.exists():
         raise ValueError("Artifact path does not exist")
@@ -636,15 +653,12 @@ def inspect_artifact(path, checksum=False):
             hints["tokenizer_config"] = json.loads(tokenizer.read_text())
         if template.is_file() and template.stat().st_size <= 1024 * 1024:
             hints["chat_template"] = template.read_text()
-        manifest = (
-            {
-                str(f.relative_to(p)): file_hash(f)
-                for f in sorted(p.rglob("*"))
-                if f.is_file()
-            }
-            if checksum
-            else {}
-        )
+        contents = sorted(f for f in p.rglob("*") if f.is_file())
+        size = sum(f.stat().st_size for f in contents)
+        manifest = {}
+        if checksum:
+            advance = tracker(size)
+            manifest = {str(f.relative_to(p)): file_hash(f, advance) for f in contents}
         digest = (
             hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
             if manifest
@@ -654,18 +668,19 @@ def inspect_artifact(path, checksum=False):
             "local_path": str(p),
             "name": p.name,
             "format": "safetensors",
-            "size_bytes": sum(f.stat().st_size for f in p.rglob("*") if f.is_file()),
+            "size_bytes": size,
             "architecture": config.get("model_type"),
             "metadata": {"config": config, "file_sha256": manifest, **hints},
             "sha256": digest,
         }
     metadata = gguf_metadata(p)
+    size = p.stat().st_size
     return {
         "local_path": str(p),
         "name": Path(path).stem,
         "format": "gguf",
-        "size_bytes": p.stat().st_size,
-        "sha256": file_hash(p) if checksum else None,
+        "size_bytes": size,
+        "sha256": file_hash(p, tracker(size)) if checksum else None,
         "architecture": metadata.get("general.architecture"),
         "quantization": str(metadata.get("general.file_type", "unknown")),
         "metadata": metadata,

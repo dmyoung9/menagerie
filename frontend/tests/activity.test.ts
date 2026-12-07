@@ -189,3 +189,25 @@ test('daemon and telemetry lifecycle events have concrete titles and outcomes', 
   assert.equal(rows[2].title, 'Menagerie started');
   assert.equal(rows[2].state, 'Ready');
 });
+
+test('completed local imports retain an Activity link to their model', () => {
+  const rows = activityEntries(
+    [],
+    [],
+    [
+      {
+        id: 'import',
+        revision: 1,
+        operation: 'local-model',
+        name: 'Add local model',
+        state: 'SUCCEEDED',
+        created_at: 1,
+        ended_at: 2,
+        result: { id: 'artifact-local' },
+      },
+    ],
+  );
+  assert.deepEqual(rows[0].links, [
+    { label: 'Model', href: '#/models/installed/artifact-local' },
+  ]);
+});
