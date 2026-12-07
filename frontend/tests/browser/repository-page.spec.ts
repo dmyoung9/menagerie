@@ -50,6 +50,48 @@ async function expectRowNames(page: Page, expected: string[]) {
     await expect(nameCell(page, i)).toContainText(name);
 }
 
+test('file role chips use distinct solid fills with readable white text', async ({
+  page,
+}) => {
+  await page.goto(`/#/models/repo/${REPO}?revision=main`);
+  const chips = page
+    .getByRole('table', { name: 'Repository files' })
+    .locator('td:nth-child(3) [data-slot="badge"]');
+  await expect(chips).toHaveCount(5);
+  const fills = await chips.evaluateAll((elements) => {
+    const context = document
+      .createElement('canvas')
+      .getContext('2d', { colorSpace: 'srgb' })!;
+    const toLinear = (channel: number) => {
+      const x = channel / 255;
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    };
+    return elements.map((element) => {
+      const { backgroundColor, color } = getComputedStyle(element);
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
+      const luminance =
+        0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+      return {
+        backgroundColor,
+        color,
+        alpha,
+        contrastAgainstWhite: 1.05 / (luminance + 0.05),
+      };
+    });
+  });
+  for (const fill of fills) {
+    expect(fill.color).toBe('rgb(255, 255, 255)');
+    expect(fill.alpha).toBe(255);
+    expect(fill.contrastAgainstWhite).toBeGreaterThanOrEqual(4.5);
+  }
+  expect(
+    new Set(fills.map((fill) => fill.backgroundColor)).size,
+  ).toBeGreaterThanOrEqual(2);
+});
+
 function selectAll(page: Page) {
   return page.getByRole('checkbox', { name: 'Select all visible files' });
 }
