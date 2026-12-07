@@ -1253,7 +1253,9 @@ export default function App() {
                           }
 
                           discover={() => go('models/discover')}
-                          removed={() => void refreshSlices(['models'])}
+                          removed={() =>
+                            void refreshSlices(['models', 'status'])
+                          }
                         />
                       ) : modelTab === 'Downloads' ? (
                         <Downloads
@@ -1486,6 +1488,7 @@ export default function App() {
                   )}
                   {page === 'settings' && (
                     <SettingsPage
+                      modelsChanged={() => void refreshSlices(['models'])}
                       engineQueued={(recipeId) =>
                         setEngineDetour((current) =>
                           current ? { ...current, recipeId } : null,

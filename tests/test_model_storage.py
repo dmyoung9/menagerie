@@ -212,3 +212,39 @@ async def test_model_inventory_uses_repository_weight_names_not_blob_identifiers
             models = (await client.get(path)).json()
             assert models[0]["weight_files"] == names
             assert models[0]["local_path"] == model["local_path"]
+
+
+async def test_combined_review_removes_managed_files_only_when_requested(tmp_path):
+    store, _, snapshot, names = inventory(tmp_path)
+    app = create_app(store.root)
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=origin
+    ) as client:
+        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        endpoint = "/api/models/model/library-removal"
+        plan = (await client.get(endpoint)).json()
+        assert plan["files"]["bytes"] == len(CONTENT) + 1
+        assert (snapshot / names[0]).exists()
+        headers = {"Origin": origin, "X-Menagerie-Token": csrf}
+        bad = await client.post(
+            endpoint,
+            params={"token": plan["token"], "file_token": "1" * 64},
+            json={},
+            headers=headers,
+        )
+        assert bad.status_code in (400, 409)
+        assert (snapshot / names[0]).exists()
+        assert store.get("artifact", "model")
+        res = await client.post(
+            endpoint,
+            params={"token": plan["token"], "file_token": plan["files"]["token"]},
+            json={},
+            headers=headers,
+        )
+        assert res.status_code == 200, res.text
+        assert res.json()["disk_files_preserved"] is False
+        assert res.json()["removed_bytes"] == len(CONTENT) + 1
+        assert not (snapshot / names[0]).exists()
+        with pytest.raises(KeyError):
+            store.get("artifact", "model")

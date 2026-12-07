@@ -1,3 +1,4 @@
+import { ModelRemoval } from './ModelRemoval';
 import { ModelStorageActions } from './ModelStorageActions';
 import { StoragePage } from './StoragePage';
 import {
@@ -83,7 +84,6 @@ import type {
 
 import { go, repoPath } from './navigation';
 import { readApi } from './ui';
-import * as d from './decode';
 import * as contracts from './contracts';
 function InspectModel({ id }: { id: string }) {
   const [notice, setNotice] = useState(''),
@@ -610,8 +610,6 @@ export function ModelLibrary({
   const selectVariant = (id: string) => go('models/installed/' + id);
   const [modelSection, setModelSection] = useState('Overview');
   const { confirm, confirmation } = useConfirmation();
-  const [modelBusy, setModelBusy] = useState(false),
-    [modelError, setModelError] = useState('');
   const [modelDefault, setModelDefault] = useState<
       TemplateSelection | null | undefined
     >(undefined),
@@ -702,7 +700,6 @@ export function ModelLibrary({
       setTemplateContent('');
       setTemplateError('');
       setTemplateNotice('');
-      setModelError('');
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [current?.id],
@@ -718,57 +715,6 @@ export function ModelLibrary({
       </Empty>
     );
   const templates = current?.templates || [];
-  async function deleteModel() {
-    if (!current || modelBusy) return;
-    setModelBusy(true);
-    setModelError('');
-    try {
-      if (referenced) {
-        const endpoint = `/api/models/${encodeURIComponent(current.id)}/library-removal`;
-        const plan = await readApi(
-          endpoint,
-          d.object({
-            token: d.string,
-            blockers: d.array(d.string),
-            deployments: d.array(d.object({ id: d.string, name: d.string })),
-          }),
-        );
-        if (plan.blockers.length) {
-          setModelError(plan.blockers.join(' '));
-          return;
-        }
-        const names = plan.deployments.map((deployment) => deployment.name);
-        const detail = names.length
-          ? ` This also deletes ${names.length === 1 ? 'this deployment' : 'these deployments'}: ${names.join(', ')}.`
-          : '';
-        if (
-          !(await confirm(
-            `Remove “${current.name}” from the library?${detail} Downloaded files, engines, and history stay in place.`,
-            names.length
-              ? 'Remove model and deployments'
-              : 'Remove from library',
-          ))
-        )
-          return;
-        await api(endpoint + '?token=' + encodeURIComponent(plan.token), {});
-      } else {
-        if (
-          !(await confirm(
-            `Delete “${current.name}” from Installed? Downloaded model and companion files and history will be kept. Models referenced by deployments or pending configuration cannot be deleted without review.`,
-            'Remove from library',
-          ))
-        )
-          return;
-        await api(`/api/registry/models/${current.id}/delete`, {});
-      }
-      go('models/installed');
-      removed();
-    } catch (e) {
-      setModelError(message(e));
-    } finally {
-      setModelBusy(false);
-    }
-  }
   async function applyModelDefault(
     source: TemplateSource,
     asset_id: string | null,
@@ -1213,13 +1159,6 @@ export function ModelLibrary({
                     </Table>
                   </>
                 )}
-                {!current.storage_missing?.length && (
-                  <ModelStorageActions
-                    key={current.id}
-                    model={current}
-                    refresh={removed}
-                  />
-                )}
                 <div className="flex flex-wrap gap-2">
                   {!current.storage_missing?.length && (
                     <InspectModel key={current.id} id={current.id} />
@@ -1231,14 +1170,14 @@ export function ModelLibrary({
                   >
                     Inspect metadata
                   </Button>
-                  <Button
-                    variant="destructive"
-                    type="button"
-                    disabled={modelBusy}
-                    onClick={() => void deleteModel()}
-                  >
-                    {modelBusy ? 'Removing…' : 'Remove from library'}
-                  </Button>
+                  <ModelRemoval
+                    key={'remove-' + current.id}
+                    model={current}
+                    removed={() => {
+                      go('models/installed');
+                      removed();
+                    }}
+                  />
                 </div>
                 {referenced && (
                   <div className="muted">
@@ -1260,7 +1199,6 @@ export function ModelLibrary({
                     </ul>
                   </div>
                 )}
-                {modelError && <p role="alert">{modelError}</p>}
               </CardContent>
             </Card>
           )}
@@ -1468,6 +1406,7 @@ export function SettingsPage({
   install,
   pull,
   engineQueued,
+  modelsChanged,
 }: {
   tab: string;
   data: Registry;
@@ -1479,6 +1418,7 @@ export function SettingsPage({
   install: () => void;
   pull: () => void;
   engineQueued?: (recipeId: string) => void;
+  modelsChanged?: () => void;
 }) {
   const { confirm, confirmation } = useConfirmation();
   const [notice, setNotice] = useState(''),
@@ -1508,7 +1448,9 @@ export function SettingsPage({
         value={tab}
         onChange={(t) => go('settings/' + t.toLowerCase())}
       />
-      {tab === 'Storage' && <StoragePage />}
+      {tab === 'Storage' && (
+        <StoragePage models={data.models ?? []} modelsChanged={modelsChanged} />
+      )}
       {tab === 'Engines' && (
         <>
           <EngineCatalog

@@ -4,7 +4,7 @@ from .manager import ACTIVE, Conflict
 from .store import identity
 
 
-def _scope(manager, ident):
+def _scope(manager, ident, *, before_files_revision=None):
     store = manager.store
     model = store.get("artifact", ident)
     members = sorted(
@@ -53,9 +53,19 @@ def _scope(manager, ident):
         blockers.append(
             "Wait for operations on this model to finish before removing it."
         )
+    if before_files_revision is not None and (
+        model["revision"] != before_files_revision + 1
+        or not model.get("storage_missing")
+    ):
+        raise Conflict("The model changed. Review removal again.")
     token = identity(
         {
-            "model": [model["id"], model["revision"]],
+            "model": [
+                model["id"],
+                before_files_revision
+                if before_files_revision is not None
+                else model["revision"],
+            ],
             "members": [(row["id"], row["revision"]) for row in members],
             "owners": [
                 (uid, units[uid]["revision"], units[uid]["member_ids"])
@@ -75,10 +85,12 @@ def preview(manager, ident):
     }
 
 
-def remove(manager, ident, expected):
+def remove(manager, ident, expected, *, before_files_revision=None, removed_bytes=0):
     """Call with Manager.lock held. No disk deletion or runtime-wide deletion."""
     store = manager.store
-    model, members, owner_ids, units, token, blockers = _scope(manager, ident)
+    model, members, owner_ids, units, token, blockers = _scope(
+        manager, ident, before_files_revision=before_files_revision
+    )
     if expected != token:
         raise Conflict("The model or its deployments changed. Review removal again.")
     if blockers:
@@ -123,12 +135,12 @@ def remove(manager, ident, expected):
                 "kind": "models",
                 "id": ident,
                 "deployment_ids": sorted(removed_ids),
-                "disk_files_preserved": True,
+                "disk_files_preserved": before_files_revision is None,
             },
             c=connection,
         )
     return {
         "deleted": ident,
         "deployments_removed": sorted(removed_ids),
-        "disk_files_preserved": True,
-    }
+        "disk_files_preserved": before_files_revision is None,
+    } | ({"removed_bytes": removed_bytes} if before_files_revision is not None else {})

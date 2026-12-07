@@ -1,3 +1,5 @@
+import { ModelStorageActions } from './ModelStorageActions';
+import type { Artifact } from './types';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -37,7 +39,13 @@ const labels: Record<string, string> = {
   partial_downloads: 'Partial model downloads',
 };
 
-export function StoragePage() {
+export function StoragePage({
+  models = [],
+  modelsChanged,
+}: {
+  models?: Artifact[];
+  modelsChanged?: () => void;
+}) {
   const [data, setData] = useState<ReturnType<typeof summary> | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -162,6 +170,43 @@ export function StoragePage() {
               {cleanup && <p role="status">{cleanup}</p>}
               {cleanupError && <p role="alert">{cleanupError}</p>}
             </div>
+            {models.some(
+              (model) =>
+                model.source === 'huggingface' &&
+                !model.storage_missing?.length,
+            ) && (
+              <details className="mt-4 rounded-md border p-3">
+                <summary className="cursor-pointer font-medium">
+                  Free space without removing models
+                </summary>
+                <p className="muted mt-2">
+                  Keep deployment settings and re-download the files when you
+                  need them again.
+                </p>
+                <ul className="mt-2 divide-y">
+                  {models
+                    .filter(
+                      (model) =>
+                        model.source === 'huggingface' &&
+                        !model.storage_missing?.length,
+                    )
+                    .map((model) => (
+                      <li key={model.id} className="space-y-2 py-3">
+                        <a href={`#/models/installed/${model.id}`}>
+                          {model.name}
+                        </a>
+                        <ModelStorageActions
+                          model={model}
+                          refresh={() => {
+                            void load();
+                            modelsChanged?.();
+                          }}
+                        />
+                      </li>
+                    ))}
+                </ul>
+              </details>
+            )}
             <p className="mt-3">
               <a href="#/settings/engines">Manage installed engines</a>
             </p>

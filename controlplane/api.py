@@ -2413,17 +2413,92 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 )
             ]
 
+    def require_idle_model_storage():
+        if any(
+            j.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+            for j in store.list("job")
+        ):
+            raise Conflict("Wait for active operations before removing model files.")
+        if any(d["state"] in ACTIVE for d in store.list("deployment")):
+            raise Conflict("Unload running models before removing model files.")
+
+    async def clear_managed_weights(ident, artifact, token):
+        require_idle_model_storage()
+        try:
+            result = await asyncio.to_thread(
+                model_storage.remove, store, artifact, token
+            )
+        except (OSError, RuntimeError) as exc:
+            raise Conflict(
+                "The model files are busy or changed. Review them again."
+            ) from exc
+        try:
+            await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+        except (OSError, RuntimeError, ValueError):
+            store.event("model_library_unavailable", {})
+        store.event("model_storage_removed", {"artifact_id": ident, **result})
+        return result
+
     @app.get("/api/models/{ident}/library-removal")
     async def preview_model_library_removal(ident: str):
         async with manager.lock:
-            return model_removal.preview(manager, ident)
+            review = model_removal.preview(manager, ident)
+            artifact = store.get("artifact", ident)
+            if artifact.get("source") != "huggingface":
+                return review | {
+                    "files": None,
+                    "files_reason": "Menagerie does not own these files.",
+                }
+            if artifact.get("storage_missing"):
+                return review | {
+                    "files": None,
+                    "files_reason": "The downloaded weights have already been removed.",
+                }
+            try:
+                require_idle_model_storage()
+                files, _, _ = await asyncio.to_thread(
+                    model_storage.plan, store, artifact
+                )
+            except ValueError as exc:
+                return review | {"files": None, "files_reason": str(exc)}
+            except (OSError, RuntimeError):
+                return review | {
+                    "files": None,
+                    "files_reason": "Menagerie could not verify these downloaded files.",
+                }
+            return review | {
+                "files": {"bytes": files["bytes"], "token": files["token"]}
+            }
 
     @app.post("/api/models/{ident}/library-removal")
     async def remove_model_from_library(
-        ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+        ident: str,
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+        file_token: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
     ):
         async with manager.lock:
-            return model_removal.remove(manager, ident, token)
+            if not file_token:
+                return model_removal.remove(manager, ident, token)
+            review = model_removal.preview(manager, ident)
+            if token != review["token"]:
+                raise Conflict(
+                    "The model or its deployments changed. Review removal again."
+                )
+            if review["blockers"]:
+                raise Conflict(" ".join(review["blockers"]))
+            artifact = store.get("artifact", ident)
+            result = await clear_managed_weights(ident, artifact, file_token)
+            if result["skipped"]:
+                raise Conflict(
+                    "Some files could not be removed. The model and deployments were kept."
+                )
+            return model_removal.remove(
+                manager,
+                ident,
+                token,
+                before_files_revision=artifact["revision"],
+                removed_bytes=result["bytes"],
+            )
 
     @app.post("/api/registry/{kind}/{ident}/delete")
     async def delete_record(kind: str, ident: str, remove_files: bool = False):
@@ -2525,30 +2600,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
     ):
         async with manager.lock:
-            if any(
-                j.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
-                for j in store.list("job")
-            ):
-                raise Conflict(
-                    "Wait for active operations before removing model files."
-                )
-            if any(d["state"] in ACTIVE for d in store.list("deployment")):
-                raise Conflict("Unload running models before removing model files.")
-            artifact = store.get("artifact", ident)
-            try:
-                result = await asyncio.to_thread(
-                    model_storage.remove, store, artifact, token
-                )
-            except (OSError, RuntimeError) as exc:
-                raise Conflict(
-                    "The model files are busy or changed. Review them again."
-                ) from exc
-            try:
-                await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
-            except (OSError, RuntimeError, ValueError):
-                store.event("model_library_unavailable", {})
-            store.event("model_storage_removed", {"artifact_id": ident, **result})
-            return result
+            return await clear_managed_weights(
+                ident, store.get("artifact", ident), token
+            )
 
     @app.post("/api/models/{ident}/storage/restore")
     async def restore_model_storage(ident: str):

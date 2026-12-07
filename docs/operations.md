@@ -184,12 +184,14 @@ Restoring a session creates an inactive deployment. Restoring an activation crea
 an inactive deployment with new aliases/ports for review. Unrelated historical
 files are not automatically removed. See [backup/recovery](installation.md#upgrade-and-rollback).
 
-On an eligible pinned Hugging Face model, **Models → Installed → Files →
-Review file removal** shows the bytes and affected deployments before
-confirmation. Removing files leaves the model and deployments registered.
-Use **Re-download model files** to restore the same files from the pinned
-revision. File removal is unavailable for externally registered files, cache
-layouts Menagerie cannot verify, and hosts without supported file locking.
+Use **Models → Installed → Files → Remove model** to review the
+deployments that will be removed. The downloaded-weights option starts
+checked when Menagerie can verify they're safe to remove. Uncheck it to
+keep those files. Shared runtimes, other models, and history stay in place.
+To reclaim weights without removing deployment settings, use **Settings →
+Storage → Free space without removing models**. The model's
+**Re-download model files** action restores them from the pinned revision.
+External or unverifiable files are never removed by these actions.
 
 On hosts that support symbolic links, Menagerie also exposes a browsable
 `models/library/<publisher>/<repo>/<revision>/` tree inside its storage.
