@@ -1,5 +1,3 @@
-import { ModelStorageActions } from './ModelStorageActions';
-import type { Artifact } from './types';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,7 +8,6 @@ import { message, readApi } from '@/ui';
 import { useConfirmation } from '@/hooks/use-confirmation';
 
 const summary = d.object({
-  named_library: d.optional(d.nullable(d.string)),
   categories: d.array(
     d.object({ id: d.string, bytes: d.number, complete: d.boolean }),
   ),
@@ -39,13 +36,7 @@ const labels: Record<string, string> = {
   partial_downloads: 'Partial model downloads',
 };
 
-export function StoragePage({
-  models = [],
-  modelsChanged,
-}: {
-  models?: Artifact[];
-  modelsChanged?: () => void;
-}) {
+export function StoragePage() {
   const [data, setData] = useState<ReturnType<typeof summary> | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,6 +45,7 @@ export function StoragePage({
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [cleanup, setCleanup] = useState('');
   const [cleanupError, setCleanupError] = useState('');
+  const [canClear, setCanClear] = useState(false);
   async function clearPartials() {
     setCleanupBusy(true);
     setCleanup('');
@@ -61,10 +53,12 @@ export function StoragePage({
     try {
       const plan = await readApi('/api/storage/partial-downloads', cleanupPlan);
       if (!plan.supported) {
+        setCanClear(false);
         setCleanup('Partial download cleanup is unavailable on this host.');
         return;
       }
       if (!plan.count) {
+        setCanClear(false);
         setCleanup('No partial downloads older than 24 hours to clear.');
         return;
       }
@@ -94,10 +88,32 @@ export function StoragePage({
   const load = useCallback(async () => {
     const run = ++seq.current;
     setBusy(true);
+    setCanClear(false);
     setError('');
     try {
       const next = await readApi('/api/storage', summary);
-      if (seq.current === run) setData(next);
+      if (seq.current !== run) return;
+      setData(next);
+      // Avoid a second filesystem scan when the inventory already found none.
+      if (
+        next.categories.some(
+          (row) =>
+            row.id === 'partial_downloads' && (row.bytes > 0 || !row.complete),
+        )
+      ) {
+        try {
+          const plan = await readApi(
+            '/api/storage/partial-downloads',
+            cleanupPlan,
+          );
+          if (seq.current === run) {
+            setCanClear(plan.supported && plan.count > 0);
+            setCleanupError('');
+          }
+        } catch (err) {
+          if (seq.current === run) setCleanupError(message(err));
+        }
+      }
     } catch (err) {
       if (seq.current === run) setError(message(err));
     } finally {
@@ -146,70 +162,21 @@ export function StoragePage({
                 </div>
               ))}
             </dl>
-            {data.named_library && (
-              <p className="muted mt-4">
-                Browse downloaded models by their original names in the{' '}
-                <code>{data.named_library}</code> folder inside Menagerie
-                storage. These entries don’t use a second copy of the weights.
-              </p>
-            )}
-            <p className="muted mt-4">
-              File sizes aren’t estimates of how much deletion would reclaim.
-              Partial downloads may be usable when you retry.
-            </p>
             <div className="mt-4 space-y-2">
-              <Button
-                variant="outline"
-                disabled={busy || cleanupBusy}
-                onClick={() => void clearPartials()}
-              >
-                {cleanupBusy
-                  ? 'Checking partial downloads…'
-                  : 'Review old partial downloads'}
-              </Button>
+              {canClear && (
+                <Button
+                  variant="outline"
+                  disabled={busy || cleanupBusy}
+                  onClick={() => void clearPartials()}
+                >
+                  {cleanupBusy
+                    ? 'Checking partial downloads…'
+                    : 'Review old partial downloads'}
+                </Button>
+              )}
               {cleanup && <p role="status">{cleanup}</p>}
               {cleanupError && <p role="alert">{cleanupError}</p>}
             </div>
-            {models.some(
-              (model) =>
-                model.source === 'huggingface' &&
-                !model.storage_missing?.length,
-            ) && (
-              <details className="mt-4 rounded-md border p-3">
-                <summary className="cursor-pointer font-medium">
-                  Free space without removing models
-                </summary>
-                <p className="muted mt-2">
-                  Keep deployment settings and re-download the files when you
-                  need them again.
-                </p>
-                <ul className="mt-2 divide-y">
-                  {models
-                    .filter(
-                      (model) =>
-                        model.source === 'huggingface' &&
-                        !model.storage_missing?.length,
-                    )
-                    .map((model) => (
-                      <li key={model.id} className="space-y-2 py-3">
-                        <a href={`#/models/installed/${model.id}`}>
-                          {model.name}
-                        </a>
-                        <ModelStorageActions
-                          model={model}
-                          refresh={() => {
-                            void load();
-                            modelsChanged?.();
-                          }}
-                        />
-                      </li>
-                    ))}
-                </ul>
-              </details>
-            )}
-            <p className="mt-3">
-              <a href="#/settings/engines">Manage installed engines</a>
-            </p>
           </>
         )}
       </CardContent>

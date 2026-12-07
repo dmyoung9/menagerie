@@ -661,25 +661,10 @@ export function ModelLibrary({
     groups.set(key, [...(groups.get(key) || []), row]);
   }
   const current = data.models?.find((m) => m.id === selected);
-  const companionFiles = new Map<
-    string,
-    { name: string; size_bytes?: number | null; status: string }
-  >();
-  for (const file of current?.discovered_capabilities?.dependencies || []) {
-    companionFiles.set(file.name, {
-      name: file.name,
-      size_bytes: file.size,
-      status: 'candidate',
-    });
-  }
+  const companionFiles = (current?.companion_files || []).filter(
+    (file) => file.status === 'downloaded',
+  );
   const projector = current?.metadata?.projector;
-  if (projector)
-    companionFiles.set(projector.name, {
-      name: projector.name,
-      status: 'downloaded',
-    });
-  for (const file of current?.companion_files || [])
-    companionFiles.set(file.name, file);
   const deploymentsUsingModel = (data.deployments || []).filter(
     (d) => d.profile_snapshot?.artifact_id === current?.id,
   );
@@ -986,7 +971,9 @@ export function ModelLibrary({
                         : 'Installed weights'}
                     </CardTitle>
                     <CardDescription>
-                      Choose a variant to inspect or deploy.
+                      {siblings.length > 1
+                        ? 'Choose a variant to inspect or deploy.'
+                        : 'The variant installed on this machine.'}
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
@@ -1125,12 +1112,12 @@ export function ModelLibrary({
                     </ul>
                   )}
                 </div>
-                {companionFiles.size > 0 && (
+                {companionFiles.length > 0 && (
                   <>
                     <h3>Companion files</h3>
                     <p className="muted">
-                      Files from the same repository revision. Downloaded does
-                      not imply selected or verified compatible.
+                      Downloaded alongside this repository revision. Select a
+                      compatible companion when deploying.
                     </p>
                     <Table>
                       <TableHeader>
@@ -1142,7 +1129,7 @@ export function ModelLibrary({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {[...companionFiles.values()].map((d) => (
+                        {companionFiles.map((d) => (
                           <TableRow key={d.name}>
                             <TableCell>{d.name}</TableCell>
                             <TableCell>Projector</TableCell>
@@ -1406,7 +1393,6 @@ export function SettingsPage({
   install,
   pull,
   engineQueued,
-  modelsChanged,
 }: {
   tab: string;
   data: Registry;
@@ -1418,7 +1404,6 @@ export function SettingsPage({
   install: () => void;
   pull: () => void;
   engineQueued?: (recipeId: string) => void;
-  modelsChanged?: () => void;
 }) {
   const { confirm, confirmation } = useConfirmation();
   const [notice, setNotice] = useState(''),
@@ -1448,9 +1433,7 @@ export function SettingsPage({
         value={tab}
         onChange={(t) => go('settings/' + t.toLowerCase())}
       />
-      {tab === 'Storage' && (
-        <StoragePage models={data.models ?? []} modelsChanged={modelsChanged} />
-      )}
+      {tab === 'Storage' && <StoragePage />}
       {tab === 'Engines' && (
         <>
           <EngineCatalog

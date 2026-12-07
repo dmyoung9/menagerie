@@ -1488,7 +1488,6 @@ export default function App() {
                   )}
                   {page === 'settings' && (
                     <SettingsPage
-                      modelsChanged={() => void refreshSlices(['models'])}
                       engineQueued={(recipeId) =>
                         setEngineDetour((current) =>
                           current ? { ...current, recipeId } : null,

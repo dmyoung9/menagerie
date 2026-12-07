@@ -54,55 +54,65 @@ test('storage shows measured usage and clears only a reviewed set of old partial
   expect(calls).toBe(1);
 });
 
-test('managed model removal keeps the model and offers a pinned re-download', async ({
+test('storage hides cleanup when partials are too recent and keeps model actions out of settings', async ({
   page,
   fixture,
 }) => {
-  const model = fixture.registry.models[0];
-  Object.assign(model, { source: 'huggingface', repo: 'example/model' });
-  const token = 'b'.repeat(64);
-  let removes = 0;
-  let restores = 0;
-  await page.route('**/api/models/model/storage/removal', (route) =>
+  Object.assign(fixture.registry.models[0], {
+    source: 'huggingface',
+    repo: 'example/model',
+  });
+  await page.route('**/api/storage/partial-downloads', (route) =>
+    route.fulfill({
+      json: { supported: true, count: 0, bytes: 0, token: 'none' },
+    }),
+  );
+  await page.route('**/api/storage', (route) =>
     route.fulfill({
       json: {
-        available: true,
-        plan: { bytes: 8 * 1024 ** 3, deployments: ['Example idle'], token },
+        named_library: 'models/library',
+        categories: [
+          { id: 'partial_downloads', bytes: 256 * 1024 ** 2, complete: true },
+        ],
+        volume: { free_bytes: 300, total_bytes: 600 },
       },
     }),
   );
-  await page.route('**/api/models/model/storage/remove?*', (route) => {
-    removes++;
-    model.storage_missing = ['weight-0'];
-    expect(new URL(route.request().url()).searchParams.get('token')).toBe(
-      token,
-    );
-    return route.fulfill({
-      json: { removed: 1, bytes: 8 * 1024 ** 3, skipped: 0 },
-    });
+  const planned = page.waitForResponse('**/api/storage/partial-downloads');
+  await page.goto('/#/settings/storage');
+  await planned;
+  await expect(page.getByText('256.0 MiB', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Refresh storage' }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole('button', { name: 'Review old partial downloads' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Review file removal' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('link', { name: 'Manage installed engines' }),
+  ).toHaveCount(0);
+  await expect(page.getByText('models/library', { exact: true })).toHaveCount(
+    0,
+  );
+});
+
+test('previously removed weights can still be re-downloaded', async ({
+  page,
+  fixture,
+}) => {
+  Object.assign(fixture.registry.models[0], {
+    source: 'huggingface',
+    repo: 'example/model',
+    storage_missing: ['weight-0'],
   });
+  let restores = 0;
   await page.route('**/api/models/model/storage/restore', (route) => {
     restores++;
     return route.fulfill({ json: { id: 'restore-job', state: 'QUEUED' } });
   });
-  await page.route('**/api/storage', (route) =>
-    route.fulfill({
-      json: { categories: [], volume: { free_bytes: 300, total_bytes: 600 } },
-    }),
-  );
-  await page.goto('/#/settings/storage');
-  await page
-    .getByText('Free space without removing models', { exact: true })
-    .click();
-  const review = page.getByRole('button', { name: 'Review file removal' });
-  await review.click();
-  const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('Example idle');
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  expect(removes).toBe(0);
-  await review.click();
-  await dialog.getByRole('button', { name: 'Remove downloaded files' }).click();
-  await expect.poll(() => removes).toBe(1);
   await page.goto('/#/models/installed/model');
   await expect(
     page.getByText('Download required', { exact: true }),
@@ -114,8 +124,34 @@ test('managed model removal keeps the model and offers a pinned re-download', as
   await expect(
     page.getByText('Re-download queued. Follow its progress in Downloads.'),
   ).toBeVisible();
-  expect(removes).toBe(1);
   expect(restores).toBe(1);
+});
+
+test('a single installed variant still renders the full variant inspector', async ({
+  page,
+  fixture,
+}) => {
+  Object.assign(fixture.registry.models[0], {
+    name: 'Example-Q4_K_M',
+    metadata: {},
+  });
+  await page.goto('/#/models/installed/model');
+  await expect(
+    page
+      .getByRole('group', { name: 'Installed quant', exact: true })
+      .getByRole('button', { name: 'Q4_K', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page
+      .getByRole('group', { name: 'Installed suffix', exact: true })
+      .getByRole('button', { name: 'M', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page
+      .getByRole('region', { name: 'Installed model files' })
+      .getByRole('row')
+      .filter({ hasText: 'Example-Q4_K_M' }),
+  ).toBeVisible();
 });
 
 test('Files shows the published weight name instead of its backing cache path', async ({

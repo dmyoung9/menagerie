@@ -128,7 +128,12 @@ test('installed model details show acquired companions and confirmed deletion', 
   fixture.registry.deployments = [];
   fixture.registry.models[0].companion_files = [
     { name: 'example.mmproj', size_bytes: 1024, status: 'downloaded' },
+    { name: 'missing.mmproj', status: 'missing' },
+    { name: 'undownloaded.mmproj', status: 'not_downloaded' },
   ];
+  fixture.registry.models[0].discovered_capabilities = {
+    dependencies: [{ name: 'candidate.mmproj' }],
+  };
   let deletes = 0;
   await page.route('**/api/models/model/library-removal', (route) =>
     route.fulfill({
@@ -155,6 +160,11 @@ test('installed model details show acquired companions and confirmed deletion', 
     .getByRole('row')
     .filter({ hasText: 'example.mmproj' });
   await expect(companion).toContainText('Downloaded');
+  await expect(
+    dialog
+      .getByRole('row')
+      .filter({ hasText: /(?:candidate|missing|undownloaded)\.mmproj/ }),
+  ).toHaveCount(0);
   await dialog
     .getByRole('button', { name: 'Remove model', exact: true })
     .click();
