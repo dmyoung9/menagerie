@@ -1,12 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
 import { File, FolderOpen } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { api, Field } from '@/ui';
-import { nullable, object, string } from '@/decode';
-
-const pickedPath = object<{ path: string | null }>({ path: nullable(string) });
+import { Field } from '@/ui';
+import { useNativePathPicker } from '@/hooks/use-native-path-picker';
 
 export function LocalModelForm({
   path,
@@ -19,41 +16,7 @@ export function LocalModelForm({
   onSubmit: () => void;
   busy: boolean;
 }) {
-  const request = useRef<AbortController | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [error, setError] = useState('');
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(
-    window.location.hostname,
-  );
-  useEffect(() => () => request.current?.abort(), []);
-
-  async function pick(kind: 'file' | 'directory') {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setPicking(true);
-    setError('');
-    try {
-      const endpoint = '/api/models/local/pick?kind=' + kind;
-      const result = pickedPath(
-        await api(endpoint, {}, controller.signal),
-        endpoint,
-      );
-      if (result.path !== null && !controller.signal.aborted)
-        onPath(result.path);
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Could not open the system picker.',
-        );
-      }
-    } finally {
-      request.current = null;
-      if (!controller.signal.aborted) setPicking(false);
-    }
-  }
+  const { error, local, pick, picking } = useNativePathPicker();
 
   return (
     <form
@@ -66,7 +29,7 @@ export function LocalModelForm({
         <div className="mb-4 flex flex-wrap gap-2">
           <Button
             type="button"
-            onClick={() => void pick('file')}
+            onClick={() => void pick('file', onPath)}
             disabled={busy || picking}
           >
             <File data-icon="inline-start" />
@@ -75,7 +38,7 @@ export function LocalModelForm({
           <Button
             type="button"
             variant="outline"
-            onClick={() => void pick('directory')}
+            onClick={() => void pick('directory', onPath)}
             disabled={busy || picking}
           >
             <FolderOpen data-icon="inline-start" />

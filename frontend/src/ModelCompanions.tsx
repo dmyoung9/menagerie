@@ -4,7 +4,7 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Field } from './ui';
-import { Input } from '@/components/ui/input';
+import { NativePathInput } from '@/components/native-path-input';
 import { CompanionFiles } from '@/components/companion-files';
 import { DraftTokenRange } from './DraftTokenRange';
 import { SpeculationControls } from './SpeculationControls';
@@ -80,23 +80,22 @@ export function ModelCompanions({
               ))}
             </NativeSelect>
           </Field>
-          {allowProjectorPath && (
-            <details>
-              <summary>Use a projector file on this computer</summary>
-              <Field label="Projector file path">
-                <Input
-                  value={projector}
-                  placeholder="/path/to/mmproj.gguf"
-                  onChange={(event) => {
-                    const next = { ...config };
-                    if (event.target.value) next.mmproj = event.target.value;
-                    else delete next.mmproj;
-                    change({ ...value, config: next });
-                  }}
-                />
-              </Field>
-            </details>
-          )}
+          <details>
+            <summary>Use a projector file on this computer</summary>
+            <NativePathInput
+              label="Projector file path"
+              browseLabel="Browse for projector"
+              kind="companion"
+              value={projector}
+              placeholder="/path/to/mmproj.gguf"
+              change={(path) => {
+                const next = { ...config };
+                if (path) next.mmproj = path;
+                else delete next.mmproj;
+                change({ ...value, config: next });
+              }}
+            />
+          </details>
           <CompanionFiles
             label={
               allowProjectorPath ? 'Choose downloaded projector' : undefined
@@ -159,6 +158,23 @@ export function ModelCompanions({
                 ))}
             </NativeSelect>
           </Field>
+          {(schema['spec-draft-model'] || schema['model-draft']) && (
+            <details>
+              <summary>Use a local MTP head file</summary>
+              <NativePathInput
+                label="MTP head file path"
+                browseLabel="Browse for MTP head"
+                kind="companion"
+                value={path}
+                change={(path) =>
+                  change({
+                    ...value,
+                    config: selectMtp(config, path, draftKey),
+                  })
+                }
+              />
+            </details>
+          )}
           <CompanionFiles
             model={model}
             selected={(path) =>

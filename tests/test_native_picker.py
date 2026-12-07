@@ -120,7 +120,7 @@ async def test_picker_preserves_unicode_and_spaces_and_validates_file_kind(
         pytest.skip("Linux chooser output protocol")
     monkeypatch.setattr(native_picker.asyncio, "create_subprocess_exec", launch)
     assert await native_picker.choose_model_path("file") == str(file)
-    with pytest.raises(native_picker.PickerUnavailable, match="Choose a GGUF"):
+    with pytest.raises(native_picker.PickerUnavailable, match="Choose a Safetensors"):
         await native_picker.choose_model_path("directory")
 
 
@@ -225,3 +225,45 @@ async def test_cancelling_native_picker_kills_and_reaps_its_child(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert actions == ["kill", "wait"]
+
+
+async def test_companion_and_native_executable_use_existing_picker_boundary(
+    tmp_path, monkeypatch
+):
+    calls = []
+
+    async def pick(kind):
+        calls.append(kind)
+        return str(tmp_path / kind)
+
+    monkeypatch.setattr(native_picker, "choose_model_path", pick)
+    app = create_app(tmp_path / "state")
+    local = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=local
+    ) as client:
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        headers = {"X-Menagerie-Token": token, "Origin": local}
+        for kind in ("companion", "executable"):
+            endpoint = f"/api/models/local/pick?kind={kind}"
+            assert (await client.post(endpoint, json={})).status_code == 403
+            assert (await client.post(endpoint, headers=headers, json={})).json() == {
+                "path": str(tmp_path / kind)
+            }
+        assert not app.state.store.list("job")
+        assert not app.state.store.list("runtime")
+    assert calls == ["companion", "executable"]
+
+
+def test_picker_accepts_only_expected_companion_or_executable(tmp_path):
+    companion = tmp_path / "Vídeö projector.GGUF"
+    executable = tmp_path / (
+        "Llama server.EXE" if native_picker.os.name == "nt" else "llama server"
+    )
+    companion.touch()
+    executable.touch(mode=0o755)
+    assert native_picker._valid_selection(companion, "companion")
+    assert not native_picker._valid_selection(executable, "companion")
+    assert native_picker._valid_selection(executable, "executable")
+    assert not native_picker._valid_selection(companion, "executable")
+    assert not native_picker._valid_selection(tmp_path, "executable")

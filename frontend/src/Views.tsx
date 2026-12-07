@@ -1,3 +1,4 @@
+import { TemplateFileInput } from '@/components/template-file-input';
 import {
   clientModelId,
   deploymentPresentation,
@@ -1240,6 +1241,15 @@ export function ModelLibrary({
                         ? `Edit “${editingTemplate.name}”`
                         : 'New custom template'}
                     </summary>
+                    <TemplateFileInput
+                      key={editingTemplate?.id ?? 'new'}
+                      disabled={templateBusy}
+                      onText={(text) =>
+                        setTemplateContent((current) =>
+                          current === templateContent ? text : current,
+                        )
+                      }
+                    />
                     <textarea
                       className="mb-2 h-48 w-full rounded-md border border-neutral-300 bg-white p-2 font-mono text-sm"
                       placeholder='Paste a Jinja chat template, e.g. {{" - prompt }}{{ - ... }}'

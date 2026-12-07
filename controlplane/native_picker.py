@@ -1,4 +1,4 @@
-"""Show a host-side model chooser. Call only after enforcing the local boundary."""
+"""Show a host-side path chooser. Call only after enforcing the local boundary."""
 
 import asyncio
 import json
@@ -7,15 +7,25 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Literal
+
+PickerKind = Literal["file", "directory", "companion", "executable"]
+_TITLES = {
+    "file": "Choose a GGUF file",
+    "directory": "Choose a Safetensors model folder",
+    "companion": "Choose a GGUF companion file",
+    "executable": "Choose an engine executable",
+}
 
 
 class PickerUnavailable(Exception):
     """A native dialog is not available in this desktop session."""
 
 
-def picker_command(kind):
+def picker_command(kind: PickerKind):
     folder = kind == "directory"
-    title = "Choose a Safetensors model folder" if folder else "Choose a GGUF file"
+    title = _TITLES[kind]
+    executable = kind == "executable"
     if sys.platform.startswith("linux") and (
         os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
     ):
@@ -27,6 +37,8 @@ def picker_command(kind):
                 *(
                     ["--directory"]
                     if folder
+                    else []
+                    if executable
                     else ["--file-filter=GGUF weights | *.gguf *.GGUF"]
                 ),
             ]
@@ -37,7 +49,7 @@ def picker_command(kind):
                 title,
                 "--getexistingdirectory" if folder else "--getopenfilename",
                 str(Path.home()),
-                *([] if folder else ["*.gguf *.GGUF|GGUF weights"]),
+                *([] if folder or executable else ["*.gguf *.GGUF|GGUF weights"]),
             ]
     if os.name == "nt":
         command = (
@@ -55,9 +67,13 @@ def picker_command(kind):
                 "$property = 'SelectedPath';"
                 if folder
                 else "$p = New-Object System.Windows.Forms.OpenFileDialog;"
-                "$p.Title = 'Choose a GGUF file';"
-                "$p.Filter = 'GGUF weights (*.gguf)|*.gguf';"
-                "$property = 'FileName';"
+                f"$p.Title = '{title}';"
+                + (
+                    "$p.Filter = 'Executables (*.exe)|*.exe';"
+                    if executable
+                    else "$p.Filter = 'GGUF weights (*.gguf)|*.gguf';"
+                )
+                + "$property = 'FileName';"
             )
             return [
                 str(command),
@@ -75,11 +91,11 @@ def picker_command(kind):
                 "ConvertTo-Json -Compress -InputObject $p.$property } finally { $p.Dispose() }",
             ]
     raise PickerUnavailable(
-        "No system picker is available on the Menagerie host. Enter the model path instead."
+        "No system picker is available on the Menagerie host. Enter the path instead."
     )
 
 
-async def choose_model_path(kind):
+async def choose_model_path(kind: PickerKind):
     command = picker_command(kind)
     # Call only fixed executables and arguments. Never pass a browser-supplied
     # path or text to a command interpreter.
@@ -97,7 +113,7 @@ async def choose_model_path(kind):
         )
     except OSError as exc:
         raise PickerUnavailable(
-            "Couldn't open the system picker. Enter the model path instead."
+            "Couldn't open the system picker. Enter the path instead."
         ) from exc
     try:
         output, _ = await asyncio.wait_for(process.communicate(), timeout=180)
@@ -116,7 +132,7 @@ async def choose_model_path(kind):
         return None  # User cancelled the dialog.
     if process.returncode:
         raise PickerUnavailable(
-            "Couldn't open the system picker. Enter the model path instead."
+            "Couldn't open the system picker. Enter the path instead."
         )
     try:
         value = output.decode("utf-8-sig" if os.name == "nt" else "utf-8")
@@ -128,10 +144,22 @@ async def choose_model_path(kind):
         raise PickerUnavailable(
             "The system picker didn't return a valid path."
         ) from exc
-    if not path.is_absolute() or (
-        not path.is_dir()
-        if kind == "directory"
-        else not path.is_file() or path.suffix.lower() != ".gguf"
-    ):
-        raise PickerUnavailable("Choose a GGUF file or a Safetensors model folder.")
+    if not _valid_selection(path, kind):
+        raise PickerUnavailable(_TITLES[kind] + ".")
     return str(path)
+
+
+def _valid_selection(path: Path, kind: PickerKind):
+    if not path.is_absolute():
+        return False
+    if kind == "directory":
+        return path.is_dir()
+    if not path.is_file():
+        return False
+    if kind == "executable":
+        return (
+            path.suffix.lower() == ".exe"
+            if os.name == "nt"
+            else os.access(path, os.X_OK)
+        )
+    return path.suffix.lower() == ".gguf"

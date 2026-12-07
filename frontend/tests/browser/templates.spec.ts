@@ -132,7 +132,13 @@ test('model details opens the new-custom-template editor and saves it', async ({
     .click();
   await expect(textarea).toBeVisible();
 
-  await textarea.fill(' {{ assistant }}');
+  await page.locator('input[aria-label="Jinja template file"]').setInputFiles({
+    name: 'custom.jinja',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(' {{ assistant }}'),
+  });
+  await expect(textarea).toHaveValue(' {{ assistant }}');
+  expect(newBody).toBeFalsy();
   await expect(
     page
       .getByRole('region', { name: 'Installed model details' })

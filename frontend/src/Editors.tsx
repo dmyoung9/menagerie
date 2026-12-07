@@ -1,3 +1,4 @@
+import { NativePathInput } from '@/components/native-path-input';
 import { useOverrideDrawer } from '@/hooks/use-override-drawer';
 import {
   AddOverride,
@@ -1761,11 +1762,18 @@ export function Editor(props: EditorProps) {
                     </NativeSelect>
                   </Field>
                 </FieldGroup>
-                {input(
-                  'executable',
-                  runtime.execution_kind === 'native'
-                    ? 'Executable path'
-                    : 'Image (pinned digest)',
+                {runtime.execution_kind === 'native' ? (
+                  <NativePathInput
+                    label="Executable path"
+                    browseLabel="Browse for engine executable"
+                    kind="executable"
+                    value={runtime.executable ?? ''}
+                    change={(path) => set('executable', path)}
+                    disabled={busy || props.disabled}
+                    required
+                  />
+                ) : (
+                  input('executable', 'Image (pinned digest)')
                 )}
                 <details>
                   <summary>Advanced</summary>

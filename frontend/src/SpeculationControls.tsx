@@ -3,7 +3,7 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Field } from './ui';
-import { Input } from '@/components/ui/input';
+import { NativePathInput } from '@/components/native-path-input';
 import {
   companionOptions,
   hasEmbeddedMtp,
@@ -138,13 +138,14 @@ export function SpeculationControls({
             }
           >
             <summary>Use a local draft file</summary>
-            <Field label="Draft file path">
-              <Input
-                value={path}
-                placeholder="/path/to/draft.gguf"
-                onChange={(event) => setPath(event.target.value)}
-              />
-            </Field>
+            <NativePathInput
+              label="Draft file path"
+              browseLabel="Browse for draft model"
+              kind="companion"
+              value={path}
+              placeholder="/path/to/draft.gguf"
+              change={setPath}
+            />
           </details>
           <p className="muted">
             {!path && !builtInSelected
