@@ -268,6 +268,11 @@ export const test = base.extend<{ fixture: Fixture }>({
           });
         if (body) {
           expect(request.headers()['x-menagerie-token']).toBe('fixture-token');
+          if (path === '/api/models/local/pick')
+            return send(
+              { detail: 'System picker is unavailable in this fixture.' },
+              503,
+            );
           fixture.writes.push({ path: path + url.search, body });
         }
         const b = body as {
