@@ -292,8 +292,41 @@ export function DeploymentDetail({
   const ownerActive = Boolean(
     owner && (active(owner) || owner.members.some(active)),
   );
+  const { confirm, confirmation } = useConfirmation();
+  const [deleting, setDeleting] = useState(false);
+  const deleteBlocker =
+    d.changes_pending || owner?.changes_pending
+      ? 'Apply or discard pending changes before deleting this deployment.'
+      : active(d) || ownerActive
+        ? 'Unload the runtime before deleting this deployment.'
+        : null;
+  async function deleteDeployment() {
+    if (deleting || deleteBlocker) return;
+    if (
+      !(await confirm(
+        `Delete “${d.name}”? This removes its deployment settings and API model ID. The installed model files, engine, and any other deployments stay in place.`,
+        'Delete deployment',
+      ))
+    )
+      return;
+    setDeleting(true);
+    setError('');
+    try {
+      const path = owner
+        ? `/api/deployment-sets/${owner.id}/members/${d.id}/remove?expected=${owner.revision}`
+        : `/api/registry/deployments/${d.id}/delete`;
+      await api(path, {});
+      saved();
+      go('deployments');
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setDeleting(false);
+    }
+  }
   return (
     <>
+      {confirmation}
       <a className="back-link" href="#/deployments">
         <ArrowLeft size={16} />
         Deployments
@@ -340,8 +373,24 @@ export function DeploymentDetail({
               {d.enabled ? 'Disable for clients' : 'Enable for clients'}
             </Button>
           )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={deleting || Boolean(deleteBlocker)}
+            onClick={() => void deleteDeployment()}
+            aria-describedby={
+              deleteBlocker ? 'delete-deployment-note' : undefined
+            }
+          >
+            {deleting ? 'Deleting…' : 'Delete deployment'}
+          </Button>
         </div>
       </div>
+      {deleteBlocker && (
+        <p className="muted mb-4" id="delete-deployment-note">
+          {deleteBlocker}
+        </p>
+      )}
       {owner && (
         <p className="muted mb-4">
           Shares a runtime with {Math.max(0, owner.member_ids.length - 1)} other{' '}
@@ -1161,10 +1210,24 @@ export function ModelLibrary({
                   </Button>
                 </div>
                 {referenced && (
-                  <p className="muted">
-                    Remove the deployments using this variant before deleting
-                    it.
-                  </p>
+                  <div className="muted">
+                    <p>
+                      To remove this model from the library, first delete the
+                      deployments that use it:
+                    </p>
+                    <ul className="mt-2 space-y-1">
+                      {deploymentsUsingModel.map((deployment) => (
+                        <li key={deployment.id}>
+                          <a
+                            className="underline underline-offset-4"
+                            href={`#/deployments/${deployment.id}`}
+                          >
+                            {deployment.name}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
                 {modelError && <p role="alert">{modelError}</p>}
               </CardContent>

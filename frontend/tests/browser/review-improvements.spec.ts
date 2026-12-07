@@ -179,7 +179,7 @@ test('installed model deletion preserves references and reports API rejection', 
   ).toBeDisabled();
   await expect(
     dialog.getByText(
-      'Remove the deployments using this variant before deleting it.',
+      'To remove this model from the library, first delete the deployments that use it:',
     ),
   ).toBeVisible();
   fixture.registry.deployments = [];

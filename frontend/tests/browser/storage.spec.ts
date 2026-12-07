@@ -130,3 +130,62 @@ test('Files shows the published weight name instead of its backing cache path', 
     .click();
   await expect(page.getByText(path, { exact: true })).not.toBeVisible();
 });
+
+test('a referenced model links to the deployment and deletion preserves its files and sibling deployments', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.deployments.forEach((deployment) => {
+    deployment.state = 'STOPPED';
+  });
+  await page.goto('/#/models/installed/model');
+  const model = page.getByRole('region', { name: 'Installed model details' });
+  await model.getByRole('button', { name: 'Files', exact: true }).click();
+  await expect(
+    model.getByRole('button', { name: 'Remove from library' }),
+  ).toBeDisabled();
+  await model.getByRole('link', { name: 'Example idle', exact: true }).click();
+  await expect(page).toHaveURL(/#\/deployments\/idle$/);
+  const remove = page.locator('#main').getByRole('button', {
+    name: 'Delete deployment',
+    exact: true,
+  });
+  await remove.click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText(
+    'installed model files, engine, and any other deployments stay',
+  );
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(confirm).toBeHidden();
+  expect(fixture.writes.filter((w) => w.path.includes('/remove'))).toHaveLength(
+    0,
+  );
+  await remove.click();
+  await confirm
+    .getByRole('button', { name: 'Delete deployment', exact: true })
+    .click();
+  await expect(page).toHaveURL(/#\/deployments$/);
+  expect(
+    fixture.writes
+      .filter((w) => w.path.includes('/remove'))
+      .map((w) => w.path.split('?')[0]),
+  ).toEqual(['/api/deployment-sets/pool/members/idle/remove']);
+  expect(fixture.registry.models.map((m) => m.id)).toEqual(['model']);
+  expect(fixture.sets[0].member_ids).toEqual(['ready', 'inactive']);
+});
+
+test('the runtime model cards describe deployment deletion and stop it while a sibling is loaded', async ({
+  page,
+}) => {
+  await page.goto('/#/deployments/pool');
+  await expect(
+    page.getByText('Unload this runtime before deleting a deployment.'),
+  ).toBeVisible();
+  const controls = page.getByRole('button', {
+    name: 'Delete deployment',
+    exact: true,
+  });
+  await expect(controls).toHaveCount(3);
+  for (const control of await controls.all())
+    await expect(control).toBeDisabled();
+});
