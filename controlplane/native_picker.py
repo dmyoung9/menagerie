@@ -9,10 +9,11 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-PickerKind = Literal["file", "directory", "companion", "executable"]
+PickerKind = Literal["file", "directory", "model", "companion", "executable"]
 _TITLES = {
     "file": "Choose a GGUF file",
     "directory": "Choose a Safetensors model folder",
+    "model": "Add from File",
     "companion": "Choose a GGUF companion file",
     "executable": "Choose an engine executable",
 }
@@ -22,10 +23,9 @@ class PickerUnavailable(Exception):
     """A native dialog is not available in this desktop session."""
 
 
-def picker_command(kind: PickerKind):
+def picker_command(kind: PickerKind, initial: Path | None = None):
     folder = kind == "directory"
     title = _TITLES[kind]
-    executable = kind == "executable"
     if sys.platform.startswith("linux") and (
         os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
     ):
@@ -34,12 +34,13 @@ def picker_command(kind: PickerKind):
                 command,
                 "--file-selection",
                 "--title=" + title,
+                *([f"--filename={initial}{os.sep}"] if initial else []),
                 *(
                     ["--directory"]
                     if folder
-                    else []
-                    if executable
                     else ["--file-filter=GGUF weights | *.gguf *.GGUF"]
+                    if kind in {"file", "companion"}
+                    else []
                 ),
             ]
         if command := shutil.which("kdialog"):
@@ -48,8 +49,8 @@ def picker_command(kind: PickerKind):
                 "--title",
                 title,
                 "--getexistingdirectory" if folder else "--getopenfilename",
-                str(Path.home()),
-                *([] if folder or executable else ["*.gguf *.GGUF|GGUF weights"]),
+                str(initial or Path.home()),
+                *(["*.gguf *.GGUF|GGUF weights"] if kind in {"file", "companion"} else []),
             ]
     if os.name == "nt":
         command = (
@@ -69,11 +70,18 @@ def picker_command(kind: PickerKind):
                 else "$p = New-Object System.Windows.Forms.OpenFileDialog;"
                 f"$p.Title = '{title}';"
                 + (
-                    "$p.Filter = 'Executables (*.exe)|*.exe';"
-                    if executable
-                    else "$p.Filter = 'GGUF weights (*.gguf)|*.gguf';"
+                    "$p.Filter = 'GGUF weights (*.gguf)|*.gguf';"
+                    if kind in {"file", "companion"}
+                    else "$p.Filter = 'Executables (*.exe)|*.exe';"
+                    if kind == "executable"
+                    else ""
                 )
                 + "$property = 'FileName';"
+                + (
+                    "$p.InitialDirectory = $env:MENAGERIE_PICKER_START;"
+                    if initial
+                    else ""
+                )
             )
             return [
                 str(command),
@@ -95,10 +103,8 @@ def picker_command(kind: PickerKind):
     )
 
 
-async def choose_model_path(kind: PickerKind):
-    command = picker_command(kind)
-    # Call only fixed executables and arguments. Never pass a browser-supplied
-    # path or text to a command interpreter.
+async def _run_picker(command, initial=None, portal=False):
+    # Only fixed executables and arguments; the initial folder is server-owned.
     try:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -106,7 +112,10 @@ async def choose_model_path(kind: PickerKind):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             **(
-                {"creationflags": subprocess.CREATE_NO_WINDOW}
+                {
+                    "creationflags": subprocess.CREATE_NO_WINDOW,
+                    "env": os.environ | {"MENAGERIE_PICKER_START": str(initial or "")},
+                }
                 if os.name == "nt"
                 else {}
             ),
@@ -117,6 +126,7 @@ async def choose_model_path(kind: PickerKind):
         ) from exc
     try:
         output, _ = await asyncio.wait_for(process.communicate(), timeout=180)
+        return process.returncode, output
     except TimeoutError as exc:
         raise PickerUnavailable(
             "The system picker timed out. Try again or enter the path."
@@ -124,19 +134,68 @@ async def choose_model_path(kind: PickerKind):
     finally:
         if process.returncode is None:
             try:
-                process.kill()
+                if portal:
+                    process.terminate()
+                    try:
+                        await asyncio.wait_for(process.wait(), timeout=2)
+                    except TimeoutError:
+                        process.kill()
+                else:
+                    process.kill()
             except ProcessLookupError:
                 pass
             await process.wait()
-    if process.returncode == 1:
-        return None  # User cancelled the dialog.
-    if process.returncode:
+
+
+def _model_selection(path):
+    if path.is_dir() and any(p.is_file() for p in path.glob("*.safetensors")):
+        return path
+    if path.is_file():
+        if path.suffix.lower() == ".gguf":
+            return path
+        if path.suffix.lower() == ".safetensors":
+            return path.parent
+        if path.name == "config.json" or path.name.endswith(".safetensors.index.json"):
+            if any(p.is_file() for p in path.parent.glob("*.safetensors")):
+                return path.parent
+    raise PickerUnavailable(
+        "Choose a GGUF file or a weight file inside a Safetensors model folder."
+    )
+
+
+async def choose_model_path(kind: PickerKind, initial: Path | None = None):
+    portal = (
+        kind == "model"
+        and sys.platform.startswith("linux")
+        and os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+        and Path("/usr/bin/python3").is_file()
+    )
+    if portal:
+        status, output = await _run_picker(
+            [
+                "/usr/bin/python3",
+                "-I",
+                str(Path(__file__).with_name("portal_picker.py")),
+                str(initial),
+            ],
+            portal=True,
+        )
+        if status == 2:
+            portal = False
+    if not portal:
+        command = picker_command(kind, initial) if initial else picker_command(kind)
+        status, output = await _run_picker(command, initial)
+    if status == 1:
+        return None
+    if status:
         raise PickerUnavailable(
             "Couldn't open the system picker. Enter the path instead."
         )
     try:
         value = output.decode("utf-8-sig" if os.name == "nt" else "utf-8")
-        value = json.loads(value) if os.name == "nt" else value.removesuffix("\n")
+        value = (
+            json.loads(value) if portal or os.name == "nt" else value.removesuffix("\n")
+        )
         if not isinstance(value, str) or not value or "\0" in value:
             raise ValueError
         path = Path(value)
@@ -144,6 +203,10 @@ async def choose_model_path(kind: PickerKind):
         raise PickerUnavailable(
             "The system picker didn't return a valid path."
         ) from exc
+    if not path.is_absolute():
+        raise PickerUnavailable("The system picker didn't return an absolute path.")
+    if kind == "model":
+        return str(_model_selection(path))
     if not _valid_selection(path, kind):
         raise PickerUnavailable(_TITLES[kind] + ".")
     return str(path)

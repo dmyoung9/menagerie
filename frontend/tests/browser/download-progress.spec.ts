@@ -231,3 +231,57 @@ test('first download failure offers exact retry and returns to the installed mod
     page.getByRole('dialog').getByLabel('Deployment name', { exact: true }),
   ).not.toHaveValue('');
 });
+
+test('Cancel applies to one download and shows cancellation before the final result', async ({
+  page,
+  fixture,
+}) => {
+  const a = {
+    id: 'stop-me',
+    revision: 1,
+    name: 'Download fixture/stop',
+    operation: 'download_files',
+    repo: 'fixture/stop',
+    state: 'RUNNING',
+    created_at: 1,
+    progress: 'Downloading',
+    transfer: { done_bytes: 55, total_bytes: 100 },
+  };
+  const b = {
+    ...a,
+    id: 'leave-alone',
+    repo: 'fixture/keep',
+    name: 'Download fixture/keep',
+    state: 'QUEUED',
+  };
+  fixture.registry.jobs = [a, b];
+  await page.route('**/api/downloads/stop-me/stop', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({});
+    a.state = 'STOPPING';
+    a.progress = 'Cancelling download…';
+    await route.fulfill({ json: a });
+  });
+  await page.goto('/#/models/downloads');
+  const target = page.getByRole('listitem').filter({ hasText: 'fixture/stop' });
+  const neighbor = page
+    .getByRole('listitem')
+    .filter({ hasText: 'fixture/keep' });
+  await target.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(
+    target.getByRole('button', { name: 'Cancelling…' }),
+  ).toBeDisabled();
+  await expect(target.getByText('Cancelling download…')).toBeVisible();
+  await expect(
+    neighbor.getByRole('button', { name: 'Cancel', exact: true }),
+  ).toBeEnabled();
+  a.state = 'CANCELLED';
+  a.progress = 'Download cancelled';
+  await expect(target.getByText(/^Download cancelled/)).toBeVisible();
+  await expect(
+    target.getByRole('button', { name: 'Cancel', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    neighbor.getByRole('button', { name: 'Cancel', exact: true }),
+  ).toBeEnabled();
+});

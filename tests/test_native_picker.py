@@ -227,6 +227,70 @@ async def test_cancelling_native_picker_kills_and_reaps_its_child(monkeypatch):
     assert actions == ["kill", "wait"]
 
 
+async def test_single_picker_gets_model_root_and_does_not_import(tmp_path, monkeypatch):
+    path = tmp_path / "model snapshot"
+    expected_root = tmp_path / "state" / "models"
+
+    async def pick(kind, initial):
+        assert kind == "model"
+        assert initial == expected_root
+        assert initial.is_dir()
+        return str(path)
+
+    monkeypatch.setattr(native_picker, "choose_model_path", pick)
+    app = create_app(tmp_path / "state")
+    local = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=local
+    ) as client:
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        response = await client.post(
+            "/api/models/local/pick?kind=model",
+            headers={"Origin": local, "X-Menagerie-Token": token},
+            json={},
+        )
+        assert response.json() == {"path": str(path)}
+        assert not app.state.store.list("job")
+        assert not app.state.store.list("artifact")
+
+
+def test_one_model_picker_normalizes_safetensors_weights_and_config(tmp_path):
+    gguf = tmp_path / "éxample model.GGUF"
+    gguf.touch()
+    assert native_picker._model_selection(gguf) == gguf
+    snapshot = tmp_path / "model snapshot"
+    snapshot.mkdir()
+    config = snapshot / "config.json"
+    config.write_text("{}")
+    with pytest.raises(native_picker.PickerUnavailable):
+        native_picker._model_selection(config)
+    shard = snapshot / "model-00001-of-00100.safetensors"
+    shard.touch()
+    assert native_picker._model_selection(config) == snapshot
+    assert native_picker._model_selection(shard) == snapshot
+    assert native_picker._model_selection(snapshot) == snapshot
+
+
+async def test_model_picker_uses_desktop_portal_when_available(tmp_path, monkeypatch):
+    if (
+        not native_picker.sys.platform.startswith("linux")
+        or not native_picker.Path("/usr/bin/python3").is_file()
+    ):
+        pytest.skip("Linux system Python required")
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "test")
+    path = tmp_path / "Example.GGUF"
+    path.touch()
+
+    async def run(command, initial=None, portal=False):
+        import json
+
+        assert portal and command[-1] == str(tmp_path)
+        return 0, json.dumps(str(path)).encode()
+
+    monkeypatch.setattr(native_picker, "_run_picker", run)
+    assert await native_picker.choose_model_path("model", tmp_path) == str(path)
+
+
 async def test_companion_and_native_executable_use_existing_picker_boundary(
     tmp_path, monkeypatch
 ):
