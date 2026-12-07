@@ -210,6 +210,17 @@ class Jobs:
                     },
                     context.get("deployment_id"),
                 )
+                if (
+                    is_download
+                    and current["state"] == "SUCCEEDED"
+                    and context.get("repo")
+                ):
+                    from .model_library import sync
+
+                    try:
+                        await asyncio.to_thread(sync, self.store, repo=context["repo"])
+                    except (OSError, RuntimeError, ValueError):
+                        self.store.event("model_library_unavailable", {})
                 operation_id.reset(token)
 
         task = self.manager.spawn(run())

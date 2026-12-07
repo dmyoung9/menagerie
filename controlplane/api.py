@@ -37,6 +37,7 @@ from . import (
     host,
     lifecycle,
     manifests,
+    model_library,
     model_setup,
     model_storage,
     native_picker,
@@ -210,6 +211,10 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         instance_file = store.root / "instance.json"
         try:
             await jobs.recover_downloaded_models()
+            try:
+                await asyncio.to_thread(model_library.sync, store)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
             if metadata:
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
@@ -2525,6 +2530,10 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 raise Conflict(
                     "The model files are busy or changed. Review them again."
                 ) from exc
+            try:
+                await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
             store.event("model_storage_removed", {"artifact_id": ident, **result})
             return result
 

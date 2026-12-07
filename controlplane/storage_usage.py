@@ -100,6 +100,11 @@ def overview(root, *, limit=MAX_ENTRIES):
             for kind, size in totals.items()
         ],
         "volume": {"total_bytes": total, "free_bytes": free},
+        "named_library": (
+            "models/library"
+            if hasattr(os, "O_NOFOLLOW") and os.symlink in os.supports_dir_fd
+            else None
+        ),
     }
 
 

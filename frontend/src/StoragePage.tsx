@@ -8,6 +8,7 @@ import { message, readApi } from '@/ui';
 import { useConfirmation } from '@/hooks/use-confirmation';
 
 const summary = d.object({
+  named_library: d.optional(d.nullable(d.string)),
   categories: d.array(
     d.object({ id: d.string, bytes: d.number, complete: d.boolean }),
   ),
@@ -137,6 +138,13 @@ export function StoragePage() {
                 </div>
               ))}
             </dl>
+            {data.named_library && (
+              <p className="muted mt-4">
+                Browse downloaded models by their original names in the{' '}
+                <code>{data.named_library}</code> folder inside Menagerie
+                storage. These entries don’t use a second copy of the weights.
+              </p>
+            )}
             <p className="muted mt-4">
               File sizes aren’t estimates of how much deletion would reclaim.
               Partial downloads may be usable when you retry.

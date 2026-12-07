@@ -190,3 +190,11 @@ confirmation. Removing files leaves the model and deployments registered.
 Use **Re-download model files** to restore the same files from the pinned
 revision. File removal is unavailable for externally registered files, cache
 layouts Menagerie cannot verify, and hosts without supported file locking.
+
+On hosts that support symbolic links, Menagerie also exposes a browsable
+`models/library/<publisher>/<repo>/<revision>/` tree inside its storage.
+Entries keep the original repository filenames and point to the managed
+download bytes, so no second copy is created. Existing pinned downloads with
+verifiable provenance get entries on startup. Files outside the instance's
+managed cache and downloads without a verifiable original name are not
+imported, renamed, or moved.
