@@ -432,6 +432,7 @@ export function DeploymentWizard({
       (await confirm(
         'Leave without creating this deployment? Your changes will be discarded.',
         'Discard changes',
+        { title: 'Discard unsaved changes?', cancel: 'Keep editing' },
       )));
   guard.current = async () => {
     if (!(await mayLeave())) return false;
@@ -1097,7 +1098,7 @@ export function DeploymentWizard({
                 : 'Choose a model and give the deployment a name.'}
             </DrawerDescription>
           </DrawerHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
+          <div className="dialog-body min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
             {content}
           </div>
           {footer(() => void discard())}

@@ -175,7 +175,7 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole('button', { name: 'Close dialog' }),
+    dialog.getByRole('button', { name: 'Close deployment panel' }),
   ).toBeDisabled();
   fixture.releaseSave();
   await expect(dialog).toBeHidden();
