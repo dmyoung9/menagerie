@@ -1,3 +1,4 @@
+import { FileInventoryTable, FileTypeChip } from '@/components/file-inventory';
 import {
   Fragment,
   lazy,
@@ -12,6 +13,7 @@ import {
   ArrowDown,
   ArrowUp,
   Download,
+  CircleCheck,
   Info,
   RefreshCw,
   Search,
@@ -78,24 +80,6 @@ interface RepositoryPageProps {
   initialSection?: 'About' | 'Files';
   installed?: { id: string; name: string }[];
 }
-
-const STATUS_LABELS: Record<string, string> = {
-  not_downloaded: 'Not downloaded',
-  downloading: 'Downloading',
-  downloaded: 'Downloaded',
-  failed: 'Failed',
-  missing: 'Failed',
-};
-const STATUS_VARIANT: Record<
-  string,
-  'default' | 'secondary' | 'destructive' | 'outline'
-> = {
-  not_downloaded: 'outline',
-  downloading: 'outline',
-  downloaded: 'default',
-  failed: 'destructive',
-  missing: 'destructive',
-};
 
 function repositoryRepoPath(repo: string) {
   return 'models/repo/' + repo;
@@ -353,12 +337,18 @@ export function RepositoryPage({
     setSelected([]);
   }
 
-  function downloadSelected() {
-    if (!manifest || !resolvedRevision || summary?.toDownload === 0) return;
+  function downloadSelected(ids = selected) {
+    if (
+      !manifest ||
+      !resolvedRevision ||
+      !ids.length ||
+      summaryFor(manifest, ids).toDownload === 0
+    )
+      return;
     api('/api/downloads/files', {
       repo,
       revision: resolvedRevision,
-      selected,
+      selected: ids,
     })
       .then(() => {
         onJobFinished?.(repo);
@@ -383,39 +373,13 @@ export function RepositoryPage({
       });
   }
 
-  function statusBadge(status: string) {
-    return (
-      <Badge
-        variant={STATUS_VARIANT[status] ?? 'default'}
-        className="text-[10px]"
-      >
-        {STATUS_LABELS[status] ?? status}
-      </Badge>
-    );
-  }
-
-  function localStatus(row: GroupRow) {
-    if (row.downloading_count > 0) return statusBadge('downloading');
-    if (row.failed_count > 0) return statusBadge('failed');
-    if (row.count > 0 && row.downloaded_count === row.count)
-      return statusBadge('downloaded');
-    if (row.downloaded_count > 0)
-      return (
-        <span className="text-xs text-muted-foreground">
-          {row.downloaded_count}/{row.count} files
-        </span>
-      );
-    return statusBadge('not_downloaded');
-  }
-
-  function groupStatus(row: GroupRow) {
-    if (row.downloading_count > 0) return 'Downloading';
-    if (row.failed_count > 0) return 'Failed';
-    if (row.count > 0 && row.downloaded_count === row.count)
-      return 'Downloaded';
-    if (row.downloaded_count > 0)
-      return `${row.downloaded_count}/${row.count} files`;
-    return 'Not downloaded';
+  function downloaded(status: string) {
+    return status === 'downloaded' ? (
+      <span className="inline-flex" title="Downloaded">
+        <CircleCheck className="size-4 text-emerald-400" aria-hidden="true" />
+        <span className="sr-only">Downloaded</span>
+      </span>
+    ) : null;
   }
 
   /** Click a column header: re-sort by that column, or flip direction on repeat. */
@@ -621,8 +585,8 @@ export function RepositoryPage({
                   slowly.
                 </div>
               )}
-              <div className="overflow-x-auto">
-                <table className="w-full caption-bottom text-xs">
+              <div>
+                <FileInventoryTable label="Repository files">
                   <thead className="border-b">
                     <tr>
                       <th
@@ -669,19 +633,22 @@ export function RepositoryPage({
                         onToggle={toggleSort}
                       />
                       <SortableHeader
-                        label="Local status"
+                        label="Downloaded"
                         columnKey="status"
                         align="left"
                         sortKey={sortKey}
                         sortDir={sortDir}
                         onToggle={toggleSort}
                       />
+                      <th>
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="[&>tr:last-child]:border-0">
                     {manifestLoading && (
                       <tr>
-                        <td colSpan={6} className="p-4">
+                        <td colSpan={7} className="p-4">
                           <Skeleton className="w-full h-4 rounded" />
                         </td>
                       </tr>
@@ -747,7 +714,7 @@ export function RepositoryPage({
                               )}
                             </td>
                             <td className="p-2">
-                              <Badge variant="default">{row.type}</Badge>
+                              <FileTypeChip role={row.type} />
                             </td>
                             <td className="p-2">
                               <span className="text-xs">
@@ -759,14 +726,28 @@ export function RepositoryPage({
                             <td className="p-2 text-right text-xs">
                               {row.size === null ? '—' : bytes(row.size)}
                             </td>
-                            <td className="p-2 min-w-32">
-                              {isRowBundle && !row.complete ? (
-                                <span className="text-[10px] text-destructive/90">
-                                  {groupStatus(row)}
-                                </span>
-                              ) : (
-                                localStatus(row)
+                            <td className="p-2">
+                              {downloaded(
+                                row.count > 0 &&
+                                  row.downloaded_count === row.count
+                                  ? 'downloaded'
+                                  : '',
                               )}
+                            </td>
+                            <td className="p-2">
+                              {row.downloaded_count < row.count &&
+                                row.downloading_count === 0 &&
+                                row.complete && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label={'Download ' + row.name}
+                                    title={'Download ' + row.name}
+                                    onClick={() => downloadSelected([row.id])}
+                                  >
+                                    <Download />
+                                  </Button>
+                                )}
                             </td>
                           </tr>
                           {isRowBundle &&
@@ -790,7 +771,9 @@ export function RepositoryPage({
                                   }}
                                 >
                                   <span className="text-[10px] text-muted-foreground">
-                                    {classifyFileName(f.name)}
+                                    <FileTypeChip
+                                      role={classifyFileName(f.name)}
+                                    />
                                   </span>
                                 </td>
                                 <td
@@ -806,16 +789,15 @@ export function RepositoryPage({
                                 <td className="p-2 text-right text-[10px]">
                                   {f.size === null ? '—' : bytes(f.size)}
                                 </td>
-                                <td className="p-2 min-w-32">
-                                  {statusBadge(f.status)}
-                                </td>
+                                <td className="p-2">{downloaded(f.status)}</td>
+                                <td />
                               </tr>
                             ))}
                         </Fragment>
                       );
                     })}
                   </tbody>
-                </table>
+                </FileInventoryTable>
               </div>
               <div className="border-t bg-muted/50 p-3 flex flex-wrap items-center gap-3">
                 <span className="text-xs text-muted-foreground">
@@ -854,7 +836,7 @@ export function RepositoryPage({
                       variant="default"
                       size="sm"
                       disabled={!summary || summary.toDownload === 0}
-                      onClick={downloadSelected}
+                      onClick={() => downloadSelected()}
                     >
                       <Download className="h-3.5 w-3.5" />
                       Download selected
@@ -1041,6 +1023,7 @@ const TYPE_ORDER = [
   'Model weights',
   'Projector candidate',
   'Drafting head candidate',
+  'Chat template',
   'Configuration',
   'Tokenizer',
   'Documentation',

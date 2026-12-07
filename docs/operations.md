@@ -188,6 +188,11 @@ Use **Models → Installed → Files → Remove model** to review the
 deployments that will be removed. The downloaded-weights option starts
 checked when Menagerie can verify they're safe to remove. Uncheck it to
 keep those files. Shared runtimes, other models, and history stay in place.
+Use the checkboxes or trash buttons on **Files** to review individual files
+or groups. Required weight shards are removed together, and a referenced
+companion stays in place. Removing files here keeps deployment settings.
+The repository file table can download one entry or a checked selection.
+
 If a saved model is missing its managed weights, **Re-download model files**
 restores them from the pinned revision without changing deployment settings.
 External or unverifiable files are never removed by these actions.

@@ -235,6 +235,8 @@ export const artifact = d.object<T.Artifact>({
   companion_files: opt(
     d.array(
       d.object({
+        id: opt(d.string),
+        role: opt(d.string),
         name: d.string,
         size_bytes: maybeNumber,
         status: d.string,

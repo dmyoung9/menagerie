@@ -1,3 +1,4 @@
+import { InstalledFileInventory } from '@/components/installed-file-inventory';
 import { ModelRemoval } from './ModelRemoval';
 import { ModelStorageActions } from './ModelStorageActions';
 import { StoragePage } from './StoragePage';
@@ -21,14 +22,6 @@ import {
 } from '@/components/ui/native-select';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import {
-  Table,
-  TableHeader,
-  TableRow,
-  TableHead,
-  TableBody,
-  TableCell,
-} from '@/components/ui/table';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
@@ -661,9 +654,6 @@ export function ModelLibrary({
     groups.set(key, [...(groups.get(key) || []), row]);
   }
   const current = data.models?.find((m) => m.id === selected);
-  const companionFiles = (current?.companion_files || []).filter(
-    (file) => file.status === 'downloaded',
-  );
   const projector = current?.metadata?.projector;
   const deploymentsUsingModel = (data.deployments || []).filter(
     (d) => d.profile_snapshot?.artifact_id === current?.id,
@@ -1086,66 +1076,11 @@ export function ModelLibrary({
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div>
-                  <h3>Weights</h3>
-                  <p className="muted">
-                    {current.format.toUpperCase()}
-                    {current.size_bytes
-                      ? ` · ${byteSize(current.size_bytes)}`
-                      : ''}
-                    {current.storage_missing?.length
-                      ? ' · Download required'
-                      : current.source === 'huggingface'
-                        ? ' · Managed by Menagerie'
-                        : ' · Local model'}
-                  </p>
-                  {!!current.weight_files?.length && (
-                    <ul
-                      className="mt-2 space-y-1 text-sm"
-                      aria-label="Weight filenames"
-                    >
-                      {current.weight_files.map((name) => (
-                        <li key={name} className="break-words">
-                          {name}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                {companionFiles.length > 0 && (
-                  <>
-                    <h3>Companion files</h3>
-                    <p className="muted">
-                      Downloaded alongside this repository revision. Select a
-                      compatible companion when deploying.
-                    </p>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>File</TableHead>
-                          <TableHead>Type</TableHead>
-                          <TableHead>Size</TableHead>
-                          <TableHead>Status</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {companionFiles.map((d) => (
-                          <TableRow key={d.name}>
-                            <TableCell>{d.name}</TableCell>
-                            <TableCell>Projector</TableCell>
-                            <TableCell>
-                              {byteSize(d.size_bytes ?? null)}
-                            </TableCell>
-                            <TableCell>
-                              {d.status.charAt(0).toUpperCase() +
-                                d.status.slice(1).replaceAll('_', ' ')}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </>
-                )}
+                <InstalledFileInventory
+                  key={current.id}
+                  model={current}
+                  refresh={removed}
+                />
                 <div className="flex flex-wrap gap-2">
                   {!current.storage_missing?.length && (
                     <InspectModel key={current.id} id={current.id} />

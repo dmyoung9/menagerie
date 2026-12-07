@@ -34,6 +34,7 @@ def _rows(store, artifact):
             row.get("registered_artifact_id") != artifact["id"]
             or row.get("repo") != artifact["repo"]
             or row.get("source_revision") != artifact["source_revision"]
+            or row.get("role") in {"projector", "draft-head"}
             or not row.get("name", "").lower().endswith(extension)
         ):
             continue
@@ -115,14 +116,8 @@ def _external_references(store, artifact_id, blobs, allowed_rows):
         for row in store.list(kind):
             if kind == "artifact" and row["id"] == artifact_id:
                 continue
-            if (
-                kind == "downloaded_file"
-                and row.get("registered_artifact_id") == artifact_id
-            ):
-                # A non-weight companion on the same artifact is not exempt.
-                # Only canonical weight rows proven below are allowed.
-                if row["id"] in allowed_rows:
-                    continue
+            if kind == "downloaded_file" and row["id"] in allowed_rows:
+                continue
             if visit(row):
                 return True
     return False
@@ -252,6 +247,166 @@ def remove(store, artifact, token):
             removed += 1
             size += info[2]
     return {"removed": removed, "bytes": size, "skipped": len(files) - removed}
+
+
+def companion_rows(artifact, acquired):
+    if artifact.get("source") != "huggingface" or not artifact.get("repo"):
+        return []
+    return [
+        row
+        for row in acquired
+        if artifact.get("source_revision")
+        and row.get("repo") == artifact["repo"]
+        and row.get("source_revision") == artifact["source_revision"]
+        and (
+            row.get("role") in {"projector", "draft-head"}
+            or "mmproj" in row.get("name", "").lower()
+        )
+        and row.get("name", "").lower().endswith((".gguf", ".mmproj"))
+    ]
+
+
+def _companion_plan(store, artifact, row):
+    if not storage_usage.partial_cleanup_supported():
+        raise ValueError("Managed file removal is unavailable on this host.")
+    if (
+        not _REPO.fullmatch(artifact.get("repo") or "")
+        or not _REVISION.fullmatch(artifact.get("source_revision") or "")
+        or not _DIGEST.fullmatch(row.get("sha256") or "")
+    ):
+        raise ValueError("The pinned download could not be verified.")
+    name = row["name"]
+    rel = PurePosixPath(name)
+    if rel.is_absolute() or ".." in rel.parts or rel.as_posix() != name or "\\" in name:
+        raise ValueError("The download path could not be verified.")
+    repo, root = _root(store, artifact)
+    pointer = root / "snapshots" / artifact["source_revision"] / rel
+    blob = pointer.resolve()
+    if (
+        row.get("status") != "downloaded"
+        or row.get("local_path") not in {str(pointer), str(blob)}
+        or pointer.parent.resolve() != pointer.parent
+        or not pointer.is_symlink()
+        or blob.parent != root / "blobs"
+        or not _HEX.fullmatch(blob.name)
+    ):
+        raise ValueError("Menagerie could not verify ownership of this file.")
+    info = blob.lstat()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_nlink != 1
+        or info.st_dev != store.root.stat().st_dev
+    ):
+        raise ValueError("This file is shared or stored outside the managed volume.")
+    count = 0
+
+    def fail_walk(exc):
+        raise exc
+
+    for directory, dirs, files in os.walk(
+        root / "snapshots", followlinks=False, onerror=fail_walk
+    ):
+        count += len(dirs) + len(files)
+        if count > storage_usage.MAX_ENTRIES:
+            raise ValueError("This cache has too many entries to check safely.")
+        for child in [*dirs, *files]:
+            other = Path(directory) / child
+            if other != pointer and other.is_symlink() and other.resolve() == blob:
+                raise ValueError("Another snapshot still uses this file.")
+    # Check the current artifact as well: a selected default is a reference too.
+    if _external_references(store, None, {blob}, {row["id"]}):
+        raise ValueError("A model or deployment still references this file.")
+    return (repo, blob.name, storage_usage._identity(info))
+
+
+def batch_plan(store, artifact, selected):
+    selected = sorted(set(selected))
+    if not selected or len(selected) > 128:
+        raise ValueError("Select between 1 and 128 file entries.")
+    companions = {
+        r["id"]: r for r in companion_rows(artifact, store.list("downloaded_file"))
+    }
+    allowed, blocked, changes = [], [], []
+    for ident in selected:
+        row = companions.get(ident)
+        name = (
+            "Model weights"
+            if ident == "weights"
+            else row["name"]
+            if row
+            else "Unknown file"
+        )
+        try:
+            if ident == "weights":
+                review, rows, files = plan(store, artifact)
+            elif row:
+                rows = [row]
+                files = [_companion_plan(store, artifact, row)]
+            else:
+                raise ValueError("This file is not in the model’s managed inventory.")
+            allowed.append(
+                {"id": ident, "name": name, "bytes": sum(f[2][2] for f in files)}
+            )
+            changes.append((ident, rows, files))
+        except (OSError, RuntimeError, ValueError) as exc:
+            blocked.append(
+                {
+                    "id": ident,
+                    "name": name,
+                    "reason": str(exc)
+                    if isinstance(exc, ValueError)
+                    else "File state could not be verified.",
+                }
+            )
+    token = hashlib.sha256(
+        encode([artifact["revision"], allowed, blocked, changes]).encode()
+    ).hexdigest()
+    return {"allowed": allowed, "blocked": blocked, "token": token}, changes
+
+
+def batch_remove(store, artifact, selected, token):
+    plan, changes = batch_plan(store, artifact, selected)
+    if not changes or not hmac.compare_digest(plan["token"], token):
+        raise ValueError("The file set changed. Review the removal again.")
+    with ExitStack() as stack:
+        handles = [
+            (storage_usage.lock_blob(stack, store.root, repo, name, info), name, info)
+            for _, _, files in changes
+            for repo, name, info in files
+        ]
+        with store.transaction() as conn:
+            for ident, rows, _ in changes:
+                if ident == "weights":
+                    store.put(
+                        "artifact",
+                        artifact | {"storage_missing": [r["id"] for r in rows]},
+                        expected=artifact["revision"],
+                        c=conn,
+                    )
+                for row in rows:
+                    store.put(
+                        "downloaded_file",
+                        row | {"status": "not_downloaded", "error": None},
+                        expected=row["revision"],
+                        historical=False,
+                        c=conn,
+                    )
+        count = size = 0
+        for fd, name, info in handles:
+            try:
+                if (
+                    storage_usage._identity(
+                        os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    )
+                    != info
+                ):
+                    continue
+                os.unlink(name, dir_fd=fd)
+            except OSError:
+                continue
+            count += 1
+            size += info[2]
+    return {"removed": count, "bytes": size, "skipped": len(handles) - count}
 
 
 async def restore(jobs, ident, artifact):

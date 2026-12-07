@@ -248,3 +248,104 @@ async def test_combined_review_removes_managed_files_only_when_requested(tmp_pat
         assert not (snapshot / names[0]).exists()
         with pytest.raises(KeyError):
             store.get("artifact", "model")
+
+
+def _companion(store, snapshot, ident, name, role="projector"):
+    digest = hashlib.sha256(ident.encode()).hexdigest()
+    blob = snapshot.parents[1] / "blobs" / digest
+    blob.write_bytes(ident.encode())
+    pointer = snapshot / name
+    pointer.symlink_to(blob)
+    store.put(
+        "downloaded_file",
+        {
+            "id": ident,
+            "name": name,
+            "role": role,
+            "repo": "example/test",
+            "source_revision": REV,
+            "sha256": digest,
+            "status": "downloaded",
+            "local_path": str(pointer),
+        },
+    )
+    return pointer
+
+
+def test_batch_keeps_referenced_companion_and_removes_weights_as_one_group(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    kept = _companion(store, snapshot, "used", "mmproj-q8.gguf")
+    removable = _companion(store, snapshot, "unused", "draft-q4.gguf", "draft-head")
+    deployment = store.put(
+        "deployment",
+        {
+            "id": "saved",
+            "name": "Example",
+            "state": "STOPPED",
+            "profile_snapshot": {"artifact_id": "model", "projector": str(kept)},
+        },
+    )
+    selection = ["weights", "used", "unused"]
+    preview, _ = model_storage.batch_plan(store, model, selection)
+    assert {row["id"] for row in preview["allowed"]} == {"weights", "unused"}
+    assert [row["id"] for row in preview["blocked"]] == ["used"]
+    with pytest.raises(ValueError, match="file set changed"):
+        model_storage.batch_remove(store, model, selection, "0" * 64)
+    assert all((snapshot / name).is_file() for name in names)
+    result = model_storage.batch_remove(store, model, selection, preview["token"])
+    assert result["removed"] == 3 and result["skipped"] == 0
+    assert kept.is_file() and not removable.is_file()
+    assert all(not (snapshot / name).is_file() for name in names)
+    assert len(store.get("artifact", "model")["storage_missing"]) == 2
+    assert store.get("deployment", "saved") == deployment
+
+
+def test_batch_rechecks_companion_references_after_review(tmp_path):
+    store, model, snapshot, _ = inventory(tmp_path)
+    pointer = _companion(store, snapshot, "companion", "mmproj.gguf")
+    preview, _ = model_storage.batch_plan(store, model, ["companion"])
+    assert preview["allowed"]
+    store.put("profile", {"id": "reference", "projector": str(pointer)})
+    with pytest.raises(ValueError, match="file set changed"):
+        model_storage.batch_remove(store, model, ["companion"], preview["token"])
+    assert pointer.is_file()
+
+
+async def test_file_removal_api_review_is_read_only_and_execution_rechecks_idle(
+    tmp_path,
+):
+    store, _, snapshot, _ = inventory(tmp_path)
+    pointer = _companion(store, snapshot, "companion", "mmproj.gguf")
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        headers = {"Origin": origin, "X-Menagerie-Token": csrf}
+        base = "/api/models/model/storage/"
+        preview = await client.post(
+            base + "file-removal", json=["companion"], headers=headers
+        )
+        assert preview.status_code == 200, preview.text
+        assert pointer.is_file()
+        token = preview.json()["token"]
+        store.put("job", {"id": "busy", "state": "RUNNING"})
+        blocked = await client.post(
+            base + "remove-files",
+            params={"token": token},
+            json=["companion"],
+            headers=headers,
+        )
+        assert blocked.status_code == 409 and pointer.is_file()
+        store.put("job", {"id": "busy", "state": "SUCCEEDED"})
+        done = await client.post(
+            base + "remove-files",
+            params={"token": token},
+            json=["companion"],
+            headers=headers,
+        )
+        assert done.status_code == 200, done.text
+        assert done.json()["removed"] == 1 and not pointer.is_file()
+        assert (await client.get("/api/models")).json()[0]["companion_files"][0][
+            "status"
+        ] == "not_downloaded"

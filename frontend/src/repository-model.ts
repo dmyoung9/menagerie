@@ -4,6 +4,7 @@ export type RepoType =
   | 'Model weights'
   | 'Projector candidate'
   | 'Drafting head candidate'
+  | 'Chat template'
   | 'Configuration'
   | 'Tokenizer'
   | 'Documentation'
@@ -63,6 +64,8 @@ export function classifyFileName(name: string): RepoType {
     lower.includes('special_tokens')
   )
     return 'Tokenizer';
+  if (lower.endsWith('.jinja') || lower.includes('chat_template'))
+    return 'Chat template';
   if (lower.includes('config')) return 'Configuration';
   if (
     lower.endsWith('.md') ||

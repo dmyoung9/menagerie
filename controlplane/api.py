@@ -36,7 +36,6 @@ from . import (
     deployment_sets,
     host,
     lifecycle,
-    manifests,
     model_library,
     model_removal,
     model_setup,
@@ -598,6 +597,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 ),
                 "companion_files": [
                     {
+                        "id": file["id"],
+                        "role": file.get("role") or "projector",
                         "name": file["name"],
                         "size_bytes": file.get("size_bytes"),
                         "status": (
@@ -610,17 +611,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                             else file.get("status", "not_downloaded")
                         ),
                     }
-                    for file in acquired
-                    if row.get("source") == "huggingface"
-                    and row.get("repo")
-                    and row.get("source_revision")
-                    and file.get("repo") == row["repo"]
-                    and file.get("source_revision") == row["source_revision"]
-                    and (
-                        file.get("role") == "projector"
-                        or manifests.COMPANION.search(file["name"])
-                    )
-                    and file["name"].lower().endswith((".gguf", ".mmproj"))
+                    for file in model_storage.companion_rows(row, acquired)
                 ],
                 "templates": [
                     _template_public(asset)
@@ -2580,6 +2571,41 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     c=c,
                 )
             return {"deleted": ident, "disk_files_preserved": not remove_files}
+
+    @app.post("/api/models/{ident}/storage/file-removal")
+    async def preview_file_removal(ident: str, selected: list[str]):
+        artifact = store.get("artifact", ident)
+        plan, _ = await asyncio.to_thread(
+            model_storage.batch_plan, store, artifact, selected
+        )
+        return plan
+
+    @app.post("/api/models/{ident}/storage/remove-files")
+    async def remove_model_files(
+        ident: str,
+        selected: list[str],
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+    ):
+        async with manager.lock:
+            require_idle_model_storage()
+            try:
+                result = await asyncio.to_thread(
+                    model_storage.batch_remove,
+                    store,
+                    store.get("artifact", ident),
+                    selected,
+                    token,
+                )
+            except (OSError, RuntimeError) as exc:
+                raise Conflict(
+                    "The files are busy or changed. Review them again."
+                ) from exc
+            try:
+                await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
+            store.event("model_storage_removed", {"artifact_id": ident, **result})
+            return result
 
     @app.get("/api/models/{ident}/storage/removal")
     async def model_storage_plan(ident: str):

@@ -308,3 +308,101 @@ test('model removal confirms the model and all affected deployments in a single 
   await expect(page.getByText('No models yet', { exact: true })).toBeVisible();
   expect(writes).toBe(1);
 });
+
+test('installed file bulk review distinguishes retained companions from removed files', async ({
+  page,
+  fixture,
+}) => {
+  const model = fixture.registry.models[0];
+  Object.assign(model, {
+    source: 'huggingface',
+    weight_files: ['Example-Q4_K.gguf'],
+    companion_files: [
+      {
+        id: 'used',
+        role: 'projector',
+        name: 'mmproj-Q8_0.gguf',
+        status: 'downloaded',
+      },
+      {
+        id: 'unused',
+        role: 'draft-head',
+        name: 'draft-Q4_0.gguf',
+        status: 'downloaded',
+      },
+      {
+        id: 'not-local',
+        role: 'projector',
+        name: 'mmproj-F16.gguf',
+        status: 'not_downloaded',
+      },
+    ],
+  });
+  await page.route('**/api/models/model/storage/file-removal', (route) => {
+    expect(route.request().postDataJSON().sort()).toEqual([
+      'unused',
+      'used',
+      'weights',
+    ]);
+    return route.fulfill({
+      json: {
+        token: 'a'.repeat(64),
+        allowed: [
+          { id: 'weights', name: 'Model weights', bytes: 1024 },
+          { id: 'unused', name: 'draft-Q4_0.gguf', bytes: 1024 },
+        ],
+        blocked: [
+          {
+            id: 'used',
+            name: 'mmproj-Q8_0.gguf',
+            reason: 'A deployment still references this file.',
+          },
+        ],
+      },
+    });
+  });
+  let removes = 0;
+  await page.route('**/api/models/model/storage/remove-files?*', (route) => {
+    expect(new URL(route.request().url()).searchParams.get('token')).toBe(
+      'a'.repeat(64),
+    );
+    expect(route.request().postDataJSON().sort()).toEqual([
+      'unused',
+      'used',
+      'weights',
+    ]);
+    removes++;
+    model.storage_missing = ['weight-0'];
+    model.companion_files = model.companion_files?.filter(
+      (row) => row.id === 'used',
+    );
+    return route.fulfill({ json: { removed: 2, bytes: 2048, skipped: 0 } });
+  });
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  const table = page.getByRole('table', { name: 'Installed model files' });
+  await expect(table.getByText('Draft head', { exact: true })).toBeVisible();
+  await expect(table.getByText('mmproj-F16.gguf', { exact: true })).toHaveCount(
+    0,
+  );
+  await table
+    .getByRole('checkbox', { name: 'Select all visible files' })
+    .check();
+  await page.getByRole('searchbox', { name: 'Filename' }).fill('draft');
+  await expect(
+    page.getByText('3 selected · 2 outside current filters'),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Delete selected' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText(
+    'These files will be kept: mmproj-Q8_0.gguf',
+  );
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(removes).toBe(0);
+  await page.getByRole('button', { name: 'Delete selected' }).click();
+  await dialog.getByRole('button', { name: 'Delete 2 file entries' }).click();
+  await expect.poll(() => removes).toBe(1);
+  await expect(
+    page.getByRole('button', { name: 'Re-download model files' }),
+  ).toBeVisible();
+});

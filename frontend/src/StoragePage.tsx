@@ -1,3 +1,4 @@
+import { UsageBreakdown } from '@/components/usage-breakdown';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -127,6 +128,30 @@ export function StoragePage() {
     void load();
     return invalidate;
   }, [invalidate, load]);
+  const rows =
+    data?.categories.map((row) => ({
+      ...row,
+      label: labels[row.id] ?? row.id,
+    })) ?? [];
+  const total = data?.volume.total_bytes ?? null;
+  const free = data?.volume.free_bytes ?? null;
+  const measured = rows.reduce((sum, row) => sum + row.bytes, 0);
+  const fits =
+    total !== null &&
+    free !== null &&
+    free >= 0 &&
+    measured <= total - free &&
+    rows.every((row) => row.complete);
+  if (fits)
+    rows.push(
+      {
+        id: 'other',
+        label: 'Other disk usage',
+        bytes: total - free - measured,
+        complete: true,
+      },
+      { id: 'free', label: 'Free space', bytes: free, complete: true },
+    );
   return (
     <Card className="max-w-3xl">
       {confirmation}
@@ -151,17 +176,11 @@ export function StoragePage() {
               <strong>{bytes(data.volume.free_bytes)}</strong> free on the
               storage drive ({bytes(data.volume.total_bytes)} total)
             </p>
-            <dl className="divide-y divide-border">
-              {data.categories.map((row) => (
-                <div key={row.id} className="flex justify-between gap-4 py-3">
-                  <dt>{labels[row.id] ?? row.id}</dt>
-                  <dd className="text-right tabular-nums">
-                    {row.complete ? '' : 'At least '}
-                    {bytes(row.bytes)}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            <UsageBreakdown
+              rows={rows}
+              total={fits ? total : null}
+              label="Storage drive breakdown"
+            />
             <div className="mt-4 space-y-2">
               {canClear && (
                 <Button

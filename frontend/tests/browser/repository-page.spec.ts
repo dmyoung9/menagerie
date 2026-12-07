@@ -79,7 +79,7 @@ test('renders the repository page, README card, and files table', async ({
   // are unambiguous across locales.
   await expect(nameCell(page, 0)).toContainText('config.json');
   await expect(nameCell(page, 4)).toContainText('tokenizer.model');
-  await expect(page.locator('table')).toContainText('Model weights');
+  await expect(page.locator('table')).toContainText('Weights');
   await expect(page.locator('table')).toContainText('model-7B-Q4_K_M');
   await expect(page.locator('table')).toContainText(
     'model-7B.projector.safetensors',
@@ -89,13 +89,18 @@ test('renders the repository page, README card, and files table', async ({
     fixture.writes.find((w) => w.path === '/api/downloads/manifest')?.body,
   ).toMatchObject({ repo: REPO, revision: 'main' });
 
-  // Every expected local status is present.
-  const table = page.locator('table');
-  await expect(table).toContainText('Downloaded');
-  await expect(table).toContainText('Downloading');
-  await expect(table).toContainText('Failed');
-  await expect(table).toContainText('Not downloaded');
-  await expect(table).toContainText('1/2 files');
+  // Downloaded rows use an accessible check, other states are quiet.
+  const table = page.getByRole('table', { name: 'Repository files' });
+  await expect(
+    table.getByText('Downloaded', { exact: true }).last(),
+  ).toBeAttached();
+  await expect(table).not.toContainText('Not downloaded');
+  await expect(
+    table.getByRole('button', {
+      name: 'Download tokenizer.model',
+      exact: true,
+    }),
+  ).toBeVisible();
 
   // The select-all checkbox renders with nothing selected (drawer closed).
   await expect(selectAll(page)).toBeVisible();
@@ -228,8 +233,8 @@ test('sorts and filters the files table', async ({ page }) => {
   ).toBeDisabled();
 
   // Sort by local status (not downloaded, downloading, downloaded, failed).
-  await page.getByRole('button', { name: 'Sort by Local status' }).click();
-  await expect(page.locator('th:has-text("Local status")')).toHaveAttribute(
+  await page.getByRole('button', { name: 'Sort by Downloaded' }).click();
+  await expect(page.locator('th:has-text("Downloaded")')).toHaveAttribute(
     'aria-sort',
     'ascending',
   );
@@ -420,4 +425,24 @@ test('mobile model cards render mixed Markdown and publisher HTML safely', async
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(360);
+});
+
+test('a repository download icon queues only its row', async ({
+  page,
+  fixture,
+}) => {
+  await page.goto(`/#/models/repo/${REPO}?revision=main`);
+  await page
+    .getByRole('checkbox', {
+      name: 'Select model-7B-Q4_K_M and all required files',
+    })
+    .click();
+  await page
+    .getByRole('button', { name: 'Download tokenizer.model', exact: true })
+    .click();
+  await expect
+    .poll(
+      () => fixture.writes.find((w) => w.path === '/api/downloads/files')?.body,
+    )
+    .toMatchObject({ selected: ['tokenizer.model'] });
 });

@@ -165,6 +165,8 @@ export type Artifact = {
   weight_files?: string[];
   storage_missing?: string[];
   companion_files?: {
+    id?: string;
+    role?: string;
     name: string;
     size_bytes?: number | null;
     status: string;
