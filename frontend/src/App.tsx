@@ -895,6 +895,13 @@ export default function App() {
     if (unique.length) void refreshSlices(unique);
     finishedJobs.current = current;
   }, [jobs, refreshSlices]);
+  const partialOffloadSupported =
+    data.runtimes.some(
+      (runtime) =>
+        runtime.engine === 'llama.cpp' &&
+        !!runtime.capabilities?.schema?.['gpu-layers'] &&
+        !runtime.capabilities.schema['gpu-layers'].cpu_only,
+    ) || undefined;
   return (
     <SidebarProvider>
       {applyConfirmation}
@@ -1218,14 +1225,7 @@ export default function App() {
                       returnTo={repoReturnTo}
                       host={host}
                       settings={status?.settings}
-                      partialOffloadSupported={
-                        data.runtimes.some(
-                          (runtime) =>
-                            runtime.engine === 'llama.cpp' &&
-                            !!runtime.capabilities?.schema?.['gpu-layers'] &&
-                            !runtime.capabilities.schema['gpu-layers'].cpu_only,
-                        ) || undefined
-                      }
+                      partialOffloadSupported={partialOffloadSupported}
                       jobs={jobs}
                       initialSection={
                         hashQuery.view === 'about' ? 'About' : 'Files'
@@ -1255,6 +1255,13 @@ export default function App() {
                         <ModelLibrary
                           selectedId={route[2]}
                           data={data}
+                          host={host}
+                          fitOptions={{
+                            gpuHeadroomMiB: status?.settings.gpu_headroom_mib,
+                            ramHeadroomMiB: status?.settings.ram_headroom_mib,
+                            sampleSeconds: status?.settings.sample_seconds,
+                            partialOffloadSupported,
+                          }}
                           query={query}
                           setQuery={setQuery}
                           create={newDeployment}

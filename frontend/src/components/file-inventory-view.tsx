@@ -133,13 +133,15 @@ export function FileEntriesTable<K extends string>({
       <TableHeader>
         <TableRow>
           <TableHead className="w-10 min-w-10 px-0 text-center">
-            <Checkbox
-              aria-label="Select all visible files"
-              checked={selection.checked}
-              indeterminate={selection.partial}
-              disabled={selection.disabled}
-              onCheckedChange={selection.onChange}
-            />
+            <div className="flex justify-center">
+              <Checkbox
+                aria-label="Select all visible files"
+                checked={selection.checked}
+                indeterminate={selection.partial}
+                disabled={selection.disabled}
+                onCheckedChange={selection.onChange}
+              />
+            </div>
           </TableHead>
           {columns.map(([key, title]) => (
             <TableHead
@@ -210,14 +212,16 @@ export function FileEntryRow({
       className={secondary ? 'bg-muted/20 text-muted-foreground' : undefined}
     >
       <TableCell className="px-0 text-center">
-        {selection && (
-          <Checkbox
-            aria-label={selection.label}
-            checked={selection.checked}
-            disabled={selection.disabled}
-            onCheckedChange={selection.onChange}
-          />
-        )}
+        <div className="flex justify-center">
+          {selection && (
+            <Checkbox
+              aria-label={selection.label}
+              checked={selection.checked}
+              disabled={selection.disabled}
+              onCheckedChange={selection.onChange}
+            />
+          )}
+        </div>
       </TableCell>
       <TableCell className="relative whitespace-normal break-words">
         {name}
@@ -228,7 +232,9 @@ export function FileEntryRow({
       <TableCell>{quant}</TableCell>
       <TableCell className="text-right tabular-nums">{size}</TableCell>
       {downloaded !== undefined && <TableCell>{downloaded}</TableCell>}
-      <TableCell>{actions}</TableCell>
+      <TableCell className="px-0">
+        <div className="flex justify-center">{actions}</div>
+      </TableCell>
     </TableRow>
   );
 }

@@ -196,6 +196,8 @@ test('group rows classify type, quantization, size, and status', () => {
 test('quantization detection from file names', () => {
   assert.strictEqual(detectQuant('model-q4_k-00001-of-00002.gguf'), 'Q4_K');
   assert.strictEqual(detectQuant('model-Q5K.gguf'), 'Q5_K');
+  assert.strictEqual(detectQuant('LFM3-VL-2B-NVFP4.gguf'), 'NVFP4');
+  assert.strictEqual(detectQuant('model-MXFP4_MOE.gguf'), 'MXFP4_MOE');
   assert.strictEqual(detectQuant('model-00001.gguf'), 'Unknown');
   assert.strictEqual(groupQuantization(manifest.groups[0]!), 'Unknown');
   const q4 = {

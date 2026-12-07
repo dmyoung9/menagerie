@@ -1,4 +1,5 @@
 import { Check, TriangleAlert, X } from 'lucide-react';
+import { hasFileFitBadge } from '@/variant-fit';
 
 const estimates = {
   fits: {
@@ -17,7 +18,6 @@ const estimates = {
     color: 'border-red-500/40 bg-red-500/10 text-red-200',
   },
 };
-type VisibleEstimate = keyof typeof estimates;
 
 export function RepositoryFitBadge({
   quant,
@@ -25,14 +25,11 @@ export function RepositoryFitBadge({
   reason,
 }: {
   quant: string;
-  estimate?: VisibleEstimate | 'unknown' | 'not-applicable';
+  estimate?: import('@/variant-fit').RepositoryWeightFit['kind'];
   reason?: string;
 }) {
   const text = quant === 'Unknown' ? '—' : quant;
-  const fit =
-    estimate && estimate in estimates
-      ? estimates[estimate as VisibleEstimate]
-      : null;
+  const fit = hasFileFitBadge(estimate) ? estimates[estimate] : null;
   if (!fit) return text;
   const Icon = fit.Icon;
   return (

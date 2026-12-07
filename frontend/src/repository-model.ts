@@ -127,6 +127,8 @@ export function groupQuantization(group: ManifestGroup): string {
 /** Extract a quantization label from a single file name. */
 export function detectQuant(name: string): string {
   const stem = name.replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/i, '');
+  const fp4 = stem.match(/(?:^|[-_/])(NVFP4|MXFP4(?:_MOE)?)(?=$|[-_.])/i);
+  if (fp4) return fp4[1].toUpperCase();
   const m = stem.match(
     /(?:^|[-_/])((?:IQ\d+|Q\d+K|Q\d+_K|Q\d+|FP\d+|F\d+|BF\d+|W\d+\+B\d+|W\d+_B\d+))(?:-\d{5}-of-\d{5})?/i,
   );

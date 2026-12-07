@@ -13,7 +13,16 @@ import { useConfirmation } from '@/hooks/use-confirmation';
 import { bytes } from '@/lib/formatters';
 import { detectQuant } from '@/repository-model';
 import { readApi, message } from '@/ui';
-import type { Artifact } from '@/types';
+import type { Artifact, HostSnapshot } from '@/types';
+import {
+  hasFileFitBadge,
+  installedWeightFit,
+  type RepositoryWeightFitOptions,
+} from '@/variant-fit';
+import {
+  RepositoryFitBadge,
+  RepositoryFitLegend,
+} from './repository-fit-badge';
 import * as d from '@/decode';
 
 const preview = d.object({
@@ -47,8 +56,12 @@ const columns = [
 export function InstalledFileInventory({
   model,
   refresh,
+  host,
+  fitOptions,
 }: {
   model: Artifact;
+  host?: HostSnapshot;
+  fitOptions?: RepositoryWeightFitOptions;
   refresh: () => void;
 }) {
   const [search, setSearch] = useState('');
@@ -98,6 +111,7 @@ export function InstalledFileInventory({
     }
     return entries;
   }, [model]);
+  const fit = installedWeightFit(model, host, fitOptions);
   const shown = rows
     .filter(
       (r) =>
@@ -225,6 +239,7 @@ export function InstalledFileInventory({
           onChange={setQuant}
         />
       </InventoryFilters>
+      {hasFileFitBadge(fit.kind) && <RepositoryFitLegend />}
       {valid.length > 0 && (
         <InventorySelectionBar
           summary={
@@ -290,7 +305,13 @@ export function InstalledFileInventory({
               </>
             }
             role={row.role}
-            quant={row.quant === 'Unknown' ? '—' : row.quant}
+            quant={
+              <RepositoryFitBadge
+                quant={row.quant}
+                estimate={row.id === 'weights' ? fit.kind : undefined}
+                reason={row.id === 'weights' ? fit.reason : undefined}
+              />
+            }
             size={bytes(row.size)}
             actions={
               row.selectable && (

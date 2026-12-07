@@ -1,3 +1,4 @@
+import type { RepositoryWeightFitOptions } from './variant-fit';
 import { InstalledFileInventory } from '@/components/installed-file-inventory';
 import { ModelRemoval } from './ModelRemoval';
 import { ModelStorageActions } from './ModelStorageActions';
@@ -580,6 +581,8 @@ export function DeploymentDetail({
 
 export function ModelLibrary({
   data,
+  host,
+  fitOptions,
   selectedId,
   query,
   setQuery,
@@ -589,6 +592,8 @@ export function ModelLibrary({
   removed,
 }: {
   data: Registry;
+  host?: HostSnapshot;
+  fitOptions?: RepositoryWeightFitOptions;
   selectedId?: string;
   query: string;
   setQuery: (q: string) => void;
@@ -1079,6 +1084,8 @@ export function ModelLibrary({
                 <InstalledFileInventory
                   key={current.id}
                   model={current}
+                  host={host}
+                  fitOptions={fitOptions}
                   refresh={removed}
                 />
                 <div className="flex flex-wrap gap-2">

@@ -1,4 +1,4 @@
-import type { CatalogFiles, HostSnapshot } from './types/index';
+import type { Artifact, CatalogFiles, HostSnapshot } from './types/index';
 import type { Variant } from './variants';
 import type { GroupRow } from './repository-model';
 
@@ -126,7 +126,13 @@ export type RepositoryWeightFit = {
   ramBudgetBytes?: number;
 };
 
-type RepositoryWeightFitOptions = {
+export function hasFileFitBadge(
+  kind?: RepositoryWeightFit['kind'],
+): kind is 'fits' | 'offload' | 'exceeds' {
+  return kind === 'fits' || kind === 'offload' || kind === 'exceeds';
+}
+
+export type RepositoryWeightFitOptions = {
   gpuHeadroomMiB?: number;
   ramHeadroomMiB?: number;
   sampleSeconds?: number;
@@ -159,13 +165,7 @@ export function repositoryWeightFit(
   row: WeightRow,
   dependencies: readonly Dependency[],
   host?: HostSnapshot | null,
-  {
-    gpuHeadroomMiB,
-    ramHeadroomMiB,
-    sampleSeconds,
-    partialOffloadSupported,
-    now,
-  }: RepositoryWeightFitOptions = {},
+  options: RepositoryWeightFitOptions = {},
 ): RepositoryWeightFit {
   if (
     row.type !== 'Model weights' ||
@@ -186,6 +186,56 @@ export function repositoryWeightFit(
       reason: 'The complete weight size is not known.',
     };
 
+  return ggufWeightFit(row.id, row.size, dependencies, host, options);
+}
+
+/** An installed copy does not imply it fits the current hardware budget. */
+export function installedWeightFit(
+  artifact: Artifact,
+  host?: HostSnapshot | null,
+  options: RepositoryWeightFitOptions = {},
+): RepositoryWeightFit {
+  if (artifact.format.toLowerCase() !== 'gguf') {
+    return {
+      kind: 'not-applicable',
+      reason: 'No GGUF weight estimate for this row.',
+    };
+  }
+  if (artifact.storage_missing?.length || !positive(artifact.size_bytes)) {
+    return {
+      kind: 'unknown',
+      reason: 'The complete weight size is not known.',
+    };
+  }
+  const projectors: Dependency[] = (artifact.companion_files ?? [])
+    .filter((file) => file.role === 'projector')
+    .map((file) => ({
+      name: file.name,
+      size: file.size_bytes ?? null,
+      kind: 'projector',
+    }));
+  return ggufWeightFit(
+    artifact.id,
+    artifact.size_bytes,
+    projectors,
+    host,
+    options,
+  );
+}
+
+function ggufWeightFit(
+  id: string,
+  weightBytes: number,
+  dependencies: readonly Dependency[],
+  host: HostSnapshot | null | undefined,
+  {
+    gpuHeadroomMiB,
+    ramHeadroomMiB,
+    sampleSeconds,
+    partialOffloadSupported,
+    now,
+  }: RepositoryWeightFitOptions,
+): RepositoryWeightFit {
   const gpu = host && variantBudget(host, gpuHeadroomMiB, sampleSeconds, now);
   if (!gpu)
     return {
@@ -193,14 +243,14 @@ export function repositoryWeightFit(
       reason: 'A fresh GPU memory budget is unavailable.',
     };
 
-  const companionBytes = projectorBudget(dependencies, row.id);
+  const companionBytes = projectorBudget(dependencies, id);
   if (companionBytes === null)
     return {
       kind: 'unknown',
       reason: 'The projector memory allowance is unknown.',
     };
 
-  const bytes = row.size + companionBytes;
+  const bytes = weightBytes + companionBytes;
   const sizing = { bytes, companionBytes, vramBudgetBytes: gpu.bytes };
   if (bytes <= gpu.bytes)
     return {

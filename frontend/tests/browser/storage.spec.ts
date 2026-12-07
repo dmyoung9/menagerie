@@ -406,3 +406,47 @@ test('installed file bulk review distinguishes retained companions from removed 
     page.getByRole('button', { name: 'Re-download model files' }),
   ).toBeVisible();
 });
+
+test('installed file controls are centered and weights get advisory fit badges', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 690, height: 1185 });
+  const model = fixture.registry.models[0];
+  Object.assign(model, {
+    source: 'huggingface',
+    weight_files: ['Example-NVFP4.gguf'],
+    companion_files: [
+      {
+        id: 'aux',
+        role: 'draft-head',
+        name: 'draft-Q4_0.gguf',
+        size_bytes: 1024,
+        status: 'downloaded',
+      },
+    ],
+  });
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  const table = page.getByRole('table', { name: 'Installed model files' });
+  await expect(table.getByText(/NVFP4 · Likely GPU fit/)).toHaveCount(1);
+  await expect(
+    table.getByRole('row').filter({ hasText: 'draft-Q4_0.gguf' }),
+  ).not.toContainText('Likely GPU fit');
+  for (const control of [
+    table.getByRole('checkbox', { name: 'Select all visible files' }),
+    table.getByRole('checkbox', { name: 'Select Example-NVFP4.gguf' }),
+    table.getByRole('button', { name: 'Delete Example-NVFP4.gguf' }),
+  ]) {
+    const offset = await control.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const cell = element.closest('td, th')!.getBoundingClientRect();
+      return [
+        box.x + box.width / 2 - cell.x - cell.width / 2,
+        box.y + box.height / 2 - cell.y - cell.height / 2,
+      ];
+    });
+    expect(Math.abs(offset[0])).toBeLessThan(1);
+    expect(Math.abs(offset[1])).toBeLessThan(1);
+  }
+});
