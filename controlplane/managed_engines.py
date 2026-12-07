@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import tarfile
+import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -292,8 +293,12 @@ async def install(jobs, ident, recipe_id):
                     root / f"download-{index}.{recipe.get('archive_format', 'tar.gz')}"
                 )
                 digest, received = hashlib.sha256(), 0
+                phase = "Downloading"
+                if len(recipe["assets"]) > 1:
+                    phase += f" archive {index + 1} of {len(recipe['assets'])}"
+                started = last_update = time.monotonic()
                 jobs.progress(
-                    ident, f"Downloading {recipe['engine']} {recipe['version']}"
+                    ident, phase, {"done_bytes": 0, "total_bytes": asset["size"]}
                 )
                 async with jobs.manager.client.stream(
                     "GET", asset["url"], follow_redirects=True, timeout=120
@@ -308,10 +313,21 @@ async def install(jobs, ident, recipe_id):
                                 )
                             output.write(block)
                             digest.update(block)
-                            jobs.progress(
-                                ident,
-                                f"Downloading · {received:,} / {asset['size']:,} bytes",
-                            )
+                            now = time.monotonic()
+                            if now - last_update >= 0.35 or received == asset["size"]:
+                                elapsed = now - started
+                                jobs.progress(
+                                    ident,
+                                    phase,
+                                    {
+                                        "done_bytes": received,
+                                        "total_bytes": asset["size"],
+                                        "rate_bytes_per_second": received / elapsed
+                                        if elapsed >= 0.35
+                                        else None,
+                                    },
+                                )
+                                last_update = now
                 if received != asset["size"] or digest.hexdigest() != asset["sha256"]:
                     raise ValueError("Engine download failed SHA-256/size verification")
                 jobs.progress(ident, "Verified SHA-256; extracting engine")

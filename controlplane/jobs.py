@@ -82,6 +82,38 @@ def _download_progress(owner, ident, *, report=None):
     return Progress
 
 
+class _AcquisitionChecksums:
+    """Reuse reads within one acquisition, never across jobs or recovery."""
+
+    def __init__(self):
+        self.verified = {}
+
+    @staticmethod
+    def _signature(path):
+        try:
+            info = Path(path).stat()
+        except FileNotFoundError:
+            return None
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    def digest(self, path):
+        before = self._signature(path)
+        if before is not None and before in self.verified:
+            return self.verified[before]
+        checksum = adapters.file_hash(path)
+        if before is not None:
+            if before != self._signature(path):
+                raise ValueError("Model file changed during checksum verification")
+            self.verified[before] = checksum
+        return checksum
+
+
 def selected_download(files, filename):
     """Resolve a GGUF selection to every shard required to load it."""
     match = SPLIT_GGUF.match(filename)
@@ -239,7 +271,7 @@ class Jobs:
 
     def progress(self, ident, text, transfer=None):
         job = self.store.get("job", ident)
-        if job["state"] == "STOPPING":
+        if job["state"] != "RUNNING":
             return
         job["progress"] = text
         job["transfer"] = transfer
@@ -1009,6 +1041,7 @@ class Jobs:
         ):
             raise ValueError("Insufficient disk capacity for selected files")
 
+        checksums = _AcquisitionChecksums()
         results = {"downloaded": 0, "failed": 0, "skipped": 0, "files": []}
         for position, name in enumerate(required, 1):
             status = statuses.get(name, "not_downloaded")
@@ -1048,7 +1081,10 @@ class Jobs:
                 )
                 sha = None
                 if file.get("sha256"):
-                    sha = await asyncio.to_thread(adapters.file_hash, path)
+                    self.progress(
+                        ident, f"Verifying {name} ({position}/{len(required)})"
+                    )
+                    sha = await asyncio.to_thread(checksums.digest, path)
                     if sha != file["sha256"]:
                         raise ValueError(
                             "Downloaded checksum does not match repository metadata"
@@ -1083,8 +1119,9 @@ class Jobs:
         selected_manifest = {
             "groups": [g for g in manifest["groups"] if g["id"] in selected]
         }
+        self.progress(ident, "Registering downloaded models")
         errors = await self._register_downloaded_models(
-            repo, resolved, selected_manifest, metadata
+            repo, resolved, selected_manifest, metadata, checksums=checksums
         )
         if errors:
             raise ValueError(
@@ -1093,16 +1130,23 @@ class Jobs:
         self.progress(ident, "Complete")
         return results
 
-    async def _register_downloaded_models(self, repo, revision, manifest, metadata):
+    async def _register_downloaded_models(
+        self, repo, revision, manifest, metadata, *, checksums=None
+    ):
+        checksums = checksums or _AcquisitionChecksums()
         errors = []
         for group in manifest["groups"]:
             try:
-                await self._register_downloaded_group(repo, revision, group, metadata)
+                await self._register_downloaded_group(
+                    repo, revision, group, metadata, checksums=checksums
+                )
             except (ValueError, OSError, KeyError) as exc:
                 errors.append(f"{group['name']}: {redact(str(exc))}")
         return errors
 
-    async def _register_downloaded_group(self, repo, revision, group, metadata):
+    async def _register_downloaded_group(
+        self, repo, revision, group, metadata, *, checksums
+    ):
         """Inspect only complete, local model groups; never fetch weights here.
 
         A registration marker survives artifact removal. Explicit acquisition may
@@ -1133,7 +1177,7 @@ class Jobs:
         paths = [Path(row["local_path"]) for row in rows if row.get("local_path")]
         if len(paths) != len(rows) or not all(p.is_file() for p in paths):
             return
-        digests = [await asyncio.to_thread(adapters.file_hash, p) for p in paths]
+        digests = [await asyncio.to_thread(checksums.digest, p) for p in paths]
         for row, digest in zip(rows, digests):
             if row.get("sha256") and row["sha256"] != digest:
                 raise ValueError(f"Cached checksum mismatch: {row['name']}")
@@ -1144,7 +1188,9 @@ class Jobs:
             path = weights[0].parent
         else:
             path = paths[0]
-        artifact = await asyncio.to_thread(adapters.inspect_artifact, path, snapshot)
+        artifact = await asyncio.to_thread(
+            adapters.inspect_artifact, path, snapshot, hash_file=checksums.digest
+        )
         if not snapshot:
             from .companions import has_projector_header
             from .speculation import mtp_role
