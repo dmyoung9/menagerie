@@ -143,7 +143,7 @@ test('a referenced model links to the deployment and deletion preserves its file
   await model.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(
     model.getByRole('button', { name: 'Remove from library' }),
-  ).toBeDisabled();
+  ).toBeEnabled();
   await model.getByRole('link', { name: 'Example idle', exact: true }).click();
   await expect(page).toHaveURL(/#\/deployments\/idle$/);
   const remove = page.locator('#main').getByRole('button', {
@@ -188,4 +188,63 @@ test('the runtime model cards describe deployment deletion and stop it while a s
   await expect(controls).toHaveCount(3);
   for (const control of await controls.all())
     await expect(control).toBeDisabled();
+});
+
+test('model removal confirms the model and all affected deployments in a single action', async ({
+  page,
+  fixture,
+}) => {
+  const token = 'c'.repeat(64);
+  let writes = 0;
+  await page.route('**/api/models/model/library-removal', (route) =>
+    route.fulfill({
+      json: {
+        token,
+        blockers: [],
+        deployments: [
+          { id: 'ready', name: 'Example ready' },
+          { id: 'idle', name: 'Example idle' },
+          { id: 'inactive', name: 'Example inactive' },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/models/model/library-removal?*', (route) => {
+    writes++;
+    expect(route.request().method()).toBe('POST');
+    expect(new URL(route.request().url()).searchParams.get('token')).toBe(
+      token,
+    );
+    fixture.registry.models = [];
+    fixture.registry.deployments = [];
+    fixture.sets[0].member_ids = [];
+    return route.fulfill({
+      json: { deleted: 'model', disk_files_preserved: true },
+    });
+  });
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  const remove = page.getByRole('button', {
+    name: 'Remove from library',
+    exact: true,
+  });
+  const confirmation = page.getByRole('alertdialog');
+  await remove.click();
+  await expect(confirmation).toContainText(
+    'Example ready, Example idle, Example inactive',
+  );
+  await expect(confirmation).toContainText(
+    'Downloaded files, engines, and history stay in place',
+  );
+  await confirmation
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .click();
+  await expect(confirmation).toBeHidden();
+  expect(writes).toBe(0);
+  await remove.click();
+  await confirmation
+    .getByRole('button', { name: 'Remove model and deployments' })
+    .click();
+  await expect(page.getByText('No models yet', { exact: true })).toBeVisible();
+  expect(writes).toBe(1);
 });

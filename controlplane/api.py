@@ -38,6 +38,7 @@ from . import (
     lifecycle,
     manifests,
     model_library,
+    model_removal,
     model_setup,
     model_storage,
     native_picker,
@@ -2411,6 +2412,18 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     ids,
                 )
             ]
+
+    @app.get("/api/models/{ident}/library-removal")
+    async def preview_model_library_removal(ident: str):
+        async with manager.lock:
+            return model_removal.preview(manager, ident)
+
+    @app.post("/api/models/{ident}/library-removal")
+    async def remove_model_from_library(
+        ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+    ):
+        async with manager.lock:
+            return model_removal.remove(manager, ident, token)
 
     @app.post("/api/registry/{kind}/{ident}/delete")
     async def delete_record(kind: str, ident: str, remove_files: bool = False):

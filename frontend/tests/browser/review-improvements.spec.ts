@@ -176,10 +176,10 @@ test('installed model deletion preserves references and reports API rejection', 
   await dialog.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(
     dialog.getByRole('button', { name: 'Remove from library', exact: true }),
-  ).toBeDisabled();
+  ).toBeEnabled();
   await expect(
     dialog.getByText(
-      'To remove this model from the library, first delete the deployments that use it:',
+      'Removing this model also removes the deployments that use it. You can review them before confirming:',
     ),
   ).toBeVisible();
   fixture.registry.deployments = [];

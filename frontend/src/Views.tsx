@@ -83,6 +83,7 @@ import type {
 
 import { go, repoPath } from './navigation';
 import { readApi } from './ui';
+import * as d from './decode';
 import * as contracts from './contracts';
 function InspectModel({ id }: { id: string }) {
   const [notice, setNotice] = useState(''),
@@ -719,17 +720,47 @@ export function ModelLibrary({
   const templates = current?.templates || [];
   async function deleteModel() {
     if (!current || modelBusy) return;
-    if (
-      !(await confirm(
-        `Delete “${current.name}” from Installed? Downloaded model and companion files and history will be kept. Models referenced by deployments or pending configuration cannot be deleted.`,
-        'Remove from library',
-      ))
-    )
-      return;
     setModelBusy(true);
     setModelError('');
     try {
-      await api(`/api/registry/models/${current.id}/delete`, {});
+      if (referenced) {
+        const endpoint = `/api/models/${encodeURIComponent(current.id)}/library-removal`;
+        const plan = await readApi(
+          endpoint,
+          d.object({
+            token: d.string,
+            blockers: d.array(d.string),
+            deployments: d.array(d.object({ id: d.string, name: d.string })),
+          }),
+        );
+        if (plan.blockers.length) {
+          setModelError(plan.blockers.join(' '));
+          return;
+        }
+        const names = plan.deployments.map((deployment) => deployment.name);
+        const detail = names.length
+          ? ` This also deletes ${names.length === 1 ? 'this deployment' : 'these deployments'}: ${names.join(', ')}.`
+          : '';
+        if (
+          !(await confirm(
+            `Remove “${current.name}” from the library?${detail} Downloaded files, engines, and history stay in place.`,
+            names.length
+              ? 'Remove model and deployments'
+              : 'Remove from library',
+          ))
+        )
+          return;
+        await api(endpoint + '?token=' + encodeURIComponent(plan.token), {});
+      } else {
+        if (
+          !(await confirm(
+            `Delete “${current.name}” from Installed? Downloaded model and companion files and history will be kept. Models referenced by deployments or pending configuration cannot be deleted without review.`,
+            'Remove from library',
+          ))
+        )
+          return;
+        await api(`/api/registry/models/${current.id}/delete`, {});
+      }
       go('models/installed');
       removed();
     } catch (e) {
@@ -1203,7 +1234,7 @@ export function ModelLibrary({
                   <Button
                     variant="destructive"
                     type="button"
-                    disabled={modelBusy || referenced}
+                    disabled={modelBusy}
                     onClick={() => void deleteModel()}
                   >
                     {modelBusy ? 'Removing…' : 'Remove from library'}
@@ -1212,8 +1243,8 @@ export function ModelLibrary({
                 {referenced && (
                   <div className="muted">
                     <p>
-                      To remove this model from the library, first delete the
-                      deployments that use it:
+                      Removing this model also removes the deployments that use
+                      it. You can review them before confirming:
                     </p>
                     <ul className="mt-2 space-y-1">
                       {deploymentsUsingModel.map((deployment) => (
