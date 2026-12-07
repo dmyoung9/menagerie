@@ -41,6 +41,7 @@ from . import (
     native_picker,
     pool_edit,
     runtime_protocol,
+    storage_usage,
     templates,
 )
 from . import apply_ops as aops
@@ -2464,6 +2465,44 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     c=c,
                 )
             return {"deleted": ident, "disk_files_preserved": not remove_files}
+
+    @app.get("/api/storage")
+    async def storage():
+        # No periodic scans: calculate once on entry or explicit refresh.
+        return await asyncio.to_thread(storage_usage.overview, store.root)
+
+    @app.get("/api/storage/partial-downloads")
+    async def partial_storage_plan():
+        def plan_storage():
+            return storage_usage.partial_plan(
+                store.root, storage_usage.references(store)
+            )[0]
+
+        plan = await asyncio.to_thread(plan_storage)
+        return plan
+
+    @app.post("/api/storage/partial-downloads/clear")
+    async def clear_partial_storage(
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+    ):
+        async with manager.lock:
+            if any(
+                job.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+                for job in store.list("job")
+            ):
+                raise Conflict(
+                    "Wait for active operations to finish before clearing storage"
+                )
+
+            def clear_storage():
+                return storage_usage.clear_partials(
+                    store.root, token, storage_usage.references(store)
+                )
+
+            result = await asyncio.to_thread(clear_storage)
+            if result["removed"]:
+                store.event("storage_cleanup", result)
+            return result
 
     @app.post("/api/settings")
     async def settings(body: Settings):

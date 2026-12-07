@@ -12,6 +12,13 @@ Models supports **Discover** (Hugging Face) and
 complete choice; split GGUF shards are registered together. Existing
 files are referenced in place, not copied or uploaded by the browser.
 
+**Settings → Storage** shows file sizes in Menagerie’s model, engine, and
+cache folders and the free space on that drive. This is not an estimate of
+how much you can reclaim. On hosts with supported file locking, you can
+review and clear eligible incomplete model downloads older than 24 hours.
+Clearing those partial files may mean transferring those bytes again on retry.
+Installed models, deployments, and settings are not removed by this action.
+
 Settings → Engines installs versioned builds from the declared sources: official
 llama.cpp and Prism's llama.cpp fork, which carries ternary quantizations and
 tensor-core flash attention for quantized KV caches. Each source publishes its

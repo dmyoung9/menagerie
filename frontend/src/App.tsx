@@ -883,9 +883,13 @@ export default function App() {
         (modelAlias ? '?model=' + encodeURIComponent(modelAlias) : ''),
     );
   const activityTab = route[1] === 'requests' ? 'Requests' : 'Events';
-  const settingsTab = ['engines', 'host', 'history', 'recovery'].includes(
-    route[1],
-  )
+  const settingsTab = [
+    'engines',
+    'host',
+    'storage',
+    'history',
+    'recovery',
+  ].includes(route[1])
     ? titleCase(route[1])
     : 'Engines';
   const busyJobs = jobs.filter((j) => ['QUEUED', 'RUNNING'].includes(j.state));

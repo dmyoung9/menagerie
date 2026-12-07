@@ -1,3 +1,4 @@
+import { StoragePage } from './StoragePage';
 import {
   clientModelId,
   deploymentPresentation,
@@ -1358,10 +1359,11 @@ export function SettingsPage({
     <>
       {confirmation}
       <Tabs
-        items={['Engines', 'Host', 'History', 'Recovery']}
+        items={['Engines', 'Host', 'Storage', 'History', 'Recovery']}
         value={tab}
         onChange={(t) => go('settings/' + t.toLowerCase())}
       />
+      {tab === 'Storage' && <StoragePage />}
       {tab === 'Engines' && (
         <>
           <EngineCatalog
