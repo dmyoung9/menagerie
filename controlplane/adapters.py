@@ -665,7 +665,9 @@ def inspect_artifact(path, checksum=False, progress=None, *, hash_file=None):
         manifest = {}
         if checksum:
             advance = tracker(size)
-            manifest = {str(f.relative_to(p)): hash_artifact_file(f, advance) for f in contents}
+            manifest = {
+                str(f.relative_to(p)): hash_artifact_file(f, advance) for f in contents
+            }
         digest = (
             hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
             if manifest
