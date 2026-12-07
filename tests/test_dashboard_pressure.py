@@ -1,6 +1,9 @@
 import asyncio
+import os
+import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
@@ -93,30 +96,136 @@ async def test_cached_reads_and_cancel_stay_responsive_during_storage_wait(
 def write_until_stopped(pipe, _method, options):
     marker = Path(options["filename"])
     with marker.open("wb", buffering=0) as f:
-        pipe.send(("progress", {"pid": __import__("os").getpid()}))
+        pipe.send(("progress", {"pid": os.getpid()}))
         while True:
             f.write(b"cached bytes")
             time.sleep(0.03)
 
 
-async def test_sustained_io_pressure_reaps_worker_and_keeps_partial(
-    tmp_path, monkeypatch
-):
+def test_pacer_keeps_moving_under_sustained_pressure_and_recovers():
+    clock = total = 0
+    pressure = 0.5
+    slept = []
+
+    def sleep(seconds):
+        nonlocal clock, total
+        slept.append(seconds)
+        clock += seconds
+        total += seconds * pressure * 1_000_000
+
+    pacer = download_worker._DownloadPacer(lambda: total, lambda: clock, sleep)
+    for _ in range(192):
+        pacer.consume(download_worker.WRITE_CHUNK)
+    assert pacer.rate == download_worker.MIB
+    assert all(0 < seconds <= 0.25 for seconds in slept)
+
+    pressure = 0
+    for _ in range(192):
+        pacer.consume(download_worker.WRITE_CHUNK)
+    assert pacer.rate > download_worker.MIB
+    assert max(slept) == 0.25
+
+
+async def test_manual_cancel_reaps_worker_and_keeps_partial(tmp_path):
     observed = []
-    origin = time.monotonic()
-    monkeypatch.setattr(
-        download_worker,
-        "_io_full_total",
-        lambda: int((time.monotonic() - origin) * 500000),
-    )
     partial = tmp_path / "partial"
-    with pytest.raises(download_worker.StoragePressure, match="cached files are kept"):
-        async with asyncio.timeout(5):
-            await download_worker.run_transfer(
-                "file",
-                {"filename": str(partial)},
-                lambda value: observed.append(value["pid"]),
-                target=write_until_stopped,
-            )
+    started = asyncio.Event()
+
+    def progress(value):
+        observed.append(value["pid"])
+        started.set()
+
+    task = asyncio.create_task(
+        download_worker.run_transfer(
+            "file", {"filename": str(partial)}, progress, target=write_until_stopped
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        async with asyncio.timeout(2):
+            while not partial.stat().st_size:
+                await asyncio.sleep(0.02)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
     assert observed and not psutil.pid_exists(observed[0])
     assert partial.stat().st_size > 0
+
+
+def download_under_pressure(pipe, method, options):
+    # A spawn-safe fixture: model writes remain on a tiny loopback response,
+    # while the child sees persistent simulated storage pressure.
+    origin = time.monotonic()
+    download_worker._io_full_total = lambda: int((time.monotonic() - origin) * 500000)
+    download_worker._download_child(pipe, method, options)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux pacing")
+async def test_paced_worker_finishes_under_pressure_and_recovers_stream(
+    tmp_path, monkeypatch
+):
+    payload = b"safe synthetic content" * 120_000
+    etag = "e" * 64
+    prefix = 2 * download_worker.WRITE_CHUNK
+    ranges = []
+
+    class Repository(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            assert self.path == f"/fixture/model/resolve/{SHA}/weights.gguf"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("X-Repo-Commit", SHA)
+            self.send_header("ETag", etag)
+            self.end_headers()
+
+        def do_GET(self):
+            if self.path == "/api/agent-harnesses":
+                self.send_error(404)
+                return
+            range_header = self.headers.get("Range")
+            ranges.append(range_header)
+            if range_header is None:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload[:prefix])
+                self.close_connection = True
+                return
+            self.send_response(206)
+            self.send_header("Content-Length", str(len(payload) - prefix))
+            self.send_header(
+                "Content-Range", f"bytes {prefix}-{len(payload) - 1}/{len(payload)}"
+            )
+            self.end_headers()
+            self.wfile.write(payload[prefix:])
+
+    cache = tmp_path / "hub"
+    progress = []
+    with ThreadingHTTPServer(("127.0.0.1", 0), Repository) as server:
+        monkeypatch.setenv("HF_ENDPOINT", f"http://127.0.0.1:{server.server_port}")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            path = await asyncio.wait_for(
+                download_worker.run_transfer(
+                    "file",
+                    {
+                        "repo_id": "fixture/model",
+                        "filename": "weights.gguf",
+                        "revision": SHA,
+                        "cache_dir": str(cache),
+                        "_menagerie_max_file_size": len(payload),
+                    },
+                    progress.append,
+                    target=download_under_pressure,
+                ),
+                timeout=20,
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+    assert ranges == [None, f"bytes={prefix}-"]
+    assert Path(path).read_bytes() == payload
+    assert progress and progress[0]["done_bytes"] == download_worker.WRITE_CHUNK
+    assert not list(cache.rglob("*.incomplete"))

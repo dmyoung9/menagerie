@@ -16,7 +16,7 @@ from huggingface_hub.errors import RepositoryNotFoundError
 from tqdm.auto import tqdm
 
 from . import adapters, host, manifests, templates
-from .download_worker import StoragePressure, run_transfer
+from .download_worker import run_transfer
 from .manager import redact
 from .store import identity, uid
 
@@ -154,7 +154,9 @@ class Jobs:
         self.download_views = {}
         self.recent_download_outcomes = {}
 
-    async def transfer(self, ident, method, *, report=None, **options):
+    async def transfer(
+        self, ident, method, *, report=None, max_file_size=None, **options
+    ):
         if ident not in self.download_tasks:
             # Direct internal calls (including tests) retain the synchronous
             # Hub adapter. API model downloads always use the isolated worker.
@@ -165,7 +167,7 @@ class Jobs:
             )
         return await run_transfer(
             method,
-            options,
+            {**options, "_menagerie_max_file_size": max_file_size},
             report or (lambda data: self.progress(ident, "Downloading", data)),
         )
 
@@ -915,6 +917,7 @@ class Jobs:
                 repo_id=repo,
                 revision=revision,
                 allow_patterns=[f["name"] for f in files],
+                max_file_size=max(f["size"] for f in files),
                 cache_dir=str(destination / "hf"),
             )
             self.progress(ident, "Verifying repository file checksums")
@@ -974,6 +977,7 @@ class Jobs:
                 repo_id=repo,
                 filename=file["name"],
                 revision=revision,
+                max_file_size=file["size"],
                 cache_dir=str(destination / "hf"),
                 report=report,
             )
@@ -1122,6 +1126,7 @@ class Jobs:
                     repo_id=repo,
                     filename=name,
                     revision=resolved,
+                    max_file_size=file.get("size"),
                     cache_dir=str(destination),
                     report=report_file,
                 )
@@ -1153,15 +1158,6 @@ class Jobs:
                     name,
                     status="failed",
                     error="Download cancelled; retry to reuse any cached bytes",
-                )
-                raise
-            except StoragePressure as exc:
-                await self._commit_file(
-                    repo,
-                    resolved,
-                    name,
-                    status="failed",
-                    error=str(exc),
                 )
                 raise
             except Exception as exc:

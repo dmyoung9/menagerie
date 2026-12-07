@@ -9,12 +9,109 @@ import asyncio
 import io
 import multiprocessing as mp
 import os
+import sys
 import threading
 import time
+from importlib import import_module
 from pathlib import Path
 
-from huggingface_hub import hf_hub_download, snapshot_download
 from tqdm.auto import tqdm
+
+MIB = 1024**2
+WRITE_CHUNK = 256 * 1024
+
+
+class _DownloadPacer:
+    """Keep applying backpressure without closing the Hub response."""
+
+    def __init__(self, pressure, clock=time.monotonic, sleep=time.sleep):
+        self._pressure = pressure
+        self._clock = clock
+        self._sleep = sleep
+        self._at = clock()
+        self._total = pressure()
+        self._quiet = 0
+        self.rate = 8 * MIB
+
+    def consume(self, size):
+        now = self._clock()
+        elapsed = now - self._at
+        if elapsed >= 0.25:
+            total = self._pressure()
+            if total is not None and self._total is not None and total >= self._total:
+                fraction = (total - self._total) / (elapsed * 1_000_000)
+                if fraction >= 0.05:
+                    self.rate = max(MIB, self.rate // 2)
+                    self._quiet = 0
+                elif fraction < 0.01:
+                    self._quiet += elapsed
+                    if self._quiet >= 3:
+                        self.rate = min(16 * MIB, self.rate + MIB)
+                        self._quiet = 0
+                else:
+                    self._quiet = 0
+            else:
+                self._quiet = 0
+            self._at, self._total = now, total
+        # Sleep even after a long stall: never build up credit for a burst.
+        self._sleep(size / self.rate)
+
+
+def _paced_response(response, pacer, stream_base):
+    # Don't pace redirects, metadata HEAD requests, or error payloads.
+    if response.request.method != "GET" or response.status_code not in (200, 206):
+        return
+    if response.is_stream_consumed or response.is_closed:
+        return
+
+    stream = response.stream
+
+    class PacedStream(stream_base):
+        def __iter__(self):
+            for data in stream:
+                for start in range(0, len(data), WRITE_CHUNK):
+                    chunk = data[start : start + WRITE_CHUNK]
+                    pacer.consume(len(chunk))
+                    yield chunk
+
+        def close(self):
+            stream.close()
+
+    response.stream = PacedStream()
+
+
+def _configure_linux_transfer(max_file_size):
+    from huggingface_hub import constants, set_client_factory
+    from huggingface_hub.utils import _http
+
+    # Native Xet bypasses the HTTP pacer. Keep it only when the size is
+    # unknown or outside the Hub client's ordinary HTTP download limit.
+    if max_file_size is not None and max_file_size <= constants.MAX_HTTP_DOWNLOAD_SIZE:
+        constants.HF_HUB_DISABLE_XET = True
+    else:
+        os.environ.update(
+            HF_XET_HIGH_PERFORMANCE="0",
+            HF_XET_FIXED_DOWNLOAD_CONCURRENCY="1",
+            HF_XET_DATA_MAX_CONCURRENT_FILE_DOWNLOADS="1",
+            HF_XET_RECONSTRUCT_WRITE_SEQUENTIALLY="1",
+            HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE="64mb",
+            HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_PERFILE_SIZE="16mb",
+            HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT="128mb",
+            HF_XET_RECONSTRUCTION_MIN_PREFETCH_BUFFER="64mb",
+        )
+    constants.DOWNLOAD_CHUNK_SIZE = WRITE_CHUNK
+    pacer = _DownloadPacer(_io_full_total)
+
+    def make_client():
+        client = _http.default_client_factory()
+        stream_base = type(client).__module__.split(".", 1)[0]
+        sync_stream = import_module(stream_base).SyncByteStream
+        client.event_hooks["response"].append(
+            lambda response: _paced_response(response, pacer, sync_stream)
+        )
+        return client
+
+    set_client_factory(make_client)
 
 
 def _download_child(pipe, method, options):
@@ -59,6 +156,14 @@ def _download_child(pipe, method, options):
             return result
 
     try:
+        from huggingface_hub import hf_hub_download, snapshot_download
+
+        options = dict(options)
+        max_file_size = options.pop("_menagerie_max_file_size", None)
+        if sys.platform.startswith("linux"):
+            _configure_linux_transfer(max_file_size)
+            if method == "snapshot":
+                options = {**options, "max_workers": 1}
         transfer = {"file": hf_hub_download, "snapshot": snapshot_download}[method]
         send(("done", transfer(**options, tqdm_class=Progress)))
     except Exception as exc:
@@ -67,10 +172,6 @@ def _download_child(pipe, method, options):
         send(("error", str(exc)[:1500]))
     finally:
         pipe.close()
-
-
-class StoragePressure(RuntimeError):
-    """The transfer stopped before further competing with system storage."""
 
 
 def _io_full_total():
@@ -100,9 +201,6 @@ async def run_transfer(method, options, report, *, target=_download_child):
     result = None
     try:
         open_pipe = True
-        pressure_at = time.monotonic()
-        pressure_total = _io_full_total()
-        congested = 0
         while True:
             while open_pipe and read.poll():
                 try:
@@ -119,24 +217,6 @@ async def run_transfer(method, options, report, *, target=_download_child):
                 if not open_pipe or not read.poll():
                     break
                 continue
-            now = time.monotonic()
-            elapsed = now - pressure_at
-            if elapsed >= 0.5:
-                total = _io_full_total()
-                if (
-                    total is not None
-                    and pressure_total is not None
-                    and total - pressure_total >= elapsed * 0.30 * 1_000_000
-                ):
-                    congested += 1
-                else:
-                    congested = 0
-                if congested >= 3:
-                    raise StoragePressure(
-                        "Download stopped because storage is under sustained pressure. "
-                        "Retry when the system is less busy; cached files are kept."
-                    )
-                pressure_at, pressure_total = now, total
             await asyncio.sleep(0.05)
         if process.exitcode != 0 or result is None:
             raise RuntimeError("Download worker stopped unexpectedly; retry explicitly")
