@@ -3,36 +3,61 @@ import { bytes, duration, memoryTick } from '@/lib/formatters';
 import { downloadProgress } from '@/lib/download-progress';
 import type { Job } from '@/types';
 
-export function OperationProgress({ job }: { job: Job }) {
+export function OperationProgress({
+  job,
+  compact = false,
+}: {
+  job: Job;
+  compact?: boolean;
+}) {
   if (job.error) return <p className="error-text">{job.error}</p>;
-  const download = job.state === 'RUNNING' ? downloadProgress(job) : null;
-  if (!download) return <p className="muted">{job.progress}</p>;
-  const fraction = `${bytes(download.done)} / ${download.total === null ? 'Unknown total' : bytes(download.total)}`;
+  if (!['QUEUED', 'RUNNING', 'STOPPING'].includes(job.state))
+    return <p className="muted">{job.progress}</p>;
+
+  const local =
+    job.operation === 'local-model' || job.name === 'Add local model';
+  const transfer = job.state === 'RUNNING' ? downloadProgress(job) : null;
+  const fraction = transfer
+    ? `${bytes(transfer.done)} / ${transfer.total === null ? 'Unknown total' : bytes(transfer.total)}`
+    : null;
+  const phase =
+    transfer && (!job.transfer || !job.progress)
+      ? 'Downloading'
+      : job.progress || (job.state === 'QUEUED' ? 'Queued' : 'Working…');
+  const label = compact
+    ? `Progress for ${job.name}`
+    : transfer && !local && !job.name.startsWith('Install ')
+      ? `Download ${job.name}`
+      : `Progress for ${job.name}`;
+  const percent = transfer?.percent ?? null;
+
   return (
-    <div className="flex flex-col gap-2 pt-2">
-      <div className="flex flex-wrap justify-between gap-2 tabular-nums">
+    <div className={`flex min-w-0 flex-col gap-2 ${compact ? 'pt-1' : 'pt-2'}`}>
+      <div className="flex flex-wrap justify-between gap-x-2 tabular-nums">
         <span
-          title={`${download.done.toLocaleString()} / ${download.total?.toLocaleString() ?? '?'} bytes`}
+          title={
+            transfer
+              ? `${transfer.done.toLocaleString()} / ${transfer.total?.toLocaleString() ?? '?'} bytes`
+              : undefined
+          }
         >
-          {job.progress?.startsWith('Downloading ')
-            ? job.progress
-            : 'Downloading'}{' '}
-          · {fraction}
+          {phase}
+          {fraction ? ` · ${fraction}` : ''}
         </span>
-        {download.percent !== null && (
-          <span>{Math.floor(download.percent)}%</span>
-        )}
+        {percent !== null && <span>{Math.floor(percent)}%</span>}
       </div>
       <Progress
-        aria-label={`Download ${job.name}`}
-        aria-valuetext={fraction}
-        value={download.percent}
+        aria-label={label}
+        aria-valuetext={fraction ?? phase}
+        value={percent}
       />
-      <span className="text-muted-foreground tabular-nums">
-        {download.rate === null
-          ? 'Estimating time remaining…'
-          : `${memoryTick(download.rate / 1048576, 1)}/s · ${download.total === null ? 'Time remaining unknown' : duration((download.total - download.done) / download.rate) + ' remaining'}`}
-      </span>
+      {!compact && transfer && (
+        <span className="text-muted-foreground tabular-nums">
+          {transfer.rate === null
+            ? 'Estimating time remaining…'
+            : `${memoryTick(transfer.rate / 1048576, 1)}/s · ${transfer.total === null ? 'Time remaining unknown' : duration((transfer.total - transfer.done) / transfer.rate) + ' remaining'}`}
+        </span>
+      )}
     </div>
   );
 }

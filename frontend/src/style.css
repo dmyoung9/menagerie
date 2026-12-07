@@ -397,14 +397,16 @@ meter::-moz-meter-bar {
   right: 24px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-width: calc(100vw - 32px);
+  gap: 8px;
+  width: min(21rem, calc(100vw - 32px));
+  max-height: 45dvh;
+  overflow-y: auto;
   z-index: 50;
 }
 .operation-indicator {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  gap: 3px;
   padding: 12px 16px;
   background: var(--card);
   border: 1px solid var(--border);
@@ -414,6 +416,26 @@ meter::-moz-meter-bar {
   text-decoration: none;
   box-shadow: 0 8px 24px #0004;
   max-width: 100%;
+}
+/* A moving segment communicates work without inventing a percentage. */
+[data-slot='progress-indicator'][data-indeterminate] {
+  width: 35%;
+  flex-shrink: 0;
+  animation: operation-progress-indeterminate 1.6s ease-in-out infinite;
+}
+@keyframes operation-progress-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='progress-indicator'][data-indeterminate] {
+    animation: none;
+    opacity: 0.65;
+  }
 }
 .dialog-actions {
   display: flex;

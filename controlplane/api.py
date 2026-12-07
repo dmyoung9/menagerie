@@ -1310,10 +1310,38 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         body = await request.json()
 
         async def work(ident):
-            jobs.progress(ident, "Reading metadata and hashing weights")
+            jobs.progress(ident, "Reading model metadata")
+            loop = asyncio.get_running_loop()
+            started = time.monotonic()
+            last = started
+
+            def report(done, total):
+                nonlocal last
+                now = time.monotonic()
+                # A local disk can read many chunks between dashboard updates.
+                # Keep store writes bounded and emit the first and last sample.
+                if done != 0 and done != total and now - last < 0.35:
+                    return
+                last = now
+                elapsed = now - started
+                loop.call_soon_threadsafe(
+                    jobs.progress,
+                    ident,
+                    "Fingerprinting model files",
+                    {
+                        "done_bytes": done,
+                        "total_bytes": total,
+                        "rate_bytes_per_second": done / elapsed
+                        if done and elapsed
+                        else None,
+                    },
+                )
+
             artifact = await asyncio.to_thread(
-                adapters.inspect_artifact, body["path"], True
+                adapters.inspect_artifact, body["path"], True, report
             )
+            jobs.progress(ident, "Registering model")
+
             artifact.update(
                 id="artifact-"
                 + (artifact["sha256"] or identity(artifact["local_path"]))[:20],
@@ -1335,7 +1363,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             )
             return existing or store.put("artifact", artifact)
 
-        return jobs.submit("Add local model", work)
+        return jobs.submit("Add local model", work, operation="local-model")
 
     @app.post("/api/runtimes")
     async def runtime(body: Runtime):

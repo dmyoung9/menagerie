@@ -259,7 +259,7 @@ class Jobs:
 
     def progress(self, ident, text, transfer=None):
         job = self.store.get("job", ident)
-        if job["state"] == "STOPPING":
+        if job["state"] != "RUNNING":
             return
         job["progress"] = text
         job["transfer"] = transfer

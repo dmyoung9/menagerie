@@ -137,6 +137,7 @@ async def test_install_verifies_probes_and_preserves_existing_install(tmp_path):
         ],
     }
     store.put("engine_recipe", recipe)
+    progress = []
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda request: httpx.Response(200, content=content)
@@ -145,9 +146,17 @@ async def test_install_verifies_probes_and_preserves_existing_install(tmp_path):
         jobs = SimpleNamespace(
             store=store,
             manager=SimpleNamespace(client=client),
-            progress=lambda *args: None,
+            progress=lambda *args: progress.append(args),
         )
         runtime = await engines.install(jobs, "job", recipe["id"])
+        assert progress[0] == (
+            "job",
+            "Downloading",
+            {"done_bytes": 0, "total_bytes": len(content)},
+        )
+        assert progress[1][2]["done_bytes"] == len(content)
+        assert progress[1][2]["total_bytes"] == len(content)
+        assert progress[2] == ("job", "Verified SHA-256; extracting engine")
         assert "ctx-size" in runtime["capabilities"]["flags"]
         assert runtime["managed"]["recipe_id"] == recipe["id"]
         with pytest.raises(FileExistsError):

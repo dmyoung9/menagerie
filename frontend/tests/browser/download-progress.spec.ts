@@ -56,23 +56,26 @@ for (const width of [1440, 320]) {
       },
     ];
     await page.goto('/#/activity/operations');
+    const activity = page.locator('.event-feed');
     await expect(
-      page.getByText('Downloading · 2.5 GiB / 5.5 GiB'),
+      activity.getByText('Downloading · 2.5 GiB / 5.5 GiB'),
     ).toBeVisible();
-    await expect(page.getByText('46%', { exact: true })).toBeVisible();
+    await expect(activity.getByText('46%', { exact: true })).toBeVisible();
     await expect(
-      page.getByRole('progressbar', {
+      activity.getByRole('progressbar', {
         name: 'Download Example measured download',
       }),
     ).toHaveAttribute('aria-valuenow', '50');
-    await expect(page.getByText('10.0 MiB/s · 1m 42s remaining')).toBeVisible();
     await expect(
-      page.getByRole('progressbar', {
+      activity.getByText('10.0 MiB/s · 1m 42s remaining'),
+    ).toBeVisible();
+    await expect(
+      activity.getByRole('progressbar', {
         name: 'Download Example unknown download',
       }),
     ).not.toHaveAttribute('aria-valuenow');
-    await expect(page.getByText('Connection interrupted')).toBeVisible();
-    await expect(page.getByRole('progressbar')).toHaveCount(3);
+    await expect(activity.getByText('Connection interrupted')).toBeVisible();
+    await expect(activity.getByRole('progressbar')).toHaveCount(4);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -133,8 +136,11 @@ test('Downloads offers the next step for the exact installed result', async ({
   await expect(
     page.getByRole('heading', { name: 'In progress' }),
   ).toBeVisible();
-  await expect(page.getByText(/Downloading image projector/)).toBeVisible();
-  await expect(page.getByRole('progressbar')).toHaveAttribute(
+  const active = page
+    .getByRole('listitem')
+    .filter({ hasText: 'fixture/second' });
+  await expect(active.getByText(/Downloading image projector/)).toBeVisible();
+  await expect(active.getByRole('progressbar')).toHaveAttribute(
     'aria-valuenow',
     '75',
   );
@@ -284,4 +290,84 @@ test('Cancel applies to one download and shows cancellation before the final res
   await expect(
     neighbor.getByRole('button', { name: 'Cancel', exact: true }),
   ).toBeEnabled();
+});
+
+test('operation toasts and Activity share real or indeterminate progress', async ({
+  page,
+  fixture,
+}) => {
+  const job = {
+    id: 'local',
+    revision: 1,
+    name: 'Add local model',
+    operation: 'local-model',
+    state: 'RUNNING',
+    progress: 'Reading model metadata',
+    created_at: 1,
+    transfer: null as { done_bytes: number; total_bytes: number } | null,
+  };
+  fixture.registry.jobs = [job];
+  await page.goto('/#/activity/events');
+  const toast = page.getByLabel('Operations running');
+  const activity = page.locator('.event-feed');
+  const toastBar = toast.getByRole('progressbar', {
+    name: 'Progress for Add local model',
+  });
+  const activityBar = activity.getByRole('progressbar', {
+    name: 'Progress for Add local model',
+  });
+  await expect(toastBar).toBeVisible();
+  await expect(activityBar).toBeVisible();
+  await expect(toastBar).not.toHaveAttribute('aria-valuenow');
+  await expect(activityBar).not.toHaveAttribute('aria-valuenow');
+
+  job.progress = 'Fingerprinting model files';
+  job.transfer = { done_bytes: 1048576, total_bytes: 4194304 };
+  job.revision++;
+  await page.reload();
+  await expect(toastBar).toHaveAttribute('aria-valuenow', '25');
+  await expect(activityBar).toHaveAttribute('aria-valuenow', '25');
+  await expect(
+    activity.getByText('Fingerprinting model files · 1.0 MiB / 4.0 MiB'),
+  ).toBeVisible();
+
+  job.state = 'SUCCEEDED';
+  job.progress = 'Complete';
+  job.transfer = null;
+  job.revision++;
+  await page.reload();
+  await expect(toast).toHaveCount(0);
+  await expect(activity.getByText('Add local model')).toBeVisible();
+  await expect(activity.getByText('Complete', { exact: true })).toBeVisible();
+});
+
+test('managed engine downloads show readable transfer bars in Activity and toasts', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.jobs = [
+    {
+      id: 'engine-archive',
+      revision: 1,
+      name: 'Install llama.cpp example',
+      state: 'RUNNING',
+      created_at: 1,
+      progress: 'Downloading archive 2 of 2',
+      transfer: { done_bytes: 1048576, total_bytes: 4194304 },
+    },
+  ];
+  await page.goto('/#/activity/events');
+  for (const surface of [
+    page.locator('.event-feed'),
+    page.getByLabel('Operations running'),
+  ]) {
+    await expect(
+      surface.getByRole('progressbar', {
+        name: 'Progress for Install llama.cpp example',
+      }),
+    ).toHaveAttribute('aria-valuenow', '25');
+    await expect(
+      surface.getByText('Downloading archive 2 of 2 · 1.0 MiB / 4.0 MiB'),
+    ).toBeVisible();
+  }
 });

@@ -54,6 +54,7 @@ import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
 import { Downloads } from '@/components/downloads';
+import { OperationProgress } from '@/components/operation-progress';
 import {
   localModelPickerAvailable,
   pickLocalModel,
@@ -240,6 +241,7 @@ const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING', 'STOPPING'];
 const completedJobSlices = (job: Job): SliceKey[] => {
   if (
     job.operation === 'download' ||
+    job.operation === 'local-model' ||
     job.repo !== undefined ||
     job.filename !== undefined
   ) {
@@ -888,7 +890,7 @@ export default function App() {
   )
     ? titleCase(route[1])
     : 'Engines';
-  const busyJobs = jobs.filter((j) => ['QUEUED', 'RUNNING'].includes(j.state));
+  const busyJobs = jobs.filter((j) => BUSY_STATES.includes(j.state));
   useEffect(() => {
     if (page === 'activity' && ['operations', 'launches'].includes(route[1]))
       go('activity/events');
@@ -1562,7 +1564,7 @@ export default function App() {
               className="operation-notifications"
               aria-label="Operations running"
             >
-              {busyJobs.map((job) => (
+              {busyJobs.slice(0, 3).map((job) => (
                 <a
                   key={job.id}
                   className="operation-indicator"
@@ -1573,14 +1575,20 @@ export default function App() {
                       : '#/activity/events'
                   }
                 >
-                  <RefreshCw
-                    size={14}
-                    className={job.state === 'RUNNING' ? 'spin' : undefined}
-                  />
-                  {job.name}
-                  <ArrowUpRight size={14} />
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <strong className="min-w-0 truncate" title={job.name}>
+                      {job.name}
+                    </strong>
+                    <ArrowUpRight size={14} className="shrink-0" aria-hidden />
+                  </div>
+                  <OperationProgress job={job} compact />
                 </a>
               ))}
+              {busyJobs.length > 3 && (
+                <a href="#/activity/events" className="operation-indicator">
+                  {busyJobs.length - 3} more in Activity
+                </a>
+              )}
             </div>
           )}
         </div>
