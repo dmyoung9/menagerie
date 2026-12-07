@@ -1520,6 +1520,7 @@ export default function App() {
                       jobs={jobs}
                       events={events}
                       deployments={deployments}
+                      refreshJobs={() => void refreshSlices(['jobs'])}
                     />
                   )}
                   {page === 'settings' && (
