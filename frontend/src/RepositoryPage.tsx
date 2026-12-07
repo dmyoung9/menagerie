@@ -820,7 +820,7 @@ export function RepositoryPage({
                           row.downloading_count === 0 &&
                           row.complete && (
                             <Button
-                              variant="ghost"
+                              variant="outline"
                               size="icon-sm"
                               aria-label={'Download ' + row.name}
                               title={'Download ' + row.name}

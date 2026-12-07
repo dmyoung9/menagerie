@@ -295,9 +295,8 @@ export function InstalledFileInventory({
             actions={
               row.selectable && (
                 <Button
-                  variant="ghost"
+                  variant="destructive"
                   size="icon-sm"
-                  className="text-destructive"
                   aria-label={'Delete ' + row.name}
                   title={'Delete ' + row.name}
                   disabled={busy}
