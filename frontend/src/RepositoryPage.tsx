@@ -437,9 +437,9 @@ export function RepositoryPage({
       case 'SUCCEEDED':
         return `Download complete: ${repo}`;
       case 'STOPPING':
-        return `Stopping download: ${repo}`;
+        return `Cancelling download: ${repo}`;
       case 'CANCELLED':
-        return `Download stopped: ${repo}`;
+        return `Download cancelled: ${repo}`;
       default:
         return `Download failed: ${repo}`;
     }

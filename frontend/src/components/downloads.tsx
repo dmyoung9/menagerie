@@ -163,7 +163,7 @@ export function Downloads({
                                     ? 'Installed · ready to deploy'
                                     : 'Download complete'
                                   : stopped
-                                    ? 'Download stopped'
+                                    ? 'Download cancelled'
                                     : 'Download failed'}
                               {' · '}
                               <time

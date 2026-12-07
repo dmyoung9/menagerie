@@ -149,7 +149,7 @@ class Jobs:
         self.download_stop.add(ident)
         stopped = self.store.put(
             "job",
-            job | {"state": "STOPPING", "progress": "Stopping download…"},
+            job | {"state": "STOPPING", "progress": "Cancelling download…"},
             historical=False,
         )
         if ident in self.download_started:
@@ -186,7 +186,7 @@ class Jobs:
                 current.update(state="SUCCEEDED", result=result, progress="Complete")
             except asyncio.CancelledError:
                 if job["id"] in self.download_stop:
-                    current.update(state="CANCELLED", progress="Download stopped")
+                    current.update(state="CANCELLED", progress="Download cancelled")
                 else:
                     current.update(
                         state="FAILED",
@@ -1058,7 +1058,7 @@ class Jobs:
                     resolved,
                     name,
                     status="failed",
-                    error="Download stopped; retry to reuse any cached bytes",
+                    error="Download cancelled; retry to reuse any cached bytes",
                 )
                 raise
             except Exception as exc:

@@ -1,4 +1,4 @@
-import { Square } from 'lucide-react';
+import { Ban } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api } from '@/ui';
@@ -26,7 +26,7 @@ export function DownloadStop({
       refresh();
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : 'Could not stop download.',
+        error instanceof Error ? error.message : 'Could not cancel download.',
       );
       setPending(false);
     }
@@ -40,8 +40,8 @@ export function DownloadStop({
         disabled={stopping}
         onClick={() => void stop()}
       >
-        <Square className="size-3.5" aria-hidden />
-        {stopping ? 'Stopping…' : 'Stop download'}
+        <Ban className="size-3.5" aria-hidden />
+        {stopping ? 'Cancelling…' : 'Cancel'}
       </Button>
       {error && (
         <p role="alert" className="mt-1 break-words text-sm">

@@ -232,7 +232,7 @@ test('first download failure offers exact retry and returns to the installed mod
   ).not.toHaveValue('');
 });
 
-test('Stop applies to one download and shows stopping before the final result', async ({
+test('Cancel applies to one download and shows cancellation before the final result', async ({
   page,
   fixture,
 }) => {
@@ -259,7 +259,7 @@ test('Stop applies to one download and shows stopping before the final result', 
     expect(route.request().method()).toBe('POST');
     expect(route.request().postDataJSON()).toEqual({});
     a.state = 'STOPPING';
-    a.progress = 'Stopping download…';
+    a.progress = 'Cancelling download…';
     await route.fulfill({ json: a });
   });
   await page.goto('/#/models/downloads');
@@ -267,21 +267,21 @@ test('Stop applies to one download and shows stopping before the final result', 
   const neighbor = page
     .getByRole('listitem')
     .filter({ hasText: 'fixture/keep' });
-  await target.getByRole('button', { name: 'Stop download' }).click();
+  await target.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(
-    target.getByRole('button', { name: 'Stopping…' }),
+    target.getByRole('button', { name: 'Cancelling…' }),
   ).toBeDisabled();
-  await expect(target.getByText('Stopping download…')).toBeVisible();
+  await expect(target.getByText('Cancelling download…')).toBeVisible();
   await expect(
-    neighbor.getByRole('button', { name: 'Stop download' }),
+    neighbor.getByRole('button', { name: 'Cancel', exact: true }),
   ).toBeEnabled();
   a.state = 'CANCELLED';
-  a.progress = 'Download stopped';
-  await expect(target.getByText(/^Download stopped/)).toBeVisible();
+  a.progress = 'Download cancelled';
+  await expect(target.getByText(/^Download cancelled/)).toBeVisible();
   await expect(
-    target.getByRole('button', { name: 'Stop download' }),
+    target.getByRole('button', { name: 'Cancel', exact: true }),
   ).toHaveCount(0);
   await expect(
-    neighbor.getByRole('button', { name: 'Stop download' }),
+    neighbor.getByRole('button', { name: 'Cancel', exact: true }),
   ).toBeEnabled();
 });
