@@ -12,6 +12,7 @@ import io
 import mmap
 import multiprocessing as mp
 import os
+import signal
 import stat
 import sys
 import threading
@@ -21,6 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tqdm.auto import tqdm
+
+from . import curl_transport
 
 MIB = 1024**2
 WRITE_CHUNK = 256 * 1024
@@ -443,7 +446,7 @@ class _QueuedDownloadFile:
         self.writer.shutdown(wait=True, cancel_futures=True)
 
 
-def _configure_linux_transfer(max_file_size):
+def _configure_linux_transfer(max_file_size, *, child_group=False):
     from huggingface_hub import constants, file_download
 
     # Native Xet bypasses the HTTP pacer. Keep it only when the size is
@@ -480,9 +483,21 @@ def _configure_linux_transfer(max_file_size):
                 direct = sink = _DirectDownloadFile(sink, size)
             read_ahead = sink = _QueuedDownloadFile(sink)
         try:
-            result = http_get(url, sink, **options)
+            received = None
+            if child_group and read_ahead is not None:
+                received = curl_transport.get_file(
+                    url,
+                    sink,
+                    options,
+                    hub_origin=constants.ENDPOINT,
+                    rate=HTTP_WRITE_LIMIT,
+                    chunk_size=WRITE_CHUNK,
+                )
+            if received != size or received is None:
+                if received:
+                    options = {**options, "resume_size": received}
+                http_get(url, sink, **options)
             sink.finish()
-            return result
         finally:
             if read_ahead is not None:
                 read_ahead.close_writer()
@@ -493,6 +508,13 @@ def _configure_linux_transfer(max_file_size):
 
 
 def _download_child(pipe, method, options):
+    child_group = False
+    if sys.platform.startswith("linux"):
+        try:
+            os.setsid()
+            child_group = True
+        except OSError:
+            pass  # No curl children unless cancellation can reap the group.
     parent = mp.parent_process()
     wire_lock = threading.Lock()
     # tqdm's default process-shared lock allocates a named semaphore. This
@@ -506,6 +528,8 @@ def _download_child(pipe, method, options):
     def watch_parent():
         if parent is not None:
             parent.join()
+            if child_group:
+                os.killpg(os.getpid(), signal.SIGKILL)
             os._exit(1)  # A killed daemon must not leave transfers behind.
 
     threading.Thread(target=watch_parent, daemon=True).start()
@@ -539,7 +563,7 @@ def _download_child(pipe, method, options):
         options = dict(options)
         max_file_size = options.pop("_menagerie_max_file_size", None)
         if sys.platform.startswith("linux"):
-            _configure_linux_transfer(max_file_size)
+            _configure_linux_transfer(max_file_size, child_group=child_group)
             if method == "snapshot":
                 options = {**options, "max_workers": 1}
         transfer = {"file": hf_hub_download, "snapshot": snapshot_download}[method]
@@ -563,6 +587,17 @@ def _io_full_total():
     except (OSError, ValueError, IndexError):
         pass
     return None
+
+
+def _stop_transfer(process, *, force=False):
+    if sys.platform.startswith("linux"):
+        try:
+            if os.getpgid(process.pid) == process.pid:
+                os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+                return
+        except ProcessLookupError:
+            return
+    (process.kill if force else process.terminate)()
 
 
 async def run_transfer(method, options, report, *, target=_download_child):
@@ -604,7 +639,7 @@ async def run_transfer(method, options, report, *, target=_download_child):
     finally:
         read.close()
         if process.is_alive():
-            process.terminate()
+            _stop_transfer(process)
             # A slow teardown must not block the dashboard event loop.
             deadline = asyncio.get_running_loop().time() + 0.2
             try:
@@ -615,7 +650,7 @@ async def run_transfer(method, options, report, *, target=_download_child):
                     await asyncio.sleep(min(remaining, 0.05))
             finally:
                 if process.is_alive():
-                    process.kill()
+                    _stop_transfer(process, force=True)
             while process.is_alive():
                 await asyncio.sleep(0.05)
         process.join()

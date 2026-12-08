@@ -590,3 +590,76 @@ def test_download_read_ahead_reports_disk_failure(tmp_path):
             queued.finish()
     finally:
         queued.close_writer()
+
+
+def test_curl_config_keeps_hub_bearer_off_cdn_and_rejects_injection():
+    from controlplane import curl_transport
+
+    hub = "https://huggingface.co"
+    assert b"Authorization: Bearer example" in curl_transport._config(
+        hub + "/file", {"Authorization": "Bearer example"}, hub
+    )
+    cdn = curl_transport._config(
+        'https://cdn.example/file?part="quoted"',
+        {"Authorization": "Bearer example", "User-Agent": "Menagerie"},
+        hub,
+    )
+    assert b"Bearer" not in cdn and b"User-Agent: Menagerie" in cdn
+    assert curl_transport._config(hub + "/file", {"Range": "bytes=99-"}, hub) is None
+    with pytest.raises(ValueError, match="Invalid HTTP option"):
+        curl_transport._config(hub + "/file", {"User-Agent": "foo\nurl = evil"}, hub)
+
+
+def test_curl_headers_never_treat_partial_or_error_as_a_whole_download():
+    from io import BytesIO
+
+    from controlplane import curl_transport
+
+    assert curl_transport._successful_headers(
+        BytesIO(
+            b"HTTP/1.1 302 Found\r\nlocation: https://cdn.example/f\r\n\r\n"
+            b"HTTP/2 200\r\ncontent-length: 5\r\n\r\nhello"
+        )
+    )
+    for response in (
+        b"HTTP/1.1 206 Partial\r\n\r\nhello",
+        b"HTTP/1.1 404 Not Found\r\n\r\nhello",
+        b"HTTP/1.1 302 Found\r\n",
+        b"HTTP/1.1 200 OK\r\nheader: " + b"x" * (64 * 1024),
+    ):
+        assert not curl_transport._successful_headers(BytesIO(response))
+
+
+def child_with_transport_process(pipe, _method, _options):
+    import subprocess
+
+    os.setsid()
+    with subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"]
+    ) as transport:
+        pipe.send(("progress", {"worker": os.getpid(), "transport": transport.pid}))
+        time.sleep(30)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux download group")
+async def test_cancel_stops_the_http_transport_process():
+    observed = asyncio.get_running_loop().create_future()
+    task = asyncio.create_task(
+        download_worker.run_transfer(
+            "file", {}, observed.set_result, target=child_with_transport_process
+        )
+    )
+    pids = await asyncio.wait_for(observed, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+
+    def alive(pid):
+        try:
+            return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return False
+
+    async with asyncio.timeout(1):
+        while any(alive(pid) for pid in pids.values()):
+            await asyncio.sleep(0.01)
