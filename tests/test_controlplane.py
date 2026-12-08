@@ -683,12 +683,13 @@ async def test_monitor_survives_a_locked_store(store, tmp_path, monkeypatch):
         await m.close()
 
 
-async def test_collector_error_is_redacted_before_exposure(
-    store, tmp_path, monkeypatch
-):
+async def test_collector_error_is_redacted_before_exposure(tmp_path, monkeypatch):
     app = create_app(tmp_path / "api")
     m = app.state.manager
-    m.host = baseline()
+    # Fail the collector's read, not the status handler's independent read.
+    store = Store(app.state.store.root)
+    monkeypatch.setattr(m, "store", store)
+    monkeypatch.setattr("controlplane.manager.telemetry.sample", baseline)
     store.put("settings", {"id": "host", "sample_seconds": 1})
     listed = store.list
 
@@ -713,16 +714,30 @@ async def test_collector_error_is_redacted_before_exposure(
                 break
         assert m.collector["consecutive_errors"] >= 1, "no failure recorded"
         last_error = m.collector["last_error"]
+        assert "database is locked" in last_error
         assert "hf_abc123" not in last_error
         assert "bearer xyz" not in last_error
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            status = (await client.get("/api/status")).json()
-            exposed = status["collector"]["last_error"]
+            # A cold snapshot may legitimately exceed the production read
+            # budget on CI. Wait for an actual successful status response.
+            async with asyncio.timeout(3):
+                while True:
+                    response = await client.get("/api/status")
+                    if response.status_code != 503:
+                        break
+                    assert response.json() == {
+                        "detail": "Dashboard storage is busy; retry shortly"
+                    }
+                    await asyncio.sleep(0.01)
+            assert response.status_code == 200, response.text
+            exposed = response.json()["collector"]["last_error"]
+            assert exposed == last_error
             assert "hf_abc123" not in exposed
             assert "bearer xyz" not in exposed
     finally:
+        m.store = app.state.store
         await m.close()
 
 
