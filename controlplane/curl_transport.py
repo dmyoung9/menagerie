@@ -9,6 +9,7 @@ from tqdm.auto import tqdm
 
 _SAFE_HEADERS = {"accept", "accept-encoding", "authorization", "user-agent"}
 _HEADER_LIMIT = 64 * 1024
+_RANGE_BYTES = 64 * 1024 * 1024
 
 
 def _quoted(value):
@@ -52,8 +53,8 @@ def _config(url, headers, hub_origin):
     return payload if len(payload) <= 16 * 1024 else None
 
 
-def _successful_headers(pipe):
-    """Skip redirect/informational headers, then require a full HTTP 200."""
+def _successful_headers(pipe, byte_range=None):
+    """Skip redirect/informational headers and verify the exact response range."""
     remaining = _HEADER_LIMIT
     for _ in range(8):
         row = pipe.readline(min(4096, remaining) + 1)
@@ -65,6 +66,7 @@ def _successful_headers(pipe):
             status = int(parts[1])
         except ValueError:
             return False
+        content_range = None
         while remaining > 0:
             row = pipe.readline(remaining + 1)
             remaining -= len(row)
@@ -72,12 +74,21 @@ def _successful_headers(pipe):
                 break
             if not row:
                 return False
+            name, _, value = row.partition(b":")
+            if name.lower() == b"content-range":
+                if content_range is not None:
+                    return False
+                content_range = value.strip()
         if remaining <= 0:
             return False
-        if status == 200:
-            return True
         if not (100 <= status < 200 or 300 <= status < 400):
-            return False
+            if byte_range is None:
+                return status == 200
+            start, end, expected = byte_range
+            return (
+                status == 206
+                and content_range == f"bytes {start}-{end}/{expected}".encode()
+            )
     return False
 
 
@@ -97,6 +108,28 @@ def get_file(url, sink, options, *, hub_origin, rate, chunk_size):
     if payload is None:
         return None
     expected = options["expected_size"]
+    count = 0
+    progress_factory = options.get("tqdm_class") or tqdm
+    with progress_factory(
+        total=expected, unit="B", unit_scale=True, desc="Downloading model"
+    ) as progress:
+        # One bounded request at a time. The pinned URL and total length
+        # stay the same; range headers prevent gaps, overlaps, or accidental
+        # appending of a full response when a CDN does not honor a range.
+        while count < expected:
+            end = min(count + _RANGE_BYTES, expected) - 1
+            span = end + 1 - count
+            received = _get_range(
+                binary, payload, sink, progress, count, end, expected, rate, chunk_size
+            )
+            count += received
+            if received != span:
+                break
+    return count
+
+
+def _get_range(binary, payload, sink, progress, start, end, expected, rate, chunk_size):
+    span = end + 1 - start
     # The signed URL and optional Hub credential go over stdin, not argv or
     # stderr. Do not read .curlrc or allow a redirect to a non-HTTP protocol.
     args = [
@@ -121,6 +154,10 @@ def get_file(url, sink, options, *, hub_origin, rate, chunk_size):
         str(rate),
         "--output",
         "-",
+        "--range",
+        f"{start}-{end}",
+        "--max-filesize",
+        str(span),
     ]
     try:
         process = subprocess.Popen(
@@ -130,27 +167,23 @@ def get_file(url, sink, options, *, hub_origin, rate, chunk_size):
             stderr=subprocess.DEVNULL,
         )
     except OSError:
-        return None
+        return 0
     count = 0
     try:
         with contextlib.suppress(BrokenPipeError):
             process.stdin.write(payload)
             process.stdin.close()
-        if not _successful_headers(process.stdout):
-            return None
-        progress_factory = options.get("tqdm_class") or tqdm
-        with progress_factory(
-            total=expected, unit="B", unit_scale=True, desc="Downloading model"
-        ) as progress:
-            while chunk := process.stdout.read(chunk_size):
-                if count + len(chunk) > expected:
-                    raise OSError("Model response exceeded the pinned file size")
-                sink.write(chunk)
-                count += len(chunk)
-                progress.update(len(chunk))
-                if callable(up := getattr(progress, "update_transfer", None)):
-                    up(len(chunk))
-        if process.wait(timeout=5) and count == expected:
+        if not _successful_headers(process.stdout, (start, end, expected)):
+            return 0
+        while chunk := process.stdout.read(chunk_size):
+            if count + len(chunk) > span:
+                raise OSError("Model response exceeded the requested byte range")
+            sink.write(chunk)
+            count += len(chunk)
+            progress.update(len(chunk))
+            if callable(up := getattr(progress, "update_transfer", None)):
+                up(len(chunk))
+        if process.wait(timeout=5) and count == span:
             raise OSError("HTTP transfer did not finish cleanly")
         return count
     finally:

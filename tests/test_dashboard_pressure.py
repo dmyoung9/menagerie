@@ -193,9 +193,14 @@ async def test_paced_worker_finishes_under_pressure_and_recovers_stream(
                 return
             range_header = self.headers.get("Range")
             ranges.append(range_header)
-            if range_header is None:
-                self.send_response(200)
+            full_range = f"bytes=0-{len(payload) - 1}"
+            if range_header is None or range_header == full_range:
+                self.send_response(200 if range_header is None else 206)
                 self.send_header("Content-Length", str(len(payload)))
+                if range_header == full_range:
+                    self.send_header(
+                        "Content-Range", f"bytes 0-{len(payload) - 1}/{len(payload)}"
+                    )
                 self.end_headers()
                 self.wfile.write(payload[:prefix])
                 self.close_connection = True
@@ -233,7 +238,13 @@ async def test_paced_worker_finishes_under_pressure_and_recovers_stream(
         finally:
             server.shutdown()
             thread.join()
-    assert ranges == [None, f"bytes={prefix}-"]
+    start = None
+    if target is download_direct_under_pressure:
+        import shutil
+
+        if shutil.which("curl"):
+            start = f"bytes=0-{len(payload) - 1}"
+    assert ranges == [start, f"bytes={prefix}-"]
     assert Path(path).read_bytes() == payload
     assert progress and progress[0]["done_bytes"] == download_worker.WRITE_CHUNK
     assert not list(cache.rglob("*.incomplete"))
@@ -663,3 +674,62 @@ async def test_cancel_stops_the_http_transport_process():
     async with asyncio.timeout(1):
         while any(alive(pid) for pid in pids.values()):
             await asyncio.sleep(0.01)
+
+
+def test_curl_concatenates_exact_sequential_ranges(monkeypatch):
+    import io
+    import shutil
+
+    from controlplane import curl_transport
+
+    if not shutil.which("curl"):
+        pytest.skip("optional curl transport")
+    original = b"joined range bytes!"
+    monkeypatch.setattr(curl_transport, "_RANGE_BYTES", 5)
+    requested = []
+
+    class RangeHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            start, end = map(int, self.headers["Range"].split("=", 1)[1].split("-"))
+            requested.append((start, end))
+            part = original[start : end + 1]
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(original)}")
+            self.send_header("Content-Length", str(len(part)))
+            self.end_headers()
+            self.wfile.write(part)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/model"
+            sink = io.BytesIO()
+            got = curl_transport.get_file(
+                url,
+                sink,
+                {"expected_size": len(original)},
+                hub_origin=url,
+                rate=1024 * 1024,
+                chunk_size=4,
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+    assert requested == [(0, 4), (5, 9), (10, 14), (15, 18)]
+    assert got == len(original)
+    assert sink.getvalue() == original
+
+
+def test_curl_range_header_matches_start_end_and_total():
+    import io
+
+    from controlplane import curl_transport
+
+    header = b"HTTP/2 206\r\nContent-Range: bytes 4-7/100\r\n\r\n"
+    assert curl_transport._successful_headers(io.BytesIO(header), (4, 7, 100))
+    for unit in ((0, 7, 100), (4, 8, 100), (4, 7, 200)):
+        assert not curl_transport._successful_headers(io.BytesIO(header), unit)
+    assert not curl_transport._successful_headers(
+        io.BytesIO(b"HTTP/2 200\r\n\r\n"), (0, 7, 100)
+    )
