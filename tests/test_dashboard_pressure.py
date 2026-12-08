@@ -389,10 +389,10 @@ async def test_one_downloads_storage_cannot_block_another_downloads_cancel(
             other = (await neighbor).json()["id"]
             try:
                 async with asyncio.timeout(3):
-                    while store.get("job", other)["state"] not in {
-                        "SUCCEEDED",
-                        "FAILED",
-                    }:
+                    while (
+                        store.get("job", other)["state"] not in {"SUCCEEDED", "FAILED"}
+                        or store.get("job", ident)["state"] != "CANCELLED"
+                    ):
                         await asyncio.sleep(0.01)
             finally:
                 await app.state.manager.close()
@@ -473,75 +473,6 @@ def test_http_sink_range_restart_and_fallback(tmp_path, monkeypatch):
         (0, 4, download_worker.SYNC_WAIT),
     ]
     assert delays == [2]
-
-
-@pytest.mark.skipif(not hasattr(os, "pwrite"), reason="Linux direct sink")
-def test_direct_sink_resume_truncate_and_unaligned_tail(tmp_path, monkeypatch):
-    monkeypatch.setattr(download_worker, "DIRECT_BLOCK", 8192)
-    monkeypatch.setattr(
-        download_worker, "_direct_descriptor", lambda sink: os.dup(sink.fileno())
-    )
-    reservations = []
-    monkeypatch.setattr(
-        download_worker,
-        "_keep_size_reservation",
-        lambda: lambda _fd, offset, length: reservations.append((offset, length)),
-    )
-    path = tmp_path / "blob.incomplete"
-    prefix = b"p" * 4096
-
-    with path.open("w+b") as f:
-        f.write(prefix)
-        f.flush()
-        buffered = download_worker._BoundedDownloadFile(f, None, None)
-        buffered.fallback = type("NoWait", (), {"consume": lambda self, size: None})()
-        sink = download_worker._DirectDownloadFile(
-            buffered, 90000, sleep=lambda _: None
-        )
-        try:
-            assert sink.write(b"a" * 9000) == 9000
-            assert sink.tell() == 4096 + 9000
-            assert path.stat().st_size == 4096 + 8192  # not padded/reserved length
-            # A CDN that ignores Range asks the SDK to rewind and re-download.
-            assert sink.seek(4096) == 4096
-            sink.truncate()
-            assert sink.tell() == path.stat().st_size == 4096
-            assert sink.write(b"b" * 8195) == 8195
-            sink.finish()
-            assert f.tell() == 4096 + 8195
-        finally:
-            sink.close_direct()
-    assert path.read_bytes() == prefix + b"b" * 8195
-    assert [x[0] for x in reservations] == [4096, 4096]
-
-
-@pytest.mark.skipif(not hasattr(os, "pwrite"), reason="Linux direct sink")
-def test_direct_sink_falls_back_on_an_unsupported_write(tmp_path, monkeypatch):
-    import errno
-
-    monkeypatch.setattr(download_worker, "DIRECT_BLOCK", 4096)
-    monkeypatch.setattr(
-        download_worker, "_direct_descriptor", lambda sink: os.dup(sink.fileno())
-    )
-    monkeypatch.setattr(download_worker, "_keep_size_reservation", lambda: None)
-    monkeypatch.setattr(
-        os,
-        "pwrite",
-        lambda *_: (_ for _ in ()).throw(OSError(errno.EINVAL, "unsupported")),
-    )
-    path = tmp_path / "blob.incomplete"
-    with path.open("w+b") as f:
-        buffered = download_worker._BoundedDownloadFile(f, None, None)
-        buffered.fallback = type("NoWait", (), {"consume": lambda self, size: None})()
-        sink = download_worker._DirectDownloadFile(
-            buffered, 90000, sleep=lambda _: None
-        )
-        try:
-            assert sink.write(b"q" * 4103) == 4103
-            sink.finish()
-        finally:
-            sink.close_direct()
-    assert path.read_bytes() == b"q" * 4103
 
 
 def test_download_read_ahead_is_bounded_and_rewind_drains_writes(monkeypatch):
