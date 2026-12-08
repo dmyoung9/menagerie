@@ -12,6 +12,7 @@ import os
 import sys
 import threading
 import time
+from collections import deque
 from importlib import import_module
 from pathlib import Path
 
@@ -30,28 +31,54 @@ class _DownloadPacer:
         self._sleep = sleep
         self._at = clock()
         self._total = pressure()
-        self._quiet = 0
+        self._samples = deque()
+        self._last_change = self._at
         self.rate = 8 * MIB
+
+    def _adapt(self, now, total):
+        if total is None or self._total is None or total < self._total:
+            # No trustworthy pressure history; retain the current write bound.
+            self._samples.clear()
+            return
+        elapsed = now - self._at
+        fraction = (total - self._total) / (elapsed * 1_000_000)
+        self._samples.append((self._at, now, fraction))
+        while self._samples[0][1] <= now - 4:
+            self._samples.popleft()
+
+        # Require sustained pressure, rather than one unlucky sample, to
+        # back off. At high pressure this reacts within about one second.
+        busy = sum(
+            end - max(start, now - 1.25)
+            for start, end, pressure in self._samples
+            if end > now - 1.25 and pressure >= 0.05
+        )
+        if busy >= 0.65 and now - self._last_change >= 0.75:
+            self.rate = max(MIB, self.rate // 2)
+            self._last_change = now
+            return
+
+        # Probe upwards on low *average* pressure, even if brief flushes
+        # continue. Thus a recoverable transfer cannot get stuck waiting
+        # for an entirely spike-free interval.
+        if self._samples[0][0] > now - 4 or now - self._last_change < 3:
+            return
+        mean = (
+            sum(
+                (end - max(start, now - 4)) * pressure
+                for start, end, pressure in self._samples
+            )
+            / 4
+        )
+        if mean < 0.02:
+            self.rate = min(16 * MIB, self.rate + MIB)
+            self._last_change = now
 
     def consume(self, size):
         now = self._clock()
-        elapsed = now - self._at
-        if elapsed >= 0.25:
+        if now - self._at >= 0.25:
             total = self._pressure()
-            if total is not None and self._total is not None and total >= self._total:
-                fraction = (total - self._total) / (elapsed * 1_000_000)
-                if fraction >= 0.05:
-                    self.rate = max(MIB, self.rate // 2)
-                    self._quiet = 0
-                elif fraction < 0.01:
-                    self._quiet += elapsed
-                    if self._quiet >= 3:
-                        self.rate = min(16 * MIB, self.rate + MIB)
-                        self._quiet = 0
-                else:
-                    self._quiet = 0
-            else:
-                self._quiet = 0
+            self._adapt(now, total)
             self._at, self._total = now, total
         # Sleep even after a long stall: never build up credit for a burst.
         self._sleep(size / self.rate)

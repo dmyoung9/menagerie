@@ -2584,8 +2584,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "content": await jobs.hf_readme(repo, revision),
         }
 
-    def submit_model_download(repo, filename, selection, **context):
-        return jobs.submit(
+    async def submit_model_download(repo, filename, selection, **context):
+        return await jobs.submit_download(
             f"Download {repo} · {filename}",
             lambda job: jobs.download(
                 job,
@@ -2609,7 +2609,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             selection["projector"] = body.projector
         if body.draft:
             selection["draft"] = body.draft
-        return submit_model_download(body.repo, body.filename, selection)
+        return await submit_model_download(body.repo, body.filename, selection)
 
     @app.post("/api/downloads/{ident}/stop")
     async def stop_download(ident: str):
@@ -2620,7 +2620,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     @app.post("/api/downloads/{ident}/retry")
     async def retry_download(ident: str):
-        original = store.get("job", ident)
+        original = await asyncio.to_thread(store.get, "job", ident)
         selection = original.get("download_selection") or {}
         if (
             original.get("operation") != "download"
@@ -2632,12 +2632,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             )
         ):
             raise HTTPException(409, "This download cannot be retried from history")
-        # No awaits between checking history and submitting: repeat clicks
-        # (including from another tab) reuse the same retry job.
-        for row in store.list("job"):
-            if row.get("retry_of") == ident:
-                return row
-        return submit_model_download(
+        return await submit_model_download(
             original["repo"], original["filename"], selection, retry_of=ident
         )
 
@@ -2675,7 +2670,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 400,
                 "revision must be the resolved 40-character sha from /api/downloads/manifest",
             )
-        return jobs.submit(
+        return await jobs.submit_download(
             "Download files from " + body["repo"],
             lambda job: jobs.download_files(
                 job,

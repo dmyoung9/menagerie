@@ -229,3 +229,154 @@ async def test_paced_worker_finishes_under_pressure_and_recovers_stream(
     assert Path(path).read_bytes() == payload
     assert progress and progress[0]["done_bytes"] == download_worker.WRITE_CHUNK
     assert not list(cache.rglob("*.incomplete"))
+
+
+def test_pacer_recovers_while_short_background_stalls_continue():
+    clock = total = 0.0
+    spikes = 0
+
+    def sleep(seconds):
+        nonlocal clock, total, spikes
+        clock += seconds
+        if clock < 7:
+            total += seconds * 450_000
+        elif int(clock / 2) > int((clock - seconds) / 2):
+            # A brief 30ms full stall every 2 seconds: 1.5% on average, but
+            # always interrupts the old "3 consecutive quiet seconds" timer.
+            total += 30_000
+            spikes += 1
+
+    pacer = download_worker._DownloadPacer(lambda: total, lambda: clock, sleep)
+    while clock < 7:
+        pacer.consume(download_worker.WRITE_CHUNK)
+    assert pacer.rate == download_worker.MIB
+    sent = 0
+    while clock < 29:
+        pacer.consume(download_worker.WRITE_CHUNK)
+        sent += download_worker.WRITE_CHUNK
+    assert spikes >= 10
+    assert pacer.rate >= 4 * download_worker.MIB
+    assert sent >= 40 * download_worker.MIB
+
+
+@pytest.mark.parametrize("phase", ["queue", "verify", "register"])
+async def test_one_downloads_storage_cannot_block_another_downloads_cancel(
+    tmp_path, monkeypatch, phase
+):
+    app = create_app(tmp_path / "state")
+    store = app.state.store
+    original_put = store.put
+    release = threading.Event()
+    entered = threading.Event()
+    active = asyncio.Event()
+    stopped = asyncio.Event()
+    weight = tmp_path / "weight.gguf"
+    weight.write_bytes(b"test weight")
+
+    def block():
+        entered.set()
+        release.wait(timeout=1.5)
+
+    def put(kind, data, *args, **kwargs):
+        if (
+            phase == "queue"
+            and kind == "job"
+            and data.get("repo") == "fixture/other"
+            and data["state"] == "QUEUED"
+        ) or (phase == "register" and kind == "artifact"):
+            block()
+        return original_put(kind, data, *args, **kwargs)
+
+    async def download(self, ident, *args, **kwargs):
+        assert await asyncio.to_thread(store.get, "job", ident)
+        active.set()
+        try:
+            await asyncio.sleep(30)
+        finally:
+            stopped.set()
+
+    async def hf_files(_self, _repo, revision):
+        return {
+            "revision": revision,
+            "files": [{"name": "weight.gguf", "size": weight.stat().st_size}],
+        }
+
+    async def transfer(*_args, **_kwargs):
+        return str(weight)
+
+    def inspect(*args, **kwargs):
+        if phase == "verify":
+            block()
+        return {"sha256": "c" * 64, "metadata": {}, "local_path": str(weight)}
+
+    from controlplane import adapters
+
+    monkeypatch.setattr(store, "put", put)
+    monkeypatch.setattr(Jobs, "download", download)
+    monkeypatch.setattr(Jobs, "hf_files", hf_files)
+    monkeypatch.setattr(Jobs, "transfer", transfer)
+    monkeypatch.setattr(adapters, "inspect_artifact", inspect)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        headers = {
+            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
+        }
+        assert (await client.get("/api/registry/models")).status_code == 200
+        started = await client.post(
+            "/api/downloads",
+            headers=headers,
+            json={"repo": "fixture/active", "filename": "alive.gguf", "revision": SHA},
+        )
+        ident = started.json()["id"]
+        await asyncio.wait_for(active.wait(), 1)
+        then = time.monotonic()
+        neighbor = asyncio.create_task(
+            client.post(
+                "/api/downloads/files",
+                headers=headers,
+                json={
+                    "repo": "fixture/other",
+                    "revision": SHA,
+                    "selected": ["weight.gguf"],
+                },
+            )
+        )
+        try:
+            assert await asyncio.to_thread(entered.wait, 1)
+            assert time.monotonic() - then < 0.75
+            if phase == "queue":
+                assert not neighbor.done()
+                assert not any(
+                    j.get("repo") == "fixture/other" for j in store.list("job")
+                )
+            else:
+                assert (await neighbor).status_code == 200
+                assert not store.list("artifact")
+            reply, snapshot = await asyncio.wait_for(
+                asyncio.gather(
+                    client.post(
+                        f"/api/downloads/{ident}/stop", headers=headers, json={}
+                    ),
+                    client.get("/api/registry/models"),
+                ),
+                0.4,
+            )
+            assert reply.json()["state"] == "STOPPING"
+            assert snapshot.status_code == 200
+            await asyncio.wait_for(stopped.wait(), 0.4)
+        finally:
+            release.set()
+            other = (await neighbor).json()["id"]
+            try:
+                async with asyncio.timeout(3):
+                    while store.get("job", other)["state"] not in {
+                        "SUCCEEDED",
+                        "FAILED",
+                    }:
+                        await asyncio.sleep(0.01)
+            finally:
+                await app.state.manager.close()
+        assert store.get("job", ident)["state"] == "CANCELLED"
+        assert store.get("job", other)["state"] == "SUCCEEDED"
+        assert store.list("downloaded_file")[0]["registered_artifact_id"]

@@ -148,6 +148,7 @@ class Jobs:
         self.store = manager.store
         # Serialize overlapping acquisitions so each retry sees fresh inventory.
         self.acquisition_lock = asyncio.Lock()
+        self.download_retry_lock = asyncio.Lock()
         self.download_tasks = {}
         self.download_stop = set()
         self.download_started = set()
@@ -206,19 +207,49 @@ class Jobs:
             task.cancel()
         return stopped
 
+    @staticmethod
+    def _new_job(name, context):
+        return {
+            "id": uid(),
+            "name": name,
+            "state": "QUEUED",
+            "created_at": time.time(),
+            "progress": "Queued",
+            **context,
+        }
+
     def submit(self, name, action, **context):
-        job = self.store.put(
-            "job",
-            {
-                "id": uid(),
-                "name": name,
-                "state": "QUEUED",
-                "created_at": time.time(),
-                "progress": "Queued",
-                **context,
-            },
+        return self._launch_job(
+            self.store.put("job", self._new_job(name, context)), action, context
         )
 
+    async def submit_download(self, name, action, **context):
+        async def admit():
+            # Do not start a worker or acknowledge the job until the QUEUED
+            # insert actually commits. No storage wait occupies the API loop.
+            row = await asyncio.to_thread(
+                self.store.put, "job", self._new_job(name, context)
+            )
+            return self._launch_job(row, action, context)
+
+        async def admit_once():
+            retry_of = context.get("retry_of")
+            if not retry_of:
+                return await admit()
+            # Keep retry idempotent now that admission can yield.
+            async with self.download_retry_lock:
+                for row in await asyncio.to_thread(self.store.list, "job"):
+                    if row.get("retry_of") == retry_of:
+                        return row
+                return await admit()
+
+        # A disconnected browser does not abandon a partly admitted job.
+        task = self.manager.spawn(admit_once())
+        task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        return await asyncio.shield(task)
+
+    def _launch_job(self, job, action, context):
+        name = job["name"]
         is_download = context.get("operation") in {"download", "download_files"}
 
         async def run():
@@ -891,7 +922,7 @@ class Jobs:
             await self._persist_template_assets(
                 artifact, repo, revision, metadata, ident=ident
             )
-            return self.store.put("artifact", artifact)
+            return await self._finish_storage(self.store.put, "artifact", artifact)
 
         if filename == "__safetensors__":
             allowed = (".safetensors", ".json", ".model", ".tiktoken", ".txt", ".jinja")
@@ -904,9 +935,7 @@ class Jobs:
                 )
             size = sum(f["size"] for f in files)
             destination = self.store.root / "models"
-            destination.mkdir(exist_ok=True)
-            if shutil.disk_usage(destination).free < size + 1024**3:
-                raise ValueError("Insufficient disk capacity for repository snapshot")
+            await asyncio.to_thread(self._download_destination, destination, size)
             self.progress(
                 ident,
                 f"Downloading {len(files)} files",
@@ -940,7 +969,7 @@ class Jobs:
             await self._persist_template_assets(
                 artifact, repo, revision, metadata, ident=ident
             )
-            return self.store.put("artifact", artifact)
+            return await self._finish_storage(self.store.put, "artifact", artifact)
         if not filename.lower().endswith(".gguf"):
             raise ValueError("Select a GGUF file or safetensors snapshot")
         shards = selected_download(metadata["files"], filename)
@@ -948,10 +977,8 @@ class Jobs:
             raise ValueError("Download requires known file sizes")
         size = sum(f["size"] for f in shards)
         destination = self.store.root / "models"
-        destination.mkdir(exist_ok=True)
         total_bytes = size + sum(f["size"] for f in (companion, head) if f)
-        if shutil.disk_usage(destination).free < total_bytes + 1024**3:
-            raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
+        await asyncio.to_thread(self._download_destination, destination, total_bytes)
         completed_bytes = 0
 
         async def fetch_gguf(file, stage):
@@ -1040,15 +1067,27 @@ class Jobs:
                 ident, repo, revision, selected, bundle_map
             )
 
-    async def _commit_file(self, *args, **kwargs):
-        write = asyncio.create_task(asyncio.to_thread(self._set_file, *args, **kwargs))
+    @staticmethod
+    async def _finish_storage(function, *args, **kwargs):
+        write = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
         try:
             return await asyncio.shield(write)
         except asyncio.CancelledError:
-            # Cancellation may stop a transfer immediately, but cannot let its
-            # preceding SQLite transition overtake the cancelled state.
+            # Let ordered mutations settle before publishing the cancellation.
+            # The cancellation signal itself and unrelated work stay immediate.
             await write
             raise
+
+    async def _commit_file(self, *args, **kwargs):
+        return await self._finish_storage(self._set_file, *args, **kwargs)
+
+    def _download_destination(self, destination, required_bytes):
+        destination.mkdir(parents=True, exist_ok=True)
+        if (
+            required_bytes
+            and shutil.disk_usage(destination).free < required_bytes + 1024**3
+        ):
+            raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
 
     async def _download_files(self, ident, repo, revision, selected, bundle_map=None):
         """Download selected files and register complete model groups.
@@ -1071,10 +1110,9 @@ class Jobs:
 
         name_to_group = {n: g["id"] for g in manifest["groups"] for n in g["required"]}
         files_by_name = {f["name"]: f for f in metadata["files"]}
-        statuses = self._file_statuses(repo, resolved)
+        statuses = await asyncio.to_thread(self._file_statuses, repo, resolved)
 
         destination = self.store.root / "models" / "hf"
-        destination.mkdir(parents=True, exist_ok=True)
         # Reserve space only for the bytes we actually intend to transfer (skip
         # already-downloaded and in-flight files).
         to_transfer = [
@@ -1085,11 +1123,7 @@ class Jobs:
         transfer_bytes = sum(
             (files_by_name.get(n) or {}).get("size") or 0 for n in to_transfer
         )
-        if (
-            transfer_bytes
-            and shutil.disk_usage(destination).free < transfer_bytes + 1024**3
-        ):
-            raise ValueError("Insufficient disk capacity for selected files")
+        await asyncio.to_thread(self._download_destination, destination, transfer_bytes)
 
         checksums = _AcquisitionChecksums()
         results = {"downloaded": 0, "failed": 0, "skipped": 0, "files": []}
@@ -1205,6 +1239,15 @@ class Jobs:
         A registration marker survives artifact removal. Explicit acquisition may
         register it again, but startup recovery must not undo a user's deletion.
         """
+        prepared = await asyncio.to_thread(
+            self._prepare_downloaded_group, repo, revision, group, metadata, checksums
+        )
+        if prepared is not None:
+            await self._finish_storage(
+                self._persist_downloaded_group, repo, revision, metadata, *prepared
+            )
+
+    def _prepare_downloaded_group(self, repo, revision, group, metadata, checksums):
         names = group["required"]
         if not group["complete"] or not names:
             return
@@ -1230,7 +1273,7 @@ class Jobs:
         paths = [Path(row["local_path"]) for row in rows if row.get("local_path")]
         if len(paths) != len(rows) or not all(p.is_file() for p in paths):
             return
-        digests = [await asyncio.to_thread(checksums.digest, p) for p in paths]
+        digests = [checksums.digest(p) for p in paths]
         for row, digest in zip(rows, digests):
             if row.get("sha256") and row["sha256"] != digest:
                 raise ValueError(f"Cached checksum mismatch: {row['name']}")
@@ -1241,9 +1284,7 @@ class Jobs:
             path = weights[0].parent
         else:
             path = paths[0]
-        artifact = await asyncio.to_thread(
-            adapters.inspect_artifact, path, snapshot, hash_file=checksums.digest
-        )
+        artifact = adapters.inspect_artifact(path, snapshot, hash_file=checksums.digest)
         if not snapshot:
             from .companions import has_projector_header
             from .speculation import mtp_role
@@ -1257,11 +1298,7 @@ class Jobs:
                 else None
             )
             if role:
-                for row in rows:
-                    self._set_file(
-                        repo, revision, row["name"], status=row["status"], role=role
-                    )
-                return
+                return rows, artifact, role
         if not snapshot:
             artifact["sha256"] = digests[0]
         artifact.update(
@@ -1281,6 +1318,15 @@ class Jobs:
                 {"name": n, "path": str(p), "size": p.stat().st_size, "sha256": d}
                 for n, p, d in zip(names, paths, digests)
             ]
+        return rows, artifact, None
+
+    def _persist_downloaded_group(self, repo, revision, metadata, rows, artifact, role):
+        if role:
+            for row in rows:
+                self._set_file(
+                    repo, revision, row["name"], status=row["status"], role=role
+                )
+            return
         existing = next(
             (a for a in self.store.list("artifact") if a["id"] == artifact["id"]), None
         )
@@ -1471,8 +1517,11 @@ class Jobs:
     async def _persist_template_assets(
         self, artifact, repo, revision, metadata, *, ident=None
     ):
-        templates.ensure_defaults(artifact)
-        drafts = templates.collect_template_drafts(artifact, metadata or {})
+        def prepare():
+            templates.ensure_defaults(artifact)
+            return templates.collect_template_drafts(artifact, metadata or {})
+
+        drafts = await asyncio.to_thread(prepare)
         snapshot_root = (
             Path(artifact["local_path"])
             if artifact.get("format") == "safetensors"
@@ -1482,7 +1531,9 @@ class Jobs:
             if draft.get("kind") != "published" or not draft.get("relative_path"):
                 continue
             rel = draft["relative_path"]
-            if snapshot_root is not None and (snapshot_root / rel).is_file():
+            if snapshot_root is not None and await asyncio.to_thread(
+                (snapshot_root / rel).is_file
+            ):
                 # Safetensors snapshots already carry the companion files.
                 draft["file_path"] = str(snapshot_root / rel)
                 continue
@@ -1504,7 +1555,9 @@ class Jobs:
                 draft["file_path"] = None
                 draft["status"] = "failed"
                 draft["error"] = redact(str(exc))[:500]
-        return templates.create_template_assets(self.store, artifact["id"], drafts)
+        return await self._finish_storage(
+            templates.create_template_assets, self.store, artifact["id"], drafts
+        )
 
     async def refresh_templates(self, ident):
         artifact = self.store.get("artifact", ident)
