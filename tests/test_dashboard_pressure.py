@@ -161,14 +161,14 @@ def download_under_pressure(pipe, method, options):
     download_worker._download_child(pipe, method, options)
 
 
-def download_direct_under_pressure(pipe, method, options):
-    download_worker.DIRECT_MIN_FILE = 0
+def download_queued_under_pressure(pipe, method, options):
+    download_worker.QUEUED_MIN_FILE = 0
     download_under_pressure(pipe, method, options)
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux pacing")
 @pytest.mark.parametrize(
-    "target", [download_under_pressure, download_direct_under_pressure]
+    "target", [download_under_pressure, download_queued_under_pressure]
 )
 async def test_paced_worker_finishes_under_pressure_and_recovers_stream(
     tmp_path, monkeypatch, target
@@ -239,7 +239,7 @@ async def test_paced_worker_finishes_under_pressure_and_recovers_stream(
             server.shutdown()
             thread.join()
     start = None
-    if target is download_direct_under_pressure:
+    if target is download_queued_under_pressure:
         import shutil
 
         if shutil.which("curl"):
