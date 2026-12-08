@@ -531,3 +531,62 @@ def test_direct_sink_falls_back_on_an_unsupported_write(tmp_path, monkeypatch):
         finally:
             sink.close_direct()
     assert path.read_bytes() == b"q" * 4103
+
+
+def test_download_read_ahead_is_bounded_and_rewind_drains_writes(monkeypatch):
+    import io
+
+    monkeypatch.setattr(download_worker, "DOWNLOAD_LOOKAHEAD", 8)
+    monkeypatch.setattr(download_worker, "WRITE_CHUNK", 4)
+    entered, release, finished = (threading.Event() for _ in range(3))
+
+    class SlowSink(io.BytesIO):
+        def write(self, data):
+            entered.set()
+            assert release.wait(2)
+            return super().write(data)
+
+        def finish(self):
+            self.flush()
+
+    sink = SlowSink()
+    queued = download_worker._QueuedDownloadFile(sink)
+
+    def produce():
+        queued.write(b"cccc")
+        finished.set()
+
+    producer = threading.Thread(target=produce)
+    try:
+        queued.write(b"aaaabbbb")
+        assert entered.wait(1) and queued.tell() == 8 and queued.pending_bytes == 8
+        producer.start()
+        assert not finished.wait(0.05)
+        release.set()
+        assert finished.wait(1)
+        producer.join()
+        queued.seek(4)
+        queued.truncate()
+        queued.write(b"xx")
+        queued.finish()
+        assert sink.getvalue() == b"aaaaxx"
+    finally:
+        release.set()
+        queued.close_writer()
+
+
+def test_download_read_ahead_reports_disk_failure(tmp_path):
+    class Broken:
+        def tell(self):
+            return 0
+
+        def write(self, data):
+            raise OSError("device write failed")
+
+    queued = download_worker._QueuedDownloadFile(Broken())
+    try:
+        queued.write(b"abc")
+        with pytest.raises(OSError, match="device write failed"):
+            queued.finish()
+    finally:
+        queued.close_writer()

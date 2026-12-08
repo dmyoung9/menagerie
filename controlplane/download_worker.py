@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tqdm.auto import tqdm
@@ -28,6 +29,7 @@ HTTP_WRITE_LIMIT = 24 * MIB
 DIRECT_BLOCK = MIB
 DIRECT_ALIGNMENT = 4096
 DIRECT_MIN_FILE = 64 * MIB
+DOWNLOAD_LOOKAHEAD = 8 * MIB
 RESERVE_WINDOW = 32 * MIB
 NOT_SUPPORTED = {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}
 SYNC_START = 2  # SYNC_FILE_RANGE_WRITE
@@ -285,6 +287,7 @@ class _DirectDownloadFile:
         if self.fd is None:
             self.sink.write(data)
             return
+        started = time.monotonic()
         end = self.offset + len(data)
         if self.reserve and end > self.reserved:
             length = min(RESERVE_WINDOW, self.size - self.offset)
@@ -297,7 +300,6 @@ class _DirectDownloadFile:
                     self.reserve = None
                 else:
                     self.reserved = self.offset + length
-        self.sleep(len(data) / HTTP_WRITE_LIMIT)
         try:
             written = os.pwrite(self.fd, data, self.offset)
         except OSError as exc:
@@ -314,6 +316,11 @@ class _DirectDownloadFile:
         if written != len(data):
             raise OSError("Short direct write to model download cache")
         self.offset = end
+        # Count time actually waiting for the write against the pacing
+        # interval. A stalled write cannot accumulate credit for a burst.
+        delay = len(data) / HTTP_WRITE_LIMIT - (time.monotonic() - started)
+        if delay > 0:
+            self.sleep(delay)
 
     def _drain(self):
         if self.fd is None or not self.used:
@@ -371,6 +378,71 @@ class _DirectDownloadFile:
         self.sink.flush()
 
 
+class _QueuedDownloadFile:
+    """Overlap HTTP reads and sequential disk writes with bounded memory.
+
+    A slow write must not pause each socket read. The SDK sees accepted bytes;
+    verification and cache promotion still wait for every write to finish.
+    """
+
+    def __init__(self, sink):
+        self.sink = sink
+        self.position = sink.tell()
+        self.pending = deque()
+        self.pending_bytes = 0
+        self.writer = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="model-writer"
+        )
+
+    def __getattr__(self, name):
+        return getattr(self.sink, name)
+
+    def _complete_one(self):
+        size, future = self.pending.popleft()
+        self.pending_bytes -= size
+        future.result()
+
+    def _drain(self):
+        while self.pending:
+            self._complete_one()
+
+    def write(self, data):
+        for offset in range(0, len(data), WRITE_CHUNK):
+            chunk = bytes(data[offset : offset + WRITE_CHUNK])
+            while self.pending and (
+                self.pending[0][1].done()
+                or self.pending_bytes + len(chunk) > DOWNLOAD_LOOKAHEAD
+            ):
+                self._complete_one()
+            self.pending.append(
+                (len(chunk), self.writer.submit(self.sink.write, chunk))
+            )
+            self.pending_bytes += len(chunk)
+            self.position += len(chunk)
+        return len(data)
+
+    def tell(self):
+        return self.position
+
+    def seek(self, *args):
+        self._drain()
+        self.position = self.sink.seek(*args)
+        return self.position
+
+    def truncate(self, size=None):
+        self._drain()
+        result = self.sink.truncate(size)
+        self.position = self.sink.tell()
+        return result
+
+    def finish(self):
+        self._drain()
+        self.sink.finish()
+
+    def close_writer(self):
+        self.writer.shutdown(wait=True, cancel_futures=True)
+
+
 def _configure_linux_transfer(max_file_size):
     from huggingface_hub import constants, file_download
 
@@ -396,21 +468,26 @@ def _configure_linux_transfer(max_file_size):
     def bounded_http_get(url, temp_file, **options):
         # Some Hub versions retry by recursively calling http_get with the
         # same sink. Preserve its outstanding write window and offset.
-        if isinstance(temp_file, (_BoundedDownloadFile, _DirectDownloadFile)):
+        if isinstance(temp_file, (_BoundedDownloadFile, _QueuedDownloadFile)):
             return http_get(url, temp_file, **options)
         sink = _BoundedDownloadFile(
             temp_file, writeback, _DownloadPacer(_io_full_total)
         )
         size = options.get("expected_size")
-        if size is not None and size >= DIRECT_MIN_FILE and hasattr(os, "O_DIRECT"):
-            sink = _DirectDownloadFile(sink, size)
+        direct = read_ahead = None
+        if size is not None and size >= DIRECT_MIN_FILE:
+            if hasattr(os, "O_DIRECT"):
+                direct = sink = _DirectDownloadFile(sink, size)
+            read_ahead = sink = _QueuedDownloadFile(sink)
         try:
             result = http_get(url, sink, **options)
             sink.finish()
             return result
         finally:
-            if isinstance(sink, _DirectDownloadFile):
-                sink.close_direct()
+            if read_ahead is not None:
+                read_ahead.close_writer()
+            if direct is not None:
+                direct.close_direct()
 
     file_download.http_get = bounded_http_get
 
