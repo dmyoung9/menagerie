@@ -6,20 +6,26 @@ are not a reliable cancellation boundary.
 """
 
 import asyncio
+import ctypes
+import errno
 import io
 import multiprocessing as mp
 import os
+import stat
 import sys
 import threading
 import time
 from collections import deque
-from importlib import import_module
 from pathlib import Path
 
 from tqdm.auto import tqdm
 
 MIB = 1024**2
 WRITE_CHUNK = 256 * 1024
+WRITEBACK_WINDOW = 16 * MIB
+HTTP_WRITE_LIMIT = 24 * MIB
+SYNC_START = 2  # SYNC_FILE_RANGE_WRITE
+SYNC_WAIT = 1 | 2 | 4  # WAIT_BEFORE | WRITE | WAIT_AFTER
 
 
 class _DownloadPacer:
@@ -84,32 +90,112 @@ class _DownloadPacer:
         self._sleep(size / self.rate)
 
 
-def _paced_response(response, pacer, stream_base):
-    # Don't pace redirects, metadata HEAD requests, or error payloads.
-    if response.request.method != "GET" or response.status_code not in (200, 206):
-        return
-    if response.is_stream_consumed or response.is_closed:
-        return
+def _range_writeback():
+    """Linux per-file writeback, not a filesystem/disk cache flush."""
+    try:
+        sync = ctypes.CDLL(None, use_errno=True).sync_file_range
+    except (AttributeError, OSError):
+        return None
+    sync.argtypes = (ctypes.c_int, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint)
+    sync.restype = ctypes.c_int
 
-    stream = response.stream
+    def writeback(fd, offset, length, flags):
+        if sync(fd, offset, length, flags) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
 
-    class PacedStream(stream_base):
-        def __iter__(self):
-            for data in stream:
-                for start in range(0, len(data), WRITE_CHUNK):
-                    chunk = data[start : start + WRITE_CHUNK]
-                    pacer.consume(len(chunk))
-                    yield chunk
+    return writeback
 
-        def close(self):
-            stream.close()
 
-    response.stream = PacedStream()
+class _BoundedDownloadFile:
+    """Cap dirty bytes from this file rather than reacting to unrelated I/O.
+
+    The Hub library owns the HTTP request, retry, seek/truncate and cache
+    promotion. Keep at most one 16 MiB range submitted and one filling.
+    Waiting happens inside the disposable download process, not the daemon.
+    """
+
+    def __init__(self, file, writeback, fallback, *, sleep=time.sleep):
+        self.file = file
+        self.writeback = writeback
+        self.fallback = fallback
+        self.sleep = sleep
+        self.start = file.tell()
+        self.filling = 0
+        self.pending = None
+        try:
+            self.fd = file.fileno()
+            if not stat.S_ISREG(os.fstat(self.fd).st_mode):
+                self.writeback = None
+        except (OSError, ValueError):
+            self.writeback = None
+
+    def __getattr__(self, name):
+        return getattr(self.file, name)
+
+    def _sync_range(self, interval, flags):
+        if self.writeback is None:
+            return
+        try:
+            self.writeback(self.fd, *interval, flags)
+        except OSError as exc:
+            # Real I/O failures surface to the Hub job; only an unsupported
+            # facility falls back to the conservative buffered pacing path.
+            if exc.errno not in {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}:
+                raise
+            self.writeback = None
+
+    def _submit_window(self):
+        if self.writeback is None or not self.filling:
+            return
+        self.file.flush()
+        if self.pending:
+            self._sync_range(self.pending, SYNC_WAIT)
+        self.pending = (self.start, self.filling)
+        self._sync_range(self.pending, SYNC_START)
+        self.start += self.filling
+        self.filling = 0
+
+    def write(self, data):
+        # Also bound the chunk size if the SDK changes its iterator defaults.
+        for start in range(0, len(data), WRITE_CHUNK):
+            end = min(start + WRITE_CHUNK, len(data))
+            while start < end:
+                limit = end
+                if self.writeback is not None:
+                    limit = min(end, start + WRITEBACK_WINDOW - self.filling)
+                chunk = data[start:limit]
+                if self.writeback is not None:
+                    self.sleep(len(chunk) / HTTP_WRITE_LIMIT)
+                else:
+                    self.fallback.consume(len(chunk))
+                if self.file.write(chunk) != len(chunk):
+                    raise OSError("Short write to model download cache")
+                start = limit
+                if self.writeback is not None:
+                    self.filling += len(chunk)
+                    if self.filling == WRITEBACK_WINDOW:
+                        self._submit_window()
+        return len(data)
+
+    def finish(self):
+        self._submit_window()
+        if self.pending:
+            self._sync_range(self.pending, SYNC_WAIT)
+            self.pending = None
+
+    def truncate(self, size=None):
+        # The Hub can restart an in-flight attempt if Range was ignored.
+        # Wait for submitted pages before resetting the tracked offsets.
+        self.finish()
+        size = self.file.truncate(size)
+        self.start = self.file.tell()
+        self.filling = 0
+        return size
 
 
 def _configure_linux_transfer(max_file_size):
-    from huggingface_hub import constants, set_client_factory
-    from huggingface_hub.utils import _http
+    from huggingface_hub import constants, file_download
 
     # Native Xet bypasses the HTTP pacer. Keep it only when the size is
     # unknown or outside the Hub client's ordinary HTTP download limit.
@@ -127,18 +213,22 @@ def _configure_linux_transfer(max_file_size):
             HF_XET_RECONSTRUCTION_MIN_PREFETCH_BUFFER="64mb",
         )
     constants.DOWNLOAD_CHUNK_SIZE = WRITE_CHUNK
-    pacer = _DownloadPacer(_io_full_total)
+    http_get = file_download.http_get
+    writeback = _range_writeback()
 
-    def make_client():
-        client = _http.default_client_factory()
-        stream_base = type(client).__module__.split(".", 1)[0]
-        sync_stream = import_module(stream_base).SyncByteStream
-        client.event_hooks["response"].append(
-            lambda response: _paced_response(response, pacer, sync_stream)
+    def bounded_http_get(url, temp_file, **options):
+        # Some Hub versions retry by recursively calling http_get with the
+        # same sink. Preserve its outstanding write window and offset.
+        if isinstance(temp_file, _BoundedDownloadFile):
+            return http_get(url, temp_file, **options)
+        sink = _BoundedDownloadFile(
+            temp_file, writeback, _DownloadPacer(_io_full_total)
         )
-        return client
+        result = http_get(url, sink, **options)
+        sink.finish()
+        return result
 
-    set_client_factory(make_client)
+    file_download.http_get = bounded_http_get
 
 
 def _download_child(pipe, method, options):

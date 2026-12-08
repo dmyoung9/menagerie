@@ -380,3 +380,77 @@ async def test_one_downloads_storage_cannot_block_another_downloads_cancel(
         assert store.get("job", ident)["state"] == "CANCELLED"
         assert store.get("job", other)["state"] == "SUCCEEDED"
         assert store.list("downloaded_file")[0]["registered_artifact_id"]
+
+
+def test_http_sink_bounds_pending_writes_without_host_psi_throttling(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(download_worker, "WRITEBACK_WINDOW", 4)
+    monkeypatch.setattr(download_worker, "WRITE_CHUNK", 2)
+    writes = []
+    delays = []
+
+    class NoFallback:
+        def consume(self, _size):
+            raise AssertionError("supported file should not be paced by host PSI")
+
+    with (tmp_path / "part").open("w+b") as f:
+
+        def sync(fd, offset, length, flags):
+            assert fd == f.fileno()
+            writes.append((offset, length, flags))
+
+        sink = download_worker._BoundedDownloadFile(
+            f, sync, NoFallback(), sleep=delays.append
+        )
+        assert sink.write(b"x" * 11) == 11
+        assert writes == [
+            (0, 4, download_worker.SYNC_START),
+            (0, 4, download_worker.SYNC_WAIT),
+            (4, 4, download_worker.SYNC_START),
+        ]
+        sink.finish()
+        assert writes[3:] == [
+            (4, 4, download_worker.SYNC_WAIT),
+            (8, 3, download_worker.SYNC_START),
+            (8, 3, download_worker.SYNC_WAIT),
+        ]
+        assert sum(delays) == pytest.approx(11 / download_worker.HTTP_WRITE_LIMIT)
+        assert (tmp_path / "part").read_bytes() == b"x" * 11
+
+
+def test_http_sink_range_restart_and_fallback(tmp_path, monkeypatch):
+    import errno
+
+    monkeypatch.setattr(download_worker, "WRITEBACK_WINDOW", 4)
+    monkeypatch.setattr(download_worker, "WRITE_CHUNK", 2)
+    waits = []
+    delays = []
+
+    class Fallback:
+        def consume(self, count):
+            delays.append(count)
+
+    def sync(_fd, offset, length, flags):
+        waits.append((offset, length, flags))
+        if len(waits) == 4:
+            raise OSError(errno.EOPNOTSUPP, "not available")
+
+    path = tmp_path / "part"
+    with path.open("w+b") as f:
+        sink = download_worker._BoundedDownloadFile(
+            f, sync, Fallback(), sleep=lambda _: None
+        )
+        sink.write(b"aaaa")
+        sink.seek(0)
+        sink.truncate()
+        sink.write(b"bbbbbbbbbb")
+        sink.finish()
+    assert path.read_bytes() == b"bbbbbbbbbb"
+    assert waits == [
+        (0, 4, download_worker.SYNC_START),
+        (0, 4, download_worker.SYNC_WAIT),
+        (0, 4, download_worker.SYNC_START),
+        (0, 4, download_worker.SYNC_WAIT),
+    ]
+    assert delays == [2]
