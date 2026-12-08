@@ -119,7 +119,7 @@ export function FileEntriesTable<K extends string>({
   label: string;
   columns: ReadonlyArray<Column<K>>;
   sort: { key: K; desc: boolean };
-  onSort: (k: K) => void;
+  onSort: (k: K, desc?: boolean) => void;
   selection: {
     checked: boolean;
     partial: boolean;
@@ -130,9 +130,13 @@ export function FileEntriesTable<K extends string>({
 }) {
   return (
     <FileInventoryTable label={label}>
-      <TableHeader>
-        <TableRow>
-          <TableHead className="w-10 min-w-10 px-0 text-center">
+      <TableHeader role="rowgroup">
+        <TableRow role="row">
+          <TableHead
+            role="columnheader"
+            data-table-stack="select"
+            className="w-10 min-w-10 px-0 text-center"
+          >
             <div className="flex justify-center">
               <Checkbox
                 aria-label="Select all visible files"
@@ -146,6 +150,8 @@ export function FileEntriesTable<K extends string>({
           {columns.map(([key, title]) => (
             <TableHead
               key={key}
+              role="columnheader"
+              data-table-stack={key === 'file' ? 'primary' : 'desktop-only'}
               aria-sort={
                 sort.key === key
                   ? sort.desc
@@ -172,12 +178,45 @@ export function FileEntriesTable<K extends string>({
               </Button>
             </TableHead>
           ))}
-          <TableHead className="w-12">
+          <TableHead
+            role="columnheader"
+            data-table-stack="compact-caption"
+            aria-hidden="true"
+          >
+            Select all
+          </TableHead>
+          <TableHead role="columnheader" data-table-stack="compact-sort">
+            <NativeSelect
+              aria-label="Sort files"
+              value={sort.key + (sort.desc ? ':desc' : ':asc')}
+              onChange={(event) => {
+                const [key, direction] = event.target.value.split(':');
+                const column = columns.find(([id]) => id === key);
+                if (column) onSort(column[0], direction === 'desc');
+              }}
+            >
+              {columns.flatMap(([key, title]) =>
+                [false, true].map((desc) => {
+                  const value = key + (desc ? ':desc' : ':asc');
+                  return (
+                    <NativeSelectOption key={value} value={value}>
+                      {title} {desc ? '↓' : '↑'}
+                    </NativeSelectOption>
+                  );
+                }),
+              )}
+            </NativeSelect>
+          </TableHead>
+          <TableHead
+            role="columnheader"
+            data-table-stack="desktop-only"
+            className="w-12"
+          >
             <span className="sr-only">Actions</span>
           </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>{children}</TableBody>
+      <TableBody role="rowgroup">{children}</TableBody>
     </FileInventoryTable>
   );
 }
@@ -188,6 +227,7 @@ export function FileEntryRow({
   role,
   quant,
   size,
+  quantUnavailable,
   downloaded,
   actions,
   secondary = false,
@@ -201,6 +241,7 @@ export function FileEntryRow({
   name: ReactNode;
   role: string;
   quant: ReactNode;
+  quantUnavailable?: boolean;
   size: ReactNode;
   downloaded?: ReactNode;
   actions?: ReactNode;
@@ -208,10 +249,15 @@ export function FileEntryRow({
 }) {
   return (
     <TableRow
+      role="row"
       data-state={selection?.checked ? 'selected' : undefined}
       className={secondary ? 'bg-muted/20 text-muted-foreground' : undefined}
     >
-      <TableCell className="px-0 text-center">
+      <TableCell
+        role="cell"
+        data-table-stack="select"
+        className="px-0 text-center"
+      >
         <div className="flex justify-center">
           {selection && (
             <Checkbox
@@ -223,16 +269,47 @@ export function FileEntryRow({
           )}
         </div>
       </TableCell>
-      <TableCell className="relative whitespace-normal break-words">
+      <TableCell
+        role="cell"
+        data-table-stack="primary"
+        className="relative whitespace-normal break-words"
+      >
         {name}
       </TableCell>
-      <TableCell>
+      <TableCell role="cell" data-table-stack="meta-start">
         <FileTypeChip role={role} />
       </TableCell>
-      <TableCell>{quant}</TableCell>
-      <TableCell className="text-right tabular-nums">{size}</TableCell>
-      {downloaded !== undefined && <TableCell>{downloaded}</TableCell>}
-      <TableCell className="px-0">
+      <TableCell
+        role="cell"
+        data-table-stack="meta-middle"
+        data-stack-empty={
+          quantUnavailable || quant === '—' || quant == null ? '' : undefined
+        }
+      >
+        {quant}
+      </TableCell>
+      <TableCell
+        role="cell"
+        data-table-stack="meta-end"
+        className="text-right tabular-nums"
+      >
+        {size}
+      </TableCell>
+      {downloaded !== undefined && (
+        <TableCell
+          role="cell"
+          data-table-stack="status"
+          data-stack-with-action={actions ? '' : undefined}
+        >
+          {downloaded}
+        </TableCell>
+      )}
+      <TableCell
+        role="cell"
+        data-table-stack="action"
+        data-stack-with-status={downloaded ? '' : undefined}
+        className="px-0"
+      >
         <div className="flex justify-center">{actions}</div>
       </TableCell>
     </TableRow>

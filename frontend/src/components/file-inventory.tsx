@@ -42,7 +42,7 @@ export function FileInventoryTable({
   ...props
 }: ComponentProps<typeof Table> & { label: string; children: ReactNode }) {
   return (
-    <Table aria-label={label} {...props}>
+    <Table aria-label={label} responsiveLayout="stacked" {...props}>
       {children}
     </Table>
   );

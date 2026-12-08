@@ -450,3 +450,32 @@ test('installed file controls are centered and weights get advisory fit badges',
     expect(Math.abs(offset[1])).toBeLessThan(1);
   }
 });
+
+test('installed Files uses the same stacked mobile row with a visible delete action', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  Object.assign(fixture.registry.models[0], {
+    source: 'huggingface',
+    weight_files: ['Example-NVFP4.gguf'],
+  });
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  const table = page.getByRole('table', { name: 'Installed model files' });
+  const name = table.getByText('Example-NVFP4.gguf', { exact: true });
+  const row = table
+    .getByRole('row')
+    .filter({ has: page.getByText('Example-NVFP4.gguf', { exact: true }) });
+  const quant = row.getByText(/NVFP4 · Likely GPU fit/);
+  const remove = row.getByRole('button', { name: 'Delete Example-NVFP4.gguf' });
+  await expect(remove).toBeVisible();
+  const nameBox = (await name.boundingBox())!;
+  const removeBox = (await remove.boundingBox())!;
+  expect(nameBox.height).toBeLessThan(25);
+  expect((await quant.boundingBox())!.y).toBeGreaterThanOrEqual(
+    nameBox.y + nameBox.height,
+  );
+  expect(removeBox.x + removeBox.width).toBeLessThan(360);
+  expect(removeBox.width).toBeGreaterThanOrEqual(44);
+});

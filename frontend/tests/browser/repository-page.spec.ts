@@ -280,10 +280,9 @@ test('sorts and filters the files table', async ({ page }) => {
 
   // Sort by local status (not downloaded, downloading, downloaded, failed).
   await page.getByRole('button', { name: 'Sort by Downloaded' }).click();
-  await expect(page.locator('th:has-text("Downloaded")')).toHaveAttribute(
-    'aria-sort',
-    'ascending',
-  );
+  await expect(
+    page.getByRole('columnheader', { name: 'Sort by Downloaded' }),
+  ).toHaveAttribute('aria-sort', 'ascending');
   await expectRowNames(page, [
     'model-7B-Q4_K_M',
     'tokenizer.model',

@@ -264,8 +264,8 @@ export function InstalledFileInventory({
         label="Installed model files"
         columns={columns}
         sort={sort}
-        onSort={(key) =>
-          setSort((s) => ({ key, desc: s.key === key ? !s.desc : false }))
+        onSort={(key, desc) =>
+          setSort((s) => ({ key, desc: desc ?? (s.key === key && !s.desc) }))
         }
         selection={{
           checked: all,
@@ -311,6 +311,9 @@ export function InstalledFileInventory({
                 estimate={row.id === 'weights' ? fit.kind : undefined}
                 reason={row.id === 'weights' ? fit.reason : undefined}
               />
+            }
+            quantUnavailable={
+              row.quant === 'Unknown' && !(row.id === 'weights' && fit.kind)
             }
             size={bytes(row.size)}
             actions={

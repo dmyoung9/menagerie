@@ -125,7 +125,8 @@ function FileTreeName({
   const maxIndent = 5;
   const lanes = guides.slice(0, maxIndent);
   const step = 'clamp(0.75rem, 3vw, 1.125rem)';
-  const guideInset = (lane: number) => `calc(0.9375rem + ${lane} * ${step})`;
+  const guideInset = (lane: number) =>
+    `calc(var(--table-stack-guide-offset, 0px) + 0.9375rem + ${lane} * ${step})`;
 
   return (
     <div
@@ -548,8 +549,11 @@ export function RepositoryPage({
   }
 
   /** Click a column header: re-sort by that column, or flip direction on repeat. */
-  function toggleSort(key: SortKey) {
-    if (key === sortKey) {
+  function toggleSort(key: SortKey, desc?: boolean) {
+    if (desc !== undefined) {
+      setSortKey(key);
+      setSortDir(desc ? 'desc' : 'asc');
+    } else if (key === sortKey) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortKey(key);
@@ -830,9 +834,22 @@ export function RepositoryPage({
                   if (node.kind === 'folder') {
                     const open = expandedPaths.has(node.path);
                     return (
-                      <TableRow key={node.key} className="bg-muted/35">
-                        <TableCell className="px-0" />
-                        <TableCell colSpan={6} className="relative">
+                      <TableRow
+                        role="row"
+                        key={node.key}
+                        className="bg-muted/35"
+                      >
+                        <TableCell
+                          role="cell"
+                          data-table-stack="select"
+                          className="px-0"
+                        />
+                        <TableCell
+                          role="cell"
+                          data-table-stack="group"
+                          colSpan={6}
+                          className="relative"
+                        >
                           <FileTreeName guides={guides} open={open}>
                             <button
                               type="button"
@@ -959,6 +976,10 @@ export function RepositoryPage({
                             estimate={estimates.get(row.id)?.kind}
                             reason={estimates.get(row.id)?.reason}
                           />
+                        }
+                        quantUnavailable={
+                          row.quantization === 'Unknown' &&
+                          !estimates.get(row.id)?.kind
                         }
                         size={row.size === null ? '—' : bytes(row.size)}
                         downloaded={downloaded(

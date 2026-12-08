@@ -89,3 +89,49 @@ for (const width of [1440, 360]) {
     ).toBeLessThanOrEqual(width);
   });
 }
+
+test('phone Files keeps names readable and row actions inside the viewport', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/#/models/repo/fixture/folders?revision=main');
+  const table = page.getByRole('table', { name: 'Repository files' });
+  const name = table.getByText('.gitattributes', { exact: true });
+  const row = table
+    .getByRole('row')
+    .filter({ has: page.getByText('.gitattributes', { exact: true }) });
+  const chip = row.getByText('Other', { exact: true });
+  const download = row.getByRole('button', { name: 'Download .gitattributes' });
+  await expect(download).toBeVisible();
+  const nameBox = (await name.boundingBox())!;
+  const chipBox = (await chip.boundingBox())!;
+  const actionBox = (await download.boundingBox())!;
+  expect(nameBox.width).toBeGreaterThan(75);
+  expect(nameBox.height).toBeLessThan(26);
+  expect(chipBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height);
+  expect(actionBox.x + actionBox.width).toBeLessThan(360);
+  expect(actionBox.width).toBeGreaterThanOrEqual(44);
+  expect(await table.evaluate((e) => e.parentElement!.scrollWidth)).toBe(
+    await table.evaluate((e) => e.parentElement!.clientWidth),
+  );
+  await table
+    .getByRole('combobox', { name: 'Sort files' })
+    .selectOption('size:desc');
+  await expect(table.getByRole('combobox', { name: 'Sort files' })).toHaveValue(
+    'size:desc',
+  );
+  await row.getByRole('checkbox', { name: 'Select .gitattributes' }).check();
+  await expect(
+    page.getByRole('button', { name: 'Download selected' }),
+  ).toBeEnabled();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(
+    table.getByRole('button', { name: 'Sort by Type' }),
+  ).toBeVisible();
+  expect(
+    Math.abs((await chip.boundingBox())!.y - (await name.boundingBox())!.y),
+  ).toBeLessThan(10);
+  await expect(
+    row.getByRole('checkbox', { name: 'Select .gitattributes' }),
+  ).toBeChecked();
+});
