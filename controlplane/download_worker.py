@@ -9,6 +9,7 @@ import asyncio
 import ctypes
 import errno
 import io
+import mmap
 import multiprocessing as mp
 import os
 import stat
@@ -24,6 +25,11 @@ MIB = 1024**2
 WRITE_CHUNK = 256 * 1024
 WRITEBACK_WINDOW = 16 * MIB
 HTTP_WRITE_LIMIT = 24 * MIB
+DIRECT_BLOCK = MIB
+DIRECT_ALIGNMENT = 4096
+DIRECT_MIN_FILE = 64 * MIB
+RESERVE_WINDOW = 32 * MIB
+NOT_SUPPORTED = {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}
 SYNC_START = 2  # SYNC_FILE_RANGE_WRITE
 SYNC_WAIT = 1 | 2 | 4  # WAIT_BEFORE | WRITE | WAIT_AFTER
 
@@ -141,7 +147,7 @@ class _BoundedDownloadFile:
         except OSError as exc:
             # Real I/O failures surface to the Hub job; only an unsupported
             # facility falls back to the conservative buffered pacing path.
-            if exc.errno not in {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}:
+            if exc.errno not in NOT_SUPPORTED:
                 raise
             self.writeback = None
 
@@ -194,6 +200,177 @@ class _BoundedDownloadFile:
         return size
 
 
+def _direct_descriptor(file):
+    # Reopen the Hub's existing temporary file rather than handling any
+    # upstream paths ourselves. The independent description has no O_APPEND.
+    fd = os.open(
+        f"/proc/self/fd/{file.fileno()}", os.O_WRONLY | os.O_DIRECT | os.O_CLOEXEC
+    )
+    original, direct = os.fstat(file.fileno()), os.fstat(fd)
+    if (original.st_dev, original.st_ino) != (direct.st_dev, direct.st_ino):
+        os.close(fd)
+        raise OSError(errno.EIO, "Model cache descriptor changed")
+    return fd
+
+
+def _keep_size_reservation():
+    try:
+        allocate = ctypes.CDLL(None, use_errno=True).fallocate
+    except (AttributeError, OSError):
+        return None
+    allocate.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64)
+    allocate.restype = ctypes.c_int
+
+    def reserve(fd, offset, length):
+        if allocate(fd, 1, offset, length) != 0:  # FALLOC_FL_KEEP_SIZE
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+
+    return reserve
+
+
+class _DirectDownloadFile:
+    """Sequential direct writes keep bulk data out of the shared page cache.
+
+    The SDK still owns the transfer and the cache's temp-file lifecycle.
+    A 1 MiB bounce buffer satisfies direct-I/O alignment with at most one
+    write in flight. No padding or reservation changes the visible file size.
+    """
+
+    def __init__(self, sink, size, *, sleep=time.sleep):
+        self.sink = sink
+        self.size = size
+        self.sleep = sleep
+        self.offset = sink.tell()
+        self.reserved = self.offset
+        self.used = 0
+        self.fd = None
+        self.buffer = None
+        self.reserve = _keep_size_reservation()
+        if self.offset % DIRECT_ALIGNMENT == 0:
+            sink.flush()
+            try:
+                self.fd = _direct_descriptor(sink)
+            except OSError as exc:
+                if exc.errno not in NOT_SUPPORTED | {
+                    errno.EACCES,
+                    errno.EPERM,
+                    errno.ENOENT,
+                }:
+                    raise
+            if self.fd is not None:
+                try:
+                    self.buffer = mmap.mmap(-1, DIRECT_BLOCK)
+                except BaseException:
+                    self.close_direct()
+                    raise
+
+    def close_direct(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+        if self.buffer is not None:
+            self.buffer.close()
+            self.buffer = None
+
+    def __getattr__(self, name):
+        return getattr(self.sink, name)
+
+    def tell(self):
+        if self.fd is None:
+            return self.sink.tell()
+        return self.offset + self.used
+
+    def _commit_aligned(self, data):
+        if self.fd is None:
+            self.sink.write(data)
+            return
+        end = self.offset + len(data)
+        if self.reserve and end > self.reserved:
+            length = min(RESERVE_WINDOW, self.size - self.offset)
+            if length > 0:
+                try:
+                    self.reserve(self.fd, self.offset, length)
+                except OSError as exc:
+                    if exc.errno not in NOT_SUPPORTED | {errno.EPERM}:
+                        raise
+                    self.reserve = None
+                else:
+                    self.reserved = self.offset + length
+        self.sleep(len(data) / HTTP_WRITE_LIMIT)
+        try:
+            written = os.pwrite(self.fd, data, self.offset)
+        except OSError as exc:
+            if exc.errno not in NOT_SUPPORTED:
+                raise
+            # Stop using this descriptor; keep the mapped storage alive
+            # until the current view has been consumed and released.
+            self.sink.seek(self.offset)
+            self.sink.start = self.offset
+            self.sink.write(data)
+            os.close(self.fd)
+            self.fd = None
+            return
+        if written != len(data):
+            raise OSError("Short direct write to model download cache")
+        self.offset = end
+
+    def _drain(self):
+        if self.fd is None or not self.used:
+            return
+        aligned = self.used - self.used % DIRECT_ALIGNMENT
+        if aligned:
+            with memoryview(self.buffer)[:aligned] as view:
+                self._commit_aligned(view)
+        if aligned != self.used:
+            # Only the final unaligned tail uses ordinary buffered I/O.
+            if self.fd is not None:
+                self.sink.seek(self.offset)
+                self.sink.start = self.offset
+            size = self.sink.write(self.buffer[aligned : self.used])
+            if self.fd is not None:
+                self.offset += size
+        self.used = 0
+
+    def write(self, data):
+        start = 0
+        while start < len(data):
+            if self.fd is None:
+                self.sink.write(data[start:])
+                break
+            size = min(DIRECT_BLOCK - self.used, len(data) - start)
+            self.buffer[self.used : self.used + size] = data[start : start + size]
+            self.used += size
+            start += size
+            if self.used == DIRECT_BLOCK:
+                self._drain()
+        return len(data)
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        self._drain()
+        self.sink.finish()
+        self.offset = self.sink.seek(offset, whence)
+        self.sink.start = self.offset
+        if self.offset % DIRECT_ALIGNMENT:
+            self.close_direct()
+        return self.offset
+
+    def truncate(self, size=None):
+        self._drain()
+        if self.fd is not None:
+            self.sink.seek(self.offset)
+        result = self.sink.truncate(size)
+        self.reserved = min(result, self.tell())
+        return result
+
+    def finish(self):
+        self._drain()
+        if self.fd is not None:
+            self.sink.seek(self.offset)
+        self.sink.finish()
+        self.sink.flush()
+
+
 def _configure_linux_transfer(max_file_size):
     from huggingface_hub import constants, file_download
 
@@ -219,14 +396,21 @@ def _configure_linux_transfer(max_file_size):
     def bounded_http_get(url, temp_file, **options):
         # Some Hub versions retry by recursively calling http_get with the
         # same sink. Preserve its outstanding write window and offset.
-        if isinstance(temp_file, _BoundedDownloadFile):
+        if isinstance(temp_file, (_BoundedDownloadFile, _DirectDownloadFile)):
             return http_get(url, temp_file, **options)
         sink = _BoundedDownloadFile(
             temp_file, writeback, _DownloadPacer(_io_full_total)
         )
-        result = http_get(url, sink, **options)
-        sink.finish()
-        return result
+        size = options.get("expected_size")
+        if size is not None and size >= DIRECT_MIN_FILE and hasattr(os, "O_DIRECT"):
+            sink = _DirectDownloadFile(sink, size)
+        try:
+            result = http_get(url, sink, **options)
+            sink.finish()
+            return result
+        finally:
+            if isinstance(sink, _DirectDownloadFile):
+                sink.close_direct()
 
     file_download.http_get = bounded_http_get
 
