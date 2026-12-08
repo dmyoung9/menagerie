@@ -6,17 +6,334 @@ are not a reliable cancellation boundary.
 """
 
 import asyncio
+import ctypes
+import errno
 import io
 import multiprocessing as mp
 import os
+import signal
+import stat
+import sys
 import threading
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-from huggingface_hub import hf_hub_download, snapshot_download
 from tqdm.auto import tqdm
+
+from . import curl_transport
+
+MIB = 1024**2
+WRITE_CHUNK = 256 * 1024
+WRITEBACK_WINDOW = 16 * MIB
+HTTP_WRITE_LIMIT = 24 * MIB
+QUEUED_MIN_FILE = 64 * MIB
+DOWNLOAD_LOOKAHEAD = 8 * MIB
+NOT_SUPPORTED = {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}
+SYNC_START = 2  # SYNC_FILE_RANGE_WRITE
+SYNC_WAIT = 1 | 2 | 4  # WAIT_BEFORE | WRITE | WAIT_AFTER
+
+
+class _DownloadPacer:
+    """Keep applying backpressure without closing the Hub response."""
+
+    def __init__(self, pressure, clock=time.monotonic, sleep=time.sleep):
+        self._pressure = pressure
+        self._clock = clock
+        self._sleep = sleep
+        self._at = clock()
+        self._total = pressure()
+        self._samples = deque()
+        self._last_change = self._at
+        self.rate = 8 * MIB
+
+    def _adapt(self, now, total):
+        if total is None or self._total is None or total < self._total:
+            # No trustworthy pressure history; retain the current write bound.
+            self._samples.clear()
+            return
+        elapsed = now - self._at
+        fraction = (total - self._total) / (elapsed * 1_000_000)
+        self._samples.append((self._at, now, fraction))
+        while self._samples[0][1] <= now - 4:
+            self._samples.popleft()
+
+        # Require sustained pressure, rather than one unlucky sample, to
+        # back off. At high pressure this reacts within about one second.
+        busy = sum(
+            end - max(start, now - 1.25)
+            for start, end, pressure in self._samples
+            if end > now - 1.25 and pressure >= 0.05
+        )
+        if busy >= 0.65 and now - self._last_change >= 0.75:
+            self.rate = max(MIB, self.rate // 2)
+            self._last_change = now
+            return
+
+        # Probe upwards on low *average* pressure, even if brief flushes
+        # continue. Thus a recoverable transfer cannot get stuck waiting
+        # for an entirely spike-free interval.
+        if self._samples[0][0] > now - 4 or now - self._last_change < 3:
+            return
+        mean = (
+            sum(
+                (end - max(start, now - 4)) * pressure
+                for start, end, pressure in self._samples
+            )
+            / 4
+        )
+        if mean < 0.02:
+            self.rate = min(16 * MIB, self.rate + MIB)
+            self._last_change = now
+
+    def consume(self, size):
+        now = self._clock()
+        if now - self._at >= 0.25:
+            total = self._pressure()
+            self._adapt(now, total)
+            self._at, self._total = now, total
+        # Sleep even after a long stall: never build up credit for a burst.
+        self._sleep(size / self.rate)
+
+
+def _range_writeback():
+    """Linux per-file writeback, not a filesystem/disk cache flush."""
+    try:
+        sync = ctypes.CDLL(None, use_errno=True).sync_file_range
+    except (AttributeError, OSError):
+        return None
+    sync.argtypes = (ctypes.c_int, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint)
+    sync.restype = ctypes.c_int
+
+    def writeback(fd, offset, length, flags):
+        if sync(fd, offset, length, flags) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+
+    return writeback
+
+
+class _BoundedDownloadFile:
+    """Cap dirty bytes from this file rather than reacting to unrelated I/O.
+
+    The Hub library owns the HTTP request, retry, seek/truncate and cache
+    promotion. Keep at most one 16 MiB range submitted and one filling.
+    Waiting happens inside the disposable download process, not the daemon.
+    """
+
+    def __init__(self, file, writeback, fallback, *, sleep=time.sleep):
+        self.file = file
+        self.writeback = writeback
+        self.fallback = fallback
+        self.sleep = sleep
+        self.start = file.tell()
+        self.filling = 0
+        self.pending = None
+        try:
+            self.fd = file.fileno()
+            if not stat.S_ISREG(os.fstat(self.fd).st_mode):
+                self.writeback = None
+        except (OSError, ValueError):
+            self.writeback = None
+
+    def __getattr__(self, name):
+        return getattr(self.file, name)
+
+    def _sync_range(self, interval, flags):
+        if self.writeback is None:
+            return
+        try:
+            self.writeback(self.fd, *interval, flags)
+        except OSError as exc:
+            # Real I/O failures surface to the Hub job; only an unsupported
+            # facility falls back to the conservative buffered pacing path.
+            if exc.errno not in NOT_SUPPORTED:
+                raise
+            self.writeback = None
+
+    def _submit_window(self):
+        if self.writeback is None or not self.filling:
+            return
+        self.file.flush()
+        if self.pending:
+            self._sync_range(self.pending, SYNC_WAIT)
+        self.pending = (self.start, self.filling)
+        self._sync_range(self.pending, SYNC_START)
+        self.start += self.filling
+        self.filling = 0
+
+    def write(self, data):
+        # Also bound the chunk size if the SDK changes its iterator defaults.
+        for start in range(0, len(data), WRITE_CHUNK):
+            end = min(start + WRITE_CHUNK, len(data))
+            while start < end:
+                limit = end
+                if self.writeback is not None:
+                    limit = min(end, start + WRITEBACK_WINDOW - self.filling)
+                chunk = data[start:limit]
+                if self.writeback is not None:
+                    self.sleep(len(chunk) / HTTP_WRITE_LIMIT)
+                else:
+                    self.fallback.consume(len(chunk))
+                if self.file.write(chunk) != len(chunk):
+                    raise OSError("Short write to model download cache")
+                start = limit
+                if self.writeback is not None:
+                    self.filling += len(chunk)
+                    if self.filling == WRITEBACK_WINDOW:
+                        self._submit_window()
+        return len(data)
+
+    def finish(self):
+        self._submit_window()
+        if self.pending:
+            self._sync_range(self.pending, SYNC_WAIT)
+            self.pending = None
+
+    def truncate(self, size=None):
+        # The Hub can restart an in-flight attempt if Range was ignored.
+        # Wait for submitted pages before resetting the tracked offsets.
+        self.finish()
+        size = self.file.truncate(size)
+        self.start = self.file.tell()
+        self.filling = 0
+        return size
+
+
+class _QueuedDownloadFile:
+    """Overlap HTTP reads and sequential disk writes with bounded memory.
+
+    A slow write must not pause each socket read. The SDK sees accepted bytes;
+    verification and cache promotion still wait for every write to finish.
+    """
+
+    def __init__(self, sink):
+        self.sink = sink
+        self.position = sink.tell()
+        self.pending = deque()
+        self.pending_bytes = 0
+        self.writer = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="model-writer"
+        )
+
+    def __getattr__(self, name):
+        return getattr(self.sink, name)
+
+    def _complete_one(self):
+        size, future = self.pending.popleft()
+        self.pending_bytes -= size
+        future.result()
+
+    def _drain(self):
+        while self.pending:
+            self._complete_one()
+
+    def write(self, data):
+        for offset in range(0, len(data), WRITE_CHUNK):
+            chunk = bytes(data[offset : offset + WRITE_CHUNK])
+            while self.pending and (
+                self.pending[0][1].done()
+                or self.pending_bytes + len(chunk) > DOWNLOAD_LOOKAHEAD
+            ):
+                self._complete_one()
+            self.pending.append(
+                (len(chunk), self.writer.submit(self.sink.write, chunk))
+            )
+            self.pending_bytes += len(chunk)
+            self.position += len(chunk)
+        return len(data)
+
+    def tell(self):
+        return self.position
+
+    def seek(self, *args):
+        self._drain()
+        self.position = self.sink.seek(*args)
+        return self.position
+
+    def truncate(self, size=None):
+        self._drain()
+        result = self.sink.truncate(size)
+        self.position = self.sink.tell()
+        return result
+
+    def finish(self):
+        self._drain()
+        self.sink.finish()
+
+    def close_writer(self):
+        self.writer.shutdown(wait=True, cancel_futures=True)
+
+
+def _configure_linux_transfer(max_file_size, *, child_group=False):
+    from huggingface_hub import constants, file_download
+
+    # Native Xet bypasses the HTTP pacer. Keep it only when the size is
+    # unknown or outside the Hub client's ordinary HTTP download limit.
+    if max_file_size is not None and max_file_size <= constants.MAX_HTTP_DOWNLOAD_SIZE:
+        constants.HF_HUB_DISABLE_XET = True
+    else:
+        os.environ.update(
+            HF_XET_HIGH_PERFORMANCE="0",
+            HF_XET_FIXED_DOWNLOAD_CONCURRENCY="1",
+            HF_XET_DATA_MAX_CONCURRENT_FILE_DOWNLOADS="1",
+            HF_XET_RECONSTRUCT_WRITE_SEQUENTIALLY="1",
+            HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE="64mb",
+            HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_PERFILE_SIZE="16mb",
+            HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT="128mb",
+            HF_XET_RECONSTRUCTION_MIN_PREFETCH_BUFFER="64mb",
+        )
+    constants.DOWNLOAD_CHUNK_SIZE = WRITE_CHUNK
+    http_get = file_download.http_get
+    writeback = _range_writeback()
+
+    def bounded_http_get(url, temp_file, **options):
+        # Some Hub versions retry by recursively calling http_get with the
+        # same sink. Preserve its outstanding write window and offset.
+        if isinstance(temp_file, (_BoundedDownloadFile, _QueuedDownloadFile)):
+            return http_get(url, temp_file, **options)
+        sink = _BoundedDownloadFile(
+            temp_file, writeback, _DownloadPacer(_io_full_total)
+        )
+        size = options.get("expected_size")
+        read_ahead = None
+        if size is not None and size >= QUEUED_MIN_FILE:
+            # Buffered, bounded writeback lets the filesystem coalesce
+            # writes. Direct appends can serialize allocation and NVMe
+            # write completion on encrypted filesystems.
+            read_ahead = sink = _QueuedDownloadFile(sink)
+        try:
+            received = None
+            if child_group and read_ahead is not None:
+                received = curl_transport.get_file(
+                    url,
+                    sink,
+                    options,
+                    hub_origin=constants.ENDPOINT,
+                    rate=HTTP_WRITE_LIMIT,
+                    chunk_size=WRITE_CHUNK,
+                )
+            if received != size or received is None:
+                if received:
+                    options = {**options, "resume_size": received}
+                http_get(url, sink, **options)
+            sink.finish()
+        finally:
+            if read_ahead is not None:
+                read_ahead.close_writer()
+
+    file_download.http_get = bounded_http_get
 
 
 def _download_child(pipe, method, options):
+    child_group = False
+    if sys.platform.startswith("linux"):
+        try:
+            os.setsid()
+            child_group = True
+        except OSError:
+            pass  # No curl children unless cancellation can reap the group.
     parent = mp.parent_process()
     wire_lock = threading.Lock()
     # tqdm's default process-shared lock allocates a named semaphore. This
@@ -30,6 +347,8 @@ def _download_child(pipe, method, options):
     def watch_parent():
         if parent is not None:
             parent.join()
+            if child_group:
+                os.killpg(os.getpid(), signal.SIGKILL)
             os._exit(1)  # A killed daemon must not leave transfers behind.
 
     threading.Thread(target=watch_parent, daemon=True).start()
@@ -58,6 +377,14 @@ def _download_child(pipe, method, options):
             return result
 
     try:
+        from huggingface_hub import hf_hub_download, snapshot_download
+
+        options = dict(options)
+        max_file_size = options.pop("_menagerie_max_file_size", None)
+        if sys.platform.startswith("linux"):
+            _configure_linux_transfer(max_file_size, child_group=child_group)
+            if method == "snapshot":
+                options = {**options, "max_workers": 1}
         transfer = {"file": hf_hub_download, "snapshot": snapshot_download}[method]
         send(("done", transfer(**options, tqdm_class=Progress)))
     except Exception as exc:
@@ -66,6 +393,30 @@ def _download_child(pipe, method, options):
         send(("error", str(exc)[:1500]))
     finally:
         pipe.close()
+
+
+def _io_full_total():
+    # Linux PSI is observational. No scheduler, priority or kernel settings
+    # are changed. Unavailable PSI (including Windows) is not interpreted as
+    # pressure; dashboard isolation and manual cancellation still apply.
+    try:
+        for line in Path("/proc/pressure/io").read_text().splitlines():
+            if line.startswith("full "):
+                return int(line.split("total=", 1)[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _stop_transfer(process, *, force=False):
+    if sys.platform.startswith("linux"):
+        try:
+            if os.getpgid(process.pid) == process.pid:
+                os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+                return
+        except ProcessLookupError:
+            return
+    (process.kill if force else process.terminate)()
 
 
 async def run_transfer(method, options, report, *, target=_download_child):
@@ -107,7 +458,7 @@ async def run_transfer(method, options, report, *, target=_download_child):
     finally:
         read.close()
         if process.is_alive():
-            process.terminate()
+            _stop_transfer(process)
             # A slow teardown must not block the dashboard event loop.
             deadline = asyncio.get_running_loop().time() + 0.2
             try:
@@ -118,7 +469,7 @@ async def run_transfer(method, options, report, *, target=_download_child):
                     await asyncio.sleep(min(remaining, 0.05))
             finally:
                 if process.is_alive():
-                    process.kill()
+                    _stop_transfer(process, force=True)
             while process.is_alive():
                 await asyncio.sleep(0.05)
         process.join()

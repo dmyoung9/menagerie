@@ -18,6 +18,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -47,6 +48,7 @@ from . import apply_ops as aops
 from . import queued_apply as qa
 from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
+from .dashboard_reads import DashboardReads
 from .jobs import Jobs
 from .manager import ACTIVE, Conflict, Manager, redact
 from .schema import (
@@ -223,6 +225,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
+
+    reads = DashboardReads()
 
     def deployment_rows(units=None, settings=None, totals=None):
         if units is None:
@@ -462,11 +466,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 return max(matching, key=lambda sample: sample["ts"])
         return None
 
-    @app.get("/api/status")
-    async def status():
-        # A store lock must not take the health endpoint down: fall back to
-        # defaults so /api/status keeps answering and can still report
-        # collector degradation.
+    def load_status():
         try:
             settings = manager.settings()
         except Exception:
@@ -476,6 +476,19 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             throughput = latest_request_throughput(store)
         units = deployment_sets.units(store)
         totals = store.request_totals()
+        return (
+            settings,
+            throughput,
+            deployment_rows(units, settings, totals),
+            serving_rows(units, settings, totals),
+        )
+
+    @app.get("/api/status")
+    async def status(response: Response):
+        state, stale = await reads.get("status", load_status)
+        settings, throughput, deployed, serving = state
+        if stale:
+            response.headers["X-Menagerie-Stale"] = "1"
         ranked_samples = active_throughput_samples()
         live_by_model = {}
         for samples in ranked_samples:
@@ -490,10 +503,11 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 "instance_id"
             ),
             "csrf_token": csrf,
-            "host": host_view(manager, settings.get("sample_seconds", 2)),
+            "host": host_view(manager, settings.get("sample_seconds", 2))
+            | ({"stale": True} if stale else {}),
             "collector": manager.collector,
-            "deployments": deployment_rows(units, settings, totals),
-            "serving_deployments": serving_rows(units, settings, totals),
+            "deployments": deployed,
+            "serving_deployments": serving,
             "queue": manager.waiting,
             "settings": settings,
             "gateway": "/v1",
@@ -613,8 +627,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         "downloaded_files": "downloaded_file",
     }
 
-    @app.get("/api/registry/{kind}")
-    async def registry(kind: str):
+    def load_registry(kind):
         if kind not in kinds:
             raise HTTPException(404)
         if kind == "deployments":
@@ -636,6 +649,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 for r in _model_rows()
             ]
         return store.list(kinds[kind])
+
+    @app.get("/api/registry/{kind}")
+    async def registry(kind: str, response: Response):
+        if kind not in kinds:
+            raise HTTPException(404)
+        data, stale = await reads.get("registry:" + kind, lambda: load_registry(kind))
+        if stale:
+            response.headers["X-Menagerie-Stale"] = "1"
+        return jobs.dashboard_jobs(data, stale) if kind == "jobs" else data
 
     @app.get("/api/models")
     async def models():
@@ -2137,7 +2159,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     @app.get("/api/events")
     async def events(after: int = 0):
-        return store.events(after)
+        return await asyncio.to_thread(store.events, after)
 
     @app.get("/api/events/stream")
     async def stream_events(request: Request, after: int = 0):
@@ -2149,16 +2171,13 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         async def generate():
             cursor = after
             while not manager.stopping and not await request.is_disconnected():
-                try:
-                    sample_seconds = manager.settings()["sample_seconds"]
-                except Exception:
-                    sample_seconds = 2
+                sample_seconds = manager.sample_interval
                 # Emit telemetry before touching the store so a locked registry
                 # still delivers a fresh (possibly stale-flagged) snapshot and
                 # does not kill the stream.
                 yield f"event: telemetry\ndata: {encode(host_view(manager, sample_seconds))}\n\n"
                 try:
-                    for event in store.events(cursor):
+                    for event in await asyncio.to_thread(store.events, cursor):
                         cursor = event["seq"]
                         yield f"id: {cursor}\nevent: operation\ndata: {encode(event)}\n\n"
                 except Exception:
@@ -2565,8 +2584,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "content": await jobs.hf_readme(repo, revision),
         }
 
-    def submit_model_download(repo, filename, selection, **context):
-        return jobs.submit(
+    async def submit_model_download(repo, filename, selection, **context):
+        return await jobs.submit_download(
             f"Download {repo} · {filename}",
             lambda job: jobs.download(
                 job,
@@ -2590,18 +2609,18 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             selection["projector"] = body.projector
         if body.draft:
             selection["draft"] = body.draft
-        return submit_model_download(body.repo, body.filename, selection)
+        return await submit_model_download(body.repo, body.filename, selection)
 
     @app.post("/api/downloads/{ident}/stop")
     async def stop_download(ident: str):
         try:
-            return jobs.stop_download(ident)
+            return await jobs.cancel_download(ident)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 
     @app.post("/api/downloads/{ident}/retry")
     async def retry_download(ident: str):
-        original = store.get("job", ident)
+        original = await asyncio.to_thread(store.get, "job", ident)
         selection = original.get("download_selection") or {}
         if (
             original.get("operation") != "download"
@@ -2613,12 +2632,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             )
         ):
             raise HTTPException(409, "This download cannot be retried from history")
-        # No awaits between checking history and submitting: repeat clicks
-        # (including from another tab) reuse the same retry job.
-        for row in store.list("job"):
-            if row.get("retry_of") == ident:
-                return row
-        return submit_model_download(
+        return await submit_model_download(
             original["repo"], original["filename"], selection, retry_of=ident
         )
 
@@ -2656,7 +2670,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 400,
                 "revision must be the resolved 40-character sha from /api/downloads/manifest",
             )
-        return jobs.submit(
+        return await jobs.submit_download(
             "Download files from " + body["repo"],
             lambda job: jobs.download_files(
                 job,
