@@ -950,10 +950,13 @@ export function RepositoryPage({
                             ) : (
                               <span className="flex items-center gap-1.5">
                                 <span
-                                  className="w-3.5 shrink-0"
+                                  className="inline-flex shrink-0 items-center gap-1.5"
                                   aria-hidden="true"
-                                />
-                                <FileTreeIcon />
+                                  data-stack-hide-decoration
+                                >
+                                  <span className="w-3.5" />
+                                  <FileTreeIcon />
+                                </span>
                                 <strong
                                   className="min-w-0 [overflow-wrap:anywhere]"
                                   title={node.path}
@@ -1021,10 +1024,13 @@ export function RepositoryPage({
                               >
                                 <span className="flex items-center gap-1.5">
                                   <span
-                                    className="w-3.5 shrink-0"
+                                    className="inline-flex shrink-0 items-center gap-1.5"
                                     aria-hidden="true"
-                                  />
-                                  <FileTreeIcon />
+                                    data-stack-hide-decoration
+                                  >
+                                    <span className="w-3.5" />
+                                    <FileTreeIcon />
+                                  </span>
                                   <span
                                     className="min-w-0 [overflow-wrap:anywhere]"
                                     title={f.name}

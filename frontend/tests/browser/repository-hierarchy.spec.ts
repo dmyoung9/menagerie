@@ -108,7 +108,13 @@ test('phone Files keeps names readable and row actions inside the viewport', asy
   const actionBox = (await download.boundingBox())!;
   expect(nameBox.width).toBeGreaterThan(75);
   expect(nameBox.height).toBeLessThan(26);
-  expect(chipBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height);
+  const rowBox = (await row.boundingBox())!;
+  expect(chipBox.y - (nameBox.y + nameBox.height)).toBeGreaterThanOrEqual(4);
+  expect(Math.abs(chipBox.x - nameBox.x)).toBeLessThan(1);
+  expect(nameBox.y - rowBox.y).toBeGreaterThanOrEqual(10);
+  expect(
+    rowBox.y + rowBox.height - (chipBox.y + chipBox.height),
+  ).toBeGreaterThanOrEqual(10);
   expect(actionBox.x + actionBox.width).toBeLessThan(360);
   expect(actionBox.width).toBeGreaterThanOrEqual(44);
   expect(await table.evaluate((e) => e.parentElement!.scrollWidth)).toBe(
