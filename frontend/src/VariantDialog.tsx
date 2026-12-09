@@ -33,6 +33,7 @@ import { catalogFiles, catalogRevision, catalogModel } from './contracts';
 type Props = {
   source: 'hf';
   starter?: { revision: string; file: string };
+  pinnedRevision?: string;
   host: HostSnapshot;
   settings?: Pick<HostSettings, 'gpu_headroom_mib' | 'sample_seconds'>;
   name: string;
@@ -51,10 +52,13 @@ export function VariantDialog({
   queued,
   openModel,
   starter,
+  pinnedRevision,
 }: Props) {
   const [data, setData] = useState<CatalogFiles | null>(null),
     [refs, setRefs] = useState<CatalogRevision[]>([]),
-    [revision, setRevision] = useState(starter?.revision ?? 'main');
+    [revision, setRevision] = useState(
+      starter?.revision ?? pinnedRevision ?? 'main',
+    );
   const [exact, setExact] = useState(''),
     [filter, setFilter] = useState(''),
     [limit, setLimit] = useState(8),
@@ -254,6 +258,11 @@ export function VariantDialog({
               {starter && (
                 <NativeSelectOption value={starter.revision}>
                   Checked version · {starter.revision.slice(0, 7)}
+                </NativeSelectOption>
+              )}
+              {pinnedRevision && pinnedRevision !== starter?.revision && (
+                <NativeSelectOption value={pinnedRevision}>
+                  Linked commit · {pinnedRevision.slice(0, 7)}
                 </NativeSelectOption>
               )}
               {!refs.some((r) => r.name === 'main') && (

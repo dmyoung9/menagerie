@@ -25,6 +25,8 @@ import { catalogModel } from './contracts';
 import { go, repoPath } from '@/navigation';
 const HF_MODEL_URL =
   /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/i;
+const HF_PINNED_MODEL_URL =
+  /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)\/(?:tree|blob|resolve|commit)\/([a-f0-9]{40})(?=[/?#]|$)/i;
 const PAGE_SIZE = 24;
 const MAX_OFFSET = 240;
 
@@ -53,8 +55,10 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
   } = catalog;
   const [model, setModel] = useState<string | null>(null);
   const [starter, setStarter] = useState<StarterChoice>();
-  function openModel(repo: string, choice?: StarterChoice) {
+  const [pinnedRevision, setPinnedRevision] = useState<string>();
+  function openModel(repo: string, choice?: StarterChoice, revision?: string) {
     setStarter(choice);
+    setPinnedRevision(revision);
     setModel(repo);
   }
   const rows = results?.rows ?? [];
@@ -66,6 +70,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
   let hf = new URL('https://huggingface.co/models');
   const resultQuery = results?.query ?? query.trim();
   const repoLink = resultQuery.match(HF_MODEL_URL);
+  const pinnedLink = results?.query.match(HF_PINNED_MODEL_URL);
   const label = repoLink?.[1] ?? resultQuery;
   if (repoLink) hf = new URL(repoLink[1], 'https://huggingface.co');
   if (resultQuery && !repoLink) hf.searchParams.set('search', resultQuery);
@@ -252,6 +257,10 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
       <div className="catalog-grid">
         {rows.map((row) => {
           const name = row.id;
+          const revision =
+            pinnedLink?.[1].toLowerCase() === name.toLowerCase()
+              ? pinnedLink[2].toLowerCase()
+              : undefined;
           const tags: string[] = row.tags || [];
           const formats = [
             'GGUF',
@@ -306,6 +315,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
                   onClick={() =>
                     go(
                       repoPath(name, {
+                        revision,
                         returnTo: 'models/discover',
                         view: 'about',
                       }),
@@ -317,7 +327,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
                 <Button
                   variant="outline"
                   type="button"
-                  onClick={() => openModel(name)}
+                  onClick={() => openModel(name, undefined, revision)}
                 >
                   Choose variant
                 </Button>
@@ -348,6 +358,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
           queued={queued}
           openModel={openModel}
           starter={starter?.repo === model ? starter : undefined}
+          pinnedRevision={pinnedRevision}
         />
       )}
     </section>
