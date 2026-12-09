@@ -1503,6 +1503,7 @@ export default function App() {
                       jobs={jobs}
                       events={events}
                       deployments={deployments}
+                      refreshJobs={() => void refreshSlices(['jobs'])}
                     />
                   )}
                   {page === 'settings' && (
@@ -1542,38 +1543,43 @@ export default function App() {
               )}
             </>
           )}
-          {busyJobs.length > 0 && (
-            <div
-              className="operation-notifications"
-              aria-label="Operations running"
-            >
-              {busyJobs.slice(0, 3).map((job) => (
-                <a
-                  key={job.id}
-                  className="operation-indicator"
-                  href={
-                    job.operation === 'download' ||
-                    job.operation === 'download_files'
-                      ? '#/models/downloads'
-                      : '#/activity/events'
-                  }
-                >
-                  <div className="flex min-w-0 items-center justify-between gap-2">
-                    <strong className="min-w-0 truncate" title={job.name}>
-                      {job.name}
-                    </strong>
-                    <ArrowUpRight size={14} className="shrink-0" aria-hidden />
-                  </div>
-                  <OperationProgress job={job} compact />
-                </a>
-              ))}
-              {busyJobs.length > 3 && (
-                <a href="#/activity/events" className="operation-indicator">
-                  {busyJobs.length - 3} more in Activity
-                </a>
-              )}
-            </div>
-          )}
+          {busyJobs.length > 0 &&
+            !(page === 'activity' && activityTab === 'Events') && (
+              <div
+                className="operation-notifications"
+                aria-label="Operations running"
+              >
+                {busyJobs.slice(0, 3).map((job) => (
+                  <a
+                    key={job.id}
+                    className="operation-indicator"
+                    href={
+                      job.operation === 'download' ||
+                      job.operation === 'download_files'
+                        ? '#/models/downloads'
+                        : '#/activity/events'
+                    }
+                  >
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <strong className="min-w-0 truncate" title={job.name}>
+                        {job.name}
+                      </strong>
+                      <ArrowUpRight
+                        size={14}
+                        className="shrink-0"
+                        aria-hidden
+                      />
+                    </div>
+                    <OperationProgress job={job} compact />
+                  </a>
+                ))}
+                {busyJobs.length > 3 && (
+                  <a href="#/activity/events" className="operation-indicator">
+                    {busyJobs.length - 3} more in Activity
+                  </a>
+                )}
+              </div>
+            )}
         </div>
       </SidebarInset>
       {modal?.type === 'launch' && (

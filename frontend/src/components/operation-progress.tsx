@@ -6,9 +6,11 @@ import type { Job } from '@/types';
 export function OperationProgress({
   job,
   compact = false,
+  showTransferRate = !compact,
 }: {
   job: Job;
   compact?: boolean;
+  showTransferRate?: boolean;
 }) {
   if (job.error) return <p className="error-text">{job.error}</p>;
   if (!['QUEUED', 'RUNNING', 'STOPPING'].includes(job.state))
@@ -51,7 +53,7 @@ export function OperationProgress({
         aria-valuetext={fraction ?? phase}
         value={percent}
       />
-      {!compact && transfer && (
+      {showTransferRate && transfer && (
         <span className="text-muted-foreground tabular-nums">
           {transfer.rate === null
             ? 'Estimating time remaining…'

@@ -50,6 +50,7 @@ import { ResourceHistory } from '@/components/resource-history';
 import { InstalledVariants } from '@/components/installed-variants';
 import { CapabilityBadges } from '@/components/capability-badges';
 import { EventFeed } from '@/components/event-feed';
+import { ActivityTimeline } from '@/components/activity-timeline';
 import { DeploymentConfiguration } from '@/components/deployment-configuration';
 import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
@@ -1295,11 +1296,13 @@ export function ActivityPage({
   jobs,
   events,
   deployments,
+  refreshJobs,
 }: {
   tab: string;
   jobs: Job[];
   events: OperationEvent[];
   deployments: Deployment[];
+  refreshJobs: () => void;
 }) {
   return (
     <>
@@ -1309,15 +1312,12 @@ export function ActivityPage({
         onChange={(t) => go('activity/' + t.toLowerCase())}
       />
       {tab === 'Events' && (
-        <Card className="mb-5 min-w-0 gap-0 p-0">
-          <CardContent className="p-0">
-            <ActivityFeed
-              events={events}
-              deployments={deployments}
-              jobs={jobs}
-            />
-          </CardContent>
-        </Card>
+        <ActivityTimeline
+          events={events}
+          deployments={deployments}
+          jobs={jobs}
+          refresh={refreshJobs}
+        />
       )}
       {tab === 'Requests' && <RequestHistory deployments={deployments} />}
     </>
