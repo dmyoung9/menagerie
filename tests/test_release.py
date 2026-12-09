@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 
 from controlplane.telemetry import gpu_process_usage
-from scripts.prepare_release import stage_assets, validate_version, write_linux_bundle
+from scripts.prepare_release import (
+    prepare,
+    stage_assets,
+    validate_version,
+    write_linux_bundle,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -110,6 +115,20 @@ def test_release_bundle_is_deterministic_and_staging_is_allowlisted(tmp_path):
     (dist / "windows" / setup).unlink()
     with pytest.raises(ValueError, match="missing or empty"):
         stage_assets(dist, tmp_path / "missing", version, image)
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="requires uv export")
+def test_prepared_linux_bundle_does_not_embed_output_directory(tmp_path):
+    version = validate_version(ROOT)
+    bundles = []
+    for name in ("first-build", "another-build"):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / f"menagerie-{version}-py3-none-any.whl").write_bytes(b"wheel")
+        (directory / f"menagerie-{version}.tar.gz").write_bytes(b"source")
+        prepare(ROOT, directory)
+        bundles.append((directory / f"menagerie-{version}-linux.tar.gz").read_bytes())
+    assert bundles[0] == bundles[1]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux release installer")

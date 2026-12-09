@@ -113,6 +113,7 @@ def prepare(root: Path, directory: Path, tag: str | None = None):
             "--no-dev",
             "--no-emit-project",
             "--no-hashes",
+            "--no-header",  # The generated command includes the output path.
             "--output-file",
             str(requirements.resolve()),
         ],
