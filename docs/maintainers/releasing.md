@@ -61,7 +61,7 @@ acceleration and telemetry distinguished. An image build and synthetic network/
 persistence checks are not evidence of actual GPU serving.
 
 Windows build success likewise does not establish native GPU support. Before
-claiming Windows 11 / RTX 5060 acceptance, record first-model onboarding,
+claiming Windows 11 GPU compatibility, record first-model onboarding,
 inference, streaming, cancellation, clean shutdown and upgrade/state preservation
 on that target. Record actual browser/SmartScreen/Defender/firewall prompts from
 a fresh download, not assumed prompts from CI. Keep application, runtime, CUDA

@@ -1,6 +1,6 @@
 # Contributor guide
 
-For installation and daily use, start with the [README](../README.md).
+For installation and daily use, start with the [README](../../README.md).
 This page describes source development; [testing](testing.md) defines isolation
 and opt-in checks, and [release validation](release-validation.md) defines release gates.
 
@@ -278,7 +278,7 @@ catalog contracts must remain compatible; a plugin disk update does not reload
 a running client server.
 
 Version alignment, release artifacts and tag-triggered publication are described
-in [releasing](releasing.md). Container deployment is documented in [Unraid](unraid.md).
+in [releasing](releasing.md). Container deployment is documented in [Unraid](../unraid.md).
 
 ## Native Windows packaging (contributors)
 

@@ -1,138 +1,35 @@
-# Editing deployments
+# Create or edit a deployment
 
-Start with **Deploy model** on Deployments or an installed model. The same form
-opens with the selected weights prefilled. Deployments lists configured models;
-Enabled and Disabled refer to each model's client availability, not its pool.
-**Load model** opens launch review for that model. Saving or visiting setup never
-installs an engine, runs inference, or starts a runtime by itself.
+A deployment is a saved way to run one model. It keeps the engine, settings,
+and the model ID that other apps use.
 
-Setup reuses a compatible, enabled, unloaded runtime with no pending changes.
-When eligible runtimes use the same engine, device, and policy, setup prefers
-the one already serving the most configured models. If the options differ in
-those settings, choose a runtime in **Runtime settings**. If a compatible runtime
-is already running and none are available to reuse, setup asks before creating
-a separate runtime. You can unload the existing runtime first to reuse it.
-The form never stops a running runtime. A new runtime is created atomically with
-the model when you save. Multiple installed engines require an explicit choice
-for a separate runtime. A suggested port avoids
-registered pool ports, but actual availability is checked during launch review.
-No suggestion establishes model fit or hardware compatibility.
+## Create a deployment
 
-## Creating a pool
+1. Open an installed model and select **Deploy model**. You can also start from
+   **Deployments** and choose an installed model there.
+2. Check the name, model, and engine. Open **Customize deployment** if you need
+   to change settings such as context length or choose a companion file.
+3. Select **Deploy model** to save. Saving does not start the engine. To try the
+   model now, select **Load model**, review the launch, and wait for **Ready**.
+   An enabled on-demand model can also load when its first request arrives.
+4. Use **Connect this model** to get its API settings, or test it from the
+   [first-response checklist](first-model.md).
 
-Pool management is optional: expand **Advanced: runtime pools** on Deployments,
-then choose **New pool**. A pool is the serving unit: one installed native
-runtime, one device, and one shared serving port. The wizard fields are:
+Clear **Available to clients** during setup if you want to save without
+advertising the model. Disabling an existing model keeps its settings and does
+not delete its files or stop the whole runtime pool.
 
-- **Name** — the pool's display name.
-- **Shared installed engine** — the runtime installation every member will route through.
-  Only compatible pool-ready engines are offered.
-- **Shared device** — the GPU (or CPU) placement every member uses.
-- **Serving port** — the single private port the pool's router listens on. Menagerie
-  reserves 8001 and 8017.
+## Edit a deployment
 
-**Create pool** saves the empty pool. No members are created yet; models join through
-**Deploy model**. Add from the pool itself when you need to target that particular runtime.
+Open the deployment's **Configuration** to change its settings. A change to
+engine settings is not active until you apply it. If the runtime is busy, prefer
+**Apply and Reload when Idle**. **Apply and Reload Now** interrupts requests
+after you confirm. Reloading affects every model in the same runtime pool and
+clears cached context. Wait for the reload to finish before testing the change.
 
-## Setting up a model
+If the reload fails, read the error and check whether Menagerie restored the
+previous configuration. The draft stays available for retry. Review or discard
+unsaved changes before leaving; a page reload does not preserve an open editor.
 
-**Deploy model** opens one form for an installed model. The name is suggested
-from the model, and the API model ID follows the name unless overridden in
-**Advanced**. Context is entered in tokens per request; leave it blank to use
-the engine default. Common sampling controls are together under **Generation**, with the engine defaults unchanged unless you override them. Select a downloaded or local projector for a multimodal deployment.
-The capability summary is evidence-based, not an inference test.
-
-The form has one **Deploy model** action. **Available to clients** is selected
-by default; clear it to save a disabled deployment. Saving closes the form
-and opens the deployment. **Connect this model** opens the client instructions with the right model ID selected. On-demand deployments do not need to be loaded first. Use **Load model** there for the separate launch
-review. Chat templates, request concurrency, and detailed engine controls are
-under **Advanced**.
-
-## Member settings
-
-Select a member to edit its context, concurrency, cache, GPU placement, and client
-capabilities. A member's editor keeps the member's **own** settings — Identity, Model
-& runtime, Resources & context, Generation, and Diagnostics & raw — and has **no**
-pool-level **Availability** section; loading and client-exposure policy belongs to the
-pool. Switching members keeps unsaved changes in the open editor. Context and memory
-estimates are guidance, not guarantees that a workload will fit. CPU/RAM offload can
-reduce GPU requirements at the cost of performance.
-
-Changing the member's runtime can reset engine-specific settings; review the confirmation
-before continuing. Uncommon runtime options and environment overrides are available in
-Advanced settings. Only use options supported by the selected engine.
-
-## Pool settings
-
-**Edit pool** (from a pool's Actions menu, or the pool's **Configuration** tab) opens a
-pool-settings-only editor. It shows only the settings shared by every member:
-
-- **Name**, **Shared installed engine**, **Shared device**, **Serving port**.
-- **Availability** — loading and client exposure, shared by all members:
-  - **Mode** — On demand, Pinned, or Evictable.
-  - **Priority** — used when deciding which eligible models can make room.
-  - **Idle timeout** — for non-pinned on-demand modes.
-  - **Can unload to make room for another deployment** — eviction consent.
-  - **Enabled for clients** — whether the pool is advertised to clients.
-  - **Advanced availability** — queue timeout and private port.
-- **Lifecycle owner** and **Maximum resident models**.
-
-Pool settings affect every pool member. Resource estimates are per-model advice,
-not individual shares of the pool process allocation. Settings remain editable
-while loaded; applying them uses the reviewed pool-wide reload actions described
-below. Changing the shared engine resets engine-specific options for every member
-and asks for confirmation.
-
-## Per-member enable/disable
-
-The configured-model list offers **Enable** or **Actions → Disable for clients**.
-Advanced pool rows also offer **Enable** / **Disable**, toggling that
-member's client availability via the pool's member enable endpoint. The confirmation
-dialog is titled **Enable {member}?** or **Disable {member}?** and explains the effect:
-"Enable this deployment for clients? It will not load immediately." or "Remove this
-deployment's models from client discovery? Their configuration will be kept."
-Disabling a member keeps its configuration; it is not uninstalled and does not unload
-the pool.
-
-## Chat template override
-
-In the deployment wizard and the member editor, the **Chat template** setting defaults to
-**Inherit model default** (engine default if the model default is Automatic). Choose a
-specific template to override it for that deployment only; the model default and every
-other deployment are untouched. The **Effective:** line shows what will actually run,
-and notes "not available" if the chosen file is missing or failed to download.
-
-## Loading policy
-
-Loading and client-exposure policy is owned by the pool and inherited by its members.
-Native pools use on-demand residency: members load when a client requests them.
-Allowing eviction permits an eligible member
-to unload to make room for other work. Memory accounting is advisory for manual and
-on-demand loading; there is no uncertainty permission or capacity acknowledgment. Manual
-launch review asks for consent to proposed unloads.
-
-## Saving and leaving
-
-Model and shared-pool settings remain editable while running. Unloaded pools offer
-**Apply**; loaded idle pools offer **Apply and Reload**. Busy pools offer
-**Apply and Reload when Idle**, or **Apply and Reload Now** with explicit confirmation
-of request interruption. The old configuration and API ID remain active until application.
-Reload affects the whole pool and loses cached context; models load again on demand.
-Membership changes require unloading first.
-Invalid input prevents saving; a failed save leaves the draft open. A stale revision
-offers **Review changes** without dropping edits.
-
-Queued application waits up to 30 seconds for current requests. New requests for that
-runtime wait within their request queue timeout; other runtimes keep serving. Timeout,
-cancellation, changed consent, or startup failure retain pending edits. Startup failure
-attempts to restore the prior runtime configuration and reports the restoration outcome.
-After a daemon restart, interrupted operations require fresh review; they are not
-silently replayed or reported as applied.
-
-Editors warn before discarding changes. Drafts do not survive a page reload. The setup
-wizard retains its draft during explicit engine and acquisition detours; other editor
-navigation still requires saving or discarding unsaved edits.
-
-Paths entered with **Add from File** refer to files on the Menagerie host, not files
-uploaded from the browser's device. See [operations](operations.md) and [multi-model
-deployments](multi-model-deployments.md).
+See [deployment settings](deployment-configuration.md) and
+[serve multiple models](multi-model-deployments.md).

@@ -1,7 +1,7 @@
 # Frontend design system
 
 Contributor reference for components, styling, and accessibility. For daily use,
-start with the [user guide](../README.md).
+start with the [user guide](../../README.md).
 
 For canonical measurement units, capacity accounting, and chart selection, see [Data Display and Visualization Standards](data-display-standards.md). This specification complements the component and accessibility rules in this guide.
 
