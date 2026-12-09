@@ -125,7 +125,8 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(0.03)
         self.wfile.write(
             b'data:{"usage":null,"choices":[{"delta":{},"finish_reason":"stop"}],'
-            b'"timings":{"predicted_n":3,"prompt_per_second":200,"predicted_per_second":50}}\n\n'
+            b'"timings":{"predicted_n":3,"prompt_n":2,"cache_n":10,'
+            b'"prompt_per_second":200,"predicted_per_second":50}}\n\n'
             b"data: [DONE]\n\n"
         )
 

@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from controlplane import adapters
-from controlplane.api import create_app
+from controlplane.api import capture_request_counts, create_app
 from controlplane.catalog import normalize
 from controlplane.manager import Conflict, Manager
 from controlplane.store import Store
@@ -304,6 +304,24 @@ async def test_capacity_port_conflict_and_stale_plan(store, tmp_path):
     await m.close()
 
 
+@pytest.mark.parametrize(
+    ("usage", "timings", "expected"),
+    [
+        (None, {"prompt_n": 12, "cache_n": 0}, 12),
+        (None, {"prompt_n": 2, "cache_n": 10}, 12),
+        (None, {"prompt_n": 2}, None),
+        (None, {"prompt_n": True, "cache_n": 10}, None),
+        (None, {"prompt_n": 2, "cache_n": -1}, None),
+        (None, {"prompt_n": 2**31 - 1, "cache_n": 1}, None),
+        ({"prompt_tokens": 0}, {"prompt_n": 2, "cache_n": 10}, 0),
+    ],
+)
+def test_capture_prompt_counts(usage, timings, expected):
+    record = {"prompt_tokens": None, "output_tokens": None}
+    capture_request_counts(record, usage, timings)
+    assert record["prompt_tokens"] == expected
+
+
 async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
     app = create_app(tmp_path / "api")
     store, m = app.state.store, app.state.manager
@@ -336,7 +354,7 @@ async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
             assert plain["output_tokens"] == 2
             assert plain["prompt_tokens"] == 12
             assert stream["output_tokens"] == 3
-            assert stream["prompt_tokens"] is None
+            assert stream["prompt_tokens"] == 12
             assert stream["ttft"] is not None
             with store.connect() as db:
                 now = time.time()

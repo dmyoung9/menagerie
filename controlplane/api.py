@@ -118,22 +118,35 @@ def measured_token_rate(value):
     return None
 
 
+def measured_token_count(value):
+    if type(value) is int and 0 <= value <= 2**31 - 1:
+        return value
+    return None
+
+
 def capture_request_counts(record, usage, final_timings=None):
     if isinstance(usage, dict):
         for field, key in (
             ("prompt_tokens", "prompt_tokens"),
             ("output_tokens", "completion_tokens"),
         ):
-            count = usage.get(key)
-            if type(count) is int and 0 <= count <= 2**31 - 1:
+            count = measured_token_count(usage.get(key))
+            if count is not None:
                 record[field] = count
 
-    # Some llama.cpp streams report the generated count in final timings rather
-    # than in usage. Intermediate timing samples are never a completion total.
-    if record["output_tokens"] is None and isinstance(final_timings, dict):
-        count = final_timings.get("predicted_n")
-        if type(count) is int and 0 <= count <= 2**31 - 1:
-            record["output_tokens"] = count
+    if not isinstance(final_timings, dict):
+        return
+
+    # llama.cpp's prompt_n excludes reused tokens. Require both observed
+    # counters so cached prompts aren't undercounted on older runtimes.
+    if record["prompt_tokens"] is None:
+        processed = measured_token_count(final_timings.get("prompt_n"))
+        cached = measured_token_count(final_timings.get("cache_n"))
+        if processed is not None and cached is not None:
+            record["prompt_tokens"] = measured_token_count(processed + cached)
+
+    if record["output_tokens"] is None:
+        record["output_tokens"] = measured_token_count(final_timings.get("predicted_n"))
 
 
 def capture_request_timings(record, timings):
