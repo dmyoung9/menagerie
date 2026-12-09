@@ -322,6 +322,27 @@ def test_capture_prompt_counts(usage, timings, expected):
     assert record["prompt_tokens"] == expected
 
 
+@pytest.mark.parametrize(
+    ("details", "timings", "expected"),
+    [
+        ({"cached_tokens": 8}, {"cache_n": 10}, 8),
+        ({"cached_tokens": 0}, {"cache_n": 10}, 0),
+        (None, {"cache_n": 10}, 10),
+        ({"cached_tokens": 13}, {}, None),
+        ({"cached_tokens": True}, {}, None),
+        (None, {}, None),
+    ],
+)
+def test_capture_cached_prompt_count(details, timings, expected):
+    record = {"prompt_tokens": None, "output_tokens": None}
+    capture_request_counts(
+        record, {"prompt_tokens": 12, "prompt_tokens_details": details}, timings
+    )
+    assert record["cached_prompt_tokens"] == expected
+    capture_request_counts(record, None)
+    assert record["cached_prompt_tokens"] == expected
+
+
 async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
     app = create_app(tmp_path / "api")
     store, m = app.state.store, app.state.manager
@@ -355,6 +376,8 @@ async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
             assert plain["prompt_tokens"] == 12
             assert stream["output_tokens"] == 3
             assert stream["prompt_tokens"] == 12
+            assert stream["cached_prompt_tokens"] == 10
+            assert plain["cached_prompt_tokens"] is None
             assert stream["ttft"] is not None
             with store.connect() as db:
                 now = time.time()

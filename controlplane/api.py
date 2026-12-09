@@ -134,19 +134,34 @@ def capture_request_counts(record, usage, final_timings=None):
             if count is not None:
                 record[field] = count
 
-    if not isinstance(final_timings, dict):
-        return
+    timings = final_timings if isinstance(final_timings, dict) else {}
+    # llama.cpp splits its prompt count into evaluated and reused tokens.
+    processed = measured_token_count(timings.get("prompt_n"))
+    reused = measured_token_count(timings.get("cache_n"))
+    if record["prompt_tokens"] is None and processed is not None and reused is not None:
+        record["prompt_tokens"] = measured_token_count(processed + reused)
 
-    # llama.cpp's prompt_n excludes reused tokens. Require both observed
-    # counters so cached prompts aren't undercounted on older runtimes.
-    if record["prompt_tokens"] is None:
-        processed = measured_token_count(final_timings.get("prompt_n"))
-        cached = measured_token_count(final_timings.get("cache_n"))
-        if processed is not None and cached is not None:
-            record["prompt_tokens"] = measured_token_count(processed + cached)
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    reported = (
+        measured_token_count(details.get("cached_tokens"))
+        if isinstance(details, dict)
+        else None
+    )
+    total = record["prompt_tokens"]
+    if total is not None:
+        # Standard usage wins over native timings. Keep a prior count when
+        # later stream chunks omit usage, but never keep an inconsistent count.
+        record["cached_prompt_tokens"] = next(
+            (
+                count
+                for count in (reported, reused, record.get("cached_prompt_tokens"))
+                if count is not None and count <= total
+            ),
+            None,
+        )
 
     if record["output_tokens"] is None:
-        record["output_tokens"] = measured_token_count(final_timings.get("predicted_n"))
+        record["output_tokens"] = measured_token_count(timings.get("predicted_n"))
 
 
 def capture_request_timings(record, timings):
@@ -3043,6 +3058,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "error": None,
             "ttft": None,
             "prompt_tokens": None,
+            "cached_prompt_tokens": None,
             "output_tokens": None,
         }
 

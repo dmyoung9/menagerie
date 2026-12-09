@@ -18,6 +18,7 @@ for (const width of [1440, 360]) {
               latency: 0.806,
               ttft: 0.47,
               prompt_tokens: 842,
+              cached_prompt_tokens: 600,
               output_tokens: 42,
             },
           },
@@ -39,6 +40,7 @@ for (const width of [1440, 360]) {
             data: {
               model_alias: 'fixture/main',
               latency: 100,
+              prompt_tokens: 20,
               error: 'Engine stopped',
             },
           },
@@ -50,7 +52,7 @@ for (const width of [1440, 360]) {
     const row = table.getByRole('row').filter({ hasText: 'Complete' });
     await expect(row.getByText('fixture/main')).toBeVisible();
     await expect(
-      row.getByRole('cell', { name: /^(Prompt tokens )?842$/ }),
+      row.getByRole('cell', { name: /^(Prompt tokens )?842 \(600 cached\)$/ }),
     ).toBeVisible();
     await expect(
       row.getByRole('cell', { name: /^(Output tokens )?42$/ }),
@@ -62,6 +64,9 @@ for (const width of [1440, 360]) {
     ).toBeVisible();
     await expect(
       row.getByRole('cell', { name: /Total time: 806 ms/ }),
+    ).toBeVisible();
+    await expect(
+      table.getByRole('cell', { name: /^(Prompt tokens )?20$/ }),
     ).toBeVisible();
     await expect(row.getByText('r-complete')).toHaveCount(0);
     await expect(row.getByText('Details')).toHaveCount(0);
@@ -117,6 +122,8 @@ test('deployment requests omit the redundant model field', async ({
             model_alias: 'fixture/idle',
             ttft: null,
             latency: 0.042,
+            prompt_tokens: 120,
+            cached_prompt_tokens: 0,
             output_tokens: 0,
             error: 'Engine stopped',
           },
@@ -137,7 +144,9 @@ test('deployment requests omit the redundant model field', async ({
   await expect(
     table.getByRole('cell', { name: '0', exact: true }),
   ).toBeVisible();
-  await expect(table.getByText('Not reported', { exact: true })).toBeVisible();
+  await expect(
+    table.getByRole('cell', { name: '120 (0 cached)', exact: true }),
+  ).toBeVisible();
   await table.getByText('Details', { exact: true }).click();
   await expect(table.getByText('Engine stopped')).toBeVisible();
   expect(scoped).toBeGreaterThan(0);

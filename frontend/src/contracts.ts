@@ -876,6 +876,7 @@ export const historyRequest = d.object<T.HistoryRequest>({
     latency: maybeNumber,
     ttft: maybeNumber,
     prompt_tokens: maybeNumber,
+    cached_prompt_tokens: maybeNumber,
     output_tokens: maybeNumber,
     error: maybeString,
   }),

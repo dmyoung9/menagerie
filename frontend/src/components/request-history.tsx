@@ -375,7 +375,10 @@ export function RequestHistory({
                       className="tabular-nums max-lg:p-0 lg:text-right"
                     >
                       <RowLabel>Prompt tokens</RowLabel>
-                      <TokenCount value={row.data.prompt_tokens} />
+                      <TokenCount
+                        value={row.data.prompt_tokens}
+                        cached={row.data.cached_prompt_tokens}
+                      />
                     </TableCell>
                     <TableCell
                       role="cell"
@@ -437,11 +440,26 @@ function RowLabel({ children }: { children: string }) {
   );
 }
 
-function TokenCount({ value }: { value?: number | null }) {
-  return value == null ? (
-    <span className="text-muted-foreground">Not reported</span>
-  ) : (
-    number(value, 0)
+function TokenCount({
+  value,
+  cached,
+}: {
+  value?: number | null;
+  cached?: number | null;
+}) {
+  if (value == null) {
+    return <span className="text-muted-foreground">Not reported</span>;
+  }
+  return (
+    <>
+      {number(value, 0)}
+      {cached != null && cached >= 0 && cached <= value && (
+        <span className="text-muted-foreground">
+          {' '}
+          ({number(cached, 0)} cached)
+        </span>
+      )}
+    </>
   );
 }
 
