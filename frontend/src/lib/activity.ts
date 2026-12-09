@@ -281,13 +281,8 @@ export function activitySections(entries: ActivityEntry[], today = new Date()) {
     string,
     { id: string; title: string; entries: ActivityEntry[] }
   >();
-  const active: ActivityEntry[] = [];
   const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-  for (const entry of entries) {
-    if (activityOutcome(entry) === 'active') {
-      active.push(entry);
-      continue;
-    }
+  for (const entry of [...entries].sort((a, b) => b.ts - a.ts)) {
     const date = new Date(entry.ts * 1000);
     const id = key(date);
     const section = past.get(id) ?? {
@@ -303,18 +298,5 @@ export function activitySections(entries: ActivityEntry[], today = new Date()) {
     section.entries.push(entry);
     past.set(id, section);
   }
-  const startedAt = (entry: ActivityEntry) =>
-    entry.job?.created_at ?? entry.steps[0]?.ts ?? entry.ts;
-  return [
-    ...(active.length
-      ? [
-          {
-            id: 'active',
-            title: 'In progress',
-            entries: active.sort((a, b) => startedAt(b) - startedAt(a)),
-          },
-        ]
-      : []),
-    ...past.values(),
-  ];
+  return [...past.values()];
 }

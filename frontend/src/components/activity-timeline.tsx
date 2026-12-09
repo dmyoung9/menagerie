@@ -1,7 +1,13 @@
-import { ChevronRight } from 'lucide-react';
+import {
+  Activity,
+  Box,
+  ChevronRight,
+  Cpu,
+  Download,
+  Server,
+} from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
   NativeSelect,
   NativeSelectOption,
@@ -17,16 +23,45 @@ import {
   activityTypes,
   type ActivityEntry,
 } from '@/lib/activity';
-import { date, eventText, Status } from '@/ui';
+import { eventText } from '@/ui';
 import type { Deployment, Job, OperationEvent } from '@/types';
 
 const expansionKey = 'menagerie:activity-expanded';
-const tones: Record<keyof typeof activityTypes, string> = {
-  download: 'bg-blue-700 text-white',
-  engine: 'bg-violet-700 text-white',
-  'local-model': 'bg-teal-700 text-white',
-  deployment: 'bg-indigo-700 text-white',
-  system: 'bg-secondary text-secondary-foreground',
+const icons = {
+  download: Download,
+  engine: Cpu,
+  'local-model': Box,
+  deployment: Server,
+  system: Activity,
+} as const;
+const typeFilters = [
+  ['', 'All activity'],
+  ['models', 'Models'],
+  ['engine', 'Engines'],
+  ['deployment', 'Deployments'],
+  ['system', 'System'],
+] as const;
+const shortTime = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+});
+const resultLabels = {
+  active: '',
+  success: 'Done',
+  cancelled: 'Cancelled',
+  failed: 'Needs attention',
+  recorded: '',
+} as const;
+const stateSteps: Record<string, string> = {
+  VALIDATING: 'Validating',
+  QUEUED: 'Queued',
+  STARTING: 'Starting',
+  LOADING: 'Loading',
+  READY: 'Ready',
+  STOPPING: 'Stopping',
+  STOPPED: 'Stopped',
+  FAILED: 'Failed',
+  DEGRADED: 'Degraded',
 };
 
 function initialExpanded() {
@@ -65,7 +100,10 @@ export function ActivityTimeline({
   );
   const visible = entries.filter(
     (entry) =>
-      (!type || activityType(entry) === type) &&
+      (!type ||
+        activityType(entry) === type ||
+        (type === 'models' &&
+          ['download', 'local-model'].includes(activityType(entry)))) &&
       (!outcome || activityOutcome(entry) === outcome),
   );
   const filtersOn = !!(type || outcome);
@@ -85,20 +123,30 @@ export function ActivityTimeline({
 
   return (
     <section aria-label="Activity timeline" className="min-w-0">
-      <div className="flex flex-wrap items-end gap-3 border-b px-4 py-3">
-        <label className="min-w-32 grow space-y-1 sm:grow-0">
-          <span className="text-xs font-medium">Type</span>
-          <NativeSelect value={type} onChange={(e) => setType(e.target.value)}>
-            <NativeSelectOption value="">All types</NativeSelectOption>
-            {Object.entries(activityTypes).map(([key, label]) => (
-              <NativeSelectOption key={key} value={key}>
-                {label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </label>
-        <label className="min-w-32 grow space-y-1 sm:grow-0">
-          <span className="text-xs font-medium">Outcome</span>
+      <p className="mb-4 text-sm text-muted-foreground">
+        What’s running, what finished, and what needs attention.
+      </p>
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <div
+          role="group"
+          aria-label="Activity type"
+          className="flex flex-wrap items-center gap-2"
+        >
+          {typeFilters.map(([id, label]) => (
+            <Button
+              key={id}
+              type="button"
+              size="sm"
+              variant={type === id ? 'default' : 'outline'}
+              aria-pressed={type === id}
+              onClick={() => setType(id)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <label className="min-w-32 grow sm:ms-auto sm:grow-0">
+          <span className="sr-only">Outcome</span>
           <NativeSelect
             value={outcome}
             onChange={(e) => setOutcome(e.target.value)}
@@ -125,8 +173,8 @@ export function ActivityTimeline({
           </Button>
         )}
       </div>
-      <div className="p-4">
-        <div className="event-feed space-y-5">
+      <div className="mb-5">
+        <div className="space-y-5">
           {!visible.length && (
             <p className="text-sm text-muted-foreground">
               {filtersOn
@@ -136,10 +184,8 @@ export function ActivityTimeline({
           )}
           {activitySections(visible).map(({ id, title, entries: rows }) => (
             <section key={id} aria-label={title} className="space-y-2">
-              <h2 className="text-xs font-semibold text-muted-foreground">
-                {title}
-              </h2>
-              <ol className="divide-y rounded-lg border">
+              <h2 className="font-heading text-lg font-semibold">{title}</h2>
+              <ol className="relative space-y-2 before:absolute before:inset-y-4 before:start-[0.875rem] before:w-px before:bg-border sm:before:start-4">
                 {rows.map((entry) => (
                   <TimelineRow
                     key={entry.id}
@@ -174,99 +220,162 @@ function TimelineRow({
 }) {
   const detailsId = useId();
   const type = activityType(entry);
-  const observed = entry.steps.filter((step) => step.kind !== 'job');
-  const detail = entry.detail !== entry.job?.error ? entry.detail : undefined;
-  const hasDetails = observed.length > 0 || (!!entry.job && !!detail);
+  const Icon = icons[type];
+  const outcome = activityOutcome(entry);
+  const observed = entry.steps.filter(
+    (step) =>
+      step.kind === 'state' || (entry.steps.length > 1 && step.kind !== 'job'),
+  );
+  const problem =
+    entry.job?.error || (outcome === 'failed' ? entry.detail : undefined);
+  const note = !problem && !entry.job ? entry.detail : undefined;
+  const hasDetails = observed.length > 0 || !!problem;
+  const summary = resultLabels[outcome];
+  const active = outcome === 'active';
+  // Prefer the recorded run link over the generic destination, without
+  // swallowing separately named actions.
+  const links = new Map<string, ActivityEntry['links'][number]>();
+  for (const link of entry.links) {
+    const previous = links.get(link.label);
+    if (
+      !previous ||
+      (!previous.href.includes('run=') && link.href.includes('run='))
+    )
+      links.set(link.label, link);
+  }
   return (
-    <li className="min-w-0 space-y-3 px-3 py-3 sm:px-4">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Badge className={tones[type]}>{activityTypes[type]}</Badge>
-        <Status value={entry.state === 'FAILED' ? 'Errored' : entry.state} />
-        <time
-          className="ml-auto text-xs text-muted-foreground tabular-nums"
-          dateTime={new Date(entry.ts * 1000).toISOString()}
-        >
-          {date(entry.ts)}
-        </time>
-      </div>
-      <div className="min-w-0">
-        <h3 className="font-medium [overflow-wrap:anywhere]">{entry.title}</h3>
-        {entry.job ? (
-          <OperationProgress job={entry.job} />
-        ) : entry.detail ? (
-          <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-            {entry.detail}
-          </p>
+    <li className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3">
+      <span
+        title={activityTypes[type]}
+        className={`relative mt-2 grid size-7 place-items-center rounded-md sm:size-8 ${active ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground'}`}
+      >
+        <Icon className="size-4" aria-hidden="true" />
+        <span className="sr-only">{activityTypes[type]}</span>
+      </span>
+      <div className="min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <h3 className="min-w-0 font-heading text-sm font-semibold [overflow-wrap:anywhere] sm:text-base">
+            {entry.title}
+          </h3>
+          <span className="ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+            <time dateTime={new Date(entry.ts * 1000).toISOString()}>
+              {shortTime.format(entry.ts * 1000)}
+            </time>
+            {summary && (
+              <span
+                className={
+                  outcome === 'failed' ? 'text-destructive' : undefined
+                }
+              >
+                · {summary}
+              </span>
+            )}
+          </span>
+        </div>
+        {active && entry.job ? (
+          <OperationProgress job={entry.job} compact />
         ) : null}
+        {!active &&
+          entry.job?.progress &&
+          !problem &&
+          !['Complete', 'Done'].includes(entry.job.progress) && (
+            <p className="text-muted-foreground [overflow-wrap:anywhere]">
+              {entry.job.progress}
+            </p>
+          )}
+        {note && (
+          <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
+            {note}
+          </p>
+        )}
+        {hasDetails && (
+          <div
+            id={detailsId}
+            hidden={!open}
+            className="mt-2 min-w-0 space-y-2 border-t pt-2"
+          >
+            {problem && (
+              <p className="text-destructive [overflow-wrap:anywhere]">
+                {problem}
+              </p>
+            )}
+            {observed.length > 0 && (
+              <ol
+                aria-label="Observed steps"
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground"
+              >
+                {observed.map((step, index) => {
+                  const state = step.data?.to;
+                  const label =
+                    step.kind === 'state' && typeof state === 'string'
+                      ? stateSteps[state] || eventText(step, deployments)
+                      : eventText(step, deployments);
+                  const current = active && index === observed.length - 1;
+                  return (
+                    <li
+                      key={step.seq}
+                      aria-current={current ? 'step' : undefined}
+                      className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'text-primary' : ''}`}
+                    >
+                      <span
+                        className="size-1.5 shrink-0 self-center rounded-full bg-current"
+                        aria-hidden="true"
+                      />
+                      <span className="[overflow-wrap:anywhere]">{label}</span>
+                      <time
+                        className="sr-only"
+                        dateTime={new Date(step.ts * 1000).toISOString()}
+                      >
+                        {shortTime.format(step.ts * 1000)}
+                      </time>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+        )}
+        {(hasDetails || entry.job || links.size > 0) && (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 empty:hidden">
+            {hasDetails && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className={`-ms-2 ${problem ? 'text-destructive' : 'text-primary'}`}
+                aria-controls={detailsId}
+                aria-expanded={open}
+                onClick={toggle}
+              >
+                <ChevronRight
+                  className={open ? 'rotate-90' : undefined}
+                  aria-hidden="true"
+                />
+                {open
+                  ? observed.length
+                    ? 'Hide steps'
+                    : 'Hide error'
+                  : problem
+                    ? 'View error'
+                    : 'Show steps'}
+              </Button>
+            )}
+            {entry.job && <DownloadStop job={entry.job} refresh={refresh} />}
+            {[...links.values()].map((link) => (
+              <a
+                key={link.label}
+                className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+                href={link.href}
+              >
+                {link.label === 'Downloads' &&
+                ['FAILED', 'CANCELLED'].includes(entry.state)
+                  ? 'Review download'
+                  : link.label}
+              </a>
+            ))}
+          </div>
+        )}
       </div>
-      {(hasDetails || entry.job || entry.links.length > 0) && (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {hasDetails && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-controls={detailsId}
-              aria-expanded={open}
-              onClick={toggle}
-            >
-              <ChevronRight
-                className={open ? 'rotate-90' : undefined}
-                aria-hidden="true"
-              />
-              {open
-                ? 'Hide details'
-                : observed.length > 0
-                  ? `Show steps (${observed.length})`
-                  : 'Show details'}
-            </Button>
-          )}
-          {entry.job && <DownloadStop job={entry.job} refresh={refresh} />}
-          {entry.links.map((link) => (
-            <a
-              key={link.href}
-              className={buttonVariants({ variant: 'outline', size: 'sm' })}
-              href={link.href}
-            >
-              {link.label === 'Downloads' &&
-              ['FAILED', 'CANCELLED'].includes(entry.state)
-                ? 'Review download'
-                : link.label}
-            </a>
-          ))}
-        </div>
-      )}
-      {hasDetails && (
-        <div
-          id={detailsId}
-          hidden={!open}
-          className="min-w-0 space-y-2 rounded-md bg-muted/35 p-3"
-        >
-          {open && detail && (
-            <p className="text-xs [overflow-wrap:anywhere]">{detail}</p>
-          )}
-          {open && observed.length > 0 && (
-            <ol aria-label="Observed steps" className="divide-y border-l pl-3">
-              {observed.map((step) => (
-                <li
-                  key={step.seq}
-                  className="flex flex-wrap items-start gap-x-2 gap-y-1 py-2 text-xs"
-                >
-                  <span className="min-w-0 grow [overflow-wrap:anywhere]">
-                    {eventText(step, deployments)}
-                  </span>
-                  <time
-                    className="text-muted-foreground tabular-nums"
-                    dateTime={new Date(step.ts * 1000).toISOString()}
-                  >
-                    {date(step.ts)}
-                  </time>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-      )}
     </li>
   );
 }

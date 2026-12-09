@@ -1299,16 +1299,12 @@ export function ActivityPage({
         onChange={(t) => go('activity/' + t.toLowerCase())}
       />
       {tab === 'Events' && (
-        <Card className="mb-5 min-w-0 gap-0 p-0">
-          <CardContent className="p-0">
-            <ActivityTimeline
-              events={events}
-              deployments={deployments}
-              jobs={jobs}
-              refresh={refreshJobs}
-            />
-          </CardContent>
-        </Card>
+        <ActivityTimeline
+          events={events}
+          deployments={deployments}
+          jobs={jobs}
+          refresh={refreshJobs}
+        />
       )}
       {tab === 'Requests' && <RequestHistory deployments={deployments} />}
     </>

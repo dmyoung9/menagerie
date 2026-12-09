@@ -217,7 +217,7 @@ test('completed local imports retain an Activity link to their model', () => {
   ]);
 });
 
-test('timeline separates live tasks from calendar days and keeps known task types', () => {
+test('timeline keeps live tasks in calendar order with completed and failed work', () => {
   const now = new Date(2026, 11, 7, 12);
   const ts = now.getTime() / 1000;
   const jobs: Job[] = [
@@ -261,12 +261,18 @@ test('timeline separates live tasks from calendar days and keeps known task type
   const groups = activitySections(rows, now);
   assert.deepEqual(
     groups.map(({ title }) => title),
-    ['In progress', 'Today', 'Yesterday'],
+    ['Today', 'Yesterday'],
   );
-  assert.deepEqual(groups[0].entries.map(activityType), ['engine', 'download']);
-  assert.deepEqual(groups[1].entries.map(activityOutcome), [
+
+  assert.deepEqual(groups[0].entries.map(activityOutcome), [
     'recorded',
     'failed',
+    'active',
+    'active',
   ]);
-  assert.equal(activityOutcome(groups[2].entries[0]), 'cancelled');
+  assert.deepEqual(groups[0].entries.slice(2).map(activityType), [
+    'engine',
+    'download',
+  ]);
+  assert.equal(activityOutcome(groups[1].entries[0]), 'cancelled');
 });

@@ -5,7 +5,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   fixture,
 }) => {
   await page.setViewportSize({ width: 360, height: 860 });
-  const ts = Date.now() / 1000;
+  const ts = new Date().setHours(12, 0, 0, 0) / 1000;
   fixture.registry.jobs = [
     {
       id: 'engine',
@@ -63,18 +63,23 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   });
   await page.goto('/#/activity/events');
   const timeline = page.getByRole('region', { name: 'Activity timeline' });
-  const active = timeline.getByRole('region', { name: 'In progress' });
+  await expect(page.getByLabel('Operations running')).toHaveCount(0);
+  const today = timeline.getByRole('region', { name: 'Today' });
   await expect(
-    active.getByRole('heading', { name: 'Install Prism fixture' }),
+    today.getByRole('heading', { name: 'Install Prism fixture' }),
   ).toBeVisible();
   await expect(
-    active.getByRole('progressbar', {
+    today.getByRole('progressbar', {
       name: 'Progress for Install Prism fixture',
     }),
   ).toHaveAttribute('aria-valuenow', '25');
   await expect(
-    active.getByRole('progressbar', { name: 'Progress for Add local model' }),
+    today.getByRole('progressbar', { name: 'Progress for Add local model' }),
   ).not.toHaveAttribute('aria-valuenow');
+  await expect(
+    today.getByText('Transfer interrupted', { exact: true }),
+  ).toBeHidden();
+  await today.getByRole('button', { name: 'View error' }).click();
   await expect(
     timeline.getByText('Transfer interrupted', { exact: true }),
   ).toBeVisible();
@@ -86,9 +91,27 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   await expect(
     timeline.getByRole('heading', { name: 'Download fixture/model' }),
   ).toBeVisible();
-  await expect(active).toHaveCount(0);
+  await expect(
+    today.getByRole('heading', { name: 'Install Prism fixture' }),
+  ).toHaveCount(0);
   await timeline.getByRole('button', { name: 'Clear filters' }).click();
-  const detail = timeline.getByRole('button', { name: 'Show steps (2)' });
+  await timeline
+    .getByRole('button', { name: 'Deployments', exact: true })
+    .click();
+  await expect(
+    today.getByRole('heading', { name: 'Menagerie started' }),
+  ).toHaveCount(0);
+  await timeline
+    .getByRole('button', { name: 'All activity', exact: true })
+    .click();
+  const startup = today
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: 'Menagerie started' }) });
+  await expect(startup.getByRole('button')).toHaveCount(0);
+  const detail = timeline.getByRole('button', {
+    name: 'Show steps',
+    exact: true,
+  });
   await detail.click();
   await expect(
     timeline
@@ -98,7 +121,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   await page.goto('/#/overview');
   await page.goto('/#/activity/events');
   await expect(
-    timeline.getByRole('button', { name: 'Hide details' }),
+    timeline.getByRole('button', { name: 'Hide steps' }),
   ).toHaveAttribute('aria-expanded', 'true');
   await expect(
     timeline.getByRole('list', { name: 'Observed steps' }),
