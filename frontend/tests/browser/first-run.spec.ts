@@ -60,7 +60,7 @@ test('a failed model points to its own recovery instead of opening a global warn
   await expect(page).toHaveURL(/\/deployments\/idle$/);
 });
 
-test('empty installation retains discover and local-model actions', async ({
+test('empty installation directs model acquisition to Discover', async ({
   page,
   fixture,
 }) => {
@@ -75,7 +75,7 @@ test('empty installation retains discover and local-model actions', async ({
   ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Add from File', exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     page.getByText('Get your first response', { exact: true }),
   ).toHaveCount(0);

@@ -37,11 +37,14 @@ from . import (
     deployment_sets,
     host,
     lifecycle,
-    manifests,
+    model_library,
+    model_removal,
     model_setup,
+    model_storage,
     native_picker,
     pool_edit,
     runtime_protocol,
+    storage_usage,
     templates,
 )
 from . import apply_ops as aops
@@ -118,6 +121,52 @@ def measured_token_rate(value):
     if type(value) in (int, float) and 0 <= value <= sys.float_info.max:
         return value
     return None
+
+
+def measured_token_count(value):
+    if type(value) is int and 0 <= value <= 2**31 - 1:
+        return value
+    return None
+
+
+def capture_request_counts(record, usage, final_timings=None):
+    if isinstance(usage, dict):
+        for field, key in (
+            ("prompt_tokens", "prompt_tokens"),
+            ("output_tokens", "completion_tokens"),
+        ):
+            count = measured_token_count(usage.get(key))
+            if count is not None:
+                record[field] = count
+
+    timings = final_timings if isinstance(final_timings, dict) else {}
+    # llama.cpp splits its prompt count into evaluated and reused tokens.
+    processed = measured_token_count(timings.get("prompt_n"))
+    reused = measured_token_count(timings.get("cache_n"))
+    if record["prompt_tokens"] is None and processed is not None and reused is not None:
+        record["prompt_tokens"] = measured_token_count(processed + reused)
+
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    reported = (
+        measured_token_count(details.get("cached_tokens"))
+        if isinstance(details, dict)
+        else None
+    )
+    total = record["prompt_tokens"]
+    if total is not None:
+        # Standard usage wins over native timings. Keep a prior count when
+        # later stream chunks omit usage, but never keep an inconsistent count.
+        record["cached_prompt_tokens"] = next(
+            (
+                count
+                for count in (reported, reused, record.get("cached_prompt_tokens"))
+                if count is not None and count <= total
+            ),
+            None,
+        )
+
+    if record["output_tokens"] is None:
+        record["output_tokens"] = measured_token_count(timings.get("predicted_n"))
 
 
 def capture_request_timings(record, timings):
@@ -210,6 +259,10 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         instance_file = store.root / "instance.json"
         try:
             await jobs.recover_downloaded_models()
+            try:
+                await asyncio.to_thread(model_library.sync, store)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
             if metadata:
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
@@ -578,11 +631,34 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         The dashboard reads models from the registry, while API clients use
         /api/models; both must carry the templates the pickers select from."""
         acquired = store.list("downloaded_file")
+        weight_names = {}
+        for file in acquired:
+            owner = file.get("registered_artifact_id")
+            name = file.get("name")
+            if (
+                owner
+                and isinstance(name, str)
+                and not name.startswith("/")
+                and not any(part in {"", ".", ".."} for part in name.split("/"))
+                and "\\" not in name
+                and name.lower().endswith((".gguf", ".safetensors"))
+                and file.get("role") not in {"projector", "draft-head"}
+            ):
+                weight_names.setdefault(
+                    (owner, file.get("repo"), file.get("source_revision")), set()
+                ).add(name)
         return [
             row
             | {
+                "weight_files": sorted(
+                    weight_names.get(
+                        (row["id"], row.get("repo"), row.get("source_revision")), ()
+                    )
+                ),
                 "companion_files": [
                     {
+                        "id": file["id"],
+                        "role": file.get("role") or "projector",
                         "name": file["name"],
                         "size_bytes": file.get("size_bytes"),
                         "status": (
@@ -595,17 +671,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                             else file.get("status", "not_downloaded")
                         ),
                     }
-                    for file in acquired
-                    if row.get("source") == "huggingface"
-                    and row.get("repo")
-                    and row.get("source_revision")
-                    and file.get("repo") == row["repo"]
-                    and file.get("source_revision") == row["source_revision"]
-                    and (
-                        file.get("role") == "projector"
-                        or manifests.COMPANION.search(file["name"])
-                    )
-                    and file["name"].lower().endswith((".gguf", ".mmproj"))
+                    for file in model_storage.companion_rows(row, acquired)
                 ],
                 "templates": [
                     _template_public(asset)
@@ -2431,6 +2497,93 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 )
             ]
 
+    def require_idle_model_storage():
+        if any(
+            j.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+            for j in store.list("job")
+        ):
+            raise Conflict("Wait for active operations before removing model files.")
+        if any(d["state"] in ACTIVE for d in store.list("deployment")):
+            raise Conflict("Unload running models before removing model files.")
+
+    async def clear_managed_weights(ident, artifact, token):
+        require_idle_model_storage()
+        try:
+            result = await asyncio.to_thread(
+                model_storage.remove, store, artifact, token
+            )
+        except (OSError, RuntimeError) as exc:
+            raise Conflict(
+                "The model files are busy or changed. Review them again."
+            ) from exc
+        try:
+            await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+        except (OSError, RuntimeError, ValueError):
+            store.event("model_library_unavailable", {})
+        store.event("model_storage_removed", {"artifact_id": ident, **result})
+        return result
+
+    @app.get("/api/models/{ident}/library-removal")
+    async def preview_model_library_removal(ident: str):
+        async with manager.lock:
+            review = model_removal.preview(manager, ident)
+            artifact = store.get("artifact", ident)
+            if artifact.get("source") != "huggingface":
+                return review | {
+                    "files": None,
+                    "files_reason": "Menagerie does not own these files.",
+                }
+            if artifact.get("storage_missing"):
+                return review | {
+                    "files": None,
+                    "files_reason": "The downloaded weights have already been removed.",
+                }
+            try:
+                require_idle_model_storage()
+                files, _, _ = await asyncio.to_thread(
+                    model_storage.plan, store, artifact
+                )
+            except ValueError as exc:
+                return review | {"files": None, "files_reason": str(exc)}
+            except (OSError, RuntimeError):
+                return review | {
+                    "files": None,
+                    "files_reason": "Menagerie could not verify these downloaded files.",
+                }
+            return review | {
+                "files": {"bytes": files["bytes"], "token": files["token"]}
+            }
+
+    @app.post("/api/models/{ident}/library-removal")
+    async def remove_model_from_library(
+        ident: str,
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+        file_token: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
+    ):
+        async with manager.lock:
+            if not file_token:
+                return model_removal.remove(manager, ident, token)
+            review = model_removal.preview(manager, ident)
+            if token != review["token"]:
+                raise Conflict(
+                    "The model or its deployments changed. Review removal again."
+                )
+            if review["blockers"]:
+                raise Conflict(" ".join(review["blockers"]))
+            artifact = store.get("artifact", ident)
+            result = await clear_managed_weights(ident, artifact, file_token)
+            if result["skipped"]:
+                raise Conflict(
+                    "Some files could not be removed. The model and deployments were kept."
+                )
+            return model_removal.remove(
+                manager,
+                ident,
+                token,
+                before_files_revision=artifact["revision"],
+                removed_bytes=result["bytes"],
+            )
+
     @app.post("/api/registry/{kind}/{ident}/delete")
     async def delete_record(kind: str, ident: str, remove_files: bool = False):
         if kind not in {"models", "runtimes", "deployments"}:
@@ -2511,6 +2664,122 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     c=c,
                 )
             return {"deleted": ident, "disk_files_preserved": not remove_files}
+
+    @app.post("/api/models/{ident}/storage/file-removal")
+    async def preview_file_removal(ident: str, selected: list[str]):
+        artifact = store.get("artifact", ident)
+        plan, _ = await asyncio.to_thread(
+            model_storage.batch_plan, store, artifact, selected
+        )
+        return plan
+
+    @app.post("/api/models/{ident}/storage/remove-files")
+    async def remove_model_files(
+        ident: str,
+        selected: list[str],
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+    ):
+        async with manager.lock:
+            require_idle_model_storage()
+            try:
+                result = await asyncio.to_thread(
+                    model_storage.batch_remove,
+                    store,
+                    store.get("artifact", ident),
+                    selected,
+                    token,
+                )
+            except (OSError, RuntimeError) as exc:
+                raise Conflict(
+                    "The files are busy or changed. Review them again."
+                ) from exc
+            try:
+                await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
+            store.event("model_storage_removed", {"artifact_id": ident, **result})
+            return result
+
+    @app.get("/api/models/{ident}/storage/removal")
+    async def model_storage_plan(ident: str):
+        artifact = store.get("artifact", ident)
+        try:
+            plan, _, _ = await asyncio.to_thread(model_storage.plan, store, artifact)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {
+                "available": False,
+                "reason": str(exc)
+                if isinstance(exc, ValueError)
+                else "Managed file state could not be verified.",
+            }
+        return {"available": True, "plan": plan}
+
+    @app.post("/api/models/{ident}/storage/remove")
+    async def remove_model_storage(
+        ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+    ):
+        async with manager.lock:
+            return await clear_managed_weights(
+                ident, store.get("artifact", ident), token
+            )
+
+    @app.post("/api/models/{ident}/storage/restore")
+    async def restore_model_storage(ident: str):
+        artifact = store.get("artifact", ident)
+        if not artifact.get("storage_missing"):
+            raise Conflict("This model does not need its files restored.")
+        for job in store.list("job"):
+            if job.get("restore_artifact_id") == ident and job.get("state") in {
+                "QUEUED",
+                "RUNNING",
+                "STOPPING",
+            }:
+                return job
+        return jobs.submit(
+            f"Re-download {artifact['name']}",
+            lambda job: model_storage.restore(jobs, job, artifact),
+            operation="download_files",
+            restore_artifact_id=ident,
+            repo=artifact.get("repo"),
+        )
+
+    @app.get("/api/storage")
+    async def storage():
+        # No periodic scans: calculate once on entry or explicit refresh.
+        return await asyncio.to_thread(storage_usage.overview, store.root)
+
+    @app.get("/api/storage/partial-downloads")
+    async def partial_storage_plan():
+        def plan_storage():
+            return storage_usage.partial_plan(
+                store.root, storage_usage.references(store)
+            )[0]
+
+        plan = await asyncio.to_thread(plan_storage)
+        return plan
+
+    @app.post("/api/storage/partial-downloads/clear")
+    async def clear_partial_storage(
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+    ):
+        async with manager.lock:
+            if any(
+                job.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+                for job in store.list("job")
+            ):
+                raise Conflict(
+                    "Wait for active operations to finish before clearing storage"
+                )
+
+            def clear_storage():
+                return storage_usage.clear_partials(
+                    store.root, token, storage_usage.references(store)
+                )
+
+            result = await asyncio.to_thread(clear_storage)
+            if result["removed"]:
+                store.event("storage_cleanup", result)
+            return result
 
     @app.post("/api/settings")
     async def settings(body: Settings):
@@ -3025,6 +3294,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "correlation_id": correlation,
             "error": None,
             "ttft": None,
+            "prompt_tokens": None,
+            "cached_prompt_tokens": None,
             "output_tokens": None,
         }
 
@@ -3137,7 +3408,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         if not body.get("stream"):
             try:
                 data = json.loads(await upstream.aread())
-                record["output_tokens"] = data.get("usage", {}).get("completion_tokens")
+                capture_request_counts(record, data.get("usage"), data.get("timings"))
                 capture_request_timings(record, data.get("timings"))
                 finish()
                 return JSONResponse(
@@ -3168,9 +3439,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     pending += chunk
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
-                        if line.startswith(b"data: ") and line[6:].strip() != b"[DONE]":
+                        if line.startswith(b"data:") and line[5:].strip() != b"[DONE]":
                             try:
-                                item = json.loads(line[6:])
+                                item = json.loads(line[5:])
                                 choices = item.get("choices", [])
                                 for choice in choices:
                                     delta = choice.get("delta", {})
@@ -3186,14 +3457,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                         and record["ttft"] is None
                                     ):
                                         record["ttft"] = time.monotonic() - started
-                                if item.get("usage"):
-                                    record["output_tokens"] = item["usage"].get(
-                                        "completion_tokens"
-                                    )
                                 timings = item.get("timings")
                                 intermediate = bool(choices) and all(
                                     choice.get("finish_reason") is None
                                     for choice in choices
+                                )
+                                capture_request_counts(
+                                    record,
+                                    item.get("usage"),
+                                    None if intermediate else timings,
                                 )
                                 if not add_stream_timings or not intermediate:
                                     capture_request_timings(record, timings)

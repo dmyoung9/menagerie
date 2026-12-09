@@ -12,8 +12,8 @@ and the model ID that other apps use.
 3. Select **Deploy model** to save. Saving does not start the engine. To try the
    model now, select **Load model**, review the launch, and wait for **Ready**.
    An enabled on-demand model can also load when its first request arrives.
-4. Use **Connect this model** to get its API settings, or test it from the
-   [first-response checklist](first-model.md).
+4. Use **Connect this model** to get its API settings. Send a prompt from
+   [a connected app or the terminal](connections.md).
 
 Clear **Available to clients** during setup if you want to save without
 advertising the model. Disabling an existing model keeps its settings and does

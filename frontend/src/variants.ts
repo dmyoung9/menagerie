@@ -62,6 +62,36 @@ export function quantization(name: string): { quant: string; suffix: string } {
     : { quant: values[0], suffix: 'None' };
 }
 
+function variantTerms(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[\s_./:-]+/)
+    .filter(Boolean);
+}
+
+export function matchesVariantQuery(variant: Variant, query: string): boolean {
+  const wanted = variantTerms(query);
+  const label =
+    variant.quant === 'Other / default'
+      ? 'quant not identified'
+      : variant.quant;
+  const available = variantTerms(
+    [
+      variant.id,
+      variant.label,
+      variant.format,
+      label,
+      variant.suffix === 'None' ? '' : variant.suffix,
+      variant.parameters === 'Unspecified' ? '' : variant.parameters,
+    ].join(' '),
+  );
+  return wanted.every((term) =>
+    available.some(
+      (token) => token === term || (term.length > 2 && token.includes(term)),
+    ),
+  );
+}
+
 export function hfVariants(files: CatalogFile[]): Variant[] {
   const grouped = new Map<string, CatalogFile[]>();
   const splitName = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/i;

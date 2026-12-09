@@ -279,3 +279,15 @@ to clients. Keep diagnostics accessible directly from Overview and the main
 navigation, while putting utilization, processes, and time series on Hardware.
 Link load failures to the affected deployment instead of explaining them as a
 host-wide problem. The model-specific client shortcut must keep the active ID.
+
+### Responsive file tables
+
+Use `Table responsiveLayout="stacked"` when a primary label needs readable
+space on phones and the other columns can become supporting metadata. This is
+opt-in; a table whose columns need direct comparison can stay a table at every
+width. The shared layout switches on the table's available width, rather than
+on a device type. Supply a primary cell, optional selection/action/status
+cells, and up to three metadata cells via `data-table-stack`. Keep the same
+controls and rows in the DOM, and preserve row, cell and header roles when
+the table switches to grid. Repository and installed Files share
+`FileEntriesTable` and `FileEntryRow`; don't fork either phone layout.

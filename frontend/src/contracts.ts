@@ -230,9 +230,13 @@ export const artifact = d.object<T.Artifact>({
   discovered_capabilities: opt(discoveredCapabilities),
   template_default: opt(d.nullable(templateSelection)),
   templates: opt(d.array(templateAssetPublic)),
+  weight_files: opt(d.array(d.string)),
+  storage_missing: opt(d.array(d.string)),
   companion_files: opt(
     d.array(
       d.object({
+        id: opt(d.string),
+        role: opt(d.string),
         name: d.string,
         size_bytes: maybeNumber,
         status: d.string,
@@ -821,6 +825,7 @@ const manifestFile = d.object<T.ManifestFile>({
   size: d.nullable(d.number),
   sha256: maybeString,
   status: acquisitionStatus,
+  available_locally: opt(d.boolean),
   local_path: opt(d.nullable(d.string)),
   error: opt(d.nullable(d.string)),
 });
@@ -848,7 +853,7 @@ export const repositoryManifest = d.object<T.RepositoryManifest>({
 export const repositoryReadme = d.object<T.RepositoryReadme>({
   repo: d.string,
   revision: d.string,
-  content: d.string,
+  content: d.nullable(d.string),
 });
 export const historySession = d.object<T.HistorySession>({
   id: d.string,
@@ -875,6 +880,8 @@ export const historyRequest = d.object<T.HistoryRequest>({
     model_alias: opt(d.string),
     latency: maybeNumber,
     ttft: maybeNumber,
+    prompt_tokens: maybeNumber,
+    cached_prompt_tokens: maybeNumber,
     output_tokens: maybeNumber,
     error: maybeString,
   }),

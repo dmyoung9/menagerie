@@ -1,3 +1,4 @@
+import { FileTypeChip } from '@/components/file-inventory';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,7 +11,7 @@ import { FieldSet, FieldLegend } from '@/components/ui/field';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/workspace';
 import { ArrowUpRight, Download, LoaderCircle } from 'lucide-react';
-import { byteSize, hfVariants } from './variants';
+import { byteSize, hfVariants, matchesVariantQuery } from './variants';
 import { Input } from '@/components/ui/input';
 import {
   projectorForBuild,
@@ -32,6 +33,7 @@ import { catalogFiles, catalogRevision, catalogModel } from './contracts';
 type Props = {
   source: 'hf';
   starter?: { revision: string; file: string };
+  pinnedRevision?: string;
   host: HostSnapshot;
   settings?: Pick<HostSettings, 'gpu_headroom_mib' | 'sample_seconds'>;
   name: string;
@@ -50,10 +52,13 @@ export function VariantDialog({
   queued,
   openModel,
   starter,
+  pinnedRevision,
 }: Props) {
   const [data, setData] = useState<CatalogFiles | null>(null),
     [refs, setRefs] = useState<CatalogRevision[]>([]),
-    [revision, setRevision] = useState(starter?.revision ?? 'main');
+    [revision, setRevision] = useState(
+      starter?.revision ?? pinnedRevision ?? 'main',
+    );
   const [exact, setExact] = useState(''),
     [filter, setFilter] = useState(''),
     [limit, setLimit] = useState(8),
@@ -97,10 +102,7 @@ export function VariantDialog({
       ]
     : variants;
   const visible = ordered.filter((variant) =>
-    [variant.id, variant.label, variant.quant, variant.suffix, variant.format]
-      .join(' ')
-      .toLowerCase()
-      .includes(filter.trim().toLowerCase()),
+    matchesVariantQuery(variant, filter),
   );
   const drafts = dependencies.filter(
     (item) =>
@@ -258,6 +260,11 @@ export function VariantDialog({
                   Checked version · {starter.revision.slice(0, 7)}
                 </NativeSelectOption>
               )}
+              {pinnedRevision && pinnedRevision !== starter?.revision && (
+                <NativeSelectOption value={pinnedRevision}>
+                  Linked commit · {pinnedRevision.slice(0, 7)}
+                </NativeSelectOption>
+              )}
               {!refs.some((r) => r.name === 'main') && (
                 <NativeSelectOption value="main">main</NativeSelectOption>
               )}
@@ -350,6 +357,7 @@ export function VariantDialog({
                             }}
                           />
                           <span className="variant-build-name">
+                            <FileTypeChip role="Model weights" />
                             <strong>{variant.label}</strong>
                             {variant.id === suggestedId && (
                               <span className="mt-1 block">
@@ -398,7 +406,10 @@ export function VariantDialog({
                 selected?.format === 'GGUF' &&
                 !!projectors.length && (
                   <label className="variant-companion">
-                    Multimodal projector
+                    <span>
+                      <FileTypeChip role="Projector candidate" /> Multimodal
+                      projector
+                    </span>
                     <NativeSelect
                       value={projectorChoice}
                       disabled={submitting}
@@ -451,7 +462,10 @@ export function VariantDialog({
                 selected?.format === 'GGUF' &&
                 drafts.length > 0 && (
                   <label className="variant-companion">
-                    MTP draft head (optional)
+                    <span>
+                      <FileTypeChip role="Drafting head candidate" /> MTP draft
+                      head (optional)
+                    </span>
                     <NativeSelect
                       value={selectedDraft?.name || ''}
                       disabled={submitting}

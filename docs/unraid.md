@@ -66,8 +66,7 @@ dashboard address, you can open the Unraid **WebUI** from a trusted device.
 people who should not control this Menagerie instance. The model API stays
 local to the host at `http://127.0.0.1:8001/v1`. A client in a regular bridge
 container cannot reach this API through its own localhost. Use the host or an
-approved secure tunnel for clients and for the test prompt in **Overview →
-Get your first response**.
+approved secure tunnel for [client connections](connections.md).
 
 ## Update and remove
 

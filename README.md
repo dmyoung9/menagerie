@@ -5,8 +5,8 @@
 **Your models. One home. One endpoint.**
 
 Menagerie is a dashboard for running AI models on your own hardware. Download a
-model, choose the engine that runs it, and send a test prompt. When you're ready,
-connect another app through one OpenAI-compatible API.
+model, choose the engine that runs it, and connect your client through one
+OpenAI-compatible API.
 
 ## Install
 
@@ -18,9 +18,8 @@ connect another app through one OpenAI-compatible API.
 
 ## Run your first model
 
-Open **Overview → Get your first response**. The checklist helps you install
-llama.cpp, download a small model, and get a reply in the dashboard. You do not
-need a separate chat app. [Follow the first-model guide](docs/first-model.md).
+Install an engine, download a small model, and send a prompt from your client.
+[Follow the first-model guide](docs/first-model.md).
 
 ## Get more out of Menagerie
 

@@ -141,7 +141,7 @@ test('removing a member keeps the surviving generation flag and pool state', asy
     lifecycle: { serving: true },
   });
   // The pool's Models tab renders each member as a card with its own
-  // status, properties and Edit / Logs / Remove buttons.
+  // status, properties and Edit / Logs / Delete deployment buttons.
   await page.goto('/#/deployments/buffered-pair/models');
   await expect(
     page.getByRole('heading', { name: 'Alpha model', exact: true }),
@@ -149,22 +149,21 @@ test('removing a member keeps the surviving generation flag and pool state', asy
   await expect(
     page.getByRole('heading', { name: 'Beta model', exact: true }),
   ).toBeVisible();
-  // Remove Alpha model via the Remove button on its card (scoped to the card
-  // that holds the Alpha heading).
+  // Delete Alpha via the action scoped to its own card.
   await page
     .locator('[data-slot="card"]')
     .filter({
       has: page.getByRole('heading', { name: 'Alpha model', exact: true }),
     })
-    .getByRole('button', { name: 'Remove', exact: true })
+    .getByRole('button', { name: 'Delete deployment', exact: true })
     .click();
   const confirmDialog = page.getByRole('alertdialog');
   await expect(confirmDialog).toBeVisible();
   await expect(
-    confirmDialog.getByText('Remove Alpha model from Buffered pair?'),
+    confirmDialog.getByText('Delete “Alpha model” from “Buffered pair”?'),
   ).toBeVisible();
   await confirmDialog
-    .getByRole('button', { name: 'Continue', exact: true })
+    .getByRole('button', { name: 'Delete deployment', exact: true })
     .click();
   // Alpha is gone; Beta remains.
   await expect(

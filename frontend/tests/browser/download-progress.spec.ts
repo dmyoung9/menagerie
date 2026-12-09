@@ -56,14 +56,14 @@ for (const width of [1440, 320]) {
       },
     ];
     await page.goto('/#/activity/operations');
-    const activity = page.locator('.event-feed');
+    const activity = page.getByRole('region', { name: 'Activity timeline' });
     await expect(
       activity.getByText('Downloading · 2.5 GiB / 5.5 GiB'),
     ).toBeVisible();
     await expect(activity.getByText('46%', { exact: true })).toBeVisible();
     await expect(
       activity.getByRole('progressbar', {
-        name: 'Download Example measured download',
+        name: 'Progress for Example measured download',
       }),
     ).toHaveAttribute('aria-valuenow', '50');
     await expect(
@@ -71,9 +71,10 @@ for (const width of [1440, 320]) {
     ).toBeVisible();
     await expect(
       activity.getByRole('progressbar', {
-        name: 'Download Example unknown download',
+        name: 'Progress for Example unknown download',
       }),
     ).not.toHaveAttribute('aria-valuenow');
+    await activity.getByRole('button', { name: 'View error' }).click();
     await expect(activity.getByText('Connection interrupted')).toBeVisible();
     await expect(activity.getByRole('progressbar')).toHaveCount(4);
     expect(
@@ -309,23 +310,29 @@ test('operation toasts and Activity share real or indeterminate progress', async
   fixture.registry.jobs = [job];
   await page.goto('/#/activity/events');
   const toast = page.getByLabel('Operations running');
-  const activity = page.locator('.event-feed');
+  const activity = page.getByRole('region', { name: 'Activity timeline' });
   const toastBar = toast.getByRole('progressbar', {
     name: 'Progress for Add local model',
   });
   const activityBar = activity.getByRole('progressbar', {
     name: 'Progress for Add local model',
   });
-  await expect(toastBar).toBeVisible();
+  await expect(toast).toHaveCount(0);
   await expect(activityBar).toBeVisible();
-  await expect(toastBar).not.toHaveAttribute('aria-valuenow');
   await expect(activityBar).not.toHaveAttribute('aria-valuenow');
+
+  await page.goto('/#/settings');
+  await expect(toastBar).toBeVisible();
+  await expect(toastBar).not.toHaveAttribute('aria-valuenow');
 
   job.progress = 'Fingerprinting model files';
   job.transfer = { done_bytes: 1048576, total_bytes: 4194304 };
   job.revision++;
   await page.reload();
   await expect(toastBar).toHaveAttribute('aria-valuenow', '25');
+
+  await page.goto('/#/activity/events');
+  await expect(toast).toHaveCount(0);
   await expect(activityBar).toHaveAttribute('aria-valuenow', '25');
   await expect(
     activity.getByText('Fingerprinting model files · 1.0 MiB / 4.0 MiB'),
@@ -337,8 +344,10 @@ test('operation toasts and Activity share real or indeterminate progress', async
   job.revision++;
   await page.reload();
   await expect(toast).toHaveCount(0);
-  await expect(activity.getByText('Add local model')).toBeVisible();
-  await expect(activity.getByText('Complete', { exact: true })).toBeVisible();
+  const finished = activity.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: 'Add local model', exact: true }),
+  });
+  await expect(finished.getByText('Done', { exact: true })).toBeVisible();
 });
 
 test('managed engine downloads show readable transfer bars in Activity and toasts', async ({
@@ -356,11 +365,12 @@ test('managed engine downloads show readable transfer bars in Activity and toast
       transfer: { done_bytes: 1048576, total_bytes: 4194304 },
     },
   ];
-  await page.goto('/#/activity/events');
-  for (const surface of [
-    page.locator('.event-feed'),
-    page.getByLabel('Operations running'),
+  for (const [route, label] of [
+    ['/#/activity/events', 'Activity timeline'],
+    ['/#/settings', 'Operations running'],
   ]) {
+    await page.goto(route);
+    const surface = page.getByLabel(label, { exact: true });
     await expect(
       surface.getByRole('progressbar', {
         name: 'Progress for Install llama.cpp example',

@@ -1,16 +1,20 @@
 import * as React from 'react';
 import { cn } from 'cn';
+import './table-stack.css';
 
 function Table({
   className,
   containerProps,
+  responsiveLayout,
   ...props
 }: React.ComponentProps<'table'> & {
   containerProps?: React.ComponentProps<'div'>;
+  responsiveLayout?: 'stacked';
 }) {
   return (
     <div
       data-slot="table-container"
+      data-table-layout={responsiveLayout}
       {...containerProps}
       className={cn(
         'relative w-full overflow-x-auto',
@@ -19,6 +23,7 @@ function Table({
     >
       <table
         data-slot="table"
+        role={responsiveLayout === 'stacked' ? 'table' : undefined}
         className={cn('w-full caption-bottom text-xs', className)}
         {...props}
       />

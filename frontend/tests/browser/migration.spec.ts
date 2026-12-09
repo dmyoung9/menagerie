@@ -50,9 +50,9 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
 });
 
 test('dialogs trap and restore focus', async ({ page }) => {
-  await page.goto('/#/models');
+  await page.goto('/#/settings/engines');
   const trigger = page.getByRole('button', {
-    name: 'Add from File',
+    name: 'Register existing engine',
     exact: true,
   });
   await trigger.first().focus();
@@ -175,7 +175,7 @@ test('unsaved editor dismissal is accessible and busy submissions cannot be dism
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole('button', { name: 'Close dialog' }),
+    dialog.getByRole('button', { name: 'Close deployment panel' }),
   ).toBeDisabled();
   fixture.releaseSave();
   await expect(dialog).toBeHidden();
@@ -299,7 +299,7 @@ test('deployment form keeps edits after a failed save and shares a selected runt
   expect(pool.members.every((m) => m.port === null)).toBe(true);
 });
 
-test('launch warnings remain advisory and submit the plan token; local files use the original endpoint', async ({
+test('launch warnings remain advisory and submit the plan token', async ({
   page,
   fixture,
 }) => {
@@ -319,21 +319,6 @@ test('launch warnings remain advisory and submit the plan token; local files use
   ).toEqual({
     plan_token: 'review-token',
   });
-  await navigate(page, 'Models');
-  await page
-    .getByRole('button', { name: 'Add from File', exact: true })
-    .first()
-    .click();
-  await dialog.getByRole('textbox').fill('/models/fixture.gguf');
-  await dialog
-    .getByRole('button', { name: 'Add from File', exact: true })
-    .click();
-  await expect(dialog).toBeHidden();
-  expect(
-    recordValue(
-      fixture.writes.find((w) => w.path === '/api/models/local')!.body,
-    ).path,
-  ).toBe('/models/fixture.gguf');
 });
 
 for (const width of [1440, 390])
@@ -534,14 +519,25 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   page,
   fixture,
 }) => {
-  // Outside-click dismissal of an unrelated dialog.
-  await page.goto('/#/models');
+  // Full-screen registration has no outside to click; Escape closes it.
+  await page.goto('/#/settings/engines');
   await page
-    .getByRole('button', { name: 'Add from File', exact: true })
+    .getByRole('button', { name: 'Register existing engine', exact: true })
+    .first()
+    .click();
+  await expect(page.getByRole('dialog', { name: 'New engine' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+
+  // The centered engine details dialog still dismisses on a backdrop click.
+  await page
+    .getByRole('button', { name: 'Details', exact: true })
     .first()
     .click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await page.mouse.click(1, 1);
+  await page.locator('[data-slot="dialog-overlay"]').click({
+    position: { x: 8, y: 8 },
+  });
   await expect(page.getByRole('dialog')).toBeHidden();
 
   await navigate(page, 'Deployments');

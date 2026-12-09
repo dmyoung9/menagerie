@@ -3,39 +3,25 @@
 Use the Windows installer from the release you want to run. It includes the
 application and its dependencies. You do not need Python, Node, Git, or WSL.
 
-## Before you start
+## Requirements
 
-- Use 64-bit Windows 11. You can install Menagerie in your own account without
-  administrator rights.
-- Start with a llama.cpp CPU engine and a GGUF model. To use a CUDA engine, you
-  need a compatible NVIDIA driver and a CUDA build for Windows. Menagerie does
-  not install or update the driver. Managed vLLM installation is not available
-  on Windows.
-- If you already use Menagerie, read [update and remove](#update-and-remove)
-  before you install.
+- 64-bit Windows 11. You can install Menagerie without administrator rights.
+- An NVIDIA driver that meets the engine's requirements if you want to use CUDA.
+  Menagerie does not install or update drivers. A CPU engine does not need CUDA.
+
+If you're updating Menagerie, see [update and remove](#update-and-remove).
 
 ## Install
 
 1. Open the [latest Menagerie release](https://github.com/dmyoung9/menagerie/releases/latest).
-2. Under **Assets**, download the file that ends in `windows-x64-setup.exe`
-   and its matching `.sha256` file.
-3. In PowerShell, run
-   `Get-FileHash -Algorithm SHA256 -LiteralPath ".\menagerie-<version>-windows-x64-setup.exe"`
-   from the download folder. Replace `<version>` with the actual version from
-   the installer name. Compare the result with the checksum file. If they
-   differ, do not run the installer.
-4. Run the installer. The installer may be unsigned. A matching checksum detects
-   file changes; it does
-   not prove who made the file. Do not disable SmartScreen or other security
-   protections to get past a warning. If your device blocks the installer,
-   contact your administrator.
+2. Under **Assets**, download the file ending in `windows-x64-setup.exe`.
+3. Open the downloaded installer and follow the setup steps.
 
 ## Open Menagerie
 
 Open **Menagerie** from the Start menu. It starts Menagerie and opens the
-[dashboard](http://127.0.0.1:8017) on this computer. Go to **Overview → Get your
-first response** to install an engine, choose a small model, and send a test
-prompt. You do not need a separate chat app.
+[dashboard](http://127.0.0.1:8017) on this computer.
+[Set up your first model](first-model.md), then connect the app you want to use.
 
 Closing the browser does not stop Menagerie or unload models. To stop it, open
 **Stop Menagerie** from the Start menu. The installer does not set Menagerie to
@@ -58,6 +44,11 @@ start at login or make it accessible to other computers.
 
 ## Troubleshoot
 
+- **Windows blocks the installer:** Download it from the official release page.
+  On a managed computer, ask your administrator before trying again.
+- **Check a download:** If you want to verify the file, download its matching
+  `.sha256` file. In PowerShell, run `Get-FileHash -Algorithm SHA256` with the
+  installer path and compare the hash. If it differs, download a fresh copy.
 - **The dashboard does not open:** Look in `%LOCALAPPDATA%\Menagerie` for
   `launcher.log` and `daemon.log`. If you use a custom state folder, look
   there instead.

@@ -618,7 +618,9 @@ class Manager:
                 f"{d['alias']}: {e}"
                 for e in adapters.validate_profile(p, a, r, selection)
             ]
-            if not Path(a["local_path"]).exists():
+            if a.get("storage_missing"):
+                errors.append(f"Re-download model files from Models: {a['name']}")
+            elif not Path(a["local_path"]).exists():
                 errors.append(f"Missing artifact: {a['name']}")
             elif shards := (a.get("metadata", {}).get("shards") or []):
                 if len(shards) < 2 or any(

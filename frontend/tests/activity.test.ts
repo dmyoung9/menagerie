@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activityEntries } from '../src/lib/activity.ts';
+import {
+  activityEntries,
+  activityOutcome,
+  activitySections,
+  activityType,
+} from '../src/lib/activity.ts';
 import type { OperationEvent, Job } from '../src/types/index.ts';
 
 test('groups correlated lifecycle steps and job result without merging concurrent attempts', () => {
@@ -210,4 +215,64 @@ test('completed local imports retain an Activity link to their model', () => {
   assert.deepEqual(rows[0].links, [
     { label: 'Model', href: '#/models/installed/artifact-local' },
   ]);
+});
+
+test('timeline keeps live tasks in calendar order with completed and failed work', () => {
+  const now = new Date(2026, 11, 7, 12);
+  const ts = now.getTime() / 1000;
+  const jobs: Job[] = [
+    {
+      id: 'download',
+      revision: 1,
+      name: 'Download Example',
+      operation: 'download_files',
+      state: 'STOPPING',
+      created_at: ts - 300,
+    },
+    {
+      id: 'engine',
+      revision: 1,
+      name: 'Install Example engine',
+      state: 'RUNNING',
+      created_at: ts - 15,
+    },
+    {
+      id: 'cancelled',
+      revision: 1,
+      name: 'Download stopped',
+      operation: 'download',
+      state: 'CANCELLED',
+      created_at: ts - 86400,
+    },
+    {
+      id: 'import',
+      revision: 1,
+      name: 'Add local model',
+      operation: 'local-model',
+      state: 'FAILED',
+      created_at: ts - 5,
+    },
+  ];
+  const rows = activityEntries(
+    [{ seq: 40, ts, kind: 'daemon', data: {} }],
+    [],
+    jobs,
+  );
+  const groups = activitySections(rows, now);
+  assert.deepEqual(
+    groups.map(({ title }) => title),
+    ['Today', 'Yesterday'],
+  );
+
+  assert.deepEqual(groups[0].entries.map(activityOutcome), [
+    'recorded',
+    'failed',
+    'active',
+    'active',
+  ]);
+  assert.deepEqual(groups[0].entries.slice(2).map(activityType), [
+    'engine',
+    'download',
+  ]);
+  assert.equal(activityOutcome(groups[1].entries[0]), 'cancelled');
 });

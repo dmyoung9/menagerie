@@ -43,9 +43,8 @@ If you did not install the background service, run:
 Keep the terminal open while you use Menagerie. Press Ctrl+C to stop it. With the
 background service, you do not need to keep a terminal open.
 
-Open [the dashboard](http://127.0.0.1:8017) on this computer. Go to **Overview →
-Get your first response** to install an engine, choose a small model, and send a
-test prompt. You do not need a separate chat app.
+Open [the dashboard](http://127.0.0.1:8017) on this computer.
+[Set up your first model](first-model.md), then connect the app you want to use.
 
 ## Update and remove
 

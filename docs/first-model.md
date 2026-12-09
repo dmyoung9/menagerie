@@ -1,19 +1,22 @@
 # Run your first model
 
-You can get a reply in the Menagerie dashboard before you connect another app.
+Menagerie runs the model. Send your first prompt from a connected app or the
+terminal, not from the dashboard.
 
-1. Open **Overview → Get your first response**.
-2. Install a **llama.cpp** engine. An engine is the program that runs the model.
-   Choose a CPU build if you want to start without a GPU driver. Choose a CUDA
-   build only if your NVIDIA driver meets the requirements shown in Menagerie.
-3. Select **Choose starter variant** and download the suggested
-   Qwen2.5-0.5B-Instruct GGUF file. Check the size shown before downloading.
-   This small model is for trying the workflow, not for demanding tasks.
-4. When the download finishes, select **Create deployment for** your model.
-   A deployment pairs a model with an engine and settings. Keep the defaults
-   for your first test. Save, choose **Load model**, and wait for **Ready**.
-5. Return to the checklist and send a short test prompt. A text reply confirms
-   that this model and engine are working together.
+1. Open **Settings → Engines** and install a **llama.cpp** engine. An engine is
+   the program that runs the model. Choose a CPU build if you want to start
+   without a GPU driver. Choose a CUDA build only if your NVIDIA driver meets
+   the engine's requirements.
+2. Open **Models → Discover**. Search for `Qwen2.5-0.5B-Instruct-GGUF`,
+   choose a small GGUF variant, and check the download size. This model is for
+   trying the workflow, not for demanding tasks.
+3. Once it downloads, open **Models → Installed**, select the model, and
+   choose **Deploy model**. A deployment pairs the model with an engine and
+   settings. Choose the llama.cpp engine you installed. Save the deployment.
+4. Select **Load model**, review the launch, and wait for **Ready**.
+5. Choose **Connect this model**. Use the API URL and model ID in your app, or
+   follow the [terminal example](connections.md#test-from-a-terminal).
+   A reply confirms that the model and engine are working together.
 
 If the download fails, check **Models → Downloads**. If the model fails to load,
 open the deployment's logs. Try a smaller model or a compatible CPU engine if

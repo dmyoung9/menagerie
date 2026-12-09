@@ -240,6 +240,11 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
     { name: 'silver-build.gguf', size: 2048, quantization: 'IQ4_XS' },
     { name: 'custom-artifact.gguf', size: 3072 },
     { name: 'export/vision-projector.gguf', size: 512, role: 'projector' },
+    // The picker shows the filter only when there are more than six builds.
+    ...['Q2_K', 'Q3_K_M', 'Q5_K_M', 'Q6_K'].map((quant, index) => ({
+      name: `comparison/model-${quant}.gguf`,
+      size: 4096 + index * 1024,
+    })),
   ];
   await page.route('**/api/catalog/hf/files?*', (route) =>
     route.fulfill({
@@ -269,7 +274,7 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
   await page.getByRole('button', { name: 'Search catalog' }).click();
   await page.getByRole('button', { name: 'Choose variant' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('radio')).toHaveCount(3);
+  await expect(dialog.getByRole('radio')).toHaveCount(7);
   await expect(
     dialog.getByRole('radio', { name: /Q4_K_M\/model\.gguf/ }),
   ).toBeVisible();
@@ -281,6 +286,10 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
   });
   await unknown.check();
   await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
+  await dialog
+    .getByRole('textbox', { name: 'Filter builds' })
+    .fill('silver IQ4-XS');
+  await expect(dialog.getByRole('radio')).toHaveCount(1);
   await dialog.getByRole('radio', { name: /silver-build/ }).check();
   await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
     files[3].name,

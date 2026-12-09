@@ -22,8 +22,20 @@ that same path.
 
 ## Remove a model
 
-Check which deployments use the model before removing it. Read the removal
-confirmation before continuing. Removing a deployment alone removes its
-configuration, not the installed model files.
+Open **Models → Installed → Files → Remove model**. The confirmation lists
+the deployments that will be removed. Clear the option to delete the downloaded
+weights if you want to keep them. Removing a deployment alone leaves the files.
+
+To remove only selected files, use the checkboxes or trash buttons on **Files**.
+Menagerie keeps files still needed by another model. If an installed model is
+missing its managed files, **Re-download model files** restores them from the
+pinned revision without changing its deployment settings.
+
+## Free up storage
+
+Open **Settings → Storage** to see how much space models, engines, and caches
+use. You can review eligible incomplete downloads before clearing them.
+Clearing a partial download means those bytes must be downloaded again on retry.
+It does not remove installed models or deployments.
 
 Next: [create a deployment](forms.md) or [check which features a model supports](model-capabilities.md).

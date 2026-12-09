@@ -162,7 +162,11 @@ export type Artifact = {
   discovered_capabilities?: DiscoveredCapabilities;
   template_default?: TemplateSelection | null;
   templates?: TemplateAssetPublic[];
+  weight_files?: string[];
+  storage_missing?: string[];
   companion_files?: {
+    id?: string;
+    role?: string;
     name: string;
     size_bytes?: number | null;
     status: string;
@@ -628,7 +632,6 @@ export type ModalState =
   | DeleteModal
   | { type: 'inspect'; title: string; value: unknown }
   | { type: 'model'; title: string; value: Artifact }
-  | { type: 'local-model'; path: string }
   | { type: 'policy' }
   | { type: 'purge'; days: number }
   | { type: 'backup'; path?: string }
@@ -678,6 +681,8 @@ export type ManifestFile = {
   size: number | null;
   sha256?: string | null;
   status: AcquisitionStatus;
+  /** Identical bytes are available via another path at this revision. */
+  available_locally?: boolean;
   local_path?: string | null;
   error?: string | null;
 };
@@ -711,7 +716,7 @@ export type RepositoryManifest = {
 export type RepositoryReadme = {
   repo: string;
   revision: string;
-  content: string;
+  content: string | null;
 };
 
 export type DeploymentActions = {
@@ -737,6 +742,8 @@ export type HistoryRequest = {
     model_alias?: string;
     latency?: number | null;
     ttft?: number | null;
+    prompt_tokens?: number | null;
+    cached_prompt_tokens?: number | null;
     output_tokens?: number | null;
     error?: string | null;
   } & UnknownRecord;
