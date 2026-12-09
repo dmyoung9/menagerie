@@ -644,6 +644,60 @@ async def test_installed_companions_come_from_pinned_inventory(tmp_path):
             assert companions["missing-mmproj.gguf"]["status"] == "missing"
 
 
+@pytest.mark.parametrize("swap", [False, True])
+async def test_manifest_marks_only_verified_local_content_aliases(
+    tmp_path, monkeypatch, swap
+):
+    source_name, alias_name = "draft.gguf", "MTP/draft-Q8_0.gguf"
+    if swap:
+        source_name, alias_name = alias_name, source_name
+    path = tmp_path / "blob"
+    contents = b"verified"
+    path.write_bytes(contents)
+    digest = hashlib.sha256(contents).hexdigest()
+    size = len(contents)
+    jobs, _ = make_jobs(
+        tmp_path,
+        [
+            {"name": source_name, "size": size, "sha256": digest},
+            {"name": alias_name, "size": size, "sha256": digest},
+            hf_file("different.gguf", size),
+            hf_file("unverified.gguf", size, verified=False),
+        ],
+        monkeypatch,
+    )
+
+    def record(revision, sha=digest):
+        jobs._set_file(
+            REPO,
+            revision,
+            source_name,
+            status="downloaded",
+            local_path=str(path),
+            sha256=sha,
+        )
+
+    async def aliases():
+        manifest = await jobs.manifest(REPO, SHA, selected=[alias_name])
+        files = {f["name"]: f for f in manifest["files"]}
+        assert files[alias_name]["status"] == "not_downloaded"
+        assert files[alias_name]["local_path"] is None
+        assert manifest["pending"] == [alias_name]
+        assert jobs._get_file(REPO, SHA, alias_name) is None
+        return {f["name"] for f in files.values() if f.get("available_locally")}
+
+    record("b" * 40)
+    assert await aliases() == set()
+    record(SHA, "0" * 64)
+    assert await aliases() == set()
+    record(SHA)
+    assert await aliases() == {alias_name}
+    path.write_bytes(b"truncated-or-replaced")
+    assert await aliases() == set()
+    path.unlink()
+    assert await aliases() == set()
+
+
 @pytest.mark.parametrize("snapshot", [False, True])
 async def test_acquisition_reads_each_unchanged_weight_once(
     tmp_path, monkeypatch, snapshot

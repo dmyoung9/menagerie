@@ -7,10 +7,16 @@ deployment usage, unattributed usage, and free capacity.
 Select a block/legend to inspect it. Stale telemetry is labeled. GPU process
 attribution is shown only on single-GPU hosts because process samples aggregate devices.
 
-Models supports **Discover** (Hugging Face) and
-**+ Add from File** (host-local GGUF or safetensors). Variant selection requires a
-complete choice; split GGUF shards are registered together. Existing
-files are referenced in place, not copied or uploaded by the browser.
+Use **Models → Discover** to find and download builds from Hugging Face.
+Split GGUF builds are registered together. Previously registered local models
+remain in place and keep their existing deployment settings.
+
+**Settings → Storage** shows file sizes in Menagerie’s model, engine, and
+cache folders and the free space on that drive. This is not an estimate of
+how much you can reclaim. On hosts with supported file locking, you can
+review and clear eligible incomplete model downloads older than 24 hours.
+Clearing those partial files may mean transferring those bytes again on retry.
+Installed models, deployments, and settings are not removed by this action.
 
 Settings → Engines installs versioned builds from the declared sources: official
 llama.cpp and Prism's llama.cpp fork, which carries ternary quantizations and
@@ -177,3 +183,24 @@ per-request measurements.
 Restoring a session creates an inactive deployment. Restoring an activation creates
 an inactive deployment with new aliases/ports for review. Unrelated historical
 files are not automatically removed. See [backup/recovery](installation.md#upgrade-and-rollback).
+
+Use **Models → Installed → Files → Remove model** to review the
+deployments that will be removed. The downloaded-weights option starts
+checked when Menagerie can verify they're safe to remove. Uncheck it to
+keep those files. Shared runtimes, other models, and history stay in place.
+Use the checkboxes or trash buttons on **Files** to review individual files
+or groups. Required weight shards are removed together, and a referenced
+companion stays in place. Removing files here keeps deployment settings.
+The repository file table can download one entry or a checked selection.
+
+If a saved model is missing its managed weights, **Re-download model files**
+restores them from the pinned revision without changing deployment settings.
+External or unverifiable files are never removed by these actions.
+
+On hosts that support symbolic links, Menagerie also exposes a browsable
+`models/library/<publisher>/<repo>/<revision>/` tree inside its storage.
+Entries keep the original repository filenames and point to the managed
+download bytes, so no second copy is created. Existing pinned downloads with
+verifiable provenance get entries on startup. Files outside the instance's
+managed cache and downloads without a verifiable original name are not
+imported, renamed, or moved.

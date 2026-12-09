@@ -1,4 +1,24 @@
 import {
+  FileEntriesTable,
+  FileEntryRow,
+  InventoryFilter,
+  InventoryFilters,
+  InventorySelectionBar,
+} from '@/components/file-inventory-view';
+import { TableCell, TableRow } from '@/components/ui/table';
+import {
+  RepositoryFitBadge,
+  RepositoryFitLegend,
+} from '@/components/repository-fit-badge';
+import {
+  repositoryProjectorDependencies,
+  repositoryWeightFit,
+} from '@/variant-fit';
+import {
+  buildRepositoryFileTree,
+  flattenRepositoryFileTree,
+} from '@/repository-file-tree';
+import {
   Fragment,
   lazy,
   Suspense,
@@ -7,17 +27,20 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Download,
+  CircleCheck,
+  ChevronRight,
+  ChevronDown,
+  File,
+  Folder,
+  FolderOpen,
   Info,
   RefreshCw,
-  Search,
 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,13 +57,7 @@ import { decodeShare, sharedFileGroups } from './share-links';
 import { DownloadStop } from '@/components/download-stop';
 import { ModelDetailHeader } from '@/components/model-detail-header';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Input } from '@/components/ui/input';
 import { bytes } from '@/lib/formatters';
 import { downloadActive, modelDownloads } from '@/lib/model-downloads';
 import {
@@ -60,7 +77,13 @@ import {
 } from '@/repository-model';
 import { repositoryManifest, repositoryReadme } from '@/contracts';
 import { api, message, readApi, Tabs, waitForToken } from '@/ui';
-import type { Job, RepositoryManifest, RepositoryReadme } from '@/types';
+import type {
+  HostSettings,
+  HostSnapshot,
+  Job,
+  RepositoryManifest,
+  RepositoryReadme,
+} from '@/types';
 import { go } from '@/navigation';
 
 interface RepositoryPageProps {
@@ -72,6 +95,12 @@ interface RepositoryPageProps {
   returnTo?: string;
   /** Running jobs, used to surface the in-flight acquisition for this repo. */
   jobs?: Job[];
+  host?: HostSnapshot;
+  settings?: Pick<
+    HostSettings,
+    'gpu_headroom_mib' | 'ram_headroom_mib' | 'sample_seconds'
+  >;
+  partialOffloadSupported?: boolean;
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
   refreshJobs?: () => void;
@@ -79,26 +108,79 @@ interface RepositoryPageProps {
   installed?: { id: string; name: string }[];
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  not_downloaded: 'Not downloaded',
-  downloading: 'Downloading',
-  downloaded: 'Downloaded',
-  failed: 'Failed',
-  missing: 'Failed',
-};
-const STATUS_VARIANT: Record<
-  string,
-  'default' | 'secondary' | 'destructive' | 'outline'
-> = {
-  not_downloaded: 'outline',
-  downloading: 'outline',
-  downloaded: 'default',
-  failed: 'destructive',
-  missing: 'destructive',
-};
-
 function repositoryRepoPath(repo: string) {
   return 'models/repo/' + repo;
+}
+
+/** Connect sibling rows continuously, without moving the checkbox column. */
+function FileTreeName({
+  guides,
+  open = false,
+  children,
+}: {
+  guides: readonly boolean[];
+  open?: boolean;
+  children: ReactNode;
+}) {
+  const maxIndent = 5;
+  const lanes = guides.slice(0, maxIndent);
+  const step = 'clamp(0.75rem, 3vw, 1.125rem)';
+  const guideInset = (lane: number) =>
+    `calc(var(--table-stack-guide-offset, 0px) + 0.9375rem + ${lane} * ${step})`;
+
+  return (
+    <div
+      className="min-w-0"
+      style={{ marginInlineStart: `calc(${lanes.length} * ${step})` }}
+    >
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0">
+        {lanes.map((continues, lane) => {
+          const current = lane === guides.length - 1;
+          if (!current && !continues) return null;
+          return (
+            <span
+              key={lane}
+              data-tree-guide={
+                current ? (continues ? 'tee' : 'elbow') : 'trunk'
+              }
+              className="absolute -top-px border-s border-muted-foreground/65"
+              style={{
+                insetInlineStart: guideInset(lane),
+                bottom: continues ? '-1px' : '50%',
+              }}
+            >
+              {current && (
+                <span
+                  className="absolute start-0 border-t border-muted-foreground/65"
+                  style={{
+                    top: continues ? '50%' : '100%',
+                    width: `calc(${step} - 0.25rem)`,
+                  }}
+                />
+              )}
+            </span>
+          );
+        })}
+        {open && guides.length < maxIndent && (
+          <span
+            data-tree-guide="stem"
+            className="absolute -bottom-px top-[calc(50%+0.5rem)] border-s border-muted-foreground/65"
+            style={{ insetInlineStart: guideInset(lanes.length) }}
+          />
+        )}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function FileTreeIcon() {
+  return (
+    <File
+      className="size-3.5 shrink-0 text-muted-foreground"
+      aria-hidden="true"
+    />
+  );
 }
 
 const SafeMarkdownArticle = lazy(() =>
@@ -111,6 +193,9 @@ export function RepositoryPage({
   repo,
   revision = '',
   returnTo,
+  host,
+  settings,
+  partialOffloadSupported,
   jobs = [],
   onJobFinished,
   refreshJobs,
@@ -141,6 +226,9 @@ export function RepositoryPage({
   const [sortKey, setSortKey] = useState<SortKey>('file');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [folderOverrides, setFolderOverrides] = useState<
+    ReadonlyMap<string, boolean>
+  >(() => new Map());
   const [section, setSection] = useState(initialSection);
   const [quantGuidanceOpen, setQuantGuidanceOpen] = useState(false);
 
@@ -203,6 +291,8 @@ export function RepositoryPage({
   const adopt = useCallback(
     (repoName: string, revName: string) => {
       setSelected([]);
+      setExpanded(null);
+      setFolderOverrides(new Map());
       setRequestedRepo(repoName);
       setRequestedRevision(revName);
       void loadManifest(repoName, revName);
@@ -220,6 +310,8 @@ export function RepositoryPage({
     if (revisionPrompt === null) return;
     setRevisionPrompt(null);
     setSelected([]);
+    setExpanded(null);
+    setFolderOverrides(new Map());
     setRequestedRepo(repo);
     setRequestedRevision(revisionPrompt);
     void loadManifest(repo, revisionPrompt);
@@ -303,6 +395,31 @@ export function RepositoryPage({
     () => (manifest ? buildGroupRows(manifest) : []),
     [manifest],
   );
+  const estimates = useMemo(() => {
+    const dependencies = repositoryProjectorDependencies(rows);
+    const options = {
+      gpuHeadroomMiB: settings?.gpu_headroom_mib,
+      ramHeadroomMiB: settings?.ram_headroom_mib,
+      sampleSeconds: settings?.sample_seconds,
+      partialOffloadSupported,
+    };
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        repositoryWeightFit(row, dependencies, host, options),
+      ]),
+    );
+  }, [
+    rows,
+    host,
+    settings?.gpu_headroom_mib,
+    settings?.ram_headroom_mib,
+    settings?.sample_seconds,
+    partialOffloadSupported,
+  ]);
+  const showFit = [...estimates.values()].some(
+    ({ kind }) => kind === 'fits' || kind === 'offload' || kind === 'exceeds',
+  );
   const filtered = useMemo(
     () => filterGroupRows(rows, filters),
     [rows, filters],
@@ -311,7 +428,38 @@ export function RepositoryPage({
     () => sortGroupRows(filtered, sortKey, sortDir),
     [filtered, sortKey, sortDir],
   );
-  const visibleIds = useMemo(() => sorted.map((r) => r.id), [sorted]);
+  const filtersActive = anyActiveFilters(filters);
+  const tree = useMemo(
+    () =>
+      buildRepositoryFileTree(
+        sorted,
+        (row) => row.name,
+        (row) => row.id,
+      ),
+    [sorted],
+  );
+  const expandedPaths = useMemo(() => {
+    return new Set(
+      flattenRepositoryFileTree(tree, new Set(), { expandAll: true }).flatMap(
+        ({ node }) =>
+          node.kind === 'folder' &&
+          (folderOverrides.get(node.path) ?? filtersActive)
+            ? [node.path]
+            : [],
+      ),
+    );
+  }, [tree, folderOverrides, filtersActive]);
+  const visibleNodes = useMemo(
+    () => flattenRepositoryFileTree(tree, expandedPaths),
+    [tree, expandedPaths],
+  );
+  const visibleIds = useMemo(
+    () =>
+      visibleNodes.flatMap(({ node }) =>
+        node.kind === 'file' ? [node.row.id] : [],
+      ),
+    [visibleNodes],
+  );
   const allSelected =
     visibleIds.length > 0 && visibleIds.every((id) => selected.includes(id));
   const partial =
@@ -353,12 +501,18 @@ export function RepositoryPage({
     setSelected([]);
   }
 
-  function downloadSelected() {
-    if (!manifest || !resolvedRevision || summary?.toDownload === 0) return;
+  function downloadSelected(ids = selected) {
+    if (
+      !manifest ||
+      !resolvedRevision ||
+      !ids.length ||
+      summaryFor(manifest, ids).toDownload === 0
+    )
+      return;
     api('/api/downloads/files', {
       repo,
       revision: resolvedRevision,
-      selected,
+      selected: ids,
     })
       .then(() => {
         onJobFinished?.(repo);
@@ -383,44 +537,23 @@ export function RepositoryPage({
       });
   }
 
-  function statusBadge(status: string) {
+  function downloaded(exact: boolean, available = false) {
+    if (!exact && !available) return null;
+    const label = exact ? 'Downloaded' : 'Available locally';
     return (
-      <Badge
-        variant={STATUS_VARIANT[status] ?? 'default'}
-        className="text-[10px]"
-      >
-        {STATUS_LABELS[status] ?? status}
-      </Badge>
+      <span className="inline-flex" title={label}>
+        <CircleCheck className="size-4 text-emerald-400" aria-hidden="true" />
+        <span className="sr-only">{label}</span>
+      </span>
     );
   }
 
-  function localStatus(row: GroupRow) {
-    if (row.downloading_count > 0) return statusBadge('downloading');
-    if (row.failed_count > 0) return statusBadge('failed');
-    if (row.count > 0 && row.downloaded_count === row.count)
-      return statusBadge('downloaded');
-    if (row.downloaded_count > 0)
-      return (
-        <span className="text-xs text-muted-foreground">
-          {row.downloaded_count}/{row.count} files
-        </span>
-      );
-    return statusBadge('not_downloaded');
-  }
-
-  function groupStatus(row: GroupRow) {
-    if (row.downloading_count > 0) return 'Downloading';
-    if (row.failed_count > 0) return 'Failed';
-    if (row.count > 0 && row.downloaded_count === row.count)
-      return 'Downloaded';
-    if (row.downloaded_count > 0)
-      return `${row.downloaded_count}/${row.count} files`;
-    return 'Not downloaded';
-  }
-
   /** Click a column header: re-sort by that column, or flip direction on repeat. */
-  function toggleSort(key: SortKey) {
-    if (key === sortKey) {
+  function toggleSort(key: SortKey, desc?: boolean) {
+    if (desc !== undefined) {
+      setSortKey(key);
+      setSortDir(desc ? 'desc' : 'asc');
+    } else if (key === sortKey) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortKey(key);
@@ -548,24 +681,48 @@ export function RepositoryPage({
             </Alert>
           )}
 
-          <Card>
-            <CardContent className="p-0">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 border-b p-3">
-                <label className="flex w-full sm:w-96 items-center gap-2 text-xs text-muted-foreground">
-                  <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <Input
-                    placeholder="Filter files…"
-                    aria-label="Filter repository files"
-                    value={filters.search}
-                    onChange={(e) =>
-                      setFilters({ ...filters, search: e.target.value })
-                    }
-                  />
-                </label>
-                <SelectFilter
+          <Card className="overflow-clip">
+            <CardHeader className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <CardTitle>Repository files</CardTitle>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Browse the published files and choose what to download.
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => go('models/downloads')}
+              >
+                View downloads
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <InventoryFilters
+                search={filters.search}
+                searchLabel="Filter repository files"
+                setSearch={(search) => {
+                  setFolderOverrides(new Map());
+                  setFilters({ ...filters, search });
+                }}
+                active={filtersActive}
+                onClear={() => {
+                  setFilters({
+                    search: '',
+                    type: 'all',
+                    quantization: 'all',
+                    status: 'all',
+                  });
+                  setFolderOverrides(new Map());
+                }}
+              >
+                <InventoryFilter
                   label="File type"
                   value={filters.type}
-                  options={typeOptions()}
+                  options={typeOptions().map((o) => [
+                    o,
+                    o === 'all' ? 'All types' : o,
+                  ])}
                   onChange={(v) =>
                     setFilters({
                       ...filters,
@@ -573,308 +730,345 @@ export function RepositoryPage({
                     })
                   }
                 />
-                <SelectFilter
+                <InventoryFilter
                   label="Quantization"
                   value={filters.quantization}
-                  options={quantOptions(rows)}
+                  options={quantOptions(rows).map((o) => [
+                    o,
+                    o === 'all' ? 'All quants' : o,
+                  ])}
                   onChange={(v) => setFilters({ ...filters, quantization: v })}
                 />
-                <SelectFilter
+                <InventoryFilter
                   label="Local status"
                   value={filters.status}
-                  options={statusFilterOptions()}
+                  options={statusFilterOptions().map((o) => [
+                    o,
+                    STATUS_FILTER_LABELS[
+                      o as keyof typeof STATUS_FILTER_LABELS
+                    ] ?? o,
+                  ])}
                   onChange={(v) =>
                     setFilters({ ...filters, status: v as StatusFilter })
                   }
                 />
                 <Button
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   onClick={() => setQuantGuidanceOpen((o) => !o)}
                   aria-expanded={quantGuidanceOpen}
                 >
                   How to choose
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={!anyActiveFilters(filters)}
-                  onClick={() =>
-                    setFilters({
-                      search: '',
-                      type: 'all',
-                      quantization: 'all',
-                      status: 'all',
-                    })
-                  }
-                >
-                  Clear filters
-                </Button>
-                <span className="text-xs text-muted-foreground">
-                  {sorted.length} of {rows.length} rows
-                </span>
-              </div>
+              </InventoryFilters>
               {quantGuidanceOpen && (
-                <div className="border-b p-2 bg-muted/25 text-xs text-muted-foreground">
+                <p className="rounded-md bg-muted/25 p-2 text-xs text-muted-foreground">
                   Smaller quantizations use less memory but may reduce accuracy.
                   Larger ones leave less room for context and may run more
                   slowly.
-                </div>
+                </p>
               )}
-              <div className="overflow-x-auto">
-                <table className="w-full caption-bottom text-xs">
-                  <thead className="border-b">
-                    <tr>
-                      <th
-                        className="h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground"
-                        style={{ width: '2.5rem' }}
-                      >
-                        <Checkbox
-                          aria-label="Select all visible files"
-                          checked={allSelected}
-                          indeterminate={partial}
-                          onCheckedChange={setHeaderSelection}
-                        />
-                      </th>
-                      <SortableHeader
-                        label="File"
-                        columnKey="file"
-                        align="left"
-                        sortKey={sortKey}
-                        sortDir={sortDir}
-                        onToggle={toggleSort}
-                      />
-                      <SortableHeader
-                        label="Type"
-                        columnKey="type"
-                        align="left"
-                        sortKey={sortKey}
-                        sortDir={sortDir}
-                        onToggle={toggleSort}
-                      />
-                      <SortableHeader
-                        label="Quantization"
-                        columnKey="quantization"
-                        align="left"
-                        sortKey={sortKey}
-                        sortDir={sortDir}
-                        onToggle={toggleSort}
-                      />
-                      <SortableHeader
-                        label="Size"
-                        columnKey="size"
-                        align="right"
-                        sortKey={sortKey}
-                        sortDir={sortDir}
-                        onToggle={toggleSort}
-                      />
-                      <SortableHeader
-                        label="Local status"
-                        columnKey="status"
-                        align="left"
-                        sortKey={sortKey}
-                        sortDir={sortDir}
-                        onToggle={toggleSort}
-                      />
-                    </tr>
-                  </thead>
-                  <tbody className="[&>tr:last-child]:border-0">
-                    {manifestLoading && (
-                      <tr>
-                        <td colSpan={6} className="p-4">
-                          <Skeleton className="w-full h-4 rounded" />
-                        </td>
-                      </tr>
-                    )}
-                    {sorted.map((row) => {
-                      const isRowBundle = isBundle(row);
-                      const isExpanded = expanded === row.id;
-                      return (
-                        <Fragment key={row.id}>
-                          <tr
-                            className="border-b transition-colors hover:bg-muted/50"
-                            style={{
-                              backgroundColor: selected.includes(row.id)
-                                ? 'rgb(230 246 234 / 0.25)'
-                                : undefined,
-                            }}
-                          >
-                            <td className="py-1.5" style={{ width: '2.5rem' }}>
-                              <Checkbox
-                                aria-label={
-                                  isRowBundle
-                                    ? `Select ${row.name} and all required files`
-                                    : `Select ${row.name}`
-                                }
-                                checked={selected.includes(row.id)}
-                                onCheckedChange={() => toggleSelected(row.id)}
-                              />
-                            </td>
-                            <td className="p-2">
-                              <div className="flex items-center gap-1.5 text-xs">
-                                {isRowBundle ? (
-                                  <button
-                                    type="button"
-                                    className="flex items-center gap-1"
-                                    onClick={() =>
-                                      setExpanded((prev) =>
-                                        prev === row.id ? null : row.id,
-                                      )
-                                    }
-                                    aria-expanded={isExpanded}
-                                    aria-label={
-                                      isExpanded
-                                        ? `Hide files in ${row.name}`
-                                        : `Show files in ${row.name}`
-                                    }
-                                  >
-                                    <span className="text-muted-foreground">
-                                      {isExpanded ? '▲' : '▼'}
-                                    </span>
-                                    {row.name}
-                                    <span className="text-muted-foreground">
-                                      · {row.count} files
-                                    </span>
-                                  </button>
-                                ) : (
-                                  <span className="text-xs">{row.name}</span>
-                                )}
-                              </div>
-                              {isRowBundle && !row.complete && (
-                                <p className="text-[10px] text-destructive/90">
-                                  Incomplete model bundle
-                                </p>
-                              )}
-                            </td>
-                            <td className="p-2">
-                              <Badge variant="default">{row.type}</Badge>
-                            </td>
-                            <td className="p-2">
-                              <span className="text-xs">
-                                {row.quantization === 'Unknown'
-                                  ? 'Unknown'
-                                  : row.quantization}
-                              </span>
-                            </td>
-                            <td className="p-2 text-right text-xs">
-                              {row.size === null ? '—' : bytes(row.size)}
-                            </td>
-                            <td className="p-2 min-w-32">
-                              {isRowBundle && !row.complete ? (
-                                <span className="text-[10px] text-destructive/90">
-                                  {groupStatus(row)}
-                                </span>
-                              ) : (
-                                localStatus(row)
-                              )}
-                            </td>
-                          </tr>
-                          {isRowBundle &&
-                            isExpanded &&
-                            row.files.map((f) => (
-                              <tr key={f.name} className="bg-muted/20 border-b">
-                                <td
-                                  className="py-1"
-                                  style={{
-                                    width: '2.5rem',
-                                    background: 'rgba(230, 246, 234, 0.15)',
-                                  }}
-                                />
-                                <td className="p-2 text-[10px] text-muted-foreground pl-6">
-                                  {f.name}
-                                </td>
-                                <td
-                                  className="p-2"
-                                  style={{
-                                    background: 'rgba(230, 246, 234, 0.15)',
-                                  }}
-                                >
-                                  <span className="text-[10px] text-muted-foreground">
-                                    {classifyFileName(f.name)}
-                                  </span>
-                                </td>
-                                <td
-                                  className="p-2"
-                                  style={{
-                                    background: 'rgba(230, 246, 234, 0.15)',
-                                  }}
-                                >
-                                  <span className="text-[10px] text-muted-foreground">
-                                    {row.quantization}
-                                  </span>
-                                </td>
-                                <td className="p-2 text-right text-[10px]">
-                                  {f.size === null ? '—' : bytes(f.size)}
-                                </td>
-                                <td className="p-2 min-w-32">
-                                  {statusBadge(f.status)}
-                                </td>
-                              </tr>
-                            ))}
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="border-t bg-muted/50 p-3 flex flex-wrap items-center gap-3">
-                <span className="text-xs text-muted-foreground">
-                  {summary ? (
+              {showFit && <RepositoryFitLegend />}
+              {summary && (
+                <InventorySelectionBar
+                  summary={
                     <>
                       {summary.count} files selected ·{' '}
                       {summary.size === null
                         ? 'download size partly unknown'
                         : bytes(summary.size) + ' to download'}
+                      {hiddenSelected > 0 &&
+                        ' · ' + hiddenSelected + ' outside current view'}
                     </>
-                  ) : (
-                    'No selection'
+                  }
+                  onClear={clearSelection}
+                >
+                  {retryIds.length > 0 && (
+                    <Button variant="outline" size="sm" onClick={retryFailed}>
+                      <RefreshCw />
+                      Retry failed files
+                    </Button>
                   )}
-                </span>
-                {hiddenSelected > 0 && (
-                  <Badge variant="outline" className="text-[10px]">
-                    {hiddenSelected} selected file
-                    {hiddenSelected > 1 ? 's' : ''} hidden by filters
-                  </Badge>
-                )}
-                <div className="flex-1 flex items-center justify-end gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={selected.length === 0}
-                    onClick={clearSelection}
-                  >
-                    Clear selection
-                  </Button>
-                  {summary?.allDownloaded ? (
+                  {summary.allDownloaded ? (
                     <span className="text-xs text-muted-foreground">
                       All selected files are already downloaded.
                     </span>
                   ) : (
                     <Button
-                      variant="default"
                       size="sm"
-                      disabled={!summary || summary.toDownload === 0}
-                      onClick={downloadSelected}
+                      disabled={summary.toDownload === 0}
+                      onClick={() => downloadSelected()}
                     >
-                      <Download className="h-3.5 w-3.5" />
+                      <Download />
                       Download selected
                     </Button>
                   )}
-                  {retryIds.length > 0 && (
-                    <Button variant="outline" size="sm" onClick={retryFailed}>
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Retry failed files
-                    </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => go('models/downloads')}
-                  >
-                    View downloads
-                  </Button>
-                </div>
-              </div>
+                </InventorySelectionBar>
+              )}
+              <FileEntriesTable
+                label="Repository files"
+                columns={[
+                  ['file', 'File'],
+                  ['type', 'Type'],
+                  ['quantization', 'Quantization'],
+                  ['size', 'Size'],
+                  ['status', 'Downloaded'],
+                ]}
+                sort={{ key: sortKey, desc: sortDir === 'desc' }}
+                onSort={toggleSort}
+                selection={{
+                  checked: allSelected,
+                  partial,
+                  disabled: !visibleIds.length,
+                  onChange: setHeaderSelection,
+                }}
+              >
+                {manifestLoading && (
+                  <TableRow>
+                    <TableCell colSpan={7}>
+                      <Skeleton className="h-4 w-full rounded" />
+                    </TableCell>
+                  </TableRow>
+                )}
+                {visibleNodes.map(({ node, guides }) => {
+                  if (node.kind === 'folder') {
+                    const open = expandedPaths.has(node.path);
+                    return (
+                      <TableRow
+                        role="row"
+                        key={node.key}
+                        className="bg-muted/35"
+                      >
+                        <TableCell
+                          role="cell"
+                          data-table-stack="select"
+                          className="px-0"
+                        />
+                        <TableCell
+                          role="cell"
+                          data-table-stack="group"
+                          colSpan={6}
+                          className="relative"
+                        >
+                          <FileTreeName guides={guides} open={open}>
+                            <button
+                              type="button"
+                              className="flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-sm text-left font-semibold text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                              title={node.path}
+                              aria-label={
+                                (open ? 'Collapse ' : 'Expand ') + node.path
+                              }
+                              aria-expanded={open}
+                              onClick={() =>
+                                setFolderOverrides((prev) =>
+                                  new Map(prev).set(node.path, !open),
+                                )
+                              }
+                            >
+                              {open ? (
+                                <ChevronDown
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <ChevronRight
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {open ? (
+                                <FolderOpen
+                                  className="size-4 shrink-0 fill-primary/20 text-primary"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Folder
+                                  className="size-4 shrink-0 fill-primary/20 text-primary"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="break-all">{node.name}</span>
+                            </button>
+                          </FileTreeName>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  }
+                  const row = node.row;
+                  const isRowBundle = isBundle(row);
+                  const isExpanded = expanded === row.id;
+                  return (
+                    <Fragment key={node.key}>
+                      <FileEntryRow
+                        selection={{
+                          label: isRowBundle
+                            ? `Select ${row.name} and all required files`
+                            : `Select ${row.name}`,
+                          checked: selected.includes(row.id),
+                          onChange: () => toggleSelected(row.id),
+                        }}
+                        name={
+                          <FileTreeName
+                            guides={guides}
+                            open={isRowBundle && isExpanded}
+                          >
+                            {isRowBundle ? (
+                              <button
+                                type="button"
+                                className="flex min-h-7 items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                onClick={() =>
+                                  setExpanded((prev) =>
+                                    prev === row.id ? null : row.id,
+                                  )
+                                }
+                                aria-expanded={isExpanded}
+                                aria-label={
+                                  (isExpanded
+                                    ? 'Hide files in '
+                                    : 'Show files in ') + row.name
+                                }
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <ChevronRight
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <FileTreeIcon />
+                                <strong className="min-w-0 [overflow-wrap:anywhere]">
+                                  {node.name}
+                                </strong>
+                                <span className="shrink-0 text-muted-foreground">
+                                  · {row.count} files
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="flex items-center gap-1.5">
+                                <span
+                                  className="inline-flex shrink-0 items-center gap-1.5"
+                                  aria-hidden="true"
+                                  data-stack-hide-decoration
+                                >
+                                  <span className="w-3.5" />
+                                  <FileTreeIcon />
+                                </span>
+                                <strong
+                                  className="min-w-0 [overflow-wrap:anywhere]"
+                                  title={node.path}
+                                >
+                                  {node.name}
+                                </strong>
+                              </span>
+                            )}
+                            {isRowBundle && !row.complete && (
+                              <p className="text-xs text-destructive">
+                                Incomplete model bundle
+                              </p>
+                            )}
+                          </FileTreeName>
+                        }
+                        role={row.type}
+                        quant={
+                          <RepositoryFitBadge
+                            quant={row.quantization}
+                            estimate={estimates.get(row.id)?.kind}
+                            reason={estimates.get(row.id)?.reason}
+                          />
+                        }
+                        quantUnavailable={
+                          row.quantization === 'Unknown' &&
+                          !estimates.get(row.id)?.kind
+                        }
+                        size={row.size === null ? '—' : bytes(row.size)}
+                        downloaded={downloaded(
+                          row.count > 0 && row.downloaded_count === row.count,
+                          row.available_locally,
+                        )}
+                        actions={
+                          row.downloaded_count < row.count &&
+                          row.downloading_count === 0 &&
+                          row.complete && (
+                            <Button
+                              variant="outline"
+                              size="icon-sm"
+                              aria-label={'Download ' + row.name}
+                              title={
+                                row.available_locally
+                                  ? 'Download this repository path'
+                                  : 'Download ' + row.name
+                              }
+                              onClick={() => downloadSelected([row.id])}
+                            >
+                              <Download />
+                            </Button>
+                          )
+                        }
+                      />
+                      {isRowBundle &&
+                        isExpanded &&
+                        row.files.map((f, index) => (
+                          <FileEntryRow
+                            key={f.name}
+                            secondary
+                            name={
+                              <FileTreeName
+                                guides={[
+                                  ...guides,
+                                  index < row.files.length - 1,
+                                ]}
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  <span
+                                    className="inline-flex shrink-0 items-center gap-1.5"
+                                    aria-hidden="true"
+                                    data-stack-hide-decoration
+                                  >
+                                    <span className="w-3.5" />
+                                    <FileTreeIcon />
+                                  </span>
+                                  <span
+                                    className="min-w-0 [overflow-wrap:anywhere]"
+                                    title={f.name}
+                                  >
+                                    {f.name}
+                                  </span>
+                                </span>
+                              </FileTreeName>
+                            }
+                            role={classifyFileName(f.name)}
+                            quant={
+                              row.quantization === 'Unknown'
+                                ? '—'
+                                : row.quantization
+                            }
+                            size={f.size === null ? '—' : bytes(f.size)}
+                            downloaded={downloaded(
+                              f.status === 'downloaded',
+                              f.available_locally,
+                            )}
+                          />
+                        ))}
+                    </Fragment>
+                  );
+                })}
+                {!manifestLoading && sorted.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={7}>
+                      {rows.length
+                        ? 'No files match these filters.'
+                        : 'No repository files to show.'}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </FileEntriesTable>
+              <p className="text-xs text-muted-foreground">
+                {sorted.length} of {rows.length} rows
+              </p>
             </CardContent>
           </Card>
 
@@ -972,61 +1166,6 @@ export function RepositoryPage({
   );
 }
 
-/** A clickable table header that sorts rows and shows direction when active. */
-function SortableHeader({
-  label,
-  columnKey,
-  align,
-  sortKey,
-  sortDir,
-  onToggle,
-}: {
-  label: string;
-  columnKey: SortKey;
-  align: 'left' | 'right';
-  sortKey: SortKey;
-  sortDir: SortDir;
-  onToggle: (key: SortKey) => void;
-}) {
-  const active = sortKey === columnKey;
-  const ariaSort = active
-    ? sortDir === 'asc'
-      ? 'ascending'
-      : 'descending'
-    : 'none';
-  return (
-    <th
-      className={`h-10 px-2 align-middle font-medium whitespace-nowrap text-foreground ${
-        align === 'right' ? 'text-right' : 'text-left'
-      }`}
-      aria-sort={ariaSort}
-    >
-      <button
-        type="button"
-        className={`flex h-10 w-full items-center gap-1 text-left text-foreground hover:bg-muted/50 ${
-          align === 'right' ? 'justify-end text-right' : ''
-        }`}
-        onClick={() => onToggle(columnKey)}
-        aria-label={`Sort by ${label}`}
-      >
-        {label}
-        {active &&
-          (sortDir === 'asc' ? (
-            <ArrowUp
-              className="h-3 w-3 text-muted-foreground"
-              aria-hidden="true"
-            />
-          ) : (
-            <ArrowDown
-              className="h-3 w-3 text-muted-foreground"
-              aria-hidden="true"
-            />
-          ))}
-      </button>
-    </th>
-  );
-}
-
 function anyActiveFilters(f: RepositoryFilters): boolean {
   return (
     f.search.trim() !== '' ||
@@ -1041,6 +1180,7 @@ const TYPE_ORDER = [
   'Model weights',
   'Projector candidate',
   'Drafting head candidate',
+  'Chat template',
   'Configuration',
   'Tokenizer',
   'Documentation',
@@ -1065,35 +1205,4 @@ function statusFilterOptions(): string[] {
     if (k !== 'all') opts.push(k);
   }
   return ['all', ...opts];
-}
-
-function SelectFilter({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: string[];
-  onChange: (v: string) => void;
-}) {
-  return (
-    <label className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
-      <span>{label}</span>
-      <NativeSelect
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-label={label}
-      >
-        {options.map((o) => (
-          <NativeSelectOption key={o} value={o}>
-            {o === 'all'
-              ? 'All'
-              : ((STATUS_FILTER_LABELS as Record<string, string>)[o] ?? o)}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-    </label>
-  );
 }

@@ -934,15 +934,22 @@ export function MultiDeploymentDetail({
         : d.member_ids[0] || '',
     ),
     [logs, setLogs] = useState(''),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [removing, setRemoving] = useState<string | null>(null);
+  const removalBlocked =
+    active(d) || d.members.some(active) || Boolean(d.changes_pending);
   const { confirm, confirmation } = useConfirmation();
   async function removeMember(member: Deployment) {
+    if (removing || removalBlocked) return;
     if (
       !(await confirm(
-        `Remove ${member.name} from ${d.name}? Model files and history are kept.`,
+        `Delete “${member.name}” from “${d.name}”? Its settings and API model ID will be removed. Model files, the engine, and the other deployments are kept.`,
+        'Delete deployment',
       ))
     )
       return;
+    setRemoving(member.id);
+    setError('');
     try {
       await api(
         `/api/deployment-sets/${d.id}/members/${member.id}/remove?expected=${d.revision}`,
@@ -951,6 +958,8 @@ export function MultiDeploymentDetail({
       saved();
     } catch (e) {
       setError(message(e));
+    } finally {
+      setRemoving(null);
     }
   }
   useEffect(() => {
@@ -1011,6 +1020,13 @@ export function MultiDeploymentDetail({
           )}
         </div>
       </div>
+      {tab === 'Models' && removalBlocked && (
+        <p className="muted mb-4">
+          {d.changes_pending
+            ? 'Apply or discard pending changes before deleting a deployment.'
+            : 'Unload this runtime before deleting a deployment.'}
+        </p>
+      )}
       {d.lifecycle?.failure && (
         <Alert variant="destructive" role="alert" className="mb-5">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3 whitespace-pre-line">
@@ -1140,10 +1156,10 @@ export function MultiDeploymentDetail({
                       <Button
                         variant="destructive"
                         type="button"
-                        disabled={active(m)}
+                        disabled={Boolean(removing) || removalBlocked}
                         onClick={() => void removeMember(m)}
                       >
-                        Remove
+                        {removing === m.id ? 'Deleting…' : 'Delete deployment'}
                       </Button>
                     </div>
                   </CardContent>

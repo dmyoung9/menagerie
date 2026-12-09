@@ -1,0 +1,351 @@
+import hashlib
+
+import httpx
+import pytest
+
+from controlplane import model_storage, storage_usage
+from controlplane.api import create_app
+from controlplane.store import Store
+
+pytestmark = pytest.mark.skipif(
+    not storage_usage.partial_cleanup_supported(), reason="dir fd required"
+)
+REV = "a" * 40
+CONTENT = b"synthetic-model"
+
+
+def inventory(tmp_path, fmt="gguf", *, split=False):
+    store = Store(tmp_path / "state")
+    cache = store.root / "models" / "hf"
+    repo = cache / "models--example--test"
+    snapshot = repo / "snapshots" / REV
+    snapshot.mkdir(parents=True)
+    (repo / "blobs").mkdir()
+    (cache / ".locks" / repo.name).mkdir(parents=True)
+    names = (
+        ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+        if fmt == "safetensors"
+        else ["model-00001-of-00002.gguf", "model-00002-of-00002.gguf"]
+        if split
+        else ["weights.gguf"]
+    )
+    digests = {}
+    for i, name in enumerate(names):
+        data = CONTENT + bytes([i])
+        digest = hashlib.sha256(data).hexdigest()
+        digests[name] = digest
+        blob = repo / "blobs" / digest
+        blob.write_bytes(data)
+        pointer = snapshot / name
+        pointer.symlink_to(blob)
+        store.put(
+            "downloaded_file",
+            {
+                "id": "weight-" + str(i),
+                "name": name,
+                "repo": "example/test",
+                "source_revision": REV,
+                "sha256": digest,
+                "status": "downloaded",
+                "local_path": str(pointer),
+                "registered_artifact_id": "model",
+            },
+        )
+    metadata = (
+        {"file_sha256": digests}
+        if fmt == "safetensors"
+        else (
+            {
+                "shards": [
+                    {"path": str(snapshot / n), "size": len(CONTENT) + 1} for n in names
+                ]
+            }
+            if split
+            else {}
+        )
+    )
+    model = store.put(
+        "artifact",
+        {
+            "id": "model",
+            "name": "Fixture",
+            "format": fmt,
+            "source": "huggingface",
+            "repo": "example/test",
+            "source_revision": REV,
+            "local_path": str(
+                snapshot if fmt == "safetensors" else snapshot / names[0]
+            ),
+            "metadata": metadata,
+        },
+    )
+    return store, model, snapshot, names
+
+
+@pytest.mark.parametrize(
+    ("fmt", "split"), [("gguf", False), ("gguf", True), ("safetensors", True)]
+)
+async def test_remove_and_restore_exact_weights_preserves_identity(
+    tmp_path, fmt, split
+):
+    store, model, snapshot, names = inventory(tmp_path, fmt, split=split)
+    config = snapshot / "config.json"
+    config.write_text("{}")
+    deployment = store.put(
+        "deployment",
+        {
+            "id": "saved",
+            "name": "Saved deployment",
+            "state": "STOPPED",
+            "profile_snapshot": {"artifact_id": "model"},
+        },
+    )
+    preview, _, _ = model_storage.plan(store, model)
+    assert preview["deployments"] == ["Saved deployment"]
+    assert model_storage.remove(store, model, preview["token"])["removed"] == len(names)
+    assert config.is_file() and not any((snapshot / name).is_file() for name in names)
+    assert store.get("artifact", "model")["storage_missing"]
+    assert store.get("deployment", "saved") == deployment
+
+    class Jobs:
+        def __init__(self, store):
+            self.store = store
+
+        def progress(self, *args):
+            pass
+
+        async def transfer(
+            self, ident, method, *, filename, cache_dir, repo_id, revision, report
+        ):
+            assert repo_id == "example/test" and revision == REV
+            pointer = snapshot / filename
+            pointer.resolve().write_bytes(CONTENT + bytes([names.index(filename)]))
+            return str(pointer)
+
+    await model_storage.restore(Jobs(store), "job", model)
+    assert not store.get("artifact", "model").get("storage_missing")
+    assert store.get("deployment", "saved") == deployment
+    assert all((snapshot / name).is_file() for name in names)
+    assert all(row["status"] == "downloaded" for row in store.list("downloaded_file"))
+
+
+def test_shared_snapshot_external_models_and_stale_reviews_are_protected(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path)
+    original = snapshot / names[0]
+    preview, _, _ = model_storage.plan(store, model)
+    second = snapshot.parent / ("b" * 40)
+    second.mkdir()
+    link = second / names[0]
+    link.symlink_to(original.resolve())
+    with pytest.raises(ValueError, match="Another snapshot"):
+        model_storage.remove(store, model, preview["token"])
+    link.unlink()
+    store.put(
+        "artifact",
+        {
+            "id": "another",
+            "source": "local",
+            "local_path": str(original),
+        },
+    )
+    with pytest.raises(ValueError, match="still uses"):
+        model_storage.remove(store, model, preview["token"])
+    assert original.is_file()
+
+
+async def test_review_is_read_only_and_remove_requires_same_origin_token(tmp_path):
+    store, _, snapshot, names = inventory(tmp_path)
+    app = create_app(store.root)
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=origin
+    ) as client:
+        root = "/api/models/model/storage/"
+        review = (await client.get(root + "removal")).json()
+        assert review["available"]
+        assert (snapshot / names[0]).is_file()
+        remove = root + "remove?token=" + review["plan"]["token"]
+        assert (await client.post(remove, json={})).status_code == 403
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        headers = {"Origin": origin, "X-Menagerie-Token": token}
+        result = await client.post(remove, json={}, headers=headers)
+        assert result.status_code == 200, result.text
+        assert result.json()["removed"] == 1
+
+
+async def test_model_inventory_uses_repository_weight_names_not_blob_identifiers(
+    tmp_path,
+):
+    store, model, snapshot, names = inventory(tmp_path)
+    row = store.get("downloaded_file", "weight-0")
+    store.put(
+        "downloaded_file",
+        row
+        | {
+            "id": "draft",
+            "name": "draft.gguf",
+            "role": "draft-head",
+        },
+    )
+    store.put(
+        "downloaded_file",
+        row
+        | {
+            "id": "wrong-revision",
+            "name": "wrong.gguf",
+            "source_revision": "b" * 40,
+        },
+    )
+    store.put(
+        "downloaded_file",
+        row
+        | {
+            "id": "not-a-repo-filename",
+            "name": "/external/cache/file.gguf",
+        },
+    )
+    app = create_app(store.root)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8017"
+    ) as client:
+        for path in ("/api/models", "/api/registry/models"):
+            models = (await client.get(path)).json()
+            assert models[0]["weight_files"] == names
+            assert models[0]["local_path"] == model["local_path"]
+
+
+async def test_combined_review_removes_managed_files_only_when_requested(tmp_path):
+    store, _, snapshot, names = inventory(tmp_path)
+    app = create_app(store.root)
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=origin
+    ) as client:
+        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        endpoint = "/api/models/model/library-removal"
+        plan = (await client.get(endpoint)).json()
+        assert plan["files"]["bytes"] == len(CONTENT) + 1
+        assert (snapshot / names[0]).exists()
+        headers = {"Origin": origin, "X-Menagerie-Token": csrf}
+        bad = await client.post(
+            endpoint,
+            params={"token": plan["token"], "file_token": "1" * 64},
+            json={},
+            headers=headers,
+        )
+        assert bad.status_code in (400, 409)
+        assert (snapshot / names[0]).exists()
+        assert store.get("artifact", "model")
+        res = await client.post(
+            endpoint,
+            params={"token": plan["token"], "file_token": plan["files"]["token"]},
+            json={},
+            headers=headers,
+        )
+        assert res.status_code == 200, res.text
+        assert res.json()["disk_files_preserved"] is False
+        assert res.json()["removed_bytes"] == len(CONTENT) + 1
+        assert not (snapshot / names[0]).exists()
+        with pytest.raises(KeyError):
+            store.get("artifact", "model")
+
+
+def _companion(store, snapshot, ident, name, role="projector"):
+    digest = hashlib.sha256(ident.encode()).hexdigest()
+    blob = snapshot.parents[1] / "blobs" / digest
+    blob.write_bytes(ident.encode())
+    pointer = snapshot / name
+    pointer.symlink_to(blob)
+    store.put(
+        "downloaded_file",
+        {
+            "id": ident,
+            "name": name,
+            "role": role,
+            "repo": "example/test",
+            "source_revision": REV,
+            "sha256": digest,
+            "status": "downloaded",
+            "local_path": str(pointer),
+        },
+    )
+    return pointer
+
+
+def test_batch_keeps_referenced_companion_and_removes_weights_as_one_group(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    kept = _companion(store, snapshot, "used", "mmproj-q8.gguf")
+    removable = _companion(store, snapshot, "unused", "draft-q4.gguf", "draft-head")
+    deployment = store.put(
+        "deployment",
+        {
+            "id": "saved",
+            "name": "Example",
+            "state": "STOPPED",
+            "profile_snapshot": {"artifact_id": "model", "projector": str(kept)},
+        },
+    )
+    selection = ["weights", "used", "unused"]
+    preview, _ = model_storage.batch_plan(store, model, selection)
+    assert {row["id"] for row in preview["allowed"]} == {"weights", "unused"}
+    assert [row["id"] for row in preview["blocked"]] == ["used"]
+    with pytest.raises(ValueError, match="file set changed"):
+        model_storage.batch_remove(store, model, selection, "0" * 64)
+    assert all((snapshot / name).is_file() for name in names)
+    result = model_storage.batch_remove(store, model, selection, preview["token"])
+    assert result["removed"] == 3 and result["skipped"] == 0
+    assert kept.is_file() and not removable.is_file()
+    assert all(not (snapshot / name).is_file() for name in names)
+    assert len(store.get("artifact", "model")["storage_missing"]) == 2
+    assert store.get("deployment", "saved") == deployment
+
+
+def test_batch_rechecks_companion_references_after_review(tmp_path):
+    store, model, snapshot, _ = inventory(tmp_path)
+    pointer = _companion(store, snapshot, "companion", "mmproj.gguf")
+    preview, _ = model_storage.batch_plan(store, model, ["companion"])
+    assert preview["allowed"]
+    store.put("profile", {"id": "reference", "projector": str(pointer)})
+    with pytest.raises(ValueError, match="file set changed"):
+        model_storage.batch_remove(store, model, ["companion"], preview["token"])
+    assert pointer.is_file()
+
+
+async def test_file_removal_api_review_is_read_only_and_execution_rechecks_idle(
+    tmp_path,
+):
+    store, _, snapshot, _ = inventory(tmp_path)
+    pointer = _companion(store, snapshot, "companion", "mmproj.gguf")
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        headers = {"Origin": origin, "X-Menagerie-Token": csrf}
+        base = "/api/models/model/storage/"
+        preview = await client.post(
+            base + "file-removal", json=["companion"], headers=headers
+        )
+        assert preview.status_code == 200, preview.text
+        assert pointer.is_file()
+        token = preview.json()["token"]
+        store.put("job", {"id": "busy", "state": "RUNNING"})
+        blocked = await client.post(
+            base + "remove-files",
+            params={"token": token},
+            json=["companion"],
+            headers=headers,
+        )
+        assert blocked.status_code == 409 and pointer.is_file()
+        store.put("job", {"id": "busy", "state": "SUCCEEDED"})
+        done = await client.post(
+            base + "remove-files",
+            params={"token": token},
+            json=["companion"],
+            headers=headers,
+        )
+        assert done.status_code == 200, done.text
+        assert done.json()["removed"] == 1 and not pointer.is_file()
+        assert (await client.get("/api/models")).json()[0]["companion_files"][0][
+            "status"
+        ] == "not_downloaded"

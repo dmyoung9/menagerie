@@ -885,6 +885,102 @@ export const test = base.extend<{ fixture: Fixture }>({
               },
             ],
           };
+          if (manifest.repo === 'fixture/fit-estimates') {
+            const files = [
+              { name: 'fixture-Q4_0.gguf', size: 6 * 1024 ** 3 },
+              { name: 'fixture-Q6_K.gguf', size: 14 * 1024 ** 3 },
+              { name: 'fixture-Q8_0.gguf', size: 40 * 1024 ** 3 },
+              { name: 'mmproj-F16.gguf', size: 1024 ** 3 },
+            ].map((file) => ({ ...file, status: 'not_downloaded' }));
+            return send({
+              ...manifest,
+              files,
+              groups: files.map(({ name }) => ({
+                name,
+                id: name,
+                kind: 'standalone',
+                required: [name],
+                complete: true,
+                local_status: { [name]: 'not_downloaded' },
+                downloaded_count: 0,
+                failed_count: 0,
+                downloading_count: 0,
+              })),
+            });
+          }
+          if (manifest.repo === 'fixture/matching-downloads') {
+            const q8 = 'MTP/mtp-fixture-Q8_0.gguf';
+            const root = 'mtp-fixture.gguf';
+            const other = 'mtp-different.gguf';
+            const sameHash = 'a'.repeat(64);
+            const files = [
+              { name: q8, size: 1024, sha256: sameHash, status: 'downloaded' },
+              {
+                name: root,
+                size: 1024,
+                sha256: sameHash,
+                status: 'not_downloaded',
+                available_locally: true,
+              },
+              {
+                name: other,
+                size: 1024,
+                sha256: 'b'.repeat(64),
+                status: 'not_downloaded',
+              },
+            ];
+            return send({
+              ...manifest,
+              files,
+              groups: files.map(({ name, status }) => ({
+                name,
+                id: name,
+                kind: 'companion',
+                required: [name],
+                complete: true,
+                local_status: { [name]: status },
+                downloaded_count: status === 'downloaded' ? 1 : 0,
+                failed_count: 0,
+                downloading_count: 0,
+              })),
+            });
+          }
+          if (
+            ['fixture/folders', 'fixture/long-folders'].includes(manifest.repo)
+          ) {
+            const names = [
+              '.gitattributes',
+              'README.md',
+              'config.json',
+              'decoders/dong/config.json',
+              'decoders/dong/model.safetensors',
+              'decoders/other/config.json',
+              'mtp/mtp-fixture-Q8_0.gguf',
+              'tokenizer-compat/tokenizer.json',
+            ];
+            if (manifest.repo === 'fixture/long-folders') {
+              names.push(
+                ...Array.from({ length: 50 }, (_, i) => 'extra-' + i + '.md'),
+              );
+            }
+            const files = names.map((name) => ({
+              name,
+              size: 1024,
+              status: 'not_downloaded',
+            }));
+            const groups = names.map((name) => ({
+              id: name,
+              name,
+              kind: 'standalone',
+              required: [name],
+              complete: true,
+              local_status: { [name]: 'not_downloaded' },
+              downloaded_count: 0,
+              failed_count: 0,
+              downloading_count: 0,
+            }));
+            return send({ ...manifest, groups, files });
+          }
           return send(manifest);
         }
         if (path === '/api/catalog/hf/readme') {

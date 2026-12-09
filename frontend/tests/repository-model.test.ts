@@ -196,6 +196,8 @@ test('group rows classify type, quantization, size, and status', () => {
 test('quantization detection from file names', () => {
   assert.strictEqual(detectQuant('model-q4_k-00001-of-00002.gguf'), 'Q4_K');
   assert.strictEqual(detectQuant('model-Q5K.gguf'), 'Q5_K');
+  assert.strictEqual(detectQuant('LFM3-VL-2B-NVFP4.gguf'), 'NVFP4');
+  assert.strictEqual(detectQuant('model-MXFP4_MOE.gguf'), 'MXFP4_MOE');
   assert.strictEqual(detectQuant('model-00001.gguf'), 'Unknown');
   assert.strictEqual(groupQuantization(manifest.groups[0]!), 'Unknown');
   const q4 = {
@@ -217,6 +219,38 @@ test('file type classification keeps unknowns as Other, never hides', () => {
   assert.strictEqual(classifyFileName('my_model.safetensors'), 'Model weights');
   assert.strictEqual(classifyFileName('README.md'), 'Documentation');
   assert.strictEqual(classifyFileName('random.bin'), 'Other');
+});
+
+test('distinguishes detached MTP GGUF from primary weights and other files', () => {
+  for (const name of [
+    'MTP/mtp-Gemma-Q4_K_M.gguf',
+    'mtp-Gemma-Q4_K_M.gguf',
+    'Gemma-mtp-only-Q8_0.gguf',
+    'assistant-draft-F16.gguf',
+    'assistant-draft.safetensors',
+  ]) {
+    assert.equal(classifyFileName(name), 'Drafting head candidate', name);
+  }
+  for (const name of [
+    'Gemma-MTP-Q4_K_M.gguf',
+    'MTP/Gemma-Q4_K_M.gguf',
+    'redraft-Q8.gguf',
+    'redraft.safetensors',
+  ]) {
+    assert.equal(classifyFileName(name), 'Model weights', name);
+  }
+  assert.equal(classifyFileName('draft-notes.md'), 'Documentation');
+  assert.equal(classifyFileName('draft-config.json'), 'Configuration');
+  assert.equal(
+    classifyFileName('mmproj-draft-Q8_0.gguf'),
+    'Projector candidate',
+  );
+  const row = groupType({
+    ...manifest.groups[0]!,
+    kind: 'gguf_split',
+    required: ['MTP/mtp-Gemma-Q4-00001-of-00002.gguf'],
+  });
+  assert.equal(row, 'Drafting head candidate');
 });
 
 test('filtering by type, quantization, status, and search', () => {
@@ -366,4 +400,31 @@ test('status bucket and label for a partially downloaded bundle', () => {
     groupType({ ...manifest.groups[0]!, name: 'x' }),
     'Model weights',
   );
+});
+
+test('verified alias bytes appear downloaded without changing exact-path acquisition', () => {
+  const alias = 'mmproj-00001.gguf';
+  const sample = {
+    ...manifest,
+    files: manifest.files.map((file) =>
+      file.name === alias ? { ...file, available_locally: true } : file,
+    ),
+  };
+  const rows = filterGroupRows(buildGroupRows(sample), {
+    search: '',
+    type: 'all',
+    quantization: 'all',
+    status: 'downloaded',
+  });
+  const row = rows.find((candidate) =>
+    candidate.files.some((file) => file.name === alias),
+  );
+  assert.equal(row?.available_locally, true);
+  assert.deepEqual(row?.files[0], {
+    name: alias,
+    size: 800,
+    status: 'not_downloaded',
+    available_locally: true,
+  });
+  assert.equal(summaryFor(sample, [alias]).toDownload, 1);
 });

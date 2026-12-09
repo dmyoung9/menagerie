@@ -133,6 +133,6 @@ Editors warn before discarding changes. Drafts do not survive a page reload. The
 wizard retains its draft during explicit engine and acquisition detours; other editor
 navigation still requires saving or discarding unsaved edits.
 
-Paths entered with **Add from File** refer to files on the Menagerie host, not files
-uploaded from the browser's device. See [operations](operations.md) and [multi-model
-deployments](multi-model-deployments.md).
+Previously registered local files stay where they are; managed Hub downloads
+are acquired from Discover. See [operations](operations.md) and
+[multi-model deployments](multi-model-deployments.md).

@@ -1,3 +1,4 @@
+import { FileTypeChip } from '@/components/file-inventory';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -347,6 +348,7 @@ export function VariantDialog({
                             }}
                           />
                           <span className="variant-build-name">
+                            <FileTypeChip role="Model weights" />
                             <strong>{variant.label}</strong>
                             {variant.id === suggestedId && (
                               <span className="mt-1 block">
@@ -395,7 +397,10 @@ export function VariantDialog({
                 selected?.format === 'GGUF' &&
                 !!projectors.length && (
                   <label className="variant-companion">
-                    Multimodal projector
+                    <span>
+                      <FileTypeChip role="Projector candidate" /> Multimodal
+                      projector
+                    </span>
                     <NativeSelect
                       value={projectorChoice}
                       disabled={submitting}
@@ -448,7 +453,10 @@ export function VariantDialog({
                 selected?.format === 'GGUF' &&
                 drafts.length > 0 && (
                   <label className="variant-companion">
-                    MTP draft head (optional)
+                    <span>
+                      <FileTypeChip role="Drafting head candidate" /> MTP draft
+                      head (optional)
+                    </span>
                     <NativeSelect
                       value={selectedDraft?.name || ''}
                       disabled={submitting}

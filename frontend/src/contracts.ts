@@ -230,9 +230,13 @@ export const artifact = d.object<T.Artifact>({
   discovered_capabilities: opt(discoveredCapabilities),
   template_default: opt(d.nullable(templateSelection)),
   templates: opt(d.array(templateAssetPublic)),
+  weight_files: opt(d.array(d.string)),
+  storage_missing: opt(d.array(d.string)),
   companion_files: opt(
     d.array(
       d.object({
+        id: opt(d.string),
+        role: opt(d.string),
         name: d.string,
         size_bytes: maybeNumber,
         status: d.string,
@@ -821,6 +825,7 @@ const manifestFile = d.object<T.ManifestFile>({
   size: d.nullable(d.number),
   sha256: maybeString,
   status: acquisitionStatus,
+  available_locally: opt(d.boolean),
   local_path: opt(d.nullable(d.string)),
   error: opt(d.nullable(d.string)),
 });

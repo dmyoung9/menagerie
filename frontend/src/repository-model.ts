@@ -4,6 +4,7 @@ export type RepoType =
   | 'Model weights'
   | 'Projector candidate'
   | 'Drafting head candidate'
+  | 'Chat template'
   | 'Configuration'
   | 'Tokenizer'
   | 'Documentation'
@@ -39,7 +40,13 @@ export interface GroupRow {
   downloaded_count: number;
   failed_count: number;
   downloading_count: number;
-  files: { name: string; size: number | null; status: string }[];
+  available_locally: boolean;
+  files: {
+    name: string;
+    size: number | null;
+    status: string;
+    available_locally: boolean;
+  }[];
 }
 
 /**
@@ -48,14 +55,24 @@ export interface GroupRow {
  */
 export function classifyFileName(name: string): RepoType {
   const lower = name.toLowerCase();
-  // A drafting head is a distinct model identified by "draft" in its name; it
-  // wins over the generic weights buckets.
-  if (lower.includes('draft')) return 'Drafting head candidate';
-  // Extension-based classification is unambiguous and takes priority over
-  // substring guesses (so `my_model.safetensors` is weights, not config).
-  if (lower.endsWith('.safetensors')) return 'Model weights';
-  if (lower.endsWith('.gguf'))
-    return lower.includes('mmproj') ? 'Projector candidate' : 'Model weights';
+  const basename = lower.split('/').at(-1) ?? lower;
+  // Match detached MTP naming from the backend companion detector. A quant
+  // with embedded MTP (e.g. model-MTP-Q4.gguf) is still primary weights.
+  if (basename.endsWith('.gguf')) {
+    const stem = basename.slice(0, -5);
+    if (/(?:^|[-_.])mmproj(?:[-_.]|$)/.test(stem)) return 'Projector candidate';
+    if (
+      /^mtp(?:[-_.]|$)/.test(stem) ||
+      /(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)/.test(stem) ||
+      /(?:^|[-_.])draft(?:[-_.]|$)/.test(stem)
+    )
+      return 'Drafting head candidate';
+    return 'Model weights';
+  }
+  if (basename.endsWith('.safetensors'))
+    return /(?:^|[-_.])draft(?:[-_.]|$)/.test(basename)
+      ? 'Drafting head candidate'
+      : 'Model weights';
   // Tokenizer files beat config files (tokenizer_config.json is a tokenizer).
   if (
     lower.includes('tokenizer') ||
@@ -63,6 +80,8 @@ export function classifyFileName(name: string): RepoType {
     lower.includes('special_tokens')
   )
     return 'Tokenizer';
+  if (lower.endsWith('.jinja') || lower.includes('chat_template'))
+    return 'Chat template';
   if (lower.includes('config')) return 'Configuration';
   if (
     lower.endsWith('.md') ||
@@ -76,10 +95,9 @@ export function classifyFileName(name: string): RepoType {
 
 /** The type of a whole group (dominant kind + file classification). */
 export function groupType(group: ManifestGroup): RepoType {
-  if (group.kind === 'gguf_split' || group.kind === 'safetensors') {
-    return 'Model weights';
-  }
-  // companion / standalone: classify from the representative name.
+  if (group.kind === 'safetensors') return 'Model weights';
+  // GGUF shards share a stem; the first member carries the same role as the
+  // rest. Role is display-only: the manifest's IDs and required files stay put.
   const named = group.required[0];
   return named ? classifyFileName(named) : 'Other';
 }
@@ -109,6 +127,8 @@ export function groupQuantization(group: ManifestGroup): string {
 /** Extract a quantization label from a single file name. */
 export function detectQuant(name: string): string {
   const stem = name.replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/i, '');
+  const fp4 = stem.match(/(?:^|[-_/])(NVFP4|MXFP4(?:_MOE)?)(?=$|[-_.])/i);
+  if (fp4) return fp4[1].toUpperCase();
   const m = stem.match(
     /(?:^|[-_/])((?:IQ\d+|Q\d+K|Q\d+_K|Q\d+|FP\d+|F\d+|BF\d+|W\d+\+B\d+|W\d+_B\d+))(?:-\d{5}-of-\d{5})?/i,
   );
@@ -148,18 +168,21 @@ const TYPE_ORDER: Record<string, number> = {
   'Model weights': 0,
   'Projector candidate': 1,
   'Drafting head candidate': 2,
-  Configuration: 3,
-  Tokenizer: 4,
-  Documentation: 5,
-  Other: 6,
+  'Chat template': 3,
+  Configuration: 4,
+  Tokenizer: 5,
+  Documentation: 6,
+  Other: 7,
 };
 
 /** Build display rows from a manifest. `size` is summed over a group's
  * required files (null if any member has an unknown size). */
 export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
   const sizeBy = new Map<string, number | null>();
+  const localAliases = new Set<string>();
   for (const f of manifest.files) {
     sizeBy.set(f.name, f.size);
+    if (f.available_locally) localAliases.add(f.name);
   }
   return manifest.groups.map((group) => {
     let size: number | null = null;
@@ -173,11 +196,19 @@ export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
       size = (size || 0) + s;
     }
     if (unknown) size = null;
-    const files = group.required.map((name) => ({
-      name,
-      size: sizeBy.get(name) ?? null,
-      status: group.local_status[name] || 'not_downloaded',
-    }));
+    const files = group.required.map((name) => {
+      const status = group.local_status[name] || 'not_downloaded';
+      return {
+        name,
+        size: sizeBy.get(name) ?? null,
+        status,
+        available_locally: status === 'downloaded' || localAliases.has(name),
+      };
+    });
+    const available_locally =
+      files.length > 0 && files.every((file) => file.available_locally);
+    const showAsDownloaded =
+      available_locally && !group.downloading_count && !group.failed_count;
     return {
       id: group.id,
       name: group.name,
@@ -187,8 +218,9 @@ export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
       type: groupType(group),
       quantization: groupQuantization(group),
       size,
-      statusBucket: groupStatusBucket(group),
-      statusLabel: groupStatusLabel(group),
+      statusBucket: showAsDownloaded ? 'downloaded' : groupStatusBucket(group),
+      statusLabel: showAsDownloaded ? 'Downloaded' : groupStatusLabel(group),
+      available_locally,
       local_status: group.local_status,
       downloaded_count: group.downloaded_count,
       failed_count: group.failed_count,

@@ -8,6 +8,7 @@ import shutil
 import time
 from itertools import islice
 from pathlib import Path
+from stat import S_ISREG
 from urllib.parse import quote, unquote, urlsplit
 
 import httpx
@@ -301,6 +302,18 @@ class Jobs:
                         },
                         context.get("deployment_id"),
                     )
+
+                    if (
+                        is_download
+                        and current["state"] == "SUCCEEDED"
+                        and context.get("repo")
+                    ):
+                        from .model_library import sync
+
+                        try:
+                            sync(self.store, repo=context["repo"])
+                        except (OSError, RuntimeError, ValueError):
+                            self.store.event("model_library_unavailable", {})
 
                 if is_download:
                     self.download_started.discard(job["id"])
@@ -1443,6 +1456,47 @@ class Jobs:
             expected=existing["revision"] if existing else None,
         )
 
+    @staticmethod
+    def _local_aliases(files, records):
+        """Find locally available bytes without claiming alias paths exist."""
+        by_content = {}
+        for file in files:
+            digest, size = file.get("sha256"), file.get("size")
+            if (
+                isinstance(digest, str)
+                and re.fullmatch(r"[a-fA-F0-9]{64}", digest)
+                and type(size) is int
+                and size >= 0
+            ):
+                by_content.setdefault((digest.lower(), size), []).append(file["name"])
+        available = set()
+        for (digest, size), names in by_content.items():
+            if len(names) < 2:
+                continue
+            for name in names:
+                source = records.get(name, {})
+                recorded_digest = source.get("sha256")
+                path = source.get("local_path")
+                if (
+                    source.get("status") != "downloaded"
+                    or not isinstance(recorded_digest, str)
+                    or recorded_digest.lower() != digest
+                    or not path
+                ):
+                    continue
+                try:
+                    info = Path(path).stat()
+                except OSError:
+                    continue
+                if S_ISREG(info.st_mode) and info.st_size == size:
+                    available.update(
+                        alias
+                        for alias in names
+                        if records.get(alias, {}).get("status") != "downloaded"
+                    )
+                    break
+        return available
+
     async def manifest(self, repo, revision="main", bundle_map=None, selected=None):
         """Repository file manifest (groups) enriched with current local per-file
         acquisition status; plus required/pending/retry for the given selection
@@ -1456,18 +1510,29 @@ class Jobs:
             metadata["files"],
             bundle_map if bundle_map is not None else metadata.get("bundle_map"),
         )
-        statuses = self._file_statuses(repo, resolved)
+        records = {
+            row["name"]: row
+            for row in self.store.list("downloaded_file")
+            if row.get("repo") == repo and row.get("source_revision") == resolved
+        }
+        statuses = {
+            name: row.get("status", "not_downloaded") for name, row in records.items()
+        }
+        available = await asyncio.to_thread(
+            self._local_aliases, manifest["files"], records
+        )
 
         file_rows = []
         for file in manifest["files"]:
             name = file["name"]
-            record = self._get_file(repo, resolved, name)
+            record = records.get(name)
             file_rows.append(
                 {
                     "name": name,
                     "size": file.get("size"),
                     "sha256": file.get("sha256"),
                     "status": statuses.get(name, "not_downloaded"),
+                    **({"available_locally": True} if name in available else {}),
                     "local_path": record.get("local_path") if record else None,
                     "error": record.get("error") if record else None,
                 }
