@@ -123,6 +123,52 @@ def measured_token_rate(value):
     return None
 
 
+def measured_token_count(value):
+    if type(value) is int and 0 <= value <= 2**31 - 1:
+        return value
+    return None
+
+
+def capture_request_counts(record, usage, final_timings=None):
+    if isinstance(usage, dict):
+        for field, key in (
+            ("prompt_tokens", "prompt_tokens"),
+            ("output_tokens", "completion_tokens"),
+        ):
+            count = measured_token_count(usage.get(key))
+            if count is not None:
+                record[field] = count
+
+    timings = final_timings if isinstance(final_timings, dict) else {}
+    # llama.cpp splits its prompt count into evaluated and reused tokens.
+    processed = measured_token_count(timings.get("prompt_n"))
+    reused = measured_token_count(timings.get("cache_n"))
+    if record["prompt_tokens"] is None and processed is not None and reused is not None:
+        record["prompt_tokens"] = measured_token_count(processed + reused)
+
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    reported = (
+        measured_token_count(details.get("cached_tokens"))
+        if isinstance(details, dict)
+        else None
+    )
+    total = record["prompt_tokens"]
+    if total is not None:
+        # Standard usage wins over native timings. Keep a prior count when
+        # later stream chunks omit usage, but never keep an inconsistent count.
+        record["cached_prompt_tokens"] = next(
+            (
+                count
+                for count in (reported, reused, record.get("cached_prompt_tokens"))
+                if count is not None and count <= total
+            ),
+            None,
+        )
+
+    if record["output_tokens"] is None:
+        record["output_tokens"] = measured_token_count(timings.get("predicted_n"))
+
+
 def capture_request_timings(record, timings):
     if isinstance(timings, dict):
         for field, key in (
@@ -3248,6 +3294,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "correlation_id": correlation,
             "error": None,
             "ttft": None,
+            "prompt_tokens": None,
+            "cached_prompt_tokens": None,
             "output_tokens": None,
         }
 
@@ -3360,7 +3408,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         if not body.get("stream"):
             try:
                 data = json.loads(await upstream.aread())
-                record["output_tokens"] = data.get("usage", {}).get("completion_tokens")
+                capture_request_counts(record, data.get("usage"), data.get("timings"))
                 capture_request_timings(record, data.get("timings"))
                 finish()
                 return JSONResponse(
@@ -3391,9 +3439,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     pending += chunk
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
-                        if line.startswith(b"data: ") and line[6:].strip() != b"[DONE]":
+                        if line.startswith(b"data:") and line[5:].strip() != b"[DONE]":
                             try:
-                                item = json.loads(line[6:])
+                                item = json.loads(line[5:])
                                 choices = item.get("choices", [])
                                 for choice in choices:
                                     delta = choice.get("delta", {})
@@ -3409,14 +3457,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                         and record["ttft"] is None
                                     ):
                                         record["ttft"] = time.monotonic() - started
-                                if item.get("usage"):
-                                    record["output_tokens"] = item["usage"].get(
-                                        "completion_tokens"
-                                    )
                                 timings = item.get("timings")
                                 intermediate = bool(choices) and all(
                                     choice.get("finish_reason") is None
                                     for choice in choices
+                                )
+                                capture_request_counts(
+                                    record,
+                                    item.get("usage"),
+                                    None if intermediate else timings,
                                 )
                                 if not add_stream_timings or not intermediate:
                                     capture_request_timings(record, timings)

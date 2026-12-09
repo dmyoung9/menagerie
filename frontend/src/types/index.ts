@@ -742,6 +742,8 @@ export type HistoryRequest = {
     model_alias?: string;
     latency?: number | null;
     ttft?: number | null;
+    prompt_tokens?: number | null;
+    cached_prompt_tokens?: number | null;
     output_tokens?: number | null;
     error?: string | null;
   } & UnknownRecord;

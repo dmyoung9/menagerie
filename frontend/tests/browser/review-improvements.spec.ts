@@ -72,8 +72,10 @@ test('requests are scoped to deployment; unloaded process usage is not reported'
     page.getByRole('cell', { name: '20', exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('link', { name: 'idle', exact: true }),
-  ).toHaveAttribute('href', '#/deployments/idle');
+    page
+      .getByRole('table', { name: 'Requests' })
+      .getByRole('columnheader', { name: 'Model' }),
+  ).toHaveCount(0);
 });
 
 test('installed variants show installed chips, file details and accessible capability icons', async ({
