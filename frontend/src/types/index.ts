@@ -716,7 +716,7 @@ export type RepositoryManifest = {
 export type RepositoryReadme = {
   repo: string;
   revision: string;
-  content: string;
+  content: string | null;
 };
 
 export type DeploymentActions = {
