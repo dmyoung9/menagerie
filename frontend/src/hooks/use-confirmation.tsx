@@ -13,6 +13,7 @@ import {
 export function useConfirmation() {
   const [description, setDescription] = useState('');
   const [label, setLabel] = useState('Continue');
+  const [labels, setLabels] = useState<{ title?: string; cancel?: string }>({});
   const pending = useRef<((accepted: boolean) => void) | null>(null);
   useEffect(() => () => pending.current?.(false), []);
   const finish = (accepted: boolean) => {
@@ -20,12 +21,17 @@ export function useConfirmation() {
     pending.current = null;
     setDescription('');
   };
-  const confirm = (message: string, actionLabel = 'Continue') =>
+  const confirm = (
+    message: string,
+    actionLabel = 'Continue',
+    options: { title?: string; cancel?: string } = {},
+  ) =>
     new Promise<boolean>((resolve) => {
       pending.current?.(false);
       pending.current = resolve;
       setDescription(message);
       setLabel(actionLabel);
+      setLabels(options);
     });
   const confirmation = (
     <AlertDialog
@@ -36,12 +42,14 @@ export function useConfirmation() {
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Confirm change</AlertDialogTitle>
+          <AlertDialogTitle>
+            {labels.title ?? 'Confirm change'}
+          </AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel onClick={() => finish(false)}>
-            Cancel
+            {labels.cancel ?? 'Cancel'}
           </AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={() => finish(true)}>
             {label}

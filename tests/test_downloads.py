@@ -187,8 +187,14 @@ async def test_retry_reuses_pinned_download_payload_and_does_not_duplicate(
 
         path = f"/api/downloads/{original['id']}/retry"
         assert (await client.post(path, json={})).status_code == 403
-        retry = await client.post(path, json={}, headers=headers)
-        assert retry.status_code == 200
+        # Two browser tabs can now reach the retry while the first insert
+        # awaits SQLite. They must still share the same durable job.
+        retry, concurrent = await asyncio.gather(
+            client.post(path, json={}, headers=headers),
+            client.post(path, json={}, headers=headers),
+        )
+        assert retry.status_code == concurrent.status_code == 200
+        assert retry.json()["id"] == concurrent.json()["id"]
         attempt = retry.json()
         assert attempt["retry_of"] == original["id"]
         assert attempt["download_selection"] == original["download_selection"]

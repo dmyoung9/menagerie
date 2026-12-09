@@ -71,6 +71,7 @@ class Manager:
         self.request_started_at = {}
         self.worker_placements = {}
         self.expert_reports = {}
+        self.sample_interval = 2
         self.slot_samples = {}
         self.slot_throughput = {}
         self.decode_trends = throughput.DecodeTrends()
@@ -1685,13 +1686,14 @@ class Manager:
             ):
                 await self._stop_unit_locked(unit["id"], "Idle unload")
 
-    def _note_collector_success(self):
+    async def _note_collector_success(self):
         # A clean sample cycle closes out any prior failure run: clear the
         # in-memory error state so "healthy now" is distinguishable from
         # "was broken", and record recovery in the event log.
         if self.collector["consecutive_errors"]:
             try:
-                self.store.event(
+                await asyncio.to_thread(
+                    self.store.event,
                     "collector_recovered",
                     {"last_error": self.collector["last_error"]},
                 )
@@ -1705,7 +1707,7 @@ class Manager:
             last_error_at=None,
         )
 
-    def _note_collector_failure(self, message):
+    async def _note_collector_failure(self, message):
         first = self.collector["consecutive_errors"] == 0
         self.collector.update(
             consecutive_errors=self.collector["consecutive_errors"] + 1,
@@ -1717,7 +1719,9 @@ class Manager:
         # first failure the write itself may also fail, which is logged once.
         if first:
             try:
-                self.store.event("collector_error", {"error": message})
+                await asyncio.to_thread(
+                    self.store.event, "collector_error", {"error": message}
+                )
             except Exception:
                 logger.warning("collector failure could not be persisted: %s", message)
 
@@ -1776,12 +1780,51 @@ class Manager:
                 samples.pop(ident, None)
         await asyncio.gather(*(collect(d, port) for d, port in candidates))
 
+    def _persist_host_sample(self, snapshot, settings, cleanup):
+        with self.store.connect() as c:
+            c.execute(
+                "INSERT INTO samples VALUES(?,?)",
+                (snapshot["ts"], encode(snapshot)),
+            )
+            if cleanup:
+                resource_history.prune(self.store, settings, c)
+                cutoff = time.time() - settings["retention_days"] * 86400
+                # Preserve memory and thermal extremes, rather than an arbitrary first sample.
+                c.execute(
+                    """DELETE FROM samples WHERE ts<? AND ts NOT IN (
+                  SELECT ts FROM (SELECT ts,
+                    row_number() OVER(PARTITION BY CAST(ts/60 AS INTEGER) ORDER BY json_extract(data,'$.gpus[0].free_mib') ASC) AS memory_rank,
+                    row_number() OVER(PARTITION BY CAST(ts/60 AS INTEGER) ORDER BY json_extract(data,'$.gpus[0].temperature') DESC) AS heat_rank
+                    FROM samples WHERE ts<?) WHERE memory_rank=1 OR heat_rank=1)""",
+                    (cutoff, cutoff),
+                )
+                c.execute(
+                    "DELETE FROM samples WHERE ts<?",
+                    (time.time() - settings["summary_days"] * 86400,),
+                )
+                c.execute(
+                    "DELETE FROM requests WHERE ts<?",
+                    (time.time() - settings["summary_days"] * 86400,),
+                )
+                quota = settings["history_quota_mib"] * 1048576
+                for table in ("samples", "requests"):
+                    size = c.execute(
+                        f"SELECT coalesce(sum(length(data)),0) FROM {table}"
+                    ).fetchone()[0]
+                    if size > quota:
+                        c.execute(
+                            f"DELETE FROM {table} WHERE ts IN (SELECT ts FROM (SELECT ts,sum(length(data)) OVER(ORDER BY ts DESC) AS bytes FROM {table}) WHERE bytes>?)",
+                            (quota,),
+                        )
+
     async def monitor(self):
         last_cleanup = 0
         while True:
             try:
                 self.host = await asyncio.to_thread(telemetry.sample)
-                live = self.store.list("deployment")
+                settings = await asyncio.to_thread(self.settings)
+                self.sample_interval = settings["sample_seconds"]
+                live = await asyncio.to_thread(self.store.list, "deployment")
                 for d in live:
                     if d["state"] not in ACTIVE:
                         continue
@@ -1874,19 +1917,24 @@ class Manager:
                                 )
                         except httpx.HTTPError:
                             pass
-                await self.sample_slot_throughput(self.store.list("deployment"))
-                if not self.lock.locked():
+                await self.sample_slot_throughput(
+                    await asyncio.to_thread(self.store.list, "deployment")
+                )
+                if (
+                    any(d["state"] in {"READY", "DEGRADED"} for d in live)
+                    and not self.lock.locked()
+                ):
                     async with self.lock:
                         await self.unload_idle()
                 # Admission is not physical isolation: alert on pressure, never silently evict pinned models.
-                settings = self.settings()
                 from .activity import pressure_conditions
 
                 conditions = pressure_conditions(self.host, settings)
                 pressure = bool(conditions)
                 self.host["pressure"] = pressure
                 if pressure != self.was_pressure:
-                    self.store.event(
+                    await asyncio.to_thread(
+                        self.store.event,
                         "pressure",
                         {
                             "active": pressure,
@@ -1897,7 +1945,11 @@ class Manager:
                     )
                     self.was_pressure = pressure
                 self.last_conditions = conditions
-                if pressure and not self.lock.locked():
+                if (
+                    pressure
+                    and any(d["state"] in {"READY", "DEGRADED"} for d in live)
+                    and not self.lock.locked()
+                ):
                     async with self.lock:
                         candidates = [
                             u
@@ -1918,51 +1970,17 @@ class Manager:
                             await self._stop_unit_locked(
                                 victim["id"], "Authorized pressure eviction"
                             )
-                with self.store.connect() as c:
-                    c.execute(
-                        "INSERT INTO samples VALUES(?,?)",
-                        (self.host["ts"], encode(self.host)),
-                    )
-                    if time.time() - last_cleanup > 60:
-                        resource_history.prune(self.store, settings, c)
-                        cutoff = time.time() - settings["retention_days"] * 86400
-                        # Preserve memory and thermal extremes, rather than an arbitrary first sample.
-                        c.execute(
-                            """DELETE FROM samples WHERE ts<? AND ts NOT IN (
-                          SELECT ts FROM (SELECT ts,
-                            row_number() OVER(PARTITION BY CAST(ts/60 AS INTEGER) ORDER BY json_extract(data,'$.gpus[0].free_mib') ASC) AS memory_rank,
-                            row_number() OVER(PARTITION BY CAST(ts/60 AS INTEGER) ORDER BY json_extract(data,'$.gpus[0].temperature') DESC) AS heat_rank
-                            FROM samples WHERE ts<?) WHERE memory_rank=1 OR heat_rank=1)""",
-                            (cutoff, cutoff),
-                        )
-                        c.execute(
-                            "DELETE FROM samples WHERE ts<?",
-                            (time.time() - settings["summary_days"] * 86400,),
-                        )
-                        c.execute(
-                            "DELETE FROM requests WHERE ts<?",
-                            (time.time() - settings["summary_days"] * 86400,),
-                        )
-                        quota = settings["history_quota_mib"] * 1048576
-                        for table in ("samples", "requests"):
-                            size = c.execute(
-                                f"SELECT coalesce(sum(length(data)),0) FROM {table}"
-                            ).fetchone()[0]
-                            if size > quota:
-                                c.execute(
-                                    f"DELETE FROM {table} WHERE ts IN (SELECT ts FROM (SELECT ts,sum(length(data)) OVER(ORDER BY ts DESC) AS bytes FROM {table}) WHERE bytes>?)",
-                                    (quota,),
-                                )
-                        last_cleanup = time.time()
-                self._note_collector_success()
+                cleanup = time.time() - last_cleanup > 60
+                await asyncio.to_thread(
+                    self._persist_host_sample, self.host.copy(), settings, cleanup
+                )
+                if cleanup:
+                    last_cleanup = time.time()
+                await self._note_collector_success()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 # A locked store must not end supervision: the failed write is
                 # reported in memory even when its event cannot be persisted.
-                self._note_collector_failure(redact(str(exc)))
-            try:
-                interval = self.settings()["sample_seconds"]
-            except Exception:
-                interval = 2
-            await asyncio.sleep(interval)
+                await self._note_collector_failure(redact(str(exc)))
+            await asyncio.sleep(self.sample_interval)

@@ -149,11 +149,16 @@ class Jobs:
         self.store = manager.store
         # Serialize overlapping acquisitions so each retry sees fresh inventory.
         self.acquisition_lock = asyncio.Lock()
+        self.download_retry_lock = asyncio.Lock()
         self.download_tasks = {}
         self.download_stop = set()
         self.download_started = set()
+        self.download_views = {}
+        self.recent_download_outcomes = {}
 
-    async def transfer(self, ident, method, *, report=None, **options):
+    async def transfer(
+        self, ident, method, *, report=None, max_file_size=None, **options
+    ):
         if ident not in self.download_tasks:
             # Direct internal calls (including tests) retain the synchronous
             # Hub adapter. API model downloads always use the isolated worker.
@@ -164,57 +169,109 @@ class Jobs:
             )
         return await run_transfer(
             method,
-            options,
+            {**options, "_menagerie_max_file_size": max_file_size},
             report or (lambda data: self.progress(ident, "Downloading", data)),
         )
 
-    def stop_download(self, ident):
-        job = self.store.get("job", ident)
+    def dashboard_jobs(self, rows, stale=False):
+        by_id = {row["id"]: row for row in rows}
+        if stale:
+            by_id.update(self.recent_download_outcomes)
+        by_id.update(self.download_views)
+        return [by_id[ident] for ident in sorted(by_id)]
+
+    async def cancel_download(self, ident):
+        if ident in self.download_views:
+            return self.stop_download(ident)
+        job = await asyncio.to_thread(self.store.get, "job", ident)
+        return self.stop_download(ident, job)
+
+    def stop_download(self, ident, stored=None):
+        job = self.download_views.get(ident)
+        if job is None:
+            job = stored if stored is not None else self.store.get("job", ident)
         if job.get("operation") not in {"download", "download_files"}:
             raise ValueError("This job is not a model download")
         if job["state"] not in {"QUEUED", "RUNNING", "STOPPING"}:
-            return job  # a completion racing Stop keeps its true outcome
+            return job
         task = self.download_tasks.get(ident)
         if task is None:
             raise ValueError("The download worker is no longer running")
         if ident in self.download_stop:
             return job
         self.download_stop.add(ident)
-        stopped = self.store.put(
-            "job",
-            job | {"state": "STOPPING", "progress": "Cancelling download…"},
-            historical=False,
-        )
+        stopped = job | {"state": "STOPPING", "progress": "Cancelling download…"}
+        self.download_views[ident] = stopped
+        # A blocked journal must not delay signalling the transfer. Durability
+        # is needed for the final outcome, not for transient progress or intent.
         if ident in self.download_started:
             task.cancel()
         return stopped
 
+    @staticmethod
+    def _new_job(name, context):
+        return {
+            "id": uid(),
+            "name": name,
+            "state": "QUEUED",
+            "created_at": time.time(),
+            "progress": "Queued",
+            **context,
+        }
+
     def submit(self, name, action, **context):
-        job = self.store.put(
-            "job",
-            {
-                "id": uid(),
-                "name": name,
-                "state": "QUEUED",
-                "created_at": time.time(),
-                "progress": "Queued",
-                **context,
-            },
+        return self._launch_job(
+            self.store.put("job", self._new_job(name, context)), action, context
         )
 
+    async def submit_download(self, name, action, **context):
+        async def admit():
+            # Do not start a worker or acknowledge the job until the QUEUED
+            # insert actually commits. No storage wait occupies the API loop.
+            row = await asyncio.to_thread(
+                self.store.put, "job", self._new_job(name, context)
+            )
+            return self._launch_job(row, action, context)
+
+        async def admit_once():
+            retry_of = context.get("retry_of")
+            if not retry_of:
+                return await admit()
+            # Keep retry idempotent now that admission can yield.
+            async with self.download_retry_lock:
+                for row in await asyncio.to_thread(self.store.list, "job"):
+                    if row.get("retry_of") == retry_of:
+                        return row
+                return await admit()
+
+        # A disconnected browser does not abandon a partly admitted job.
+        task = self.manager.spawn(admit_once())
+        task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        return await asyncio.shield(task)
+
+    def _launch_job(self, job, action, context):
+        name = job["name"]
         is_download = context.get("operation") in {"download", "download_files"}
 
         async def run():
             from .activity import operation_id
 
-            if is_download:
-                self.download_started.add(job["id"])
             token = operation_id.set(job["id"])
             current = job | {"state": "RUNNING"}
             try:
                 if job["id"] in self.download_stop:
                     raise asyncio.CancelledError
-                self.store.put("job", current, historical=False)
+                if is_download:
+                    await asyncio.to_thread(
+                        self.store.put, "job", current, historical=False
+                    )
+                    if job["id"] in self.download_stop:
+                        raise asyncio.CancelledError
+                    current = current.copy()
+                    self.download_views[job["id"]] = current.copy()
+                    self.download_started.add(job["id"])
+                else:
+                    self.store.put("job", current, historical=False)
                 result = await action(job["id"])
                 current.update(state="SUCCEEDED", result=result, progress="Complete")
             except asyncio.CancelledError:
@@ -230,39 +287,56 @@ class Jobs:
                 current.update(state="FAILED", error=redact(str(exc)))
             finally:
                 current["ended_at"] = time.time()
-                self.store.put("job", current, historical=False)
-                self.store.event(
-                    "job",
-                    {
-                        "id": job["id"],
-                        "operation_id": job["id"],
-                        "name": name,
-                        "state": current["state"],
-                        "error": current.get("error"),
-                        **context,
-                    },
-                    context.get("deployment_id"),
-                )
-                if (
-                    is_download
-                    and current["state"] == "SUCCEEDED"
-                    and context.get("repo")
-                ):
-                    from .model_library import sync
 
-                    try:
-                        await asyncio.to_thread(sync, self.store, repo=context["repo"])
-                    except (OSError, RuntimeError, ValueError):
-                        self.store.event("model_library_unavailable", {})
+                def persist():
+                    self.store.put("job", current, historical=False)
+                    self.store.event(
+                        "job",
+                        {
+                            "id": job["id"],
+                            "operation_id": job["id"],
+                            "name": name,
+                            "state": current["state"],
+                            "error": current.get("error"),
+                            **context,
+                        },
+                        context.get("deployment_id"),
+                    )
+
+                    if (
+                        is_download
+                        and current["state"] == "SUCCEEDED"
+                        and context.get("repo")
+                    ):
+                        from .model_library import sync
+
+                        try:
+                            sync(self.store, repo=context["repo"])
+                        except (OSError, RuntimeError, ValueError):
+                            self.store.event("model_library_unavailable", {})
+
+                if is_download:
+                    self.download_started.discard(job["id"])
+                    self.download_views[job["id"]] = current.copy()
+                    await asyncio.to_thread(persist)
+                    self.recent_download_outcomes[job["id"]] = current.copy()
+                    if len(self.recent_download_outcomes) > 32:
+                        del self.recent_download_outcomes[
+                            next(iter(self.recent_download_outcomes))
+                        ]
+                else:
+                    persist()
                 operation_id.reset(token)
 
         task = self.manager.spawn(run())
         if is_download:
             ident = job["id"]
             self.download_tasks[ident] = task
+            self.download_views[ident] = job
 
             def clear(_task):
                 self.download_tasks.pop(ident, None)
+                self.download_views.pop(ident, None)
                 self.download_stop.discard(ident)
                 self.download_started.discard(ident)
 
@@ -270,6 +344,14 @@ class Jobs:
         return job
 
     def progress(self, ident, text, transfer=None):
+        view = self.download_views.get(ident)
+        if view is not None:
+            if view["state"] == "RUNNING":
+                self.download_views[ident] = view | {
+                    "progress": text,
+                    "transfer": transfer,
+                }
+            return
         job = self.store.get("job", ident)
         if job["state"] != "RUNNING":
             return
@@ -853,7 +935,7 @@ class Jobs:
             await self._persist_template_assets(
                 artifact, repo, revision, metadata, ident=ident
             )
-            return self.store.put("artifact", artifact)
+            return await self._finish_storage(self.store.put, "artifact", artifact)
 
         if filename == "__safetensors__":
             allowed = (".safetensors", ".json", ".model", ".tiktoken", ".txt", ".jinja")
@@ -866,9 +948,7 @@ class Jobs:
                 )
             size = sum(f["size"] for f in files)
             destination = self.store.root / "models"
-            destination.mkdir(exist_ok=True)
-            if shutil.disk_usage(destination).free < size + 1024**3:
-                raise ValueError("Insufficient disk capacity for repository snapshot")
+            await asyncio.to_thread(self._download_destination, destination, size)
             self.progress(
                 ident,
                 f"Downloading {len(files)} files",
@@ -879,6 +959,7 @@ class Jobs:
                 repo_id=repo,
                 revision=revision,
                 allow_patterns=[f["name"] for f in files],
+                max_file_size=max(f["size"] for f in files),
                 cache_dir=str(destination / "hf"),
             )
             self.progress(ident, "Verifying repository file checksums")
@@ -901,7 +982,7 @@ class Jobs:
             await self._persist_template_assets(
                 artifact, repo, revision, metadata, ident=ident
             )
-            return self.store.put("artifact", artifact)
+            return await self._finish_storage(self.store.put, "artifact", artifact)
         if not filename.lower().endswith(".gguf"):
             raise ValueError("Select a GGUF file or safetensors snapshot")
         shards = selected_download(metadata["files"], filename)
@@ -909,10 +990,8 @@ class Jobs:
             raise ValueError("Download requires known file sizes")
         size = sum(f["size"] for f in shards)
         destination = self.store.root / "models"
-        destination.mkdir(exist_ok=True)
         total_bytes = size + sum(f["size"] for f in (companion, head) if f)
-        if shutil.disk_usage(destination).free < total_bytes + 1024**3:
-            raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
+        await asyncio.to_thread(self._download_destination, destination, total_bytes)
         completed_bytes = 0
 
         async def fetch_gguf(file, stage):
@@ -938,6 +1017,7 @@ class Jobs:
                 repo_id=repo,
                 filename=file["name"],
                 revision=revision,
+                max_file_size=file["size"],
                 cache_dir=str(destination / "hf"),
                 report=report,
             )
@@ -1000,6 +1080,28 @@ class Jobs:
                 ident, repo, revision, selected, bundle_map
             )
 
+    @staticmethod
+    async def _finish_storage(function, *args, **kwargs):
+        write = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+        try:
+            return await asyncio.shield(write)
+        except asyncio.CancelledError:
+            # Let ordered mutations settle before publishing the cancellation.
+            # The cancellation signal itself and unrelated work stay immediate.
+            await write
+            raise
+
+    async def _commit_file(self, *args, **kwargs):
+        return await self._finish_storage(self._set_file, *args, **kwargs)
+
+    def _download_destination(self, destination, required_bytes):
+        destination.mkdir(parents=True, exist_ok=True)
+        if (
+            required_bytes
+            and shutil.disk_usage(destination).free < required_bytes + 1024**3
+        ):
+            raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
+
     async def _download_files(self, ident, repo, revision, selected, bundle_map=None):
         """Download selected files and register complete model groups.
         Partial success: one file failing never
@@ -1021,10 +1123,9 @@ class Jobs:
 
         name_to_group = {n: g["id"] for g in manifest["groups"] for n in g["required"]}
         files_by_name = {f["name"]: f for f in metadata["files"]}
-        statuses = self._file_statuses(repo, resolved)
+        statuses = await asyncio.to_thread(self._file_statuses, repo, resolved)
 
         destination = self.store.root / "models" / "hf"
-        destination.mkdir(parents=True, exist_ok=True)
         # Reserve space only for the bytes we actually intend to transfer (skip
         # already-downloaded and in-flight files).
         to_transfer = [
@@ -1035,11 +1136,7 @@ class Jobs:
         transfer_bytes = sum(
             (files_by_name.get(n) or {}).get("size") or 0 for n in to_transfer
         )
-        if (
-            transfer_bytes
-            and shutil.disk_usage(destination).free < transfer_bytes + 1024**3
-        ):
-            raise ValueError("Insufficient disk capacity for selected files")
+        await asyncio.to_thread(self._download_destination, destination, transfer_bytes)
 
         checksums = _AcquisitionChecksums()
         results = {"downloaded": 0, "failed": 0, "skipped": 0, "files": []}
@@ -1054,16 +1151,16 @@ class Jobs:
                 results["skipped"] += 1
                 results["files"].append({"name": name, "status": status})
                 continue
-            self._set_file(
-                repo,
-                resolved,
-                name,
-                group_id=group_id,
-                role=file.get("role"),
-                size_bytes=file.get("size"),
-                status="downloading",
-            )
             try:
+                await self._commit_file(
+                    repo,
+                    resolved,
+                    name,
+                    group_id=group_id,
+                    role=file.get("role"),
+                    size_bytes=file.get("size"),
+                    status="downloading",
+                )
 
                 def report_file(data):
                     self.progress(
@@ -1076,6 +1173,7 @@ class Jobs:
                     repo_id=repo,
                     filename=name,
                     revision=resolved,
+                    max_file_size=file.get("size"),
                     cache_dir=str(destination),
                     report=report_file,
                 )
@@ -1089,7 +1187,7 @@ class Jobs:
                         raise ValueError(
                             "Downloaded checksum does not match repository metadata"
                         )
-                self._set_file(
+                await self._commit_file(
                     repo,
                     resolved,
                     name,
@@ -1101,7 +1199,7 @@ class Jobs:
                 results["downloaded"] += 1
                 results["files"].append({"name": name, "status": "downloaded"})
             except asyncio.CancelledError:
-                self._set_file(
+                await self._commit_file(
                     repo,
                     resolved,
                     name,
@@ -1111,7 +1209,9 @@ class Jobs:
                 raise
             except Exception as exc:
                 error = redact(str(exc))
-                self._set_file(repo, resolved, name, status="failed", error=error)
+                await self._commit_file(
+                    repo, resolved, name, status="failed", error=error
+                )
                 results["failed"] += 1
                 results["files"].append(
                     {"name": name, "status": "failed", "error": error}
@@ -1152,6 +1252,15 @@ class Jobs:
         A registration marker survives artifact removal. Explicit acquisition may
         register it again, but startup recovery must not undo a user's deletion.
         """
+        prepared = await asyncio.to_thread(
+            self._prepare_downloaded_group, repo, revision, group, metadata, checksums
+        )
+        if prepared is not None:
+            await self._finish_storage(
+                self._persist_downloaded_group, repo, revision, metadata, *prepared
+            )
+
+    def _prepare_downloaded_group(self, repo, revision, group, metadata, checksums):
         names = group["required"]
         if not group["complete"] or not names:
             return
@@ -1177,7 +1286,7 @@ class Jobs:
         paths = [Path(row["local_path"]) for row in rows if row.get("local_path")]
         if len(paths) != len(rows) or not all(p.is_file() for p in paths):
             return
-        digests = [await asyncio.to_thread(checksums.digest, p) for p in paths]
+        digests = [checksums.digest(p) for p in paths]
         for row, digest in zip(rows, digests):
             if row.get("sha256") and row["sha256"] != digest:
                 raise ValueError(f"Cached checksum mismatch: {row['name']}")
@@ -1188,9 +1297,7 @@ class Jobs:
             path = weights[0].parent
         else:
             path = paths[0]
-        artifact = await asyncio.to_thread(
-            adapters.inspect_artifact, path, snapshot, hash_file=checksums.digest
-        )
+        artifact = adapters.inspect_artifact(path, snapshot, hash_file=checksums.digest)
         if not snapshot:
             from .companions import has_projector_header
             from .speculation import mtp_role
@@ -1204,11 +1311,7 @@ class Jobs:
                 else None
             )
             if role:
-                for row in rows:
-                    self._set_file(
-                        repo, revision, row["name"], status=row["status"], role=role
-                    )
-                return
+                return rows, artifact, role
         if not snapshot:
             artifact["sha256"] = digests[0]
         artifact.update(
@@ -1228,6 +1331,15 @@ class Jobs:
                 {"name": n, "path": str(p), "size": p.stat().st_size, "sha256": d}
                 for n, p, d in zip(names, paths, digests)
             ]
+        return rows, artifact, None
+
+    def _persist_downloaded_group(self, repo, revision, metadata, rows, artifact, role):
+        if role:
+            for row in rows:
+                self._set_file(
+                    repo, revision, row["name"], status=row["status"], role=role
+                )
+            return
         existing = next(
             (a for a in self.store.list("artifact") if a["id"] == artifact["id"]), None
         )
@@ -1470,8 +1582,11 @@ class Jobs:
     async def _persist_template_assets(
         self, artifact, repo, revision, metadata, *, ident=None
     ):
-        templates.ensure_defaults(artifact)
-        drafts = templates.collect_template_drafts(artifact, metadata or {})
+        def prepare():
+            templates.ensure_defaults(artifact)
+            return templates.collect_template_drafts(artifact, metadata or {})
+
+        drafts = await asyncio.to_thread(prepare)
         snapshot_root = (
             Path(artifact["local_path"])
             if artifact.get("format") == "safetensors"
@@ -1481,7 +1596,9 @@ class Jobs:
             if draft.get("kind") != "published" or not draft.get("relative_path"):
                 continue
             rel = draft["relative_path"]
-            if snapshot_root is not None and (snapshot_root / rel).is_file():
+            if snapshot_root is not None and await asyncio.to_thread(
+                (snapshot_root / rel).is_file
+            ):
                 # Safetensors snapshots already carry the companion files.
                 draft["file_path"] = str(snapshot_root / rel)
                 continue
@@ -1503,7 +1620,9 @@ class Jobs:
                 draft["file_path"] = None
                 draft["status"] = "failed"
                 draft["error"] = redact(str(exc))[:500]
-        return templates.create_template_assets(self.store, artifact["id"], drafts)
+        return await self._finish_storage(
+            templates.create_template_assets, self.store, artifact["id"], drafts
+        )
 
     async def refresh_templates(self, ident):
         artifact = self.store.get("artifact", ident)

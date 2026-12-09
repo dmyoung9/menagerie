@@ -11,7 +11,7 @@ import { FieldSet, FieldLegend } from '@/components/ui/field';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/workspace';
 import { ArrowUpRight, Download, LoaderCircle } from 'lucide-react';
-import { byteSize, hfVariants } from './variants';
+import { byteSize, hfVariants, matchesVariantQuery } from './variants';
 import { Input } from '@/components/ui/input';
 import {
   projectorForBuild,
@@ -98,10 +98,7 @@ export function VariantDialog({
       ]
     : variants;
   const visible = ordered.filter((variant) =>
-    [variant.id, variant.label, variant.quant, variant.suffix, variant.format]
-      .join(' ')
-      .toLowerCase()
-      .includes(filter.trim().toLowerCase()),
+    matchesVariantQuery(variant, filter),
   );
   const drafts = dependencies.filter(
     (item) =>
