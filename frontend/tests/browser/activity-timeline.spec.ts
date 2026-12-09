@@ -108,24 +108,20 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'Menagerie started' }) });
   await expect(startup.getByRole('button')).toHaveCount(0);
-  const detail = timeline.getByRole('button', {
-    name: 'Show steps',
-    exact: true,
-  });
-  await detail.click();
+  const steps = timeline.getByRole('list', { name: 'Observed steps' });
+  await expect(steps.getByRole('listitem')).toHaveCount(2);
+  await expect(steps.getByText('Ready', { exact: true })).toBeVisible();
+  for (const label of ['Deployment', 'Logs']) {
+    const action = timeline.getByRole('link', { name: label, exact: true });
+    await expect(action).toHaveAttribute('title', label);
+    await expect(action.locator('svg')).toBeVisible();
+  }
   await expect(
-    timeline
-      .getByRole('list', { name: 'Observed steps' })
-      .getByRole('listitem'),
-  ).toHaveCount(2);
+    timeline.getByRole('button', { name: /show steps|hide steps/i }),
+  ).toHaveCount(0);
   await page.goto('/#/overview');
   await page.goto('/#/activity/events');
-  await expect(
-    timeline.getByRole('button', { name: 'Hide steps' }),
-  ).toHaveAttribute('aria-expanded', 'true');
-  await expect(
-    timeline.getByRole('list', { name: 'Observed steps' }),
-  ).toBeVisible();
+  await expect(steps).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(360);

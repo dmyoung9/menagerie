@@ -1,12 +1,15 @@
 import {
   Activity,
   Box,
-  ChevronRight,
   Cpu,
   Download,
+  FileText,
+  Info,
+  Settings2,
   Server,
 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import {
   NativeSelect,
@@ -26,7 +29,6 @@ import {
 import { eventText } from '@/ui';
 import type { Deployment, Job, OperationEvent } from '@/types';
 
-const expansionKey = 'menagerie:activity-expanded';
 const icons = {
   download: Download,
   engine: Cpu,
@@ -34,6 +36,28 @@ const icons = {
   deployment: Server,
   system: Activity,
 } as const;
+const typeColors = {
+  download: 'bg-sky-500/15 text-sky-800 dark:text-sky-300',
+  engine: 'bg-violet-500/15 text-violet-800 dark:text-violet-300',
+  'local-model': 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
+  deployment: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-300',
+  system: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300',
+};
+const resultColors = {
+  active: 'bg-sky-800 text-white',
+  success: 'bg-emerald-800 text-white',
+  cancelled: 'bg-amber-800 text-white',
+  failed: 'bg-red-800 text-white',
+  recorded: '',
+};
+const actionIcons: Record<string, typeof Info> = {
+  Deployment: Server,
+  Logs: FileText,
+  Model: Box,
+  Downloads: Download,
+  'Host policy': Settings2,
+  Samples: Activity,
+};
 const typeFilters = [
   ['', 'All activity'],
   ['models', 'Models'],
@@ -46,7 +70,7 @@ const shortTime = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 });
 const resultLabels = {
-  active: '',
+  active: 'In progress',
   success: 'Done',
   cancelled: 'Cancelled',
   failed: 'Needs attention',
@@ -64,22 +88,6 @@ const stateSteps: Record<string, string> = {
   DEGRADED: 'Degraded',
 };
 
-function initialExpanded() {
-  try {
-    const value: unknown = JSON.parse(
-      sessionStorage.getItem(expansionKey) || '[]',
-    );
-    if (Array.isArray(value)) {
-      return new Set(
-        value.filter((id): id is string => typeof id === 'string').slice(-50),
-      );
-    }
-  } catch {
-    // The timeline should still work when browser storage is unavailable.
-  }
-  return new Set<string>();
-}
-
 export function ActivityTimeline({
   events,
   deployments,
@@ -93,7 +101,6 @@ export function ActivityTimeline({
 }) {
   const [type, setType] = useState('');
   const [outcome, setOutcome] = useState('');
-  const [expanded, setExpanded] = useState(initialExpanded);
   const entries = useMemo(
     () => activityEntries(events, deployments, jobs),
     [events, deployments, jobs],
@@ -107,19 +114,6 @@ export function ActivityTimeline({
       (!outcome || activityOutcome(entry) === outcome),
   );
   const filtersOn = !!(type || outcome);
-
-  function toggle(id: string) {
-    const next = new Set(expanded);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    const kept = [...next].slice(-50);
-    setExpanded(new Set(kept));
-    try {
-      sessionStorage.setItem(expansionKey, JSON.stringify(kept));
-    } catch {
-      // Keep the current page usable if preferences can't be saved.
-    }
-  }
 
   return (
     <section aria-label="Activity timeline" className="min-w-0">
@@ -191,8 +185,6 @@ export function ActivityTimeline({
                     key={entry.id}
                     entry={entry}
                     deployments={deployments}
-                    open={expanded.has(entry.id)}
-                    toggle={() => toggle(entry.id)}
                     refresh={refresh}
                   />
                 ))}
@@ -208,17 +200,14 @@ export function ActivityTimeline({
 function TimelineRow({
   entry,
   deployments,
-  open,
-  toggle,
   refresh,
 }: {
   entry: ActivityEntry;
   deployments: Deployment[];
-  open: boolean;
-  toggle: () => void;
   refresh: () => void;
 }) {
-  const detailsId = useId();
+  const problemId = useId();
+  const [showProblem, setShowProblem] = useState(false);
   const type = activityType(entry);
   const Icon = icons[type];
   const outcome = activityOutcome(entry);
@@ -229,7 +218,6 @@ function TimelineRow({
   const problem =
     entry.job?.error || (outcome === 'failed' ? entry.detail : undefined);
   const note = !problem && !entry.job ? entry.detail : undefined;
-  const hasDetails = observed.length > 0 || !!problem;
   const summary = resultLabels[outcome];
   const active = outcome === 'active';
   // Prefer the recorded run link over the generic destination, without
@@ -247,7 +235,7 @@ function TimelineRow({
     <li className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3">
       <span
         title={activityTypes[type]}
-        className={`relative mt-2 grid size-7 place-items-center rounded-md sm:size-8 ${active ? 'bg-primary/15 text-card-foreground dark:text-sidebar-primary' : 'bg-secondary text-muted-foreground'}`}
+        className={`relative mt-2 grid size-7 place-items-center rounded-md sm:size-8 ${typeColors[type]}`}
       >
         <Icon className="size-4" aria-hidden="true" />
         <span className="sr-only">{activityTypes[type]}</span>
@@ -262,13 +250,9 @@ function TimelineRow({
               {shortTime.format(entry.ts * 1000)}
             </time>
             {summary && (
-              <span
-                className={
-                  outcome === 'failed' ? 'text-destructive' : undefined
-                }
-              >
-                · {summary}
-              </span>
+              <Badge variant="ghost" className={resultColors[outcome]}>
+                {summary}
+              </Badge>
             )}
           </span>
         </div>
@@ -288,92 +272,97 @@ function TimelineRow({
             {note}
           </p>
         )}
-        {hasDetails && (
-          <div
-            id={detailsId}
-            hidden={!open}
-            className="mt-2 min-w-0 space-y-2 border-t pt-2"
+        {observed.length > 0 && (
+          <ol
+            aria-label="Observed steps"
+            className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-muted-foreground"
           >
+            {observed.map((step, index) => {
+              const state = step.data?.to;
+              const label =
+                step.kind === 'state' && typeof state === 'string'
+                  ? stateSteps[state] || eventText(step, deployments)
+                  : eventText(step, deployments);
+              const current = active && index === observed.length - 1;
+              const dot =
+                state === 'FAILED' || state === 'DEGRADED'
+                  ? 'bg-red-500'
+                  : state === 'READY' || state === 'STOPPED'
+                    ? 'bg-emerald-500'
+                    : current
+                      ? 'bg-sky-500'
+                      : 'bg-current';
+              return (
+                <li
+                  key={step.seq}
+                  aria-current={current ? 'step' : undefined}
+                  className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'font-medium text-card-foreground' : ''}`}
+                >
+                  <span
+                    className={`size-1.5 shrink-0 self-center rounded-full ${dot}`}
+                    aria-hidden="true"
+                  />
+                  <span className="[overflow-wrap:anywhere]">{label}</span>
+                  <time
+                    className="sr-only"
+                    dateTime={new Date(step.ts * 1000).toISOString()}
+                  >
+                    {shortTime.format(step.ts * 1000)}
+                  </time>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {(problem || entry.job || links.size > 0) && (
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 empty:hidden">
+            {entry.job && <DownloadStop job={entry.job} refresh={refresh} />}
+            {[...links.values()].map((link) => {
+              const label =
+                link.label === 'Downloads' &&
+                ['FAILED', 'CANCELLED'].includes(entry.state)
+                  ? 'Review download'
+                  : link.label;
+              const ActionIcon = actionIcons[link.label] || Info;
+              return (
+                <a
+                  key={link.label}
+                  className={buttonVariants({
+                    variant: 'outline',
+                    size: 'icon-lg',
+                  })}
+                  href={link.href}
+                  aria-label={label}
+                  title={label}
+                >
+                  <ActionIcon aria-hidden="true" />
+                </a>
+              );
+            })}
             {problem && (
-              <p className="text-destructive [overflow-wrap:anywhere]">
-                {problem}
-              </p>
-            )}
-            {observed.length > 0 && (
-              <ol
-                aria-label="Observed steps"
-                className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground"
+              <Button
+                type="button"
+                size="icon-lg"
+                variant="outline"
+                aria-label={showProblem ? 'Hide error' : 'View error'}
+                title={showProblem ? 'Hide error' : 'View error'}
+                aria-controls={problemId}
+                aria-expanded={showProblem}
+                onClick={() => setShowProblem(!showProblem)}
               >
-                {observed.map((step, index) => {
-                  const state = step.data?.to;
-                  const label =
-                    step.kind === 'state' && typeof state === 'string'
-                      ? stateSteps[state] || eventText(step, deployments)
-                      : eventText(step, deployments);
-                  const current = active && index === observed.length - 1;
-                  return (
-                    <li
-                      key={step.seq}
-                      aria-current={current ? 'step' : undefined}
-                      className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'font-medium text-card-foreground' : ''}`}
-                    >
-                      <span
-                        className="size-1.5 shrink-0 self-center rounded-full bg-current"
-                        aria-hidden="true"
-                      />
-                      <span className="[overflow-wrap:anywhere]">{label}</span>
-                      <time
-                        className="sr-only"
-                        dateTime={new Date(step.ts * 1000).toISOString()}
-                      >
-                        {shortTime.format(step.ts * 1000)}
-                      </time>
-                    </li>
-                  );
-                })}
-              </ol>
+                <Info aria-hidden="true" />
+              </Button>
             )}
           </div>
         )}
-        {(hasDetails || entry.job || links.size > 0) && (
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 empty:hidden">
-            {hasDetails && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="-ms-2 text-card-foreground"
-                aria-controls={detailsId}
-                aria-expanded={open}
-                onClick={toggle}
-              >
-                <ChevronRight
-                  className={open ? 'rotate-90' : undefined}
-                  aria-hidden="true"
-                />
-                {open
-                  ? observed.length
-                    ? 'Hide steps'
-                    : 'Hide error'
-                  : problem
-                    ? 'View error'
-                    : 'Show steps'}
-              </Button>
-            )}
-            {entry.job && <DownloadStop job={entry.job} refresh={refresh} />}
-            {[...links.values()].map((link) => (
-              <a
-                key={link.label}
-                className={buttonVariants({ variant: 'ghost', size: 'sm' })}
-                href={link.href}
-              >
-                {link.label === 'Downloads' &&
-                ['FAILED', 'CANCELLED'].includes(entry.state)
-                  ? 'Review download'
-                  : link.label}
-              </a>
-            ))}
-          </div>
+        {problem && (
+          <p
+            id={problemId}
+            hidden={!showProblem}
+            className="mt-2 text-destructive [overflow-wrap:anywhere]"
+          >
+            {problem}
+          </p>
         )}
       </div>
     </li>

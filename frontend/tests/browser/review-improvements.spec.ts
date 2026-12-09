@@ -233,7 +233,7 @@ test('settings expose policy directly and move sample data out of overview', asy
   ).toHaveCount(0);
 });
 
-test('events consolidate jobs and expandable lifecycle steps with resource links', async ({
+test('events consolidate jobs and show lifecycle steps with resource links', async ({
   page,
   fixture,
 }) => {
@@ -294,7 +294,6 @@ test('events consolidate jobs and expandable lifecycle steps with resource links
   await expect(
     page.getByText('Load Example idle', { exact: true }),
   ).toHaveCount(1);
-  await page.getByRole('button', { name: 'Show steps', exact: true }).click();
   await expect(
     page
       .getByRole('list', { name: 'Observed steps' })

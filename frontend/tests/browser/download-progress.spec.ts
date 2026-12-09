@@ -347,7 +347,7 @@ test('operation toasts and Activity share real or indeterminate progress', async
   const finished = activity.getByRole('listitem').filter({
     has: page.getByRole('heading', { name: 'Add local model', exact: true }),
   });
-  await expect(finished.getByText('· Done', { exact: true })).toBeVisible();
+  await expect(finished.getByText('Done', { exact: true })).toBeVisible();
 });
 
 test('managed engine downloads show readable transfer bars in Activity and toasts', async ({
