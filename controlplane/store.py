@@ -23,13 +23,13 @@ def uid():
 
 
 class Store:
-    def __init__(self, root):
-        self.root = Path(root).expanduser().resolve()
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.path = self.root / "registry.sqlite3"
-        if self.path.exists():
+    @staticmethod
+    def check_compatible(root):
+        """Check an existing registry without opening it for write or migrating it."""
+        path = Path(root).expanduser().resolve() / "registry.sqlite3"
+        if path.exists():
             with closing(
-                sqlite3.connect(f"{self.path.as_uri()}?mode=ro", uri=True)
+                sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
             ) as existing:
                 table = existing.execute(
                     "SELECT 1 FROM sqlite_master WHERE name='schema_version'"
@@ -44,6 +44,12 @@ class Store:
                     raise ValueError(
                         "This pool-only build requires fresh state (registry layout 4). Preserve the old state and application together for rollback and choose an empty state directory; migration is not supported."
                     )
+
+    def __init__(self, root):
+        self.root = Path(root).expanduser().resolve()
+        self.check_compatible(self.root)
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path = self.root / "registry.sqlite3"
         with self.connect() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript("""

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from controlplane.telemetry import gpu_process_usage
-from scripts.prepare_release import validate_version
+from scripts.prepare_release import stage_assets, validate_version, write_linux_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,19 +63,71 @@ def test_unraid_template_preserves_network_and_privilege_boundaries():
     )
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux release installer")
-def test_release_installer_rejects_corrupt_dependency_constraints(tmp_path):
+def make_bundle(tmp_path):
     version = validate_version(ROOT)
+    wheel = tmp_path / f"menagerie-{version}-py3-none-any.whl"
+    wheel.write_bytes(b"synthetic wheel")
+    requirements = tmp_path / f"menagerie-{version}-requirements.txt"
+    requirements.write_text("synthetic-package==1.0\n")
+    bundle = tmp_path / f"menagerie-{version}-linux.tar.gz"
+    write_linux_bundle(bundle, wheel, requirements)
+    return version, bundle, wheel, requirements
+
+
+def test_release_bundle_is_deterministic_and_staging_is_allowlisted(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    version, bundle, wheel, requirements = make_bundle(dist)
+    original = bundle.read_bytes()
+    write_linux_bundle(bundle, wheel, requirements)
+    assert bundle.read_bytes() == original
+    source = f"menagerie-{version}.tar.gz"
+    setup = f"menagerie-{version}-windows-x64-setup.exe"
+    for name in (source, "install.sh", "menagerie-unraid.xml", "menagerie-extra.txt"):
+        (dist / name).write_text(name)
+    (dist / "windows").mkdir()
+    (dist / "windows" / setup).write_text("synthetic installer")
+    stage = tmp_path / "published"
+    image = "ghcr.io/example/menagerie@sha256:" + "1" * 64
+    stage_assets(dist, stage, version, image)
+    assert {path.name for path in stage.iterdir()} == {
+        bundle.name,
+        source,
+        setup,
+        setup + ".sha256",
+        "install.sh",
+        "install.sh.sha256",
+        "menagerie-unraid.xml",
+        "SHA256SUMS",
+        "container-image.txt",
+    }
+    assert (stage / "container-image.txt").read_text() == image + "\n"
+    lines = (stage / "SHA256SUMS").read_text().splitlines()
+    assert len(lines) == 8
+    for line in lines:
+        digest, name = line.split()
+        assert hashlib.sha256((stage / name).read_bytes()).hexdigest() == digest
+    (dist / "windows" / setup).unlink()
+    with pytest.raises(ValueError, match="missing or empty"):
+        stage_assets(dist, tmp_path / "missing", version, image)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux release installer")
+@pytest.mark.parametrize(
+    "mode", ["valid", "corrupt", "wrong-members", "duplicate-digest"]
+)
+def test_release_installer_verifies_one_bundle_before_bootstrap(tmp_path, mode):
     fixtures = tmp_path / "assets"
     fixtures.mkdir()
-    wheel = fixtures / f"menagerie-{version}-py3-none-any.whl"
-    wheel.write_bytes(b"synthetic wheel")
-    (fixtures / (wheel.name + ".sha256")).write_text(
-        hashlib.sha256(wheel.read_bytes()).hexdigest() + "  " + wheel.name + "\n"
+    version, bundle, wheel, requirements = make_bundle(fixtures)
+    if mode == "wrong-members":
+        write_linux_bundle(bundle, requirements, wheel)
+    record = hashlib.sha256(bundle.read_bytes()).hexdigest() + "  " + bundle.name + "\n"
+    (fixtures / "SHA256SUMS").write_text(
+        record * (2 if mode == "duplicate-digest" else 1)
     )
-    requirements = fixtures / f"menagerie-{version}-requirements.txt"
-    requirements.write_text("synthetic-package==1.0\n")
-    (fixtures / (requirements.name + ".sha256")).write_text("0" * 64 + "\n")
+    if mode == "corrupt":
+        bundle.write_bytes(b"corrupt bundle")
     commands = tmp_path / "commands"
     commands.mkdir()
     curl = commands / "curl"
@@ -83,11 +135,19 @@ def test_release_installer_rejects_corrupt_dependency_constraints(tmp_path):
         f"#!{sys.executable}\n"
         "import os,sys,shutil\nfrom pathlib import Path\n"
         "args=sys.argv[1:]; url=next(a for a in args if a.startswith('https://'))\n"
+        "with open(os.environ['REQUESTS'], 'a') as requests: requests.write(url+'\\n')\n"
+        "if 'astral-sh/uv' in url: sys.exit(91)\n"
         "source=Path(os.environ['FIXTURE_ASSETS'])/url.rsplit('/',1)[1]\n"
         "shutil.copyfile(source,args[args.index('-o')+1])\n"
     )
     curl.chmod(0o755)
-    env = dict(os.environ, HOME=str(tmp_path / "home"), FIXTURE_ASSETS=str(fixtures))
+    request_log = tmp_path / "requests"
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path / "home"),
+        FIXTURE_ASSETS=str(fixtures),
+        REQUESTS=str(request_log),
+    )
     env["PATH"] = str(commands) + os.pathsep + env["PATH"]
     result = subprocess.run(
         [
@@ -105,5 +165,18 @@ def test_release_installer_rejects_corrupt_dependency_constraints(tmp_path):
         timeout=15,
     )
     assert result.returncode != 0
-    assert "Dependency checksum mismatch" in result.stderr
     assert not (tmp_path / "app/releases").exists()
+    requests = request_log.read_text().splitlines()
+    base = f"https://github.com/dmyoung9/menagerie/releases/download/v{version}"
+    assert requests[:2] == [f"{base}/SHA256SUMS", f"{base}/{bundle.name}"]
+    if mode == "valid":
+        assert result.returncode == 91  # reached the mocked uv bootstrap
+        assert len(requests) == 3 and "astral-sh/uv" in requests[2]
+    else:
+        assert len(requests) == 2
+        expected = {
+            "corrupt": "Linux bundle checksum mismatch",
+            "wrong-members": "Linux bundle has unexpected or missing contents",
+            "duplicate-digest": "Missing or invalid Linux bundle checksum",
+        }
+        assert expected[mode] in result.stderr

@@ -44,7 +44,7 @@ These are not ordinary test-suite prerequisites and are never run implicitly:
 | Command | Side effects and requirements |
 | --- | --- |
 | `python -m scripts.check_opencode` | Installed OpenCode V2; temporary config and fake loopback catalog; no inference. SDK dependency resolution may need internet. |
-| `bash scripts/check_linux_install.sh BASELINE_WHEEL CANDIDATE_WHEEL` | Docker and network downloads into a disposable container; no host install, repository authentication, GPU, or inference. Baseline and candidate must have different content. |
+| `bash scripts/check_linux_install.sh PRIOR_INSTALL_SH CANDIDATE_BUNDLE` | Installs the previous published release, then the local candidate bundle with its adjacent `SHA256SUMS`. Checks upgrade and rollback in a disposable Docker container. Requires distinct versions and internet. Does not touch the host install or use the GPU. |
 | `python -m scripts.check_container IMAGE` | Explicit locally built Docker image; disposable network/volume and synthetic state; verifies non-root operation, restart/replacement, shutdown and network boundaries. No GPU or inference. Also runs in CI. |
 | `python -m scripts.check_windows --installer PATH --worker PATH [--baseline PATH]` | Native Windows disposable account; local installer and frozen fake worker. Creates/removes installation entries and shortcuts; temporary state/model fixtures. No runtime/model downloads or real inference. Also runs in Windows CI. |
 | `python -m scripts.smoke_opencode --approve` | Downloads a CPU engine and small model; performs real inference with temporary application/client state. |
@@ -84,3 +84,7 @@ download. Add regression checks for isolation and safe output when changing help
 Inspect wheel and source archives before distributing them. Ignored
 files and CI artifacts are not automatically safe to publish. See the
 [release checklist](release-validation.md) for acceptance and publication boundaries.
+
+To verify that an incompatible upgrade leaves the active installation unchanged,
+pass `--expect-incompatible` to the Linux installer check. This tests the
+refusal, not a supported upgrade.
