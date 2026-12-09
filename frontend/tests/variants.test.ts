@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hfVariants, quantization } from '../src/variants.ts';
+import {
+  hfVariants,
+  matchesVariantQuery,
+  quantization,
+} from '../src/variants.ts';
 
 test('keeps a complete sharded build separate from its unsplit namesake', () => {
   const result = hfVariants([
@@ -49,5 +53,32 @@ test('classifies the file, not the MTP directory containing weights', () => {
   assert.deepEqual(
     variants.map(({ id }) => id),
     ['MTP/Model-Q4_K_M.gguf'],
+  );
+});
+
+test('finds large builds by model and pasted quant, including header-derived labels', () => {
+  const builds = hfVariants([
+    {
+      name: 'UD-Q4_K_XL/Model-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf',
+      size: 400,
+    },
+    {
+      name: 'UD-Q4_K_XL/Model-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf',
+      size: 400,
+    },
+    { name: 'silver-build.gguf', size: 300, quantization: 'IQ4_XS' },
+    { name: 'Model-35B-A3B-Q4_K_M.gguf', size: 500 },
+  ]);
+  assert.deepEqual(
+    builds
+      .filter((build) => matchesVariantQuery(build, '35B q4-k-xl'))
+      .map((build) => build.id),
+    ['UD-Q4_K_XL/Model-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf'],
+  );
+  assert.deepEqual(
+    builds
+      .filter((build) => matchesVariantQuery(build, 'Silver IQ4_XS'))
+      .map((build) => build.id),
+    ['silver-build.gguf'],
   );
 });
