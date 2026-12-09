@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   Table,
   TableHeader,
@@ -12,13 +12,6 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import {
-  Drawer,
-  DrawerContent,
-  DrawerDescription,
-  DrawerHeader,
-  DrawerTitle,
-} from '@/components/ui/drawer';
 import {
   NativeSelect,
   NativeSelectOption,
@@ -34,7 +27,6 @@ import {
   sortRequests,
   type RequestSortField,
 } from '@/lib/request-timeline';
-import { useIsMobile } from '@/hooks/use-mobile';
 import { historyRequest } from '@/contracts';
 import { array } from '@/decode';
 import type { HistoryRequest, Deployment } from '@/types';
@@ -68,10 +60,6 @@ export function RequestHistory({
     rows: HistoryRequest[];
   }>();
   const [error, setError] = useState<{ scope?: string; text: string }>();
-  const [selected, setSelected] = useState<{
-    scope?: string;
-    row: HistoryRequest;
-  }>();
   const [search, setSearch] = useState('');
   const [model, setModel] = useState('');
   const [outcome, setOutcome] = useState('');
@@ -80,13 +68,8 @@ export function RequestHistory({
     field: 'ts',
     desc: true,
   });
-  const trigger = useRef<HTMLButtonElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const mobile = useIsMobile();
   const rows = loaded?.scope === deploymentId ? (loaded?.rows ?? []) : [];
   const failure = error?.scope === deploymentId ? error?.text : undefined;
-  const drawerRow =
-    selected?.scope === deploymentId ? selected?.row : undefined;
   const isGlobal = !deploymentId;
 
   useEffect(() => {
@@ -159,6 +142,10 @@ export function RequestHistory({
     outcome ||
     windowSeconds
   );
+  const timingScale = visible.reduce(
+    (max, row) => Math.max(max, requestPhases(row)?.total ?? 0),
+    0,
+  );
   const loading = !failure && (!loaded || loaded.scope !== deploymentId);
 
   function sortBy(field: RequestSortField) {
@@ -169,6 +156,7 @@ export function RequestHistory({
   }
   const header = (field: RequestSortField, numeric = false) => (
     <TableHead
+      role="columnheader"
       aria-sort={
         sort.field === field
           ? sort.desc
@@ -202,7 +190,6 @@ export function RequestHistory({
           <label className="min-w-40 flex-1 space-y-1 text-xs">
             <span>Search requests</span>
             <Input
-              ref={searchInput}
               type="search"
               placeholder="Model or request ID"
               value={search}
@@ -255,6 +242,39 @@ export function RequestHistory({
               </NativeSelectOption>
             </NativeSelect>
           </label>
+          <label className="grow space-y-1 text-xs lg:hidden">
+            <span>Sort by</span>
+            <NativeSelect
+              value={sort.field + (sort.desc ? ':desc' : ':asc')}
+              onChange={(e) => {
+                const [field, direction] = e.target.value.split(':');
+                setSort({
+                  field: field as RequestSortField,
+                  desc: direction === 'desc',
+                });
+              }}
+            >
+              {(
+                ['ts', 'latency', 'prompt_tokens', 'output_tokens'] as const
+              ).map((field) =>
+                (['desc', 'asc'] as const).map((order) => (
+                  <NativeSelectOption
+                    key={field + order}
+                    value={field + ':' + order}
+                  >
+                    {requestSortFields[field]} ·{' '}
+                    {field === 'ts'
+                      ? order === 'desc'
+                        ? 'newest'
+                        : 'oldest'
+                      : order === 'desc'
+                        ? 'highest'
+                        : 'lowest'}
+                  </NativeSelectOption>
+                )),
+              )}
+            </NativeSelect>
+          </label>
           {hasFilters && (
             <Button
               type="button"
@@ -282,61 +302,114 @@ export function RequestHistory({
           </p>
         ) : visible.length ? (
           <>
-            <Table aria-label="Requests">
-              <TableHeader>
-                <TableRow>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="size-2 rounded-sm bg-primary"
+                />
+                Before first token
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="size-2 rounded-sm bg-chart-2"
+                />
+                After first token
+              </span>
+            </div>
+            <Table role="table" aria-label="Requests" className="max-lg:block">
+              <TableHeader role="rowgroup" className="max-lg:hidden">
+                <TableRow role="row">
                   {header('ts')}
-                  <TableHead>Model</TableHead>
-                  {header('ttft', true)}
-                  {header('latency', true)}
+                  <TableHead role="columnheader">Outcome</TableHead>
+                  {isGlobal && <TableHead role="columnheader">Model</TableHead>}
+                  {header('prompt_tokens', true)}
                   {header('output_tokens', true)}
-                  <TableHead>Outcome</TableHead>
-                  <TableHead>
-                    <span className="sr-only">Details</span>
+                  {header('latency', true)}
+                  <TableHead role="columnheader">
+                    <span className="sr-only">Diagnostics</span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody role="rowgroup" className="max-lg:block">
                 {visible.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell>{timestamp(row.ts)}</TableCell>
-                    <TableCell>
-                      {row.deployment_id ? (
-                        <a
-                          className="hover:underline"
-                          href={`#/deployments/${byId.get(row.deployment_id)?.unit_id || row.deployment_id}`}
-                        >
-                          {modelName(row)}
-                        </a>
-                      ) : (
-                        modelName(row)
-                      )}
+                  <TableRow
+                    key={row.id}
+                    role="row"
+                    className="max-lg:grid max-lg:grid-cols-2 max-lg:gap-x-3 max-lg:gap-y-2 max-lg:py-3"
+                  >
+                    <TableCell
+                      role="cell"
+                      className="max-lg:whitespace-normal max-lg:p-0"
+                    >
+                      <RowLabel>Time</RowLabel>
+                      {timestamp(row.ts)}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {requestDuration(row.data.ttft)}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {requestDuration(row.data.latency)}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {number(row.data.output_tokens, 0)}
-                    </TableCell>
-                    <TableCell>
+                    <TableCell
+                      role="cell"
+                      className="max-lg:justify-self-end max-lg:self-center max-lg:p-0"
+                    >
                       <RequestOutcome row={row} />
                     </TableCell>
-                    <TableCell className="text-center">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon-sm"
-                        aria-label={`View request ${row.id}`}
-                        onClick={(e) => {
-                          trigger.current = e.currentTarget;
-                          setSelected({ scope: deploymentId, row });
-                        }}
+                    {isGlobal && (
+                      <TableCell
+                        role="cell"
+                        className="whitespace-normal [overflow-wrap:anywhere] max-lg:col-span-2 max-lg:p-0"
                       >
-                        <ChevronRight />
-                      </Button>
+                        <RowLabel>Model</RowLabel>
+                        {row.deployment_id ? (
+                          <a
+                            className="hover:underline"
+                            href={`#/deployments/${byId.get(row.deployment_id)?.unit_id || row.deployment_id}`}
+                          >
+                            {modelName(row)}
+                          </a>
+                        ) : (
+                          modelName(row)
+                        )}
+                      </TableCell>
+                    )}
+                    <TableCell
+                      role="cell"
+                      className="tabular-nums max-lg:p-0 lg:text-right"
+                    >
+                      <RowLabel>Prompt tokens</RowLabel>
+                      <TokenCount value={row.data.prompt_tokens} />
+                    </TableCell>
+                    <TableCell
+                      role="cell"
+                      className="tabular-nums max-lg:p-0 lg:text-right"
+                    >
+                      <RowLabel>Output tokens</RowLabel>
+                      <TokenCount value={row.data.output_tokens} />
+                    </TableCell>
+                    <TableCell
+                      role="cell"
+                      className="whitespace-normal max-lg:col-span-2 max-lg:p-0 lg:w-[34%] lg:min-w-40"
+                    >
+                      <RequestTiming row={row} scale={timingScale} />
+                    </TableCell>
+                    <TableCell
+                      role="cell"
+                      className={
+                        row.data.error
+                          ? 'whitespace-normal max-lg:col-span-2 max-lg:p-0'
+                          : 'max-lg:hidden'
+                      }
+                    >
+                      {row.data.error && (
+                        <details>
+                          <summary className="cursor-pointer text-muted-foreground">
+                            Details
+                          </summary>
+                          <p className="mt-1 [overflow-wrap:anywhere]">
+                            {requestOutcome(row) === 'cancelled'
+                              ? 'The client cancelled this request before it finished.'
+                              : row.data.error}
+                          </p>
+                        </details>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -353,111 +426,59 @@ export function RequestHistory({
             }
           />
         ) : null}
-        <Drawer
-          open={!!drawerRow}
-          swipeDirection={mobile ? 'down' : 'right'}
-          onOpenChange={(open) => {
-            if (!open) setSelected(undefined);
-          }}
-        >
-          {drawerRow && (
-            <DrawerContent
-              finalFocus={() =>
-                trigger.current?.isConnected
-                  ? trigger.current
-                  : searchInput.current
-              }
-            >
-              <DrawerHeader>
-                <div className="flex items-start justify-between gap-2">
-                  <DrawerTitle>Request details</DrawerTitle>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Close request details"
-                    onClick={() => setSelected(undefined)}
-                  >
-                    <X />
-                  </Button>
-                </div>
-                <DrawerDescription>
-                  {modelName(drawerRow)} · {timestamp(drawerRow.ts)}
-                </DrawerDescription>
-              </DrawerHeader>
-              <RequestTrace row={drawerRow} />
-            </DrawerContent>
-          )}
-        </Drawer>
       </CardContent>
     </Card>
   );
 }
 
-function RequestTrace({ row }: { row: HistoryRequest }) {
-  const phases = requestPhases(row);
-  const outcome = requestOutcome(row);
+function RowLabel({ children }: { children: string }) {
   return (
-    <div className="min-h-0 space-y-5 overflow-auto p-5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 select-all break-all font-mono text-xs text-muted-foreground">
-          {row.id}
-        </span>
-        <RequestOutcome row={row} />
+    <span className="block text-muted-foreground lg:hidden">{children}</span>
+  );
+}
+
+function TokenCount({ value }: { value?: number | null }) {
+  return value == null ? (
+    <span className="text-muted-foreground">Not reported</span>
+  ) : (
+    number(value, 0)
+  );
+}
+
+function RequestTiming({ row, scale }: { row: HistoryRequest; scale: number }) {
+  const phases = requestPhases(row);
+  return (
+    <div className="space-y-1 tabular-nums">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        {phases && (
+          <span className="text-muted-foreground">
+            <span className="sr-only">Before first token: </span>
+            {requestDuration(phases.first)}
+            <span aria-hidden="true"> + </span>
+            <span className="sr-only">; After first token: </span>
+            {requestDuration(phases.after)}
+          </span>
+        )}
+        <strong className="ms-auto font-semibold">
+          <span className="sr-only">Total time: </span>
+          {requestDuration(row.data.latency)}
+        </strong>
       </div>
-      <dl className="grid grid-cols-3 gap-2">
-        {(
-          [
-            ['First token', requestDuration(row.data.ttft)],
-            ['Total time', requestDuration(row.data.latency)],
-            ['Output tokens', number(row.data.output_tokens, 0)],
-          ] as const
-        ).map(([label, value]) => (
-          <div className="rounded-md border p-3" key={label}>
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="mt-1 font-semibold tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {phases && (
-        <section aria-label="Request timing" className="space-y-3">
-          <div
-            className="flex h-2 overflow-hidden rounded bg-muted"
-            aria-hidden="true"
-          >
-            <span
-              className="bg-primary"
-              style={{ width: `${phases.percent}%` }}
-            />
-            <span className="flex-1 bg-chart-2" />
-          </div>
-          <dl className="grid grid-cols-2 gap-3 text-xs">
-            <div>
-              <dt>Before first token</dt>
-              <dd className="font-medium tabular-nums">
-                {requestDuration(phases.first)}
-              </dd>
-            </div>
-            <div>
-              <dt>After first token</dt>
-              <dd className="font-medium tabular-nums">
-                {requestDuration(phases.after)}
-              </dd>
-            </div>
-          </dl>
-        </section>
-      )}
-      {outcome === 'cancelled' ? (
-        <p>The client cancelled this request before it finished.</p>
-      ) : row.data.error ? (
-        <section
-          aria-label="Error details"
-          className="space-y-1 rounded-md border p-3"
+      {phases && scale > 0 && (
+        <div
+          aria-hidden="true"
+          className="flex h-1.5 overflow-hidden rounded-full bg-muted"
         >
-          <h3 className="font-semibold">Error</h3>
-          <p className="break-words text-destructive">{row.data.error}</p>
-        </section>
-      ) : null}
+          <span
+            className="bg-primary"
+            style={{ width: `${(100 * phases.first) / scale}%` }}
+          />
+          <span
+            className="bg-chart-2"
+            style={{ width: `${(100 * phases.after) / scale}%` }}
+          />
+        </div>
+      )}
     </div>
   );
 }

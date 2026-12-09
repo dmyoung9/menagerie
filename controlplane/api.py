@@ -118,6 +118,24 @@ def measured_token_rate(value):
     return None
 
 
+def capture_request_counts(record, usage, final_timings=None):
+    if isinstance(usage, dict):
+        for field, key in (
+            ("prompt_tokens", "prompt_tokens"),
+            ("output_tokens", "completion_tokens"),
+        ):
+            count = usage.get(key)
+            if type(count) is int and 0 <= count <= 2**31 - 1:
+                record[field] = count
+
+    # Some llama.cpp streams report the generated count in final timings rather
+    # than in usage. Intermediate timing samples are never a completion total.
+    if record["output_tokens"] is None and isinstance(final_timings, dict):
+        count = final_timings.get("predicted_n")
+        if type(count) is int and 0 <= count <= 2**31 - 1:
+            record["output_tokens"] = count
+
+
 def capture_request_timings(record, timings):
     if isinstance(timings, dict):
         for field, key in (
@@ -3011,6 +3029,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "correlation_id": correlation,
             "error": None,
             "ttft": None,
+            "prompt_tokens": None,
             "output_tokens": None,
         }
 
@@ -3123,7 +3142,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         if not body.get("stream"):
             try:
                 data = json.loads(await upstream.aread())
-                record["output_tokens"] = data.get("usage", {}).get("completion_tokens")
+                capture_request_counts(record, data.get("usage"), data.get("timings"))
                 capture_request_timings(record, data.get("timings"))
                 finish()
                 return JSONResponse(
@@ -3154,9 +3173,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     pending += chunk
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
-                        if line.startswith(b"data: ") and line[6:].strip() != b"[DONE]":
+                        if line.startswith(b"data:") and line[5:].strip() != b"[DONE]":
                             try:
-                                item = json.loads(line[6:])
+                                item = json.loads(line[5:])
                                 choices = item.get("choices", [])
                                 for choice in choices:
                                     delta = choice.get("delta", {})
@@ -3172,14 +3191,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                         and record["ttft"] is None
                                     ):
                                         record["ttft"] = time.monotonic() - started
-                                if item.get("usage"):
-                                    record["output_tokens"] = item["usage"].get(
-                                        "completion_tokens"
-                                    )
                                 timings = item.get("timings")
                                 intermediate = bool(choices) and all(
                                     choice.get("finish_reason") is None
                                     for choice in choices
+                                )
+                                capture_request_counts(
+                                    record,
+                                    item.get("usage"),
+                                    None if intermediate else timings,
                                 )
                                 if not add_stream_timings or not intermediate:
                                     capture_request_timings(record, timings)

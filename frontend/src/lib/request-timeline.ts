@@ -27,6 +27,7 @@ export function requestPhases(row: HistoryRequest) {
   const { latency: total, ttft: first } = row.data;
   return finite(total) && finite(first) && first >= 0 && total >= first
     ? {
+        total,
         first,
         after: total - first,
         percent: total ? (first / total) * 100 : 0,
@@ -38,6 +39,7 @@ export const requestSortFields = {
   ts: 'Time',
   ttft: 'First token',
   latency: 'Total time',
+  prompt_tokens: 'Prompt tokens',
   output_tokens: 'Output tokens',
 } as const;
 

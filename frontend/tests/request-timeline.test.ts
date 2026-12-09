@@ -19,6 +19,7 @@ test('request timings preserve milliseconds, zero, and missing values', () => {
   assert.equal(requestDuration(null), '—');
   assert.equal(requestDuration(90.6), '1m 30s');
   assert.deepEqual(requestPhases(row('a', { ttft: 0.25, latency: 1 })), {
+    total: 1,
     first: 0.25,
     after: 0.75,
     percent: 25,

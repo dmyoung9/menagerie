@@ -331,7 +331,13 @@ async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
             assert response.json()["usage"]["completion_tokens"] == 2
             assert not m.inflight["a"]
             rows = (await c.get("/api/history/requests")).json()
-            assert len(rows) == 2 and any(r["data"]["ttft"] is not None for r in rows)
+            assert len(rows) == 2
+            plain, stream = (r["data"] for r in rows)
+            assert plain["output_tokens"] == 2
+            assert plain["prompt_tokens"] == 12
+            assert stream["output_tokens"] == 3
+            assert stream["prompt_tokens"] is None
+            assert stream["ttft"] is not None
             with store.connect() as db:
                 now = time.time()
                 db.executemany(

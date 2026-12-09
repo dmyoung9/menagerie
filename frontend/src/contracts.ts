@@ -875,6 +875,7 @@ export const historyRequest = d.object<T.HistoryRequest>({
     model_alias: opt(d.string),
     latency: maybeNumber,
     ttft: maybeNumber,
+    prompt_tokens: maybeNumber,
     output_tokens: maybeNumber,
     error: maybeString,
   }),
