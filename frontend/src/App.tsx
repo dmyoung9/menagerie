@@ -1692,6 +1692,7 @@ export default function App() {
             }
             close={close}
             busy={busy}
+            centered={['delete', 'purge', 'restore'].includes(modal.type)}
             editor={modal.type === 'edit' || modal.type === 'policy'}
             wide={['inspect', 'model', 'edit'].includes(modal.type)}
           >

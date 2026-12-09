@@ -163,6 +163,17 @@ test('model engine-installation detour returns directly to the preserved model d
     name: 'Deploy model',
     exact: true,
   });
+  await expect(dialog).toHaveAttribute('data-swipe-direction', 'right');
+  await expect(dialog.getByText('This model needs an engine')).toBeVisible();
+  await expect(
+    dialog.getByRole('checkbox', { name: 'Available to clients' }),
+  ).toHaveCount(0);
+  await expect(
+    dialog.getByRole('button', { name: 'Deploy model', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    dialog.getByRole('button', { name: 'Install engine', exact: true }),
+  ).toBeEnabled();
   await dialog
     .getByLabel('Deployment name', { exact: true })
     .fill('Retained model');
@@ -228,3 +239,50 @@ test('new deployment has a direct client handoff with the right model selected',
     ),
   ).toBe(false);
 });
+
+test('quick deployment uses a bottom sheet on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/deployments');
+  await page
+    .locator('.page-head')
+    .getByRole('button', { name: 'Deploy model' })
+    .click();
+  const sheet = page.getByRole('dialog', { name: 'Deploy model', exact: true });
+  await expect(sheet).toHaveAttribute('data-swipe-direction', 'down');
+  await expect(
+    sheet.getByRole('button', { name: 'Deploy model', exact: true }),
+  ).toBeEnabled();
+  await expect(
+    sheet.getByRole('checkbox', { name: 'Available to clients' }),
+  ).toHaveCount(0);
+  await sheet.getByLabel('Deployment name').fill('Unsaved change');
+  await sheet.getByRole('button', { name: 'Close deployment panel' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Discard changes' })
+    .click();
+  await expect(sheet).toBeHidden();
+});
+
+for (const width of [390, 1440]) {
+  test(`shared engine registration panel docks correctly at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto('/#/settings/engines');
+    await page
+      .getByRole('button', { name: 'Register existing engine' })
+      .click();
+    const panel = page.getByRole('dialog', { name: 'New engine' });
+    await expect(panel).toHaveAttribute('data-presentation', 'panel');
+    await expect
+      .poll(async () => {
+        const box = await panel.boundingBox();
+        if (!box) return false;
+        return width < 768
+          ? Math.abs(box.y + box.height - 840) <= 2 && box.width >= 388
+          : Math.abs(box.x + box.width - width) <= 2 && box.x > 120;
+      })
+      .toBe(true);
+  });
+}
