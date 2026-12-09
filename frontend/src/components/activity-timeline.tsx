@@ -247,7 +247,7 @@ function TimelineRow({
     <li className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3">
       <span
         title={activityTypes[type]}
-        className={`relative mt-2 grid size-7 place-items-center rounded-md sm:size-8 ${active ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground'}`}
+        className={`relative mt-2 grid size-7 place-items-center rounded-md sm:size-8 ${active ? 'bg-primary/15 text-card-foreground dark:text-sidebar-primary' : 'bg-secondary text-muted-foreground'}`}
       >
         <Icon className="size-4" aria-hidden="true" />
         <span className="sr-only">{activityTypes[type]}</span>
@@ -273,7 +273,7 @@ function TimelineRow({
           </span>
         </div>
         {active && entry.job ? (
-          <OperationProgress job={entry.job} compact />
+          <OperationProgress job={entry.job} compact showTransferRate />
         ) : null}
         {!active &&
           entry.job?.progress &&
@@ -315,7 +315,7 @@ function TimelineRow({
                     <li
                       key={step.seq}
                       aria-current={current ? 'step' : undefined}
-                      className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'text-primary' : ''}`}
+                      className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'font-medium text-card-foreground' : ''}`}
                     >
                       <span
                         className="size-1.5 shrink-0 self-center rounded-full bg-current"
@@ -342,7 +342,7 @@ function TimelineRow({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className={`-ms-2 ${problem ? 'text-destructive' : 'text-primary'}`}
+                className="-ms-2 text-card-foreground"
                 aria-controls={detailsId}
                 aria-expanded={open}
                 onClick={toggle}
