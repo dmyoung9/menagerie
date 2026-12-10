@@ -238,7 +238,7 @@ class AppUpdates:
         self.poll = None
         self.write_lock = asyncio.Lock()
         self.channel = "stable"
-        self.background = False
+        self.background = True
         self.last_attempt_at = None
         self.last_success_at = None
         self.retry_at = None

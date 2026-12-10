@@ -9,7 +9,7 @@ const initial: AppUpdateSnapshot = {
     scope: 'local',
   },
   channel: 'stable',
-  background: false,
+  background: true,
   status: 'not_checked',
   checking: false,
   last_success_at: null,
@@ -40,7 +40,7 @@ const available: AppUpdateSnapshot = {
   },
 };
 
-test('sidebar opens update settings, opt-in and manual checks do not install', async ({
+test('sidebar opens updates, automatic checks can be disabled, and manual checks do not install', async ({
   page,
 }) => {
   let result = initial;
@@ -55,9 +55,9 @@ test('sidebar opens update settings, opt-in and manual checks do not install', a
   });
   await page.route('**/api/app-updates/preferences', async (route) => {
     const { channel, background } = route.request().postDataJSON();
-    expect(channel).toBe('preview');
+    expect(channel).toBe(writeCount === 0 ? 'stable' : 'preview');
     expect(background).toBe(false);
-    result = { ...initial, channel };
+    result = { ...result, channel, background };
     writeCount++;
     await route.fulfill({ json: result });
   });
@@ -73,13 +73,16 @@ test('sidebar opens update settings, opt-in and manual checks do not install', a
     page.getByRole('heading', { name: 'App updates' }),
   ).toBeVisible();
   await expect(page.getByText('Windows desktop install')).toBeVisible();
-  await expect(page.getByLabel('Check automatically')).not.toBeChecked();
+  const automaticChecks = page.getByLabel('Check automatically');
+  await expect(automaticChecks).toBeChecked();
+  await automaticChecks.uncheck();
+  await expect(automaticChecks).not.toBeChecked();
   await page.getByLabel('Release channel').selectOption('preview');
   await expect(page.getByLabel('Release channel')).toHaveValue('preview');
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(page.getByText('Checking for updates…')).toBeVisible();
-  expect(writeCount).toBe(2);
-  result = available;
+  expect(writeCount).toBe(3);
+  result = { ...available, background: false };
   finishes();
   await expect(page.getByText('Latest compatible version')).toBeVisible();
   await expect(page.getByText('3.5.0-beta3', { exact: true })).toBeVisible();
