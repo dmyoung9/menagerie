@@ -5,7 +5,7 @@ umask 077
 
 prefix="${XDG_DATA_HOME:-$HOME/.local/share}/menagerie/app"
 bin_dir="$HOME/.local/bin"
-version=3.1.0
+version=3.5.0-beta2
 bundle='' wheel='' constraints=''
 service=ask plugin=ask open=ask
 unattended=false rollback=false
@@ -15,7 +15,7 @@ Usage: bash install.sh [options]
   --bundle PATH         Install a local release bundle with adjacent SHA256SUMS
   --wheel PATH          Install a locally built wheel (before publication)
   --constraints PATH    Use release dependency constraints
-  --version VERSION     Release version (default: 3.1.0)
+  --version VERSION     Release version (default: 3.5.0-beta2)
   --prefix PATH         Application directory
   --bin-dir PATH        CLI launcher directory
   --service | --no-service   Enable/start the systemd user service
@@ -41,7 +41,7 @@ while (($#)); do
   esac
 done
 [[ "$(uname -s)" == Linux ]] || { echo 'This installer currently supports Linux.' >&2; exit 1; }
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use a release version such as 3.1.0.' >&2; exit 2; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta[1-9][0-9]*)?$ ]] || { echo 'Use a release version such as 3.5.0-beta2.' >&2; exit 2; }
 if [[ -n "$wheel" && -n "$bundle" || -n "$constraints" && -z "$wheel" ]]; then
   echo 'Use --bundle by itself, or use --wheel with optional --constraints.' >&2
   exit 2
@@ -132,7 +132,9 @@ if [[ -z "$wheel" ]]; then
   if [[ "$bundle" != "$work/$asset" ]]; then cp -- "$bundle" "$work/$asset"; fi
   bundle="$work/$asset"
   [[ "$(sha256sum "$bundle" | cut -d ' ' -f 1)" == "$digest" ]] || { echo 'Linux bundle checksum mismatch.' >&2; exit 1; }
-  wheel="$work/menagerie-$version-py3-none-any.whl"
+  package_version="$version"
+  if [[ "$version" == *-beta* ]]; then package_version="${version/-beta/b}"; fi
+  wheel="$work/menagerie-$package_version-py3-none-any.whl"
   constraints="$work/menagerie-$version-requirements.txt"
   members="$(tar -tzf "$bundle")"
   [[ "$members" == "${wheel##*/}"$'\n'"${constraints##*/}" ]] &&
