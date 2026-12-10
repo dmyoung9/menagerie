@@ -257,6 +257,7 @@ async def test_api_checks_origin_scope_and_nonblocking_reads(tmp_path):
     ) as client:
         state = (await client.get("/api/status")).json()
         assert state["app_update"] == "not_checked"
+        assert state["app_update_release"] is None
         assert (await client.get("/api/app-updates")).json()["installed"][
             "scope"
         ] == "local"
@@ -286,6 +287,10 @@ async def test_api_checks_origin_scope_and_nonblocking_reads(tmp_path):
         assert (await client.get("/api/app-updates")).json()[
             "status"
         ] == "update_available"
+        assert (await client.get("/api/status")).json()["app_update_release"] == {
+            "version": "3.5.0",
+            "prerelease": False,
+        }
         assert (
             await client.post(
                 "/api/app-updates/preferences",

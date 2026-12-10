@@ -455,6 +455,7 @@ export type AppUpdateSnapshot = {
 export type AppStatus = {
   version: string;
   app_update?: AppUpdateState;
+  app_update_release?: { version: string; prerelease: boolean } | null;
   csrf_token: string;
   host: HostSnapshot;
   collector?: CollectorHealth;

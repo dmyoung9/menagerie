@@ -125,3 +125,58 @@ test('remote Update settings separate the server from this device and keep offli
   }));
   expect(layout.content).toBe(layout.width);
 });
+
+test('compatible release is visible from the Overview and mobile sidebar', async ({
+  page,
+  fixture,
+}) => {
+  fixture.appUpdate = 'update_available';
+  fixture.appUpdateRelease = { version: '3.5.0-beta3', prerelease: true };
+  await page.route('**/api/app-updates', (route) =>
+    route.fulfill({ json: available }),
+  );
+  await page.goto('/#/overview');
+
+  const card = page.getByRole('region', { name: 'App update available' });
+  await expect(
+    card.getByRole('heading', { name: '3.5.0-beta3' }),
+  ).toBeVisible();
+  await expect(card.getByText('Preview', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('link', {
+      name: 'App updates · Update available · 3.5.0-beta3',
+    }),
+  ).toBeVisible();
+  await card.getByRole('link', { name: 'Review update' }).click();
+  await expect(page).toHaveURL(/#\/settings\/updates$/);
+  await expect(
+    page.getByRole('heading', { name: 'App updates' }),
+  ).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/overview');
+  await page
+    .getByRole('button', { name: 'Toggle Sidebar' })
+    .filter({ visible: true })
+    .click();
+  await page
+    .getByRole('link', { name: 'App updates · Update available · 3.5.0-beta3' })
+    .click();
+  await expect(page).toHaveURL(/#\/settings\/updates$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('Overview does not promote an incompatible release', async ({
+  page,
+  fixture,
+}) => {
+  fixture.appUpdate = 'unsupported';
+  fixture.appUpdateRelease = null;
+  await page.goto('/#/overview');
+  await expect(
+    page.getByRole('link', { name: 'App updates · No compatible release' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'App update available' }),
+  ).toHaveCount(0);
+});

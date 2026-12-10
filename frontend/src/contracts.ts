@@ -590,6 +590,9 @@ export const appUpdates = d.object<T.AppUpdateSnapshot>({
 export const status = d.object<T.AppStatus>({
   version: d.string,
   app_update: opt(appUpdateState),
+  app_update_release: opt(
+    d.nullable(d.object({ version: d.string, prerelease: d.boolean })),
+  ),
   csrf_token: d.string,
   host,
   latest_request_throughput: opt(d.nullable(modelRequestThroughput)),

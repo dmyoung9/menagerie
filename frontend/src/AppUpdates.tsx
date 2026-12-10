@@ -1,15 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { RotateCw } from 'lucide-react';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+  Check,
+  Clock3,
+  Download,
+  Info,
+  RotateCw,
+  TriangleAlert,
+} from 'lucide-react';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   NativeSelect,
   NativeSelectOption,
@@ -26,6 +27,14 @@ const methods = {
   unmanaged: 'Externally managed or development build',
 } as const;
 
+const statusIcon = {
+  update_available: Download,
+  up_to_date: Check,
+  not_checked: Clock3,
+  unsupported: Info,
+  check_failed: TriangleAlert,
+} as const;
+
 export function AppUpdates({
   action,
 }: {
@@ -38,6 +47,9 @@ export function AppUpdates({
   const [cooldown, setCooldown] = useState(false);
   const checking = data?.checking ?? false;
   const retryAt = data?.retry_at;
+  const StatusIcon = checking
+    ? RotateCw
+    : statusIcon[data?.status ?? 'not_checked'];
   useEffect(() => {
     if (!retryAt || retryAt <= Date.now() / 1000) return;
     const id = window.setTimeout(
@@ -93,66 +105,159 @@ export function AppUpdates({
   }
 
   return (
-    <Card className="mb-5 max-w-3xl">
-      <CardHeader>
-        <CardTitle>App updates</CardTitle>
-        <CardDescription>
-          Check published Menagerie versions. Checking does not download or
+    <section
+      aria-labelledby="app-updates-title"
+      className="mb-5 grid max-w-3xl gap-4"
+    >
+      <header>
+        <h2
+          id="app-updates-title"
+          className="text-xl font-semibold tracking-tight"
+        >
+          App updates
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Check for new Menagerie releases. Checking does not download or
           install anything.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-5">
-        {!data && !error && <p role="status">Loading update settings…</p>}
-        {data && (
-          <>
-            <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
-              <div>
-                <dt className="text-muted-foreground text-sm">
-                  {data.installed.scope === 'server'
-                    ? 'Connected server version'
-                    : 'Installed version'}
-                </dt>
-                <dd className="font-medium">{data.installed.version}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground text-sm">
-                  Install method
-                </dt>
-                <dd>{methods[data.installed.method]}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground text-sm">
-                  Last successful check
-                </dt>
-                <dd>
-                  {data.last_success_at === null
-                    ? 'Never'
-                    : date(data.last_success_at)}
-                </dd>
-              </div>
-              {data.latest && (
-                <div>
-                  <dt className="text-muted-foreground text-sm">
-                    {data.latest.asset
-                      ? 'Latest compatible version'
-                      : 'Latest published version'}
-                  </dt>
-                  <dd>{data.latest.version}</dd>
+        </p>
+      </header>
+      {!data && !error && <p role="status">Loading update settings…</p>}
+      {data && (
+        <>
+          <Card>
+            <CardContent className="grid gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 gap-3">
+                  <div
+                    className={
+                      data.status === 'update_available'
+                        ? 'flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary'
+                        : 'flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground'
+                    }
+                  >
+                    <StatusIcon className="size-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p role="status" className="text-base font-medium">
+                      {checking
+                        ? 'Checking for updates…'
+                        : updateStatusLabel[data.status]}
+                      {data.status === 'check_failed' &&
+                        data.last_success_at !== null && (
+                          <span className="block text-sm font-normal text-muted-foreground">
+                            Showing the last successful result
+                          </span>
+                        )}
+                    </p>
+                    {data.latest && (
+                      <dl className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                        <dt className="text-muted-foreground">
+                          {data.latest.asset
+                            ? 'Latest compatible version'
+                            : 'Latest published version'}
+                        </dt>
+                        <dd className="font-medium">{data.latest.version}</dd>
+                        {data.latest.prerelease && (
+                          <dd>
+                            <Badge variant="outline">Preview</Badge>
+                          </dd>
+                        )}
+                      </dl>
+                    )}
+                  </div>
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void change('check', {})}
+                    disabled={checking || saving || cooldown}
+                  >
+                    <RotateCw data-icon="inline-start" />
+                    Check now
+                  </Button>
+                  {data.latest && (
+                    <a
+                      className={buttonVariants({ variant: 'outline' })}
+                      href={data.latest.release_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Release notes
+                    </a>
+                  )}
+                </div>
+              </div>
+              {cooldown && data.retry_at !== null && (
+                <p className="text-sm text-muted-foreground">
+                  You can check again after {date(data.retry_at)}.
+                </p>
               )}
-            </dl>
-            {data.installed.scope === 'server' && (
-              <p className="text-muted-foreground text-sm">
-                This checks the server you opened, not the device you’re using.
-                {data.installed.method === 'container'
-                  ? ' Update the container through Docker, Compose, or Unraid.'
-                  : ''}
-              </p>
-            )}
-            <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-              <label className="grid gap-1 text-sm">
-                Release channel
+            </CardContent>
+          </Card>
+          <dl className="grid gap-2 sm:grid-cols-3">
+            <div className="min-w-0 rounded-lg border bg-card p-3">
+              <dt className="text-sm text-muted-foreground">
+                {data.installed.scope === 'server'
+                  ? 'Connected server version'
+                  : 'Installed version'}
+              </dt>
+              <dd className="mt-1 break-words text-sm font-medium">
+                {data.installed.version}
+              </dd>
+            </div>
+            <div className="min-w-0 rounded-lg border bg-card p-3">
+              <dt className="text-sm text-muted-foreground">Install method</dt>
+              <dd className="mt-1 break-words text-sm font-medium">
+                {methods[data.installed.method]}
+              </dd>
+            </div>
+            <div className="min-w-0 rounded-lg border bg-card p-3">
+              <dt className="text-sm text-muted-foreground">
+                Last successful check
+              </dt>
+              <dd className="mt-1 break-words text-sm font-medium">
+                {data.last_success_at === null
+                  ? 'Never'
+                  : date(data.last_success_at)}
+              </dd>
+            </div>
+          </dl>
+          {data.installed.scope === 'server' && (
+            <p className="text-sm text-muted-foreground">
+              This checks the server you opened, not the device you’re using.
+              {data.installed.method === 'container'
+                ? ' Update the container through Docker, Compose, or Unraid.'
+                : ''}
+            </p>
+          )}
+          {action?.(data)}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base font-semibold">
+                Check preferences
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="app-update-channel"
+                    className="text-sm font-medium"
+                  >
+                    Release channel
+                  </label>
+                  <p
+                    id="app-update-channel-description"
+                    className="text-sm text-muted-foreground"
+                  >
+                    Stable excludes prereleases.
+                  </p>
+                </div>
                 <NativeSelect
+                  className="w-full sm:w-36"
+                  id="app-update-channel"
+                  aria-describedby="app-update-channel-description"
                   value={data.channel}
                   disabled={saving}
                   onChange={(event) =>
@@ -167,74 +272,63 @@ export function AppUpdates({
                     Include previews
                   </NativeSelectOption>
                 </NativeSelect>
-              </label>
-              <label className="flex items-center gap-2 py-2 text-sm">
-                <Input
-                  className="size-4"
-                  type="checkbox"
-                  checked={data.background}
-                  disabled={saving}
-                  onChange={(event) =>
-                    void change('preferences', {
-                      channel: data.channel,
-                      background: event.target.checked,
-                    })
-                  }
-                />
-                Check automatically
-              </label>
-            </div>
-            <p role="status">
-              {checking
-                ? 'Checking for updates…'
-                : updateStatusLabel[data.status]}
-              {data.status === 'check_failed' && data.last_success_at !== null
-                ? ' · Showing the last successful result'
-                : ''}
-            </p>
-            {cooldown && data.retry_at !== null && (
-              <p className="text-muted-foreground text-sm">
-                You can check again after {date(data.retry_at)}.
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                onClick={() => void change('check', {})}
-                disabled={checking || saving || cooldown}
-              >
-                <RotateCw data-icon="inline-start" />
-                Check now
-              </Button>
-              {data.latest && (
-                <a
-                  className={buttonVariants({ variant: 'outline' })}
-                  href={data.latest.release_url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Release notes
-                </a>
-              )}
-              {action?.(data)}
-            </div>
-          </>
-        )}
-        {(error || data?.error) && (
-          <Alert variant="destructive">
-            <AlertDescription>{error || data?.error}</AlertDescription>
-          </Alert>
-        )}
-        {!data && error && (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setReload((value) => value + 1)}
-          >
-            Retry loading settings
-          </Button>
-        )}
-      </CardContent>
-    </Card>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t pt-3">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="app-update-automatic"
+                    className="text-sm font-medium"
+                  >
+                    Check automatically
+                  </label>
+                  <p
+                    id="app-update-automatic-description"
+                    className="text-sm text-muted-foreground"
+                  >
+                    About every 6 hours while Menagerie is running. Never
+                    installs updates.
+                  </p>
+                </div>
+                <div className="relative h-6 w-10 shrink-0">
+                  <input
+                    id="app-update-automatic"
+                    className="peer absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full border bg-muted outline-none checked:border-primary checked:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
+                    type="checkbox"
+                    aria-describedby="app-update-automatic-description"
+                    checked={data.background}
+                    disabled={saving}
+                    onChange={(event) =>
+                      void change('preferences', {
+                        channel: data.channel,
+                        background: event.target.checked,
+                      })
+                    }
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-1 top-1 size-4 rounded-full bg-muted-foreground transition-transform peer-checked:translate-x-4 peer-checked:bg-primary-foreground"
+                  />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </>
+      )}
+      {(error || data?.error) && (
+        <Alert variant="destructive">
+          <AlertDescription>{error || data?.error}</AlertDescription>
+        </Alert>
+      )}
+      {!data && error && (
+        <Button
+          className="w-fit"
+          type="button"
+          variant="outline"
+          onClick={() => setReload((value) => value + 1)}
+        >
+          Retry loading settings
+        </Button>
+      )}
+    </section>
   );
 }
