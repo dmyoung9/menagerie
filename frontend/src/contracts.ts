@@ -551,6 +551,7 @@ const officialReleaseUrl: d.Decoder<string> = (value, path = '$') => {
     : d.fail(path, 'an official release URL');
 };
 export const appUpdates = d.object<T.AppUpdateSnapshot>({
+  can_update: d.optional(d.boolean),
   installed: d.object({
     version: d.string,
     method: d.oneOf(

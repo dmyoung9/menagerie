@@ -19,6 +19,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,15 +104,29 @@ jobs:
           fi
           docker pull "$IMAGE@$IMAGE_DIGEST"
           python -m scripts.check_container "$IMAGE@$IMAGE_DIGEST" --user 99:100
+      - name: Stage the release manifest
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: python -m scripts.prepare_release --tag "$GITHUB_REF_NAME" --stage "${RUNNER_TEMP}/release-assets" --image "$IMAGE@$IMAGE_DIGEST"
+      - name: Attest the release manifest
+        id: release-attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/release-assets/SHA256SUMS
       - name: Upload and verify the draft before publication
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          ATTESTATION_BUNDLE: ${{ steps.release-attestation.outputs.bundle-path }}
         run: |
           staging="${RUNNER_TEMP}/release-assets"
           readback="${RUNNER_TEMP}/release-readback"
           notes="${RUNNER_TEMP}/release-notes.md"
-          python -m scripts.prepare_release --tag "$GITHUB_REF_NAME" --stage "$staging" --image "$IMAGE@$IMAGE_DIGEST"
+          test -s "$ATTESTATION_BUNDLE"
+          cp -- "$ATTESTATION_BUNDLE" "$staging/SHA256SUMS.sigstore.json"
+          gh attestation verify "$staging/SHA256SUMS" --repo "$GITHUB_REPOSITORY" \
+            --bundle "$staging/SHA256SUMS.sigstore.json" --source-ref "$GITHUB_REF" \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --deny-self-hosted-runners
           {
             echo '## Install Menagerie'
             echo

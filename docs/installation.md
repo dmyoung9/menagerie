@@ -105,7 +105,6 @@ It allows trusted LAN peers to administer Menagerie, with **no login or TLS**.
 Inference routes remain loopback-only. Never port-forward it or expose it to
 untrusted peers. A service can use a reviewed `MENAGERIE_DASHBOARD_ADDRESS`
 override; remove the override and restart to return to loopback-only operation.
-
 ## Upgrade and rollback
 
 1. Run `menagerie backup`. Keep the returned registry backup outside the state
@@ -161,3 +160,20 @@ backups. Review custom paths separately before removing anything.
 - **Client model missing:** check enabled aliases and declared capabilities, then
   reload the client integration. See [OpenCode setup](opencode.md).
 - **Port changed:** pass `--port` to CLI commands and update client gateway settings.
+
+## App updates
+
+Open **Settings → Updates**. Checking does not install anything. On a managed
+Linux install, select **Update** to verify the release, wait for active requests
+and downloads, and restart Menagerie. The same button works over the configured
+private LAN or on the host. There is no second step.
+
+Menagerie keeps the same state directory, retains the previous application and
+makes a registry backup. If the new app cannot start correctly, Menagerie restores
+the previous version. This requires a managed launcher and a GitHub CLI with
+artifact attestation support. If the dashboard cannot offer the update, use the
+official installer. Never discard the state directory or model cache to update.
+
+On Windows, use the setup executable from the matching release and keep existing
+data. For Docker, Compose, Unraid or another externally managed installation,
+update through the tool you used to install it.

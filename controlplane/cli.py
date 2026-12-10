@@ -190,6 +190,18 @@ def parser():
         links.add_argument("--dashboard", help="Recipient dashboard HTTP(S) origin")
         if action == "open-link":
             links.add_argument("uri", help="The menagerie:// link to open")
+    updater = commands.add_parser(
+        "app-update",
+        parents=[common],
+        help="Apply a staged Linux update or restore the compatible previous app while stopped",
+    )
+    updater.add_argument("operation", choices=("apply", "rollback"))
+    updater.add_argument(
+        "--version", help="Exact version reviewed in Settings → Updates"
+    )
+    updater.add_argument(
+        "--confirm", action="store_true", help="Approve this local app change"
+    )
     cleanup = commands.add_parser(
         "remove-data",
         parents=[common],
@@ -223,6 +235,20 @@ def main(argv=None):
         p.error("port must be 1..65535 and timeout must be positive")
     code = 0
     try:
+        if args.action == "app-update":
+            from .app_update_install import apply_update
+
+            result = apply_update(
+                state=args.state,
+                version=args.version,
+                confirm=args.confirm,
+                rollback=args.operation == "rollback",
+            )
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"Selected Menagerie {result['version']}. Start it when ready.")
+            return 0
         if args.action == "remove-data":
             from .uninstall import remove_data
 
@@ -235,7 +261,11 @@ def main(argv=None):
             import asyncio
 
             from .__main__ import serve
+            from .update_supervisor import run as run_supervisor
 
+            code = run_supervisor(args)
+            if code is not None:
+                return code
             asyncio.run(serve(args))
             return 0
         if args.action in ("open-link", "register-links"):

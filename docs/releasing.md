@@ -46,7 +46,11 @@ after the GitHub release is published. Published assets include:
 - The Windows x64 setup executable, built and checked on Windows.
 - Individual checksums for the Linux script and Windows setup executable.
 - The Unraid template and `container-image.txt`, which records the image digest.
-- The matching source archive and `SHA256SUMS` for all release downloads.
+- The matching source archive and `SHA256SUMS` for release downloads.
+- `SHA256SUMS.sigstore.json`, a GitHub Actions attestation of the checksum
+  manifest. The managed updater independently verifies the repository ID and
+  exact tagged release workflow identity before trusting any checksum. Older
+  unsigned releases and verifier failures use the official manual update path.
 
 Keep wheels and constraints as build inputs. Do not upload them separately or
 recommend installing them directly. Download the script from the desired

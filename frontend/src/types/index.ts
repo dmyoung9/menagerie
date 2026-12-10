@@ -425,6 +425,7 @@ export type AppUpdateState =
   | 'unsupported'
   | 'check_failed';
 export type AppUpdateSnapshot = {
+  can_update?: boolean;
   installed: {
     version: string;
     method: 'managed-linux' | 'native-windows' | 'container' | 'unmanaged';
