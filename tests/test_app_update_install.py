@@ -215,7 +215,12 @@ def test_apply_and_rollback_switch_only_approved_version_and_preserve_registry(
     impl.apply_update(state=state, version=None, confirm=True, rollback=True)
     assert (prefix / "current").resolve() == old
     assert (prefix / "previous").resolve() == new
-    assert checked == [(new, NEW), (old, "3.1.0")]
+    assert checked == [
+        (new, NEW),
+        (prefix / "current", NEW),
+        (old, "3.1.0"),
+        (prefix / "current", "3.1.0"),
+    ]
     assert store.get("test", "keep")["value"] == 42
     assert (state / "models/weights.gguf").read_bytes() == b"retained"
 
@@ -314,3 +319,25 @@ def test_failed_current_rename_restores_previous_target(tmp_path, monkeypatch):
     assert (prefix / "current").resolve() == old
     assert (prefix / "previous").resolve() == existing_previous
     assert candidate.exists()
+
+
+def test_failed_post_switch_gateway_probe_rolls_back(tmp_path, monkeypatch):
+    prefix, state, store, old, new = stops_running(tmp_path, monkeypatch)
+    store.put("test", {"id": "keep", "value": 2})
+    calls = 0
+
+    def probe(candidate, *_):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            assert candidate == prefix / "current"
+            assert candidate.resolve() == new
+            raise impl.UpdateError("Selected version did not pass its gateway probe")
+
+    monkeypatch.setattr(impl, "_probe", probe)
+    with pytest.raises(impl.UpdateError, match="did not pass"):
+        impl.apply_update(state=state, version=NEW, confirm=True)
+    assert calls == 2
+    assert (prefix / "current").resolve() == old
+    assert not (prefix / "previous").exists()
+    assert store.get("test", "keep")["value"] == 2

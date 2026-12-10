@@ -624,18 +624,24 @@ def _probe(candidate, state, backup, version):
         )
 
 
-def _swap(prefix, current, candidate):
+def _swap(prefix, current, candidate, *, verify):
     previous = _pointer(prefix, "previous", required=False)
     with tempfile.TemporaryDirectory(prefix=".activate-", dir=prefix) as work:
         temp = Path(work)
         (temp / "current").symlink_to(candidate, target_is_directory=True)
         (temp / "previous").symlink_to(current, target_is_directory=True)
+        (temp / "original-current").symlink_to(current, target_is_directory=True)
         if previous is not None:
             (temp / "original-previous").symlink_to(previous, target_is_directory=True)
         (temp / "previous").replace(prefix / "previous")
+        switched = False
         try:
             (temp / "current").replace(prefix / "current")
-        except OSError:
+            switched = True
+            verify()
+        except BaseException:
+            if switched:
+                (temp / "original-current").replace(prefix / "current")
             if previous is not None:
                 (temp / "original-previous").replace(prefix / "previous")
             else:
@@ -728,5 +734,13 @@ def _apply_stopped(prefix, state, root, version, rollback):
             raise UpdateError(
                 "The selected app changed during preparation. Review it again."
             )
-        _swap(prefix, previous_at_start, candidate)
+
+        def verify_current():
+            if _pointer(prefix, "current") != candidate:
+                raise UpdateError(
+                    "The selected app did not match the approved version."
+                )
+            _probe(prefix / "current", state, backup, version)
+
+        _swap(prefix, previous_at_start, candidate, verify=verify_current)
     return {"version": version, "state_preserved": True, "restart_required": True}
