@@ -49,6 +49,7 @@ from . import (
 )
 from . import apply_ops as aops
 from . import queued_apply as qa
+from .app_updates import AppUpdates, UpdatePreferences, _authorized_local
 from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
 from .dashboard_reads import DashboardReads
@@ -235,6 +236,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     manager = Manager(store)
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
     jobs = Jobs(manager)
+    updates = AppUpdates(store.root)
     csrf = secrets.token_urlsafe(32)
     picker_lock = asyncio.Lock()
     runtime_schema_tasks = {}
@@ -267,8 +269,10 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
                 temporary.replace(instance_file)
+            updates.start()
             yield
         finally:
+            await updates.close()
             for task in runtime_schema_tasks.values():
                 task.cancel()
             await asyncio.gather(*runtime_schema_tasks.values(), return_exceptions=True)
@@ -278,6 +282,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
+    app.state.app_updates = updates
 
     reads = DashboardReads()
 
@@ -536,6 +541,23 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             serving_rows(units, settings, totals),
         )
 
+    @app.get("/api/app-updates")
+    async def app_updates(request: Request):
+        return updates.snapshot(local=_authorized_local(request))
+
+    @app.post("/api/app-updates/check")
+    async def check_app_updates(request: Request):
+        updates.request_check()
+        return updates.snapshot(local=_authorized_local(request))
+
+    @app.post("/api/app-updates/preferences")
+    async def app_update_preferences(request: Request, preferences: UpdatePreferences):
+        try:
+            await updates.set_preferences(preferences)
+        except OSError:
+            raise HTTPException(503, "Could not save update preferences") from None
+        return updates.snapshot(local=_authorized_local(request))
+
     @app.get("/api/status")
     async def status(response: Response):
         state, stale = await reads.get("status", load_status)
@@ -552,6 +574,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "current_request_throughput": next(iter(live_by_model.values()), None),
             "model_request_throughput": list(live_by_model.values()),
             "version": VERSION,
+            "app_update": updates.snapshot()["status"],
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"
             ),

@@ -204,3 +204,17 @@ download bytes, so no second copy is created. Existing pinned downloads with
 verifiable provenance get entries on startup. Files outside the instance's
 managed cache and downloads without a verifiable original name are not
 imported, renamed, or moved.
+
+
+## Check for app updates
+
+Open **Settings → Updates** to see which Menagerie install you are using and
+when it last checked for a release. Select **Check now**. The check contacts
+Menagerie's public releases on GitHub. It does not send your machine details,
+download an installer, or restart Menagerie. You can opt in to automatic checks.
+
+The Stable channel ignores prereleases. Select **Include previews** only if you
+want to see prereleases as well. Changing the channel never downgrades the app.
+If GitHub is unreachable, Menagerie keeps the last successful result and shows
+when it was checked. When you open a remote dashboard, Updates describes that
+server, not the device you are browsing from.

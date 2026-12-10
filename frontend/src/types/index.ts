@@ -418,8 +418,43 @@ export type CollectorHealth = {
   last_error?: string | null;
   last_error_at?: number | null;
 };
+export type AppUpdateState =
+  | 'not_checked'
+  | 'update_available'
+  | 'up_to_date'
+  | 'unsupported'
+  | 'check_failed';
+export type AppUpdateSnapshot = {
+  installed: {
+    version: string;
+    method: 'managed-linux' | 'native-windows' | 'container' | 'unmanaged';
+    platform: string;
+    scope: 'local' | 'server';
+  };
+  channel: 'stable' | 'preview';
+  background: boolean;
+  status: AppUpdateState;
+  checking: boolean;
+  last_success_at: number | null;
+  last_attempt_at: number | null;
+  retry_at: number | null;
+  latest: {
+    version: string;
+    prerelease: boolean;
+    release_url: string;
+    image_ref: string | null;
+    asset: {
+      name: string;
+      url: string;
+      size: number;
+      digest: string | null;
+    } | null;
+  } | null;
+  error: string | null;
+};
 export type AppStatus = {
   version: string;
+  app_update?: AppUpdateState;
   csrf_token: string;
   host: HostSnapshot;
   collector?: CollectorHealth;

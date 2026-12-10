@@ -1,3 +1,4 @@
+import { updateStatusLabel } from '@/lib/app-update-labels';
 import { CompareDeployments } from './CompareDeployments';
 import {
   clientModelId,
@@ -860,6 +861,7 @@ export default function App() {
     'storage',
     'history',
     'recovery',
+    'updates',
   ].includes(route[1])
     ? titleCase(route[1])
     : 'Engines';
@@ -928,6 +930,15 @@ export default function App() {
           <MainNavigation page={page} busyCount={busyJobs.length} />
         </SidebarContent>
         <SidebarFooter>
+          <a
+            className="connection hover:text-foreground"
+            href="#/settings/updates"
+          >
+            <span className="truncate">
+              App updates ·{' '}
+              {updateStatusLabel[status?.app_update ?? 'not_checked']}
+            </span>
+          </a>
           <div className="connection" role="status" aria-label="Data freshness">
             <i aria-hidden="true" className={syncTone} />
             <span className="truncate" title={syncMessage}>
