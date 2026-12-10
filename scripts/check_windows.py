@@ -363,6 +363,10 @@ def check(installer, worker, baseline=None):
             assert hashlib.sha256(model.read_bytes()).hexdigest() == before
             assert request("/health", target=gateway)["ok"]
             assert request("/api/app-updates")["can_update"]
+            assert (
+                b"usage:"
+                in execute([app / "menagerie-update-helper.exe", "--help"]).stdout
+            )
             execute(
                 [app / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
             )

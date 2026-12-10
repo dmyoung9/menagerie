@@ -6,6 +6,7 @@ import ctypes
 import http.client
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -100,6 +101,20 @@ def _stop_candidate(state, child):
         return False
 
 
+def _restart_original_if_unchanged(app, args, state, original_identity):
+    try:
+        if validate_state(app, state) != original_identity:
+            return
+        with lock_file(state / "daemon.lock"):
+            stamp = json.loads((app / "build.json").read_text(encoding="utf-8"))
+            if stamp.get("version") != VERSION:
+                return
+        _launch(app, args, state)
+    except (OSError, ValueError, RuntimeError):
+        # Preserve the original installation and surface the primary error.
+        return
+
+
 def apply(plan, channel):
     version = plan["version"]
     require_upgrade(version)
@@ -118,7 +133,12 @@ def apply(plan, channel):
     _verify_provenance(directory, version, executable=verifier)
     expected = _manifest_digests(directory, version, install_method="native-windows")
     _verify_windows_files(directory, expected, limits)
-    install = setup_command(app, directory / next(iter(limits)), version)
+    setup = directory / next(iter(limits))
+    install = setup_command(app, setup, version)
+    if shutil.disk_usage(app.parent).free < max(
+        512 * 1024**2, 4 * setup.stat().st_size
+    ):
+        raise UpdateError("Not enough disk space on the Windows application drive.")
     current = instance(state)
     metadata = json.loads((state / "instance.json").read_text(encoding="utf-8"))
     if (
@@ -139,12 +159,19 @@ def apply(plan, channel):
         if channel.readline(20).strip() != "start":
             return
         _wait_for_exit(metadata["pid"], metadata["pid_started"])
-        # Keep new work out until setup is ready and immediately recheck staged bytes.
-        with lock_file(state / "daemon.lock"):
-            if validate_state(app, state) != trusted_identity:
-                raise UpdateError("The saved Windows registry changed before setup.")
-            saved_data = _inventory(state)
-            _verify_windows_files(directory, expected, limits)
+        # If there is no change to the original app, a preflight or setup
+        # failure can restart it without exposing a different state directory.
+        try:
+            with lock_file(state / "daemon.lock"):
+                if validate_state(app, state) != trusted_identity:
+                    raise UpdateError(
+                        "The saved Windows registry changed before setup."
+                    )
+                saved_data = _inventory(state)
+                _verify_windows_files(directory, expected, limits)
+        except (OSError, ValueError, RuntimeError):
+            _restart_original_if_unchanged(app, args, state, trusted_identity)
+            raise
         child = None
 
         def run_setup():
@@ -161,15 +188,20 @@ def apply(plan, channel):
                     "The updated app could not verify its saved data and gateway."
                 )
 
-        success = replace_application(
-            app, run_setup, health_probe, lambda: _stop_candidate(state, child)
-        )
+        try:
+            success = replace_application(
+                app, run_setup, health_probe, lambda: _stop_candidate(state, child)
+            )
+        except (OSError, ValueError, RuntimeError):
+            if child is None and not any(p.exists() for p in recovery_paths(app)):
+                _restart_original_if_unchanged(app, args, state, trusted_identity)
+            raise
         if success:
-            record(state, "complete", version)
             backup, _ = recovery_paths(app)
             # Keep prior binaries available; name includes current version so future
             # upgrade attempts do not mistake a successful retained backup for a crash.
             backup.rename(backup.with_name(backup.name + "-" + VERSION))
+            record(state, "complete", version)
         else:
             old = _launch(app, args, state)
             if not _ready(old, args, state, VERSION, trusted_identity, saved_data):
