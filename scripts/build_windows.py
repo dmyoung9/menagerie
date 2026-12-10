@@ -9,8 +9,11 @@ import platform
 import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.request
 from pathlib import Path
+
+from prepare_release import validate_installed_version
 
 
 def main():
@@ -27,7 +30,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    version = importlib.metadata.version("menagerie")
+    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    validate_installed_version(version, importlib.metadata.version("menagerie"))
     work = root / "build/windows"
     # Absolute installed-package paths prevent accidental checkout imports.
     subprocess.run(
