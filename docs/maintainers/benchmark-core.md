@@ -42,9 +42,7 @@ the caller verified residency beforehand and throughout. If adding memory,
 capture each verified worker's native attribution; never copy shared router RSS
 or VRAM into both model columns.
 
-**Compare deployments** should have two deployment selections, one explicit Run
-action, and two result columns. An ad hoc prompt shows transient visible replies
-only in the immediate response; no prompt digest, saved chat, or automated score
+An ad hoc prompt returns replies only in the immediate response; no prompt digest, saved chat, or automated score
 is produced. The fixed suites return no reply content. Do not record prompt or
 reply content, raw errors, credentials, paths, or host identifiers. The tests
 exercise fixture streams only; they do not demonstrate GPU or model quality.

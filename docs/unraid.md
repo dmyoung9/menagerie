@@ -1,97 +1,93 @@
-# Unraid and containers
+# Install on Unraid or Docker
 
-The container runs the dashboard, gateway and native managed engines together.
-It needs no Docker socket, privileged mode, separate worker, or source checkout.
-The initial image target is Linux x86_64. Actual Unraid and accelerator acceptance
-must be verified separately; availability of the image is not GPU certification.
+Run the release container on a Linux x86-64 host. The container includes the
+dashboard and the local model service. It does not need privileged mode or
+access to the Docker socket.
 
-## Installation
+## Before you start
 
-Use the versioned `menagerie-unraid.xml` release asset as a user template in
-Unraid's Docker template directory (for example,
-`/boot/config/plugins/dockerMan/templates-user/my-menagerie.xml`), then select it
-through **Add Container**.
-This is a user template, not an approved Community Applications listing.
+- Use an x86-64 Unraid server or a Linux x86-64 host with Docker.
+- Set aside a permanent folder for `/data`. It holds settings, downloaded
+  models, engines, logs, and backups. Make it writable by the account that runs
+  the container: UID/GID `99:100` for the Unraid template or `1000:1000` for
+  the default Docker image.
+- For NVIDIA acceleration, install the host driver and NVIDIA container
+  support first. The CPU engine does not need these.
+- If the registry denies the image pull, sign in with an account that has
+  package access. Do not put credentials in a template or container variable.
 
-The repository and GHCR image are currently private. Arrange authorized registry
-access through your normal private-registry configuration on the Docker host.
-Do not put credentials in the template, container variables, screenshots, or
-support reports. Private release assets require authorized access too. Nothing
-in the release process changes package or repository visibility.
+## Install
 
-The template selects host networking, a version-pinned image, and UID/GID 99:100.
-Set the dashboard address explicitly to the server's private LAN IPv4 address.
-Prepare a persistent appdata directory writable by the selected UID/GID; the image
-does not recursively change ownership of existing data. Generic Docker installs
-default to UID/GID 1000:1000 and can override with `--user`.
+Open the [latest Menagerie release](https://github.com/dmyoung9/menagerie/releases/latest).
 
-All configuration, managed model weights, engines, logs, caches and backups live
-under `/data`. Map that directory persistently. To use an existing model library,
-add a separate read-only mapping to `/models` and register files by their container
-paths. Never use ephemeral container storage for the only copy of your models.
+**Unraid**
 
-## Networking and clients
+1. Under **Assets**, download `menagerie-unraid.xml`.
+2. Copy it to the Unraid user template folder, for example as
+   `/boot/config/plugins/dockerMan/templates-user/my-menagerie.xml`.
+   This is a user template, not a Community Applications listing.
+3. Open **Docker → Add Container** and select the Menagerie template.
+4. Set **Persistent application data** to the folder you prepared.
+5. To open the dashboard from another device on a trusted network, set
+   **Dashboard private IPv4 address** to the server’s private IPv4 address.
+   Leave it blank for local-only access.
+6. Apply the template.
 
-- Host networking is intentional. Do not publish ports or bind the gateway to
-  all interfaces. Dashboard/gateway ports default to 8017/8001; resolve conflicts
-  before starting. `MENAGERIE_PORT` and `MENAGERIE_GATEWAY_PORT` change the ports;
-  update the Unraid WebUI link accordingly.
-- Without a dashboard address, both listeners are loopback-only. With the explicit
-  private dashboard address, trusted LAN peers can administer the application.
-  **There is no login or TLS.** Never expose it to the internet or untrusted peers.
-- Inference routes on the LAN dashboard listener are denied. The gateway remains
-  loopback-only. A client on the host or in a trusted host-network container uses
-  `http://127.0.0.1:8001/v1`. A remote client needs an administrator-approved secure
-  tunnel to that loopback endpoint; ordinary bridge containers cannot use their
-  own localhost to reach the host gateway.
-- The in-dashboard prompt test also requires loopback inference access. When
-  administering over the LAN, use a local/tunneled dashboard for that test.
+**Docker on Linux**
 
-## CPU and NVIDIA
+1. Under **Assets**, download `container-image.txt`. It contains the exact
+   image name and digest for this release.
+2. In the commands below, replace `/absolute/path/to/menagerie-data` with
+   your prepared folder. Keep the image reference from the release.
 
-Start with a managed llama.cpp CPU engine for a driver-independent baseline.
-For NVIDIA, install the appropriate host driver and Unraid container integration
-first, then explicitly enable GPU passthrough (for example, `--gpus all` where
-supported) and `NVIDIA_DRIVER_CAPABILITIES=compute,utility`. Menagerie does not
-install or repair host drivers. Choose a managed CUDA engine only when its listed
-driver requirements match the host.
+   ```sh
+   docker pull "$(cat container-image.txt)"
+   docker run -d --name menagerie --network host --stop-timeout 90 \
+     --cap-drop ALL --security-opt no-new-privileges \
+     --mount type=bind,source=/absolute/path/to/menagerie-data,target=/data \
+     "$(cat container-image.txt)"
+   ```
 
-Lack of Tensor cores does not imply that CUDA offload is impossible. Limited VRAM
-may require a smaller model, smaller context, or CPU offload. Missing GPU telemetry
-is unavailable data, not zero capacity or proof of an unsupported GPU. CPU,
-acceleration and telemetry results must be recorded independently.
-Global GPU metrics may be available while per-deployment GPU attribution is
-unavailable: NVIDIA reports host PIDs, not the container's isolated PIDs. The image
-does not request the host PID namespace just to obtain attribution. Host RAM
-figures also do not certify a container's configured memory limit; launches can
-fail under tighter Docker limits despite an optimistic host-based estimate.
+   This example uses local-only access. If you need dashboard access from a
+   trusted local network, set `MENAGERIE_DASHBOARD_ADDRESS` to the host’s
+   private IPv4 address. Do not publish any ports.
 
-## Updates, removal and recovery
+For a CUDA engine, enable NVIDIA GPU access on the container only after the host
+can use the GPU. With Docker’s NVIDIA support, add `--gpus all` and
+`-e NVIDIA_DRIVER_CAPABILITIES=compute,utility` to the run command. Choose an
+engine with driver requirements that match your host.
 
-Back up the registry before updating; it does not include model/runtime files.
-Stop the container, pull a reviewed version, and recreate it with the same `/data`
-mapping, UID/GID, network settings and GPU options. Allow up to 90 seconds for clean
-shutdown. The image includes an init process for child reaping. Do not use the
-Linux application installer or install a systemd service inside the container.
+## Open Menagerie
 
-To roll back, select the retained image version. Confirm database compatibility or
-restore a matching registry backup while all containers using that data are
-stopped. Never run two Menagerie containers against the same state directory.
-Deleting the container/image does not delete a bind-mounted appdata directory;
-review data removal separately. Matching source is included at
-`/usr/share/menagerie/source.tar.gz`, with the license alongside it.
+On the host, open [the dashboard](http://127.0.0.1:8017). If you set a private
+dashboard address, you can open the Unraid **WebUI** from a trusted device.
 
-## Target-host acceptance checklist
+**The dashboard has no login or TLS.** Do not expose it to the internet or to
+people who should not control this Menagerie instance. The model API stays
+local to the host at `http://127.0.0.1:8001/v1`. A client in a regular bridge
+container cannot reach this API through its own localhost. Use the host or an
+approved secure tunnel for [client connections](connections.md).
 
-- Install the private image/template and reach the expected dashboard.
-- Download a small model and CPU engine; complete first response, streaming,
-  cancellation and unload. Verify clean shutdown with no remaining worker.
-- Enable NVIDIA passthrough separately; probe the chosen engine and test offload.
-  Record actual runtime/model/backend versions and limitations without raw logs,
-  device identifiers, private paths or network details in public reports.
-- Restart and replace the container; confirm configuration, models and engines
-  persist and remain writable under the configured UID/GID.
-- Verify LAN administration works only as intended, LAN inference is denied, and
-  the gateway is reachable only through loopback or an approved tunnel.
-- Report CPU serving, GPU acceleration and telemetry outcomes separately. Hosted
-  CI checks cover container behavior with synthetic state, never real inference.
+## Update and remove
+
+- **Update:** Back up your data. Stop the old container, then create a new one
+  with the new image and the same `/data` folder, account, and network settings.
+  Keep the old image until the replacement works. Do not use the Linux
+  application installer inside the container.
+- **Go back:** Select the previous image. If its application cannot read the
+  current state, restore a matching backup with Menagerie stopped. Never use
+  the same state folder from two running instances. See
+  [Manage and restore your data](install/state-and-recovery.md).
+- **Remove:** Stop and delete the container. This does not delete the
+  host folder that you mapped to `/data`. Keep it if you might reinstall.
+
+## Troubleshoot
+
+- **Container exits at startup:** Review its logs and check that the
+  selected UID/GID can write to `/data`.
+- **The ports are in use:** Choose other ports with `MENAGERIE_PORT` for the
+  dashboard and `MENAGERIE_GATEWAY_PORT` for the API. Update your WebUI link
+  and client settings to match.
+- **GPU details are missing:** Check GPU access and the engine driver
+  requirements. The dashboard may show whole-GPU readings without a
+  per-deployment breakdown. Missing readings do not mean zero GPU use.

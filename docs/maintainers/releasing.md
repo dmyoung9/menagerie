@@ -38,8 +38,8 @@ with the owner without changing visibility or introducing embedded credentials.
 
 The workflow pushes the versioned container and tests that exact digest. It
 uploads an explicit set of assets to a GitHub draft, downloads them again, and
-checks the bytes before publishing. It moves the container's `:latest` tag only
-after the GitHub release is published. Published assets include:
+checks the bytes before publishing. Only a published stable GitHub release can
+move the container's `:latest` tag. Published assets include:
 
 - `install.sh`, which fetches the versioned Linux bundle and verifies it against
   `SHA256SUMS`. The bundle contains the wheel and pinned dependency constraints.
@@ -72,7 +72,7 @@ acceleration and telemetry distinguished. An image build and synthetic network/
 persistence checks are not evidence of actual GPU serving.
 
 Windows build success likewise does not establish native GPU support. Before
-claiming Windows 11 / RTX 5060 acceptance, record first-model onboarding,
+claiming Windows 11 GPU compatibility, record first-model onboarding,
 inference, streaming, cancellation, clean shutdown and upgrade/state preservation
 on that target. Record actual browser/SmartScreen/Defender/firewall prompts from
 a fresh download, not assumed prompts from CI. Keep application, runtime, CUDA
