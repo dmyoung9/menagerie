@@ -75,7 +75,17 @@ test('sidebar opens updates, automatic checks can be disabled, and manual checks
   await expect(page.getByText('Windows desktop install')).toBeVisible();
   const automaticChecks = page.getByLabel('Check automatically');
   await expect(automaticChecks).toBeChecked();
-  await automaticChecks.uncheck();
+  // The native checkbox is controlled by the last saved preferences.
+  const savedPreferences = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/app-updates/preferences') &&
+      response.request().method() === 'POST',
+  );
+  await automaticChecks.click();
+  expect((await savedPreferences).ok()).toBe(true);
+  await expect(automaticChecks).not.toBeChecked();
+  await page.reload();
+  await expect(automaticChecks).toBeVisible();
   await expect(automaticChecks).not.toBeChecked();
   await page.getByLabel('Release channel').selectOption('preview');
   await expect(page.getByLabel('Release channel')).toHaveValue('preview');
