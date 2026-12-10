@@ -9,7 +9,7 @@ const initial: AppUpdateSnapshot = {
     scope: 'local',
   },
   channel: 'stable',
-  background: false,
+  background: true,
   status: 'not_checked',
   checking: false,
   last_success_at: null,
@@ -40,7 +40,7 @@ const available: AppUpdateSnapshot = {
   },
 };
 
-test('sidebar opens update settings, opt-in and manual checks do not install', async ({
+test('sidebar opens updates, automatic checks can be disabled, and manual checks do not install', async ({
   page,
 }) => {
   let result = initial;
@@ -55,9 +55,9 @@ test('sidebar opens update settings, opt-in and manual checks do not install', a
   });
   await page.route('**/api/app-updates/preferences', async (route) => {
     const { channel, background } = route.request().postDataJSON();
-    expect(channel).toBe('preview');
+    expect(channel).toBe(writeCount === 0 ? 'stable' : 'preview');
     expect(background).toBe(false);
-    result = { ...initial, channel };
+    result = { ...result, channel, background };
     writeCount++;
     await route.fulfill({ json: result });
   });
@@ -73,13 +73,26 @@ test('sidebar opens update settings, opt-in and manual checks do not install', a
     page.getByRole('heading', { name: 'App updates' }),
   ).toBeVisible();
   await expect(page.getByText('Windows desktop install')).toBeVisible();
-  await expect(page.getByLabel('Check automatically')).not.toBeChecked();
+  const automaticChecks = page.getByLabel('Check automatically');
+  await expect(automaticChecks).toBeChecked();
+  // The native checkbox is controlled by the last saved preferences.
+  const savedPreferences = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/app-updates/preferences') &&
+      response.request().method() === 'POST',
+  );
+  await automaticChecks.click();
+  expect((await savedPreferences).ok()).toBe(true);
+  await expect(automaticChecks).not.toBeChecked();
+  await page.reload();
+  await expect(automaticChecks).toBeVisible();
+  await expect(automaticChecks).not.toBeChecked();
   await page.getByLabel('Release channel').selectOption('preview');
   await expect(page.getByLabel('Release channel')).toHaveValue('preview');
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(page.getByText('Checking for updates…')).toBeVisible();
-  expect(writeCount).toBe(2);
-  result = available;
+  expect(writeCount).toBe(3);
+  result = { ...available, background: false };
   finishes();
   await expect(page.getByText('Latest compatible version')).toBeVisible();
   await expect(page.getByText('3.5.0-beta3', { exact: true })).toBeVisible();
@@ -121,4 +134,59 @@ test('remote Update settings separate the server from this device and keep offli
     content: document.documentElement.scrollWidth,
   }));
   expect(layout.content).toBe(layout.width);
+});
+
+test('compatible release is visible from the Overview and mobile sidebar', async ({
+  page,
+  fixture,
+}) => {
+  fixture.appUpdate = 'update_available';
+  fixture.appUpdateRelease = { version: '3.5.0-beta3', prerelease: true };
+  await page.route('**/api/app-updates', (route) =>
+    route.fulfill({ json: available }),
+  );
+  await page.goto('/#/overview');
+
+  const card = page.getByRole('region', { name: 'App update available' });
+  await expect(
+    card.getByRole('heading', { name: '3.5.0-beta3' }),
+  ).toBeVisible();
+  await expect(card.getByText('Preview', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('link', {
+      name: 'App updates · Update available · 3.5.0-beta3',
+    }),
+  ).toBeVisible();
+  await card.getByRole('link', { name: 'Review update' }).click();
+  await expect(page).toHaveURL(/#\/settings\/updates$/);
+  await expect(
+    page.getByRole('heading', { name: 'App updates' }),
+  ).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/overview');
+  await page
+    .getByRole('button', { name: 'Toggle Sidebar' })
+    .filter({ visible: true })
+    .click();
+  await page
+    .getByRole('link', { name: 'App updates · Update available · 3.5.0-beta3' })
+    .click();
+  await expect(page).toHaveURL(/#\/settings\/updates$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('Overview does not promote an incompatible release', async ({
+  page,
+  fixture,
+}) => {
+  fixture.appUpdate = 'unsupported';
+  fixture.appUpdateRelease = null;
+  await page.goto('/#/overview');
+  await expect(
+    page.getByRole('link', { name: 'App updates · No compatible release' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'App update available' }),
+  ).toHaveCount(0);
 });

@@ -579,12 +579,19 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         for samples in ranked_samples:
             for sample in sorted(samples, key=lambda s: s["ts"], reverse=True):
                 live_by_model.setdefault(sample["deployment_id"], sample)
+        update = updates.snapshot()
+        release = update["latest"] if update["status"] == "update_available" else None
         return {
             "latest_request_throughput": throughput,
             "current_request_throughput": next(iter(live_by_model.values()), None),
             "model_request_throughput": list(live_by_model.values()),
             "version": VERSION,
-            "app_update": updates.snapshot()["status"],
+            "app_update": update["status"],
+            "app_update_release": (
+                {"version": release["version"], "prerelease": release["prerelease"]}
+                if release
+                else None
+            ),
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"
             ),

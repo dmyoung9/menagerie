@@ -195,7 +195,7 @@ async def test_coalesces_checks_and_keeps_cached_result_on_error(tmp_path):
     assert "Untrusted Markdown" not in (tmp_path / "app-updates.json").read_text()
 
 
-async def test_launching_auto_check_is_explicit_and_refreshes_only_when_due(tmp_path):
+async def test_auto_check_defaults_on_and_refreshes_only_when_due(tmp_path):
     now = 10_000
     calls = 0
 
@@ -207,12 +207,11 @@ async def test_launching_auto_check_is_explicit_and_refreshes_only_when_due(tmp_
     updates = app_updates.AppUpdates(
         tmp_path, identity=LINUX, fetch=fetch, clock=lambda: now
     )
+    assert updates.snapshot()["channel"] == "stable"
+    assert updates.snapshot()["background"] is True
     updates.start()
     await asyncio.sleep(0)
-    assert calls == 0
-    await updates.set_preferences(
-        app_updates.UpdatePreferences(channel="stable", background=True)
-    )
+    assert updates.task is not None
     await updates.task
     assert calls == 1
     now += app_updates.INTERVAL - 1
@@ -223,6 +222,23 @@ async def test_launching_auto_check_is_explicit_and_refreshes_only_when_due(tmp_
     await updates.task
     assert calls == 2
     await updates.close()
+
+
+async def test_auto_check_opt_out_is_preserved_on_restart(tmp_path):
+    async def fetch():
+        return app_updates.normalize_releases([raw_release("3.5.0")])
+
+    updates = app_updates.AppUpdates(tmp_path, identity=LINUX, fetch=fetch)
+    await updates.set_preferences(
+        app_updates.UpdatePreferences(channel="stable", background=False)
+    )
+    reloaded = app_updates.AppUpdates(tmp_path, identity=LINUX, fetch=fetch)
+    assert reloaded.snapshot()["background"] is False
+    reloaded.start()
+    await asyncio.sleep(0)
+    assert reloaded.task is None
+    assert reloaded.snapshot()["status"] == "not_checked"
+    await reloaded.close()
 
 
 async def test_api_checks_origin_scope_and_nonblocking_reads(tmp_path):
@@ -241,6 +257,7 @@ async def test_api_checks_origin_scope_and_nonblocking_reads(tmp_path):
     ) as client:
         state = (await client.get("/api/status")).json()
         assert state["app_update"] == "not_checked"
+        assert state["app_update_release"] is None
         assert (await client.get("/api/app-updates")).json()["installed"][
             "scope"
         ] == "local"
@@ -270,6 +287,10 @@ async def test_api_checks_origin_scope_and_nonblocking_reads(tmp_path):
         assert (await client.get("/api/app-updates")).json()[
             "status"
         ] == "update_available"
+        assert (await client.get("/api/status")).json()["app_update_release"] == {
+            "version": "3.5.0",
+            "prerelease": False,
+        }
         assert (
             await client.post(
                 "/api/app-updates/preferences",

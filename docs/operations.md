@@ -211,7 +211,9 @@ imported, renamed, or moved.
 Open **Settings → Updates** to see which Menagerie install you are using and
 when it last checked for a release. Select **Check now**. The check contacts
 Menagerie's public releases on GitHub. It does not send your machine details,
-download an installer, or restart Menagerie. You can opt in to automatic checks.
+download an installer, or restart Menagerie. Menagerie checks automatically by default,
+about every six hours while it runs, even when the dashboard is closed. Turn
+off **Check automatically** to use only manual checks.
 
 The Stable channel ignores prereleases. Select **Include previews** only if you
 want to see prereleases as well. Changing the channel never downgrades the app.

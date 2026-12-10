@@ -1,4 +1,4 @@
-import { updateStatusLabel } from '@/lib/app-update-labels';
+import { AppUpdateFooter, AppUpdateOverview } from './AppUpdateNotices';
 import { CompareDeployments } from './CompareDeployments';
 import {
   clientModelId,
@@ -930,15 +930,7 @@ export default function App() {
           <MainNavigation page={page} busyCount={busyJobs.length} />
         </SidebarContent>
         <SidebarFooter>
-          <a
-            className="connection hover:text-foreground"
-            href="#/settings/updates"
-          >
-            <span className="truncate">
-              App updates ·{' '}
-              {updateStatusLabel[status?.app_update ?? 'not_checked']}
-            </span>
-          </a>
+          <AppUpdateFooter status={status} />
           <div className="connection" role="status" aria-label="Data freshness">
             <i aria-hidden="true" className={syncTone} />
             <span className="truncate" title={syncMessage}>
@@ -1116,6 +1108,7 @@ export default function App() {
                           metricsDelayed={Boolean(slices.status.error)}
                         />
                       )}
+                      <AppUpdateOverview status={status} />
                       <ModelHome
                         deployments={deployments}
                         pools={pools}
