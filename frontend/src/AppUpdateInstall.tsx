@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import * as d from '@/decode';
@@ -77,15 +77,14 @@ export function AppUpdateInstall({ method, target, releaseUrl, local }: Props) {
       <CardContent className="flex flex-col items-start gap-3">
         <p className="text-muted-foreground">{guidance}</p>
         {officialRelease && (
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={
-              <a href={officialRelease} target="_blank" rel="noreferrer" />
-            }
+          <a
+            className={buttonVariants({ variant: 'outline' })}
+            href={officialRelease}
+            target="_blank"
+            rel="noreferrer"
           >
             Open official release
-          </Button>
+          </a>
         )}
       </CardContent>
     </Card>
