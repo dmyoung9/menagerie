@@ -11,6 +11,7 @@ import pytest
 from controlplane.telemetry import gpu_process_usage
 from scripts.prepare_release import (
     prepare,
+    python_package_version,
     stage_assets,
     validate_version,
     write_linux_bundle,
@@ -31,6 +32,16 @@ def test_release_versions_align():
     assert validate_version(ROOT, "v" + version) == version
     with pytest.raises(ValueError, match="Tag does not match"):
         validate_version(ROOT, "v0.0.0")
+
+
+@pytest.mark.parametrize(
+    ("version", "package_version"),
+    [("3.5.0", "3.5.0"), ("3.5.0-beta", "3.5.0b0")],
+)
+def test_python_package_version(version, package_version):
+    assert python_package_version(version) == package_version
+    with pytest.raises(ValueError, match="Invalid release version"):
+        python_package_version("3.5.0\n")
 
 
 def test_mismatched_installer_blocks_release(tmp_path):
@@ -70,7 +81,7 @@ def test_unraid_template_preserves_network_and_privilege_boundaries():
 
 def make_bundle(tmp_path):
     version = validate_version(ROOT)
-    wheel = tmp_path / f"menagerie-{version}-py3-none-any.whl"
+    wheel = tmp_path / f"menagerie-{python_package_version(version)}-py3-none-any.whl"
     wheel.write_bytes(b"synthetic wheel")
     requirements = tmp_path / f"menagerie-{version}-requirements.txt"
     requirements.write_text("synthetic-package==1.0\n")
@@ -86,7 +97,7 @@ def test_release_bundle_is_deterministic_and_staging_is_allowlisted(tmp_path):
     original = bundle.read_bytes()
     write_linux_bundle(bundle, wheel, requirements)
     assert bundle.read_bytes() == original
-    source = f"menagerie-{version}.tar.gz"
+    source = f"menagerie-{python_package_version(version)}.tar.gz"
     setup = f"menagerie-{version}-windows-x64-setup.exe"
     for name in (source, "install.sh", "menagerie-unraid.xml", "menagerie-extra.txt"):
         (dist / name).write_text(name)
@@ -124,8 +135,12 @@ def test_prepared_linux_bundle_does_not_embed_output_directory(tmp_path):
     for name in ("first-build", "another-build"):
         directory = tmp_path / name
         directory.mkdir()
-        (directory / f"menagerie-{version}-py3-none-any.whl").write_bytes(b"wheel")
-        (directory / f"menagerie-{version}.tar.gz").write_bytes(b"source")
+        (
+            directory / f"menagerie-{python_package_version(version)}-py3-none-any.whl"
+        ).write_bytes(b"wheel")
+        (directory / f"menagerie-{python_package_version(version)}.tar.gz").write_bytes(
+            b"source"
+        )
         prepare(ROOT, directory)
         bundles.append((directory / f"menagerie-{version}-linux.tar.gz").read_bytes())
     assert bundles[0] == bundles[1]
