@@ -1,6 +1,6 @@
 {
   "name": "menagerie-opencode-plugin",
-  "version": "3.5.0-beta5",
+  "version": "3.5.0-beta6",
   "private": true,
   "type": "module",
   "exports": "./index.ts",
