@@ -535,8 +535,65 @@ export const deploymentLive = d.object<T.DeploymentLive>({
     }),
   ),
 });
+export const appUpdateState = d.oneOf(
+  'not_checked',
+  'update_available',
+  'up_to_date',
+  'unsupported',
+  'check_failed',
+);
+const officialReleaseUrl: d.Decoder<string> = (value, path = '$') => {
+  const url = d.string(value, path);
+  return /^https:\/\/github\.com\/dmyoung9\/menagerie\/releases\/(tag|download)\/v[0-9][A-Za-z0-9./-]*$/.test(
+    url,
+  )
+    ? url
+    : d.fail(path, 'an official release URL');
+};
+export const appUpdates = d.object<T.AppUpdateSnapshot>({
+  can_update: d.optional(d.boolean),
+  installed: d.object({
+    version: d.string,
+    method: d.oneOf(
+      'managed-linux',
+      'native-windows',
+      'container',
+      'unmanaged',
+    ),
+    platform: d.string,
+    scope: d.oneOf('local', 'server'),
+  }),
+  channel: d.oneOf('stable', 'preview'),
+  background: d.boolean,
+  status: appUpdateState,
+  checking: d.boolean,
+  last_success_at: d.nullable(d.number),
+  last_attempt_at: d.nullable(d.number),
+  retry_at: d.nullable(d.number),
+  latest: d.nullable(
+    d.object({
+      version: d.string,
+      prerelease: d.boolean,
+      release_url: officialReleaseUrl,
+      image_ref: d.nullable(d.string),
+      asset: d.nullable(
+        d.object({
+          name: d.string,
+          url: officialReleaseUrl,
+          size: d.number,
+          digest: d.nullable(d.string),
+        }),
+      ),
+    }),
+  ),
+  error: d.nullable(d.string),
+});
 export const status = d.object<T.AppStatus>({
   version: d.string,
+  app_update: opt(appUpdateState),
+  app_update_release: opt(
+    d.nullable(d.object({ version: d.string, prerelease: d.boolean })),
+  ),
   csrf_token: d.string,
   host,
   latest_request_throughput: opt(d.nullable(modelRequestThroughput)),

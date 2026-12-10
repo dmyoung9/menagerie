@@ -6,12 +6,13 @@ umask 077
 prefix="${XDG_DATA_HOME:-$HOME/.local/share}/menagerie/app"
 bin_dir="$HOME/.local/bin"
 version=3.1.0
-wheel='' constraints=''
+bundle='' wheel='' constraints=''
 service=ask plugin=ask open=ask
-unattended=false rollback=false
+unattended=false rollback=false stage_only=false expected_bundle_sha256=''
 usage() {
   cat <<'EOF'
 Usage: bash install.sh [options]
+  --bundle PATH         Install a local release bundle with adjacent SHA256SUMS
   --wheel PATH          Install a locally built wheel (before publication)
   --constraints PATH    Use release dependency constraints
   --version VERSION     Release version (default: 3.1.0)
@@ -20,6 +21,8 @@ Usage: bash install.sh [options]
   --service | --no-service   Enable/start the systemd user service
   --plugin | --no-plugin     Install the bundled OpenCode plugin
   --open | --no-open         Open the local dashboard
+  --stage-only          Prepare a verified bundle without changing the active version
+  --expected-bundle-sha256 SHA256  Required with --stage-only (from trusted provenance)
   --rollback            Switch back to the previously installed application
   --yes                 Noninteractive; unspecified optional actions are skipped
 Existing models and state are preserved. Updates keep the previous application.
@@ -27,32 +30,52 @@ EOF
 }
 while (($#)); do
   case "$1" in
-    --wheel|--version|--prefix|--bin-dir|--constraints)
+    --bundle|--wheel|--version|--prefix|--bin-dir|--constraints|--expected-bundle-sha256)
       (($# >= 2)) || { usage >&2; exit 2; }
       key="${1#--}"; key="${key//-/_}"; printf -v "$key" '%s' "$2"; shift 2 ;;
     --service) service=yes; shift ;; --no-service) service=no; shift ;;
     --plugin) plugin=yes; shift ;; --no-plugin) plugin=no; shift ;;
     --open) open=yes; shift ;; --no-open) open=no; shift ;;
     --rollback) rollback=true; shift ;;
+    --stage-only) stage_only=true; shift ;;
     --yes) unattended=true; shift ;;
     --help|-h) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
 [[ "$(uname -s)" == Linux ]] || { echo 'This installer currently supports Linux.' >&2; exit 1; }
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use a release version such as 3.1.0.' >&2; exit 2; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta[1-9][0-9]*)?$ ]] || { echo 'Use a release version such as 3.1.0.' >&2; exit 2; }
+if [[ -n "$wheel" && -n "$bundle" || -n "$constraints" && -z "$wheel" ]]; then
+  echo 'Use --bundle by itself, or use --wheel with optional --constraints.' >&2
+  exit 2
+fi
+if $stage_only; then
+  [[ -n "$bundle" && -z "$wheel" && "$expected_bundle_sha256" =~ ^[0-9a-f]{64}$ ]] &&
+    ! $rollback || { echo '--stage-only needs a local bundle and its verified digest.' >&2; exit 2; }
+elif [[ -n "$expected_bundle_sha256" ]]; then
+  echo '--expected-bundle-sha256 requires --stage-only.' >&2; exit 2
+fi
 if [[ -n "$constraints" ]]; then
   [[ -f "$constraints" ]] || { echo 'Dependency constraints file not found.' >&2; exit 1; }
   constraints="$(realpath "$constraints")"
 fi
-for command in curl tar sha256sum mktemp; do
+for command in curl tar sha256sum mktemp flock; do
   command -v "$command" >/dev/null || { echo "Required utility missing: $command" >&2; exit 1; }
 done
-mkdir -p "$prefix" "$bin_dir"
+mkdir -p "$prefix"
 prefix="$(cd "$prefix" && pwd -P)"
-bin_dir="$(cd "$bin_dir" && pwd -P)"
+install_lock="$prefix/.menagerie-install.lock"
+[[ ! -L "$install_lock" && ( ! -e "$install_lock" || -f "$install_lock" && -O "$install_lock" ) ]] || {
+  echo 'The installation lock is not an installer-owned file.' >&2; exit 1;
+}
+exec {lock_fd}>>"$install_lock"
+flock --exclusive --nonblock "$lock_fd" || { echo 'Another installation is in progress.' >&2; exit 1; }
+if ! $stage_only; then
+  mkdir -p "$bin_dir"
+  bin_dir="$(cd "$bin_dir" && pwd -P)"
+fi
 launcher="$bin_dir/menagerie"
-if [[ -e "$launcher" || -L "$launcher" ]]; then
+if ! $stage_only && [[ -e "$launcher" || -L "$launcher" ]]; then
   [[ -L "$launcher" && "$(readlink "$launcher")" == "$prefix/current/bin/menagerie" ]] || {
     echo "An unrelated launcher exists at $launcher. Choose another --bin-dir." >&2; exit 1;
   }
@@ -107,27 +130,38 @@ if $rollback; then
 fi
 
 if [[ -z "$wheel" ]]; then
-  url="https://github.com/dmyoung9/menagerie/releases/download/v$version/menagerie-$version-py3-none-any.whl"
-  echo "Downloading Menagerie $version…"
-  curl -fLSs "$url" -o "$work/menagerie-$version-py3-none-any.whl" || {
-    echo 'Release wheel unavailable. Before publication, build a wheel and use --wheel PATH.' >&2; exit 1;
-  }
-  curl -fLSs "$url.sha256" -o "$work/expected.sha256"
-  digest="$(cut -d ' ' -f 1 "$work/expected.sha256")"
-  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid release checksum.' >&2; exit 1; }
-  wheel="$work/menagerie-$version-py3-none-any.whl"
-  [[ "$(sha256sum "$wheel" | cut -d ' ' -f 1)" == "$digest" ]] || { echo 'Release checksum mismatch.' >&2; exit 1; }
-  if [[ -z "$constraints" ]]; then
-    constraints="$work/menagerie-$version-requirements.txt"
-    requirements_url="${url%/*}/menagerie-$version-requirements.txt"
-    curl -fLSs "$requirements_url" -o "$constraints" || {
-      echo 'Release dependency constraints unavailable; use matching release assets or --wheel with explicit local inputs.' >&2; exit 1;
+  asset="menagerie-$version-linux.tar.gz"
+  if [[ -z "$bundle" ]]; then
+    url="https://github.com/dmyoung9/menagerie/releases/download/v$version"
+    manifest="$work/SHA256SUMS"
+    bundle="$work/$asset"
+    echo "Downloading Menagerie $version…"
+    curl -fLSs "$url/SHA256SUMS" -o "$manifest" && curl -fLSs "$url/$asset" -o "$bundle" || {
+      echo "Linux bundle unavailable for $version. Get install.sh from the release you want to install." >&2; exit 1;
     }
-    curl -fLSs "$requirements_url.sha256" -o "$work/requirements.sha256"
-    digest="$(cut -d ' ' -f 1 "$work/requirements.sha256")"
-    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid dependency checksum.' >&2; exit 1; }
-    [[ "$(sha256sum "$constraints" | cut -d ' ' -f 1)" == "$digest" ]] || { echo 'Dependency checksum mismatch.' >&2; exit 1; }
+  else
+    bundle="$(realpath -- "$bundle")"
+    manifest="${bundle%/*}/SHA256SUMS"
   fi
+  [[ -f "$bundle" && -f "$manifest" ]] || { echo 'Linux bundle or SHA256SUMS not found.' >&2; exit 1; }
+  digest="$(awk -v asset="$asset" '$2 == asset {print $1}' "$manifest")"
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing or invalid Linux bundle checksum.' >&2; exit 1; }
+  if $stage_only && [[ "$digest" != "$expected_bundle_sha256" ]]; then
+    echo 'Linux bundle digest does not match verified provenance.' >&2; exit 1
+  fi
+  # Read a private copy of the verified bytes; do not extract arbitrary paths.
+  if [[ "$bundle" != "$work/$asset" ]]; then cp -- "$bundle" "$work/$asset"; fi
+  bundle="$work/$asset"
+  [[ "$(sha256sum "$bundle" | cut -d ' ' -f 1)" == "$digest" ]] || { echo 'Linux bundle checksum mismatch.' >&2; exit 1; }
+  wheel="$work/menagerie-${version/-beta/b}-py3-none-any.whl"
+  constraints="$work/menagerie-$version-requirements.txt"
+  members="$(tar -tzf "$bundle")"
+  [[ "$members" == "${wheel##*/}"$'\n'"${constraints##*/}" ]] &&
+    tar -xOzf "$bundle" -- "${wheel##*/}" > "$wheel" &&
+    tar -xOzf "$bundle" -- "${constraints##*/}" > "$constraints" &&
+    [[ -s "$wheel" && -s "$constraints" ]] || {
+      echo 'Linux bundle has unexpected or missing contents.' >&2; exit 1;
+    }
 else
   [[ -f "$wheel" ]] || { echo "Wheel not found: $wheel" >&2; exit 1; }
   wheel="$(realpath "$wheel")"
@@ -139,7 +173,7 @@ case "$(uname -m)" in
   aarch64) target=aarch64-unknown-linux-gnu; uv_hash=229e194255c7958d86d56e8790d969a6f74736592133f0dfd0076f754c642c1d ;;
   *) echo 'Managed bootstrap supports Linux x86_64 and aarch64.' >&2; exit 1 ;;
 esac
-curl -fLSs "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-$target.tar.gz" -o "$work/uv.tar.gz"
+curl -fLSs --retry 4 --retry-delay 1 --retry-max-time 30 --max-time 30 "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-$target.tar.gz" -o "$work/uv.tar.gz"
 [[ "$(sha256sum "$work/uv.tar.gz" | cut -d ' ' -f 1)" == "$uv_hash" ]] || { echo 'Bootstrap checksum mismatch.' >&2; exit 1; }
 tar -xzf "$work/uv.tar.gz" -C "$work"
 uv="$work/uv-$target/uv"
@@ -166,11 +200,41 @@ if [[ ! -d "$release" ]]; then
 elif [[ ! -f "$release/.complete" ]]; then
   echo "Incomplete installation at $release; inspect it before retrying." >&2; exit 1
 fi
+# Do not select a release that would refuse to open the intended state.
+# Manual wheel installs also accept older builds predating this check.
+"$release/bin/python" -I - <<'PY' || exit 1
+import sqlite3
+from controlplane.host import state_path
+from controlplane.store import Store
+
+check = getattr(Store, "check_compatible", None)
+if check is not None:
+    try:
+        check(state_path())
+    except (OSError, ValueError, sqlite3.Error) as error:
+        raise SystemExit(
+            f"Cannot use the existing Menagerie registry: {error}\n"
+            "The active installation was not changed. Back up your state. "
+            "For a separate fresh install, select an empty directory with MENAGERIE_STATE."
+        ) from None
+PY
+if $stage_only; then
+  [[ -f "$prefix/.menagerie-installer" && -L "$prefix/current" ]] || {
+    echo 'Update preparation requires an existing managed Linux installation.' >&2; exit 1;
+  }
+  # Keep the complete environment side by side. Do not change application
+  # pointers, binaries outside this prefix, options, state, or running services.
+  created=''
+  printf 'Prepared application: %s\n' "$release"
+  exit 0
+fi
 previous="$(readlink "$prefix/current" 2>/dev/null || true)"
 if [[ -n "$previous" && "$previous" != "$release" ]]; then
   ln -s "$previous" "$work/previous"
   mv -Tf "$work/previous" "$prefix/previous"
 fi
+install -m 0600 -- "${BASH_SOURCE[0]}" "$work/update-preparer"
+mv -Tf -- "$work/update-preparer" "$prefix/.update-preparer.sh"
 ln -s "$release" "$work/current"
 mv -Tf "$work/current" "$prefix/current"
 touch "$prefix/.menagerie-installer"

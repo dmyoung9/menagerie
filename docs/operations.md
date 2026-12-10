@@ -16,6 +16,22 @@ Some engines do not report every timing. A shared engine's memory total does
 not show how much each model uses. Missing NVIDIA GPU readings do not tell you
 whether CPU inference works or whether another GPU is present.
 
+## Check for app updates
+
+Open **Settings → Updates** to see the installed version and the last check.
+**Check now** contacts Menagerie's public GitHub releases. It does not download or
+install an update. By default Menagerie checks about every six hours while it is
+running, even if the dashboard is closed. Turn off **Check automatically** if you
+prefer to check manually.
+
+Stable shows stable releases only. Turn on **Include previews** to see betas as
+well. Changing the channel does not downgrade Menagerie. If a check fails,
+Menagerie keeps the last successful result. On a different device, this page
+shows the server's version, not the device's version.
+
+See the update instructions for [Linux](installation.md#update-and-remove),
+[Windows](windows.md#update-and-remove), or [Docker and Unraid](unraid.md).
+
 ## Stop or recover a deployment
 
 **Ready** means the runtime responded and reported the expected model. If a

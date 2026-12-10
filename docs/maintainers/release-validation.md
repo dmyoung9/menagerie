@@ -13,8 +13,10 @@ that a particular host, engine, or release has passed them.
    Run `python -m scripts.check_distribution dist/*.whl dist/*.tar.gz` for bounded
    checks of credential-like literals, personal home paths, generated/private
    files, and nested archives. This is not an exhaustive secret or image scanner.
-5. If installer code changed, run the opt-in container check with explicit local
-   baseline and candidate artifacts; see [testing](testing.md).
+5. If installer code changed, run the opt-in container check with the prior
+   release installer and the candidate Linux bundle; see [testing](testing.md).
+   Refusing an incompatible registry protects the data, but it is not a passing
+   upgrade. Confirm a supported upgrade path before publication.
 6. For Windows, require the native installed-installer and real-subprocess checks,
    inspect the frozen payload (including embedded code and dependency notices),
    and pair the installer/checksum with its matching source archive. CI's synthetic

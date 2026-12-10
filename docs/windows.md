@@ -29,8 +29,10 @@ start at login or make it accessible to other computers.
 
 ## Update and remove
 
-- **Update:** Back up your data. Run the installer for the new release in the
-  same account and installation folder. It stops the running Menagerie app
+- **Update:** If your version has **Settings → Updates**, it can check for a
+  release and link to the official installer. It does not run setup for you.
+  Back up your data, then run the installer for the new release in the same
+  account and installation folder. It stops the running Menagerie app
   before it replaces application files. Your settings and downloads live
   separately from those files.
 - **Go back:** Keep the previous installer. There is no automatic rollback.

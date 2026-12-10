@@ -49,6 +49,9 @@ from . import (
 )
 from . import apply_ops as aops
 from . import queued_apply as qa
+from .app_update_install import UpdateError, UpdateInstaller
+from .app_update_routes import can_update, create_update_install_router
+from .app_updates import AppUpdates, UpdatePreferences, _authorized_local
 from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
 from .dashboard_reads import DashboardReads
@@ -68,6 +71,8 @@ from .schema import (
 )
 from .slug import resolve_alias, slug
 from .store import Store, encode, identity, uid
+from .update_coordinator import CoordinatedUpdate
+from .update_supervisor import result as restart_result
 from .version import VERSION
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -230,11 +235,20 @@ def latest_request_throughput(store, deployment_id=None):
     return None
 
 
-def create_app(state=None, dashboard_address=None, gateway_port=8001):
+def create_app(
+    state=None,
+    dashboard_address=None,
+    gateway_port=8001,
+    *,
+    handoff=None,
+    boot_check=False,
+):
     store = Store(host.state_path(state))
     manager = Manager(store)
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
     jobs = Jobs(manager)
+    updates = AppUpdates(store.root)
+    update_installer = UpdateInstaller(store.root)
     csrf = secrets.token_urlsafe(32)
     picker_lock = asyncio.Lock()
     runtime_schema_tasks = {}
@@ -267,8 +281,11 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
                 temporary.replace(instance_file)
+            updates.start()
             yield
         finally:
+            await update_installer.close()
+            await updates.close()
             for task in runtime_schema_tasks.values():
                 task.cancel()
             await asyncio.gather(*runtime_schema_tasks.values(), return_exceptions=True)
@@ -278,6 +295,19 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
+    app.state.app_updates = updates
+    app.state.update_installer = update_installer
+    coordinated_update = CoordinatedUpdate(
+        app, update_installer, store, manager, jobs, handoff
+    )
+    app.include_router(
+        create_update_install_router(
+            coordinated_update,
+            lambda: updates.snapshot(local=True),
+            UpdateError,
+            dashboard_address,
+        )
+    )
 
     reads = DashboardReads()
 
@@ -482,7 +512,23 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     },
                     411,
                 )
-        response = await call_next(request)
+        guarded = request.method not in {
+            "GET",
+            "HEAD",
+            "OPTIONS",
+        } or request.url.path.startswith("/v1/")
+        if guarded and (
+            coordinated_update.draining
+            or (boot_check and restart_result(store.root).get("state") == "restarting")
+        ):
+            return JSONResponse({"error": "Menagerie is restarting to update"}, 503)
+        if guarded:
+            coordinated_update.admitted += 1
+        try:
+            response = await call_next(request)
+        finally:
+            if guarded:
+                coordinated_update.admitted -= 1
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         if request.url.path.startswith("/api/"):
@@ -536,6 +582,31 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             serving_rows(units, settings, totals),
         )
 
+    def update_snapshot(request):
+        result = updates.snapshot(local=_authorized_local(request))
+        return result | {
+            "can_update": handoff is not None
+            and result["installed"]["method"] == "managed-linux"
+            and can_update(request, dashboard_address),
+        }
+
+    @app.get("/api/app-updates")
+    async def app_updates(request: Request):
+        return update_snapshot(request)
+
+    @app.post("/api/app-updates/check")
+    async def check_app_updates(request: Request):
+        updates.request_check()
+        return update_snapshot(request)
+
+    @app.post("/api/app-updates/preferences")
+    async def app_update_preferences(request: Request, preferences: UpdatePreferences):
+        try:
+            await updates.set_preferences(preferences)
+        except OSError:
+            raise HTTPException(503, "Could not save update preferences") from None
+        return update_snapshot(request)
+
     @app.get("/api/status")
     async def status(response: Response):
         state, stale = await reads.get("status", load_status)
@@ -547,11 +618,19 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         for samples in ranked_samples:
             for sample in sorted(samples, key=lambda s: s["ts"], reverse=True):
                 live_by_model.setdefault(sample["deployment_id"], sample)
+        update = updates.snapshot()
+        release = update["latest"] if update["status"] == "update_available" else None
         return {
             "latest_request_throughput": throughput,
             "current_request_throughput": next(iter(live_by_model.values()), None),
             "model_request_throughput": list(live_by_model.values()),
             "version": VERSION,
+            "app_update": update["status"],
+            "app_update_release": (
+                {"version": release["version"], "prerelease": release["prerelease"]}
+                if release
+                else None
+            ),
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"
             ),
@@ -3135,6 +3214,11 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     @app.websocket("/v1/realtime")
     async def realtime(socket: WebSocket):
+        if coordinated_update.draining or (
+            boot_check and restart_result(store.root).get("state") == "restarting"
+        ):
+            await socket.close(code=1012, reason="Menagerie is restarting to update")
+            return
         # Starlette HTTP middleware does not run for WebSocket connections.
         # Keep this as loopback-only as the inference gateway is on the LAN.
         address = (socket.scope.get("server") or (None, None))[0]

@@ -1,3 +1,5 @@
+import { AppUpdates } from './AppUpdates';
+import { AppUpdateInstall } from './AppUpdateInstall';
 import type { RepositoryWeightFitOptions } from './variant-fit';
 import { InstalledFileInventory } from '@/components/installed-file-inventory';
 import { ModelRemoval } from './ModelRemoval';
@@ -1384,11 +1386,27 @@ export function SettingsPage({
     <>
       {confirmation}
       <Tabs
-        items={['Engines', 'Host', 'Storage', 'History', 'Recovery']}
+        items={['Engines', 'Host', 'Storage', 'History', 'Recovery', 'Updates']}
         value={tab}
         onChange={(t) => go('settings/' + t.toLowerCase())}
       />
       {tab === 'Storage' && <StoragePage />}
+      {tab === 'Updates' && (
+        <AppUpdates
+          action={(data) => (
+            <AppUpdateInstall
+              method={data.installed.method}
+              canUpdate={data.can_update ?? false}
+              target={
+                data.status === 'update_available' && !data.checking
+                  ? (data.latest?.version ?? null)
+                  : null
+              }
+              releaseUrl={data.latest?.release_url}
+            />
+          )}
+        />
+      )}
       {tab === 'Engines' && (
         <>
           <EngineCatalog

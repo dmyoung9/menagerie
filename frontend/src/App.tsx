@@ -1,3 +1,4 @@
+import { AppUpdateFooter, AppUpdateOverview } from './AppUpdateNotices';
 import { CompareDeployments } from './CompareDeployments';
 import {
   clientModelId,
@@ -860,6 +861,7 @@ export default function App() {
     'storage',
     'history',
     'recovery',
+    'updates',
   ].includes(route[1])
     ? titleCase(route[1])
     : 'Engines';
@@ -928,6 +930,7 @@ export default function App() {
           <MainNavigation page={page} busyCount={busyJobs.length} />
         </SidebarContent>
         <SidebarFooter>
+          <AppUpdateFooter status={status} />
           <div className="connection" role="status" aria-label="Data freshness">
             <i aria-hidden="true" className={syncTone} />
             <span className="truncate" title={syncMessage}>
@@ -1105,6 +1108,7 @@ export default function App() {
                           metricsDelayed={Boolean(slices.status.error)}
                         />
                       )}
+                      <AppUpdateOverview status={status} />
                       <ModelHome
                         deployments={deployments}
                         pools={pools}

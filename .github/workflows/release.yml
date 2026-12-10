@@ -4,8 +4,11 @@ on:
     tags: ['v*']
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 concurrency:
-  group: release-${{ github.ref }}
+  group: menagerie-release
   cancel-in-progress: false
 jobs:
   checks:
@@ -16,8 +19,17 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require a tag from main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/download-artifact@v4
         with:
           name: menagerie-python-3.12
@@ -42,10 +54,17 @@ jobs:
                   if error.code==404: return None
                   raise
           repo=api('repos/'+os.environ['GITHUB_REPOSITORY'])
-          assert api('repos/'+os.environ['GITHUB_REPOSITORY']+'/releases/tags/'+os.environ['GITHUB_REF_NAME']) is None, 'Release already exists; refusing to overwrite it'
+          tags=subprocess.check_output(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/releases?per_page=100','--paginate','--jq','.[] | .tag_name'],text=True).splitlines()
+          assert os.environ['GITHUB_REF_NAME'] not in tags, 'Release or draft already exists; refusing to overwrite it'
           owner,name=os.environ['GITHUB_REPOSITORY'].split('/')
           kind='orgs' if repo['owner']['type']=='Organization' else 'users'
           package_path=kind+'/'+owner+'/packages/container/'+name
+          latest=api('repos/'+os.environ['GITHUB_REPOSITORY']+'/releases/latest')
+          def stable(tag):
+              pieces=tag.removeprefix('v').split('.')
+              assert len(pieces)==3 and all(piece.isascii() and piece.isdecimal() for piece in pieces), 'Latest release is not a stable version; review manually'
+              return tuple(map(int,pieces))
+          assert not latest or stable(latest['tag_name']) < stable('v'+version), 'Refusing to move latest to an older release'
           package=api(package_path)
           if package:
               assert not (repo['private'] and package['visibility']=='public'), 'Refusing to publish private-repository artifacts into a public package'
@@ -54,6 +73,10 @@ jobs:
           with open(os.environ['GITHUB_ENV'],'a') as output:
               output.write('VERSION='+version+'\nIMAGE=ghcr.io/'+os.environ['GITHUB_REPOSITORY'].lower()+'\nPACKAGE_API='+package_path+'\n')
           PY
+      - name: Verify release notes and assets before pushing
+        run: |
+          test -s "docs/releases/$VERSION.md"
+          python -m scripts.prepare_release --tag "$GITHUB_REF_NAME" --check-publication-inputs
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -70,10 +93,8 @@ jobs:
           build-args: |
             VERSION=${{ env.VERSION }}
             REVISION=${{ github.sha }}
-          tags: |
-            ${{ env.IMAGE }}:${{ env.VERSION }}
-            ${{ env.IMAGE }}:latest
-      - name: Publish matching release assets
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+      - name: Check the exact versioned container
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -81,11 +102,53 @@ jobs:
           if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true ]; then
             test "$(gh api "$PACKAGE_API" --jq .visibility)" = private
           fi
-          printf '%s@%s\n' "$IMAGE" "$IMAGE_DIGEST" > dist/container-image.txt
-          sha256sum dist/container-image.txt | sed 's|dist/||' >> dist/SHA256SUMS
-          cp dist/windows/* dist/
-          test -s "dist/menagerie-$VERSION-windows-x64-setup.exe"
-          test -s "dist/menagerie-$VERSION-windows-x64-setup.exe.sha256"
-          cat dist/windows/*.sha256 >> dist/SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Menagerie $GITHUB_REF_NAME" --notes-file "docs/releases/$VERSION.md" dist/menagerie-* dist/install.sh dist/install.sh.sha256 dist/SHA256SUMS dist/container-image.txt
-          gh release edit "$GITHUB_REF_NAME" --draft=false
+          docker pull "$IMAGE@$IMAGE_DIGEST"
+          python -m scripts.check_container "$IMAGE@$IMAGE_DIGEST" --user 99:100
+      - name: Stage the release manifest
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: python -m scripts.prepare_release --tag "$GITHUB_REF_NAME" --stage "${RUNNER_TEMP}/release-assets" --image "$IMAGE@$IMAGE_DIGEST"
+      - name: Attest the release manifest
+        id: release-attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/release-assets/SHA256SUMS
+      - name: Upload and verify the draft before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION_BUNDLE: ${{ steps.release-attestation.outputs.bundle-path }}
+        run: |
+          staging="${RUNNER_TEMP}/release-assets"
+          readback="${RUNNER_TEMP}/release-readback"
+          notes="${RUNNER_TEMP}/release-notes.md"
+          test -s "$ATTESTATION_BUNDLE"
+          cp -- "$ATTESTATION_BUNDLE" "$staging/SHA256SUMS.sigstore.json"
+          gh attestation verify "$staging/SHA256SUMS" --repo "$GITHUB_REPOSITORY" \
+            --bundle "$staging/SHA256SUMS.sigstore.json" --source-ref "$GITHUB_REF" \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --deny-self-hosted-runners
+          {
+            echo '## Install Menagerie'
+            echo
+            echo '- **Linux:** Download `install.sh` below and run `bash install.sh`.'
+            echo "- **Windows:** Download and run \`menagerie-$VERSION-windows-x64-setup.exe\`."
+            echo "- **Docker / Unraid:** Use \`$IMAGE:$VERSION\` or the Unraid template below."
+            echo
+            echo 'The Linux script fetches the Linux bundle and checks it against `SHA256SUMS`.'
+            echo
+            cat "docs/releases/$VERSION.md"
+          } > "$notes"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Menagerie $GITHUB_REF_NAME" --notes-file "$notes" "$staging"/*
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          mkdir "$readback"
+          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir "$readback"
+          diff --brief --recursive "$staging" "$readback"
+          (cd "$readback" && sha256sum --strict --check SHA256SUMS)
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$GITHUB_REF_NAME"
+      - name: Promote latest only after GitHub release publication
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:latest" "$IMAGE@$IMAGE_DIGEST"
+          test "$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{.Manifest.Digest}}')" = "$IMAGE_DIGEST"
