@@ -1,8 +1,7 @@
-"""Browser boundary for explicitly trusted update staging; this never activates code."""
+"""Use the same one-click update on the host and configured private LAN."""
 
 from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Network
-from typing import Protocol
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -23,17 +22,7 @@ def _private_lan(host):
     return any(address in network for network in _PRIVATE_LAN)
 
 
-class UpdateInstallerApi(Protocol):
-    def snapshot(self) -> dict: ...
-
-    async def start(
-        self, version: str, *, approved_release: str, install_method: str
-    ) -> object: ...
-
-    async def cancel(self) -> object: ...
-
-
-def can_stage_update(request: Request, trusted_lan_address: str | None = None) -> bool:
+def can_update(request: Request, trusted_lan_address: str | None = None) -> bool:
     """Allow direct loopback or an explicitly trusted private LAN listener."""
     listener, port = request.scope.get("server") or (None, None)
     peer = request.client
@@ -74,7 +63,7 @@ def can_stage_update(request: Request, trusted_lan_address: str | None = None) -
     )
 
 
-class StageRequest(BaseModel):
+class UpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: str = Field(
@@ -83,7 +72,7 @@ class StageRequest(BaseModel):
 
 
 def create_update_install_router(
-    installer: UpdateInstallerApi,
+    updater,
     release_snapshot: Callable[[], dict],
     update_error: type[Exception],
     trusted_lan_address: str | None = None,
@@ -91,17 +80,19 @@ def create_update_install_router(
     router = APIRouter(prefix="/api/app-updates/install")
 
     def require_allowed(request: Request) -> None:
-        if not can_stage_update(request, trusted_lan_address):
-            raise HTTPException(403, "Update staging requires a trusted dashboard")
+        if not can_update(request, trusted_lan_address):
+            raise HTTPException(
+                403, "Update requires the configured Menagerie dashboard"
+            )
 
     @router.get("")
-    async def staging_status(request: Request, response: Response) -> dict:
+    async def update_status(request: Request, response: Response) -> dict:
         require_allowed(request)
         response.headers["Cache-Control"] = "no-store"
-        return installer.snapshot()
+        return updater.snapshot()
 
-    @router.post("/stage")
-    async def stage(request: Request, body: StageRequest) -> dict:
+    @router.post("/start")
+    async def start(request: Request, body: UpdateRequest) -> dict:
         require_allowed(request)
         data = release_snapshot()
         latest = data.get("latest")
@@ -113,24 +104,24 @@ def create_update_install_router(
             or latest.get("version") != body.version
             or not isinstance(latest.get("asset"), dict)
         ):
-            raise HTTPException(409, "Check for an available update before staging")
+            raise HTTPException(409, "Check for an available update first")
         if method != "managed-linux":
             raise HTTPException(409, "This installation is managed outside Menagerie")
         try:
-            await installer.start(
+            await updater.begin(
                 body.version, approved_release=latest["version"], install_method=method
             )
         except update_error as error:
             raise HTTPException(409, str(error)) from error
-        return installer.snapshot()
+        return updater.snapshot()
 
     @router.post("/cancel")
     async def cancel(request: Request) -> dict:
         require_allowed(request)
         try:
-            await installer.cancel()
+            await updater.cancel()
         except update_error as error:
             raise HTTPException(409, str(error)) from error
-        return installer.snapshot()
+        return updater.snapshot()
 
     return router

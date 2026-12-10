@@ -18,7 +18,7 @@ class Stager:
         self.calls = []
         self.state = "idle"
 
-    async def start(self, version, **values):
+    async def begin(self, version, **values):
         self.calls.append((version, values))
         self.state = "downloading"
 
@@ -51,7 +51,7 @@ async def test_local_updates_require_exact_official_offer_and_allow_cancel(stagi
         assert result.status_code == 200
         assert result.headers["Cache-Control"] == "no-store"
         headers = {"Origin": ORIGIN}
-        stage = PATH + "/stage"
+        stage = PATH + "/start"
         assert (await client.post(stage, json={"version": VERSION})).status_code == 403
         assert (
             await client.post(stage, headers=headers, json={"version": "5.0.0"})
@@ -93,14 +93,14 @@ async def test_local_updates_require_exact_official_offer_and_allow_cancel(stagi
         (ORIGIN, "127.0.0.1", {"Origin": "http://127.0.0.1:8018"}),
     ],
 )
-async def test_nonlocal_forwarded_and_cross_origin_staging_is_refused(
+async def test_nonlocal_forwarded_and_cross_origin_update_is_refused(
     staging, host, peer, extra
 ):
     app, stager, _ = staging
     transport = httpx.ASGITransport(app=app, client=(peer, 1444))
     async with httpx.AsyncClient(transport=transport, base_url=host) as client:
         result = await client.post(
-            PATH + "/stage", headers={"Origin": host} | extra, json={"version": VERSION}
+            PATH + "/start", headers={"Origin": host} | extra, json={"version": VERSION}
         )
     assert result.status_code == 403
     assert not stager.calls
@@ -117,9 +117,7 @@ async def test_nonlocal_forwarded_and_cross_origin_staging_is_refused(
         (True, "192.168.50.10", {"Host": "localhost:8017"}, 403),
     ],
 )
-async def test_trusted_lan_staging_is_explicit(
-    staging, opt_in, peer, headers, expected
-):
+async def test_only_configured_lan_can_update(staging, opt_in, peer, headers, expected):
     _, stager, official = staging
     app = FastAPI()
     origin = "http://192.168.50.2:8017"
@@ -131,7 +129,7 @@ async def test_trusted_lan_staging_is_explicit(
     transport = httpx.ASGITransport(app=app, client=(peer, 1444))
     async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
         result = await client.post(
-            PATH + "/stage",
+            PATH + "/start",
             headers={"Origin": origin} | headers,
             json={"version": VERSION},
         )

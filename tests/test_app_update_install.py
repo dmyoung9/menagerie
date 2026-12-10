@@ -157,12 +157,13 @@ def test_attestation_is_pinned_to_workflow_tag_and_numeric_repo(tmp_path, monkey
 
 def stops_running(tmp_path, monkeypatch):
     prefix = tmp_path / "app"
-    prefix.mkdir()
+    prefix.mkdir(mode=0o700)
     for name in (PREVIOUS, CANDIDATE):
         release = prefix / "releases" / name
-        (release / "bin").mkdir(parents=True)
-        (release / "bin/python").touch()
-        (release / ".complete").touch()
+        release.mkdir(parents=True, mode=0o700)
+        (release / "bin").mkdir(mode=0o700)
+        (release / "bin/python").touch(mode=0o600)
+        (release / ".complete").touch(mode=0o600)
     old = prefix / "releases" / PREVIOUS
     new = prefix / "releases" / CANDIDATE
     (prefix / "current").symlink_to(old)
@@ -171,9 +172,11 @@ def stops_running(tmp_path, monkeypatch):
     (state / "models").mkdir()
     (state / "models/weights.gguf").write_bytes(b"retained")
     staged = impl._stage_root(state) / NEW
-    staged.mkdir()
+    staged.mkdir(mode=0o700)
     for name, data in release_assets().items():
-        (staged / name).write_bytes(data)
+        item = staged / name
+        item.write_bytes(data)
+        item.chmod(0o600)
 
     monkeypatch.setattr(impl, "managed_prefix", lambda: prefix)
     monkeypatch.setattr(impl, "_verify_provenance", lambda *_: None)
@@ -185,6 +188,7 @@ def test_apply_refuses_active_daemon_or_no_explicit_confirmation(tmp_path, monke
     prefix, state, _, old, _ = stops_running(tmp_path, monkeypatch)
     with pytest.raises(impl.UpdateError, match="Pass --confirm"):
         impl.apply_update(state=state, version=NEW)
+    (state / "daemon.lock").touch(mode=0o600)
     with impl.host.lock_file(state / "daemon.lock"):
         with pytest.raises(impl.UpdateError, match="Let work finish"):
             impl.apply_update(state=state, version=NEW, confirm=True)
@@ -301,7 +305,8 @@ async def test_disk_reserve_blocks_download_before_writing(tmp_path, monkeypatch
 def test_failed_current_rename_restores_previous_target(tmp_path, monkeypatch):
     prefix, state, _, old, candidate = stops_running(tmp_path, monkeypatch)
     existing_previous = prefix / "releases" / ("c" * 64)
-    (existing_previous / "bin").mkdir(parents=True)
+    existing_previous.mkdir(mode=0o700)
+    (existing_previous / "bin").mkdir(mode=0o700)
     (existing_previous / "bin/python").touch()
     (existing_previous / ".complete").touch()
     (prefix / "previous").symlink_to(existing_previous)

@@ -14,6 +14,7 @@ const offer: AppUpdateSnapshot = {
   background: false,
   checking: false,
   status: 'update_available',
+  can_update: true,
   last_success_at: 12345,
   last_attempt_at: 12345,
   retry_at: null,
@@ -32,16 +33,16 @@ const offer: AppUpdateSnapshot = {
   error: null,
 };
 
-test('managed update must be staged deliberately, can be cancelled and gives a separate apply command', async ({
+test('managed update uses one action and can be cancelled before restart', async ({
   page,
 }) => {
-  let state: 'idle' | 'downloading' | 'cancelled' | 'ready' = 'idle';
+  let state: 'idle' | 'downloading' | 'cancelled' | 'complete' = 'idle';
   let stages = 0;
   let cancels = 0;
   const snapshot = () => ({
     state,
     version: state === 'idle' ? null : version,
-    bytes_received: state === 'ready' ? 2048 : 1024,
+    bytes_received: state === 'complete' ? 2048 : 1024,
     bytes_total: 2048,
     message: null,
   });
@@ -51,11 +52,11 @@ test('managed update must be staged deliberately, can be cancelled and gives a s
   await page.route('**/api/app-updates/install', (route) =>
     route.fulfill({ json: snapshot() }),
   );
-  await page.route('**/api/app-updates/install/stage', (route) => {
+  await page.route('**/api/app-updates/install/start', (route) => {
     expect(route.request().method()).toBe('POST');
     expect(route.request().postDataJSON()).toEqual({ version });
     stages++;
-    state = stages === 1 ? 'downloading' : 'ready';
+    state = stages === 1 ? 'downloading' : 'complete';
     return route.fulfill({ json: snapshot() });
   });
   await page.route('**/api/app-updates/install/cancel', (route) => {
@@ -64,20 +65,21 @@ test('managed update must be staged deliberately, can be cancelled and gives a s
     return route.fulfill({ json: snapshot() });
   });
   await page.goto('/#/settings/updates');
-  const stage = page.getByRole('button', { name: 'Stage 4.0.0', exact: true });
+  const stage = page.getByRole('button', {
+    name: 'Update to 4.0.0',
+    exact: true,
+  });
   await expect(stage).toBeEnabled();
   expect(stages).toBe(0);
   await stage.click();
   await expect(
-    page.getByRole('progressbar', { name: 'Update staging progress' }),
+    page.getByRole('progressbar', { name: 'Update progress' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel staging' }).click();
+  await page.getByRole('button', { name: 'Cancel update' }).click();
   expect(cancels).toBe(1);
   await stage.click();
-  await expect(page.getByText('4.0.0 is ready to apply')).toBeVisible();
-  await expect(
-    page.getByText('menagerie app-update apply --version 4.0.0 --confirm'),
-  ).toBeVisible();
+  await expect(page.getByText('Updated to 4.0.0')).toBeVisible();
+  await expect(page.getByText(/menagerie app-update apply/)).toHaveCount(0);
   await expect(stage).toHaveCount(0);
   expect(stages).toBe(2);
 });
@@ -101,7 +103,7 @@ test('Windows opens the official release without offering in-app staging', async
   await expect(
     page.getByRole('link', { name: 'Open official release' }),
   ).toHaveAttribute('href', release);
-  await expect(page.getByRole('button', { name: 'Stage 4.0.0' })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole('button', { name: 'Update to 4.0.0' }),
+  ).toHaveCount(0);
 });

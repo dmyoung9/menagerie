@@ -261,7 +261,11 @@ def main(argv=None):
             import asyncio
 
             from .__main__ import serve
+            from .update_supervisor import run as run_supervisor
 
+            code = run_supervisor(args)
+            if code is not None:
+                return code
             asyncio.run(serve(args))
             return 0
         if args.action in ("open-link", "register-links"):

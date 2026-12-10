@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import * as d from '@/decode';
 import { bytes } from '@/lib/formatters';
-import { api, CopyButton, message, readApi, waitForToken } from '@/ui';
+import { api, message, readApi, waitForToken } from '@/ui';
 
 const installPath = '/api/app-updates/install';
 const versionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-beta[1-9][0-9]*)?$/;
@@ -13,6 +13,10 @@ const progressState = d.oneOf(
   'downloading',
   'verifying',
   'ready',
+  'draining',
+  'restarting',
+  'complete',
+  'rolled_back',
   'cancelled',
   'failed',
 );
@@ -34,13 +38,22 @@ const snapshot = d.object<InstallProgress>({
 type Props = {
   method: 'managed-linux' | 'native-windows' | 'container' | 'unmanaged';
   target: string | null;
-  canStage: boolean;
+  canUpdate: boolean;
   releaseUrl?: string | null;
 };
 const isBusy = (value: InstallProgress | null) =>
-  value?.state === 'downloading' || value?.state === 'verifying';
+  value?.state === 'downloading' ||
+  value?.state === 'verifying' ||
+  value?.state === 'ready' ||
+  value?.state === 'draining' ||
+  value?.state === 'restarting';
 
-export function AppUpdateInstall({ method, target, releaseUrl, canStage }: Props) {
+export function AppUpdateInstall({
+  method,
+  target,
+  releaseUrl,
+  canUpdate,
+}: Props) {
   const officialRelease =
     typeof releaseUrl === 'string' &&
     /^https:\/\/github\.com\/dmyoung9\/menagerie\/releases\/tag\/v[0-9]+\.[0-9]+\.[0-9]+(?:-beta[1-9][0-9]*)?$/.test(
@@ -48,12 +61,12 @@ export function AppUpdateInstall({ method, target, releaseUrl, canStage }: Props
     )
       ? releaseUrl
       : null;
-  if (method === 'managed-linux' && canStage)
+  if (method === 'managed-linux' && canUpdate)
     return <LinuxUpdateInstall target={target} />;
   if (!target) return null;
   const guidance = {
     'managed-linux':
-      'This dashboard can only show release information. Use localhost or ask your administrator to allow staging on the trusted LAN.',
+      'The managed updater is unavailable on this installation. Use the official Linux installer.',
     'native-windows':
       'Download the Windows setup from the official release. Run it on the Windows computer, in the same account, over the existing installation. Menagerie does not run it or dismiss Windows prompts for you.',
     container:
@@ -86,7 +99,7 @@ export function AppUpdateInstall({ method, target, releaseUrl, canStage }: Props
 function LinuxUpdateInstall({ target }: { target: string | null }) {
   const [update, setUpdate] = useState<InstallProgress | null>(null);
   const [error, setError] = useState('');
-  const [action, setAction] = useState<'stage' | 'cancel' | null>(null);
+  const [action, setAction] = useState<'start' | 'cancel' | null>(null);
   const busy = isBusy(update);
   useEffect(() => {
     let active = true;
@@ -104,8 +117,29 @@ function LinuxUpdateInstall({ target }: { target: string | null }) {
         if (isBusy(value)) timer = setTimeout(() => void refresh(), 1000);
       } catch (e) {
         if (!active) return;
-        setError(message(e));
-        if (busy) timer = setTimeout(() => void refresh(), 4000);
+        if (busy) {
+          setError('');
+          try {
+            const status = (await api(
+              '/api/status',
+              undefined,
+              controller.signal,
+            )) as { version?: string };
+            if (active && target && status.version === target) {
+              setUpdate({
+                state: 'complete',
+                version: target,
+                bytes_received: 0,
+                bytes_total: null,
+                message: null,
+              });
+              return;
+            }
+          } catch {
+            // The daemon may be between versions.
+          }
+          if (active) timer = setTimeout(() => void refresh(), 1500);
+        } else setError(message(e));
       }
     }
     void refresh();
@@ -114,9 +148,9 @@ function LinuxUpdateInstall({ target }: { target: string | null }) {
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [busy]);
+  }, [busy, target]);
 
-  async function run(operation: 'stage' | 'cancel') {
+  async function run(operation: 'start' | 'cancel') {
     setAction(operation);
     setError('');
     try {
@@ -125,7 +159,7 @@ function LinuxUpdateInstall({ target }: { target: string | null }) {
         await readApi(
           installPath + '/' + operation,
           snapshot,
-          operation === 'stage' ? { version: target } : {},
+          operation === 'start' ? { version: target } : {},
         ),
       );
     } catch (e) {
@@ -136,15 +170,6 @@ function LinuxUpdateInstall({ target }: { target: string | null }) {
   }
   if (!target && (!update || update.state === 'idle') && !error) return null;
   const validTarget = !!target && versionPattern.test(target);
-  const readyVersion =
-    update?.state === 'ready' &&
-    update.version &&
-    versionPattern.test(update.version)
-      ? update.version
-      : null;
-  const apply = readyVersion
-    ? `menagerie app-update apply --version ${readyVersion} --confirm`
-    : null;
   const fraction =
     update && update.bytes_total != null && update.bytes_total > 0
       ? Math.min(
@@ -159,8 +184,8 @@ function LinuxUpdateInstall({ target }: { target: string | null }) {
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-3">
         <p className="text-muted-foreground">
-          Download and verify the update without stopping Menagerie. Apply it
-          separately when requests and downloads have finished.
+          Menagerie verifies the release, waits for active work to finish, and
+          restarts. Your models, deployments, and settings stay in place.
         </p>
         {error && (
           <p role="alert" className="error-text">
@@ -168,7 +193,13 @@ function LinuxUpdateInstall({ target }: { target: string | null }) {
           </p>
         )}
         {update?.message && (
-          <p role={update.state === 'failed' ? 'alert' : 'status'}>
+          <p
+            role={
+              ['failed', 'rolled_back'].includes(update.state)
+                ? 'alert'
+                : 'status'
+            }
+          >
             {update.message}
           </p>
         )}
@@ -177,48 +208,42 @@ function LinuxUpdateInstall({ target }: { target: string | null }) {
             <span className="tabular-nums">
               {update.state === 'verifying'
                 ? 'Verifying release'
-                : 'Downloading update'}
+                : update.state === 'restarting'
+                  ? 'Restarting Menagerie…'
+                  : update.state === 'draining' || update.state === 'ready'
+                    ? 'Waiting for active requests and downloads to finish…'
+                    : 'Downloading update'}
               {update.version ? ` · ${update.version}` : ''}
               {update.bytes_total != null && update.bytes_total > 0
                 ? ` · ${bytes(update.bytes_received)} of ${bytes(update.bytes_total)}`
                 : ''}
             </span>
-            <Progress aria-label="Update staging progress" value={fraction} />
+            <Progress aria-label="Update progress" value={fraction} />
           </div>
         )}
-        {!busy && validTarget && readyVersion !== target && (
-          <Button
-            type="button"
-            disabled={!!action || !update}
-            onClick={() => void run('stage')}
-          >
-            {action === 'stage' ? 'Starting…' : `Stage ${target}`}
-          </Button>
-        )}
-        {busy && (
+        {!busy &&
+          validTarget &&
+          (update?.state !== 'complete' || update.version !== target) && (
+            <Button
+              type="button"
+              disabled={!!action || !update}
+              onClick={() => void run('start')}
+            >
+              {action === 'start' ? 'Starting…' : `Update to ${target}`}
+            </Button>
+          )}
+        {update && ['downloading', 'verifying'].includes(update.state) && (
           <Button
             type="button"
             variant="outline"
             disabled={!!action}
             onClick={() => void run('cancel')}
           >
-            {action === 'cancel' ? 'Cancelling…' : 'Cancel staging'}
+            {action === 'cancel' ? 'Cancelling…' : 'Cancel update'}
           </Button>
         )}
-        {apply && (
-          <div className="grid w-full min-w-0 gap-2">
-            <h3 className="text-base font-semibold">
-              {readyVersion} is ready to apply
-            </h3>
-            <p>
-              Wait for running work, then stop Menagerie normally. Run this
-              command on the Menagerie machine before starting it again.
-            </p>
-            <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-muted p-2">
-              <code className="break-all">{apply}</code>
-              <CopyButton value={apply} label="Copy apply command" />
-            </div>
-          </div>
+        {update?.state === 'complete' && (
+          <p role="status">Updated to {update.version}</p>
         )}
       </CardContent>
     </Card>

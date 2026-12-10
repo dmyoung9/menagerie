@@ -44,7 +44,7 @@ while (($#)); do
   esac
 done
 [[ "$(uname -s)" == Linux ]] || { echo 'This installer currently supports Linux.' >&2; exit 1; }
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use a release version such as 3.1.0.' >&2; exit 2; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta[1-9][0-9]*)?$ ]] || { echo 'Use a release version such as 3.1.0.' >&2; exit 2; }
 if [[ -n "$wheel" && -n "$bundle" || -n "$constraints" && -z "$wheel" ]]; then
   echo 'Use --bundle by itself, or use --wheel with optional --constraints.' >&2
   exit 2
@@ -153,7 +153,7 @@ if [[ -z "$wheel" ]]; then
   if [[ "$bundle" != "$work/$asset" ]]; then cp -- "$bundle" "$work/$asset"; fi
   bundle="$work/$asset"
   [[ "$(sha256sum "$bundle" | cut -d ' ' -f 1)" == "$digest" ]] || { echo 'Linux bundle checksum mismatch.' >&2; exit 1; }
-  wheel="$work/menagerie-$version-py3-none-any.whl"
+  wheel="$work/menagerie-${version/-beta/b}-py3-none-any.whl"
   constraints="$work/menagerie-$version-requirements.txt"
   members="$(tar -tzf "$bundle")"
   [[ "$members" == "${wheel##*/}"$'\n'"${constraints##*/}" ]] &&
@@ -173,7 +173,7 @@ case "$(uname -m)" in
   aarch64) target=aarch64-unknown-linux-gnu; uv_hash=229e194255c7958d86d56e8790d969a6f74736592133f0dfd0076f754c642c1d ;;
   *) echo 'Managed bootstrap supports Linux x86_64 and aarch64.' >&2; exit 1 ;;
 esac
-curl -fLSs "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-$target.tar.gz" -o "$work/uv.tar.gz"
+curl -fLSs --retry 4 --retry-delay 1 --retry-max-time 30 --max-time 30 "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-$target.tar.gz" -o "$work/uv.tar.gz"
 [[ "$(sha256sum "$work/uv.tar.gz" | cut -d ' ' -f 1)" == "$uv_hash" ]] || { echo 'Bootstrap checksum mismatch.' >&2; exit 1; }
 tar -xzf "$work/uv.tar.gz" -C "$work"
 uv="$work/uv-$target/uv"
@@ -233,6 +233,8 @@ if [[ -n "$previous" && "$previous" != "$release" ]]; then
   ln -s "$previous" "$work/previous"
   mv -Tf "$work/previous" "$prefix/previous"
 fi
+install -m 0600 -- "${BASH_SOURCE[0]}" "$work/update-preparer"
+mv -Tf -- "$work/update-preparer" "$prefix/.update-preparer.sh"
 ln -s "$release" "$work/current"
 mv -Tf "$work/current" "$prefix/current"
 touch "$prefix/.menagerie-installer"

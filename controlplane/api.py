@@ -50,7 +50,7 @@ from . import (
 from . import apply_ops as aops
 from . import queued_apply as qa
 from .app_update_install import UpdateError, UpdateInstaller
-from .app_update_routes import can_stage_update, create_update_install_router
+from .app_update_routes import can_update, create_update_install_router
 from .app_updates import AppUpdates, UpdatePreferences, _authorized_local
 from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
@@ -71,6 +71,8 @@ from .schema import (
 )
 from .slug import resolve_alias, slug
 from .store import Store, encode, identity, uid
+from .update_coordinator import CoordinatedUpdate
+from .update_supervisor import result as restart_result
 from .version import VERSION
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -233,7 +235,14 @@ def latest_request_throughput(store, deployment_id=None):
     return None
 
 
-def create_app(state=None, dashboard_address=None, gateway_port=8001):
+def create_app(
+    state=None,
+    dashboard_address=None,
+    gateway_port=8001,
+    *,
+    handoff=None,
+    boot_check=False,
+):
     store = Store(host.state_path(state))
     manager = Manager(store)
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
@@ -288,17 +297,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     app.state.manager, app.state.store = manager, store
     app.state.app_updates = updates
     app.state.update_installer = update_installer
-    staging_lan = (
-        dashboard_address
-        if os.environ.get("MENAGERIE_ALLOW_LAN_UPDATE_STAGING") == "1"
-        else None
+    coordinated_update = CoordinatedUpdate(
+        app, update_installer, store, manager, jobs, handoff
     )
     app.include_router(
         create_update_install_router(
-            update_installer,
+            coordinated_update,
             lambda: updates.snapshot(local=True),
             UpdateError,
-            staging_lan,
+            dashboard_address,
         )
     )
 
@@ -505,7 +512,23 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     },
                     411,
                 )
-        response = await call_next(request)
+        guarded = request.method not in {
+            "GET",
+            "HEAD",
+            "OPTIONS",
+        } or request.url.path.startswith("/v1/")
+        if guarded and (
+            coordinated_update.draining
+            or (boot_check and restart_result(store.root).get("state") == "restarting")
+        ):
+            return JSONResponse({"error": "Menagerie is restarting to update"}, 503)
+        if guarded:
+            coordinated_update.admitted += 1
+        try:
+            response = await call_next(request)
+        finally:
+            if guarded:
+                coordinated_update.admitted -= 1
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         if request.url.path.startswith("/api/"):
@@ -562,8 +585,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     def update_snapshot(request):
         result = updates.snapshot(local=_authorized_local(request))
         return result | {
-            "can_stage": result["installed"]["method"] == "managed-linux"
-            and can_stage_update(request, staging_lan)
+            "can_update": handoff is not None
+            and result["installed"]["method"] == "managed-linux"
+            and can_update(request, dashboard_address),
         }
 
     @app.get("/api/app-updates")
@@ -3190,6 +3214,11 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     @app.websocket("/v1/realtime")
     async def realtime(socket: WebSocket):
+        if coordinated_update.draining or (
+            boot_check and restart_result(store.root).get("state") == "restarting"
+        ):
+            await socket.close(code=1012, reason="Menagerie is restarting to update")
+            return
         # Starlette HTTP middleware does not run for WebSocket connections.
         # Keep this as loopback-only as the inference gateway is on the LAN.
         address = (socket.scope.get("server") or (None, None))[0]

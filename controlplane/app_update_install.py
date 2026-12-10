@@ -134,7 +134,12 @@ def _stage_root(state):
 
 
 def _lock(path):
-    if path.is_symlink() or (path.exists() and not _owner_only(path)):
+    if not path.exists() and not path.is_symlink():
+        try:
+            path.touch(mode=0o600, exist_ok=False)
+        except FileExistsError:
+            pass
+    if not _owner_only(path):
         raise UpdateError("The update lock is not owned by this installation.")
     return host.lock_file(path)
 
@@ -322,7 +327,7 @@ def _staged(root, version):
     release_order(version)
     candidate = root / version
     if not _owner_only(candidate, directory=True):
-        raise UpdateError("Stage this version in Settings → Updates first.")
+        raise UpdateError("Download and verify this version with Menagerie first.")
     for name, maximum in ((MANIFEST, 64 * 1024), (ATTESTATION, 1024 * 1024)):
         path = candidate / name
         if not _owner_only(path) or not 0 < path.stat().st_size <= maximum:
@@ -548,10 +553,15 @@ def _run(argv, *, env, timeout, capture=False):
 
 
 def _prepare(prefix, directory, state, version, bundle_digest):
+    # Use the preparer installed with the running app. Build the candidate
+    # only from the bundle already verified against the signed manifest.
+    preparer = prefix / ".update-preparer.sh"
+    if not _owner_only(preparer):
+        raise UpdateError("The managed installation has no trusted update preparer.")
     result = _run(
         [
             "bash",
-            str(directory / "install.sh"),
+            str(preparer),
             "--stage-only",
             "--version",
             version,

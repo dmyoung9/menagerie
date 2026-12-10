@@ -105,12 +105,6 @@ It allows trusted LAN peers to administer Menagerie, with **no login or TLS**.
 Inference routes remain loopback-only. Never port-forward it or expose it to
 untrusted peers. A service can use a reviewed `MENAGERIE_DASHBOARD_ADDRESS`
 override; remove the override and restart to return to loopback-only operation.
-Set `MENAGERIE_ALLOW_LAN_UPDATE_STAGING=1` on the daemon only on a LAN where
-you trust everyone who can reach the dashboard. It allows staging and cancellation
-from other devices on that LAN, not applying updates. It does not add a login or
-TLS, does not accept forwarded staging requests, and does not change signature
-verification. The default is to stage from localhost only.
-
 ## Upgrade and rollback
 
 1. Run `menagerie backup`. Keep the returned registry backup outside the state
@@ -169,31 +163,17 @@ backups. Review custom paths separately before removing anything.
 
 ## App updates
 
-Open **Settings → Updates** to see the version and the update method for this
-installation. Checking does not install anything. On a managed Linux install,
-you can download and verify a compatible update while Menagerie is running.
-This requires a GitHub CLI with artifact attestation support. Older releases
-without a signed manifest use the manual installer instead. Do not work around
-failed verification by supplying a token or disabling security checks.
+Open **Settings → Updates**. Checking does not install anything. On a managed
+Linux install, select **Update** to verify the release, wait for active requests
+and downloads, and restart Menagerie. The same button works over the configured
+private LAN or on the host. There is no second step.
 
-When the update is ready, let requests and downloads finish. Stop the app in
-its terminal, or stop its user service if you use one. Apply the exact version
-shown in Settings from the current installation:
+Menagerie keeps the same state directory, retains the previous application and
+makes a registry backup. If the new app cannot start correctly, Menagerie restores
+the previous version. This requires a managed launcher and a GitHub CLI with
+artifact attestation support. If the dashboard cannot offer the update, use the
+official installer. Never discard the state directory or model cache to update.
 
-```sh
-menagerie app-update apply --version VERSION --confirm
-```
-
-If this instance uses a custom state directory, pass the same `--state` when
-applying and restarting. The updater keeps the old app and a registry backup.
-It blocks incompatible state instead of migrating it. Restart Menagerie the
-way you normally start it; applying an update does not start it or enable a
-service. If you need to restore the previous compatible version, stop the app
-before running `menagerie app-update rollback --confirm`. Never discard the
-state directory or model cache as part of an upgrade.
-
-On Windows, use the setup executable from the matching release and keep
-existing data. On Docker, Compose, Unraid, or an externally managed install,
-follow the update instructions for that installation. Menagerie does not
-replace containers, launch Windows setup, or update a server from another
-device.
+On Windows, use the setup executable from the matching release and keep existing
+data. For Docker, Compose, Unraid or another externally managed installation,
+update through the tool you used to install it.
