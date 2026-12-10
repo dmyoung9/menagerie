@@ -519,7 +519,11 @@ def create_app(
         } or request.url.path.startswith("/v1/")
         if guarded and (
             coordinated_update.draining
-            or (boot_check and restart_result(store.root).get("state") == "restarting")
+            or (
+                boot_check
+                and request.url.path != "/api/daemon/shutdown"
+                and restart_result(store.root).get("state") == "restarting"
+            )
         ):
             return JSONResponse({"error": "Menagerie is restarting to update"}, 503)
         if guarded:
@@ -586,7 +590,13 @@ def create_app(
         result = updates.snapshot(local=_authorized_local(request))
         return result | {
             "can_update": handoff is not None
-            and result["installed"]["method"] == "managed-linux"
+            and (
+                result["installed"]["method"] == "managed-linux"
+                or (
+                    result["installed"]["method"] == "native-windows"
+                    and getattr(handoff, "supports_update", lambda: False)()
+                )
+            )
             and can_update(request, dashboard_address),
         }
 

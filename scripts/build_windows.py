@@ -49,6 +49,8 @@ def main():
         check=True,
     )
     payload = work / "payload/Menagerie"
+    helper = work / "payload/menagerie-update-helper.exe"
+    shutil.copy2(helper, payload / helper.name)
     bundle_verifier(payload)
     shutil.copyfile(root / "LICENSE", payload / "LICENSE.txt")
     python_license = Path(sys.base_prefix) / "LICENSE.txt"

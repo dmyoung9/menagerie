@@ -53,10 +53,14 @@ def inspect_payload(root):
             text_check(path.read_text(encoding="utf-8", errors="replace"))
         if path.suffix in {".zip", ".whl"}:
             findings.update(inspect_archive(path))
-    for name in ("Menagerie.exe", "menagerie-cli.exe"):
+    for name in ("Menagerie.exe", "menagerie-cli.exe", "menagerie-update-helper.exe"):
         archive = CArchiveReader(str(root / name))
         for entry, metadata in archive.toc.items():
-            if metadata[-1] == "s" and entry in {"launcher_entry", "cli_entry"}:
+            if metadata[-1] == "s" and entry in {
+                "launcher_entry",
+                "cli_entry",
+                "updater_entry",
+            }:
                 code_check(marshal.loads(archive.extract(entry)))
             elif metadata[-1] == "z":
                 pyz = archive.open_embedded_archive(entry)

@@ -126,10 +126,16 @@ def managed_prefix():
     return prefix
 
 
+def _safe_update_path(path, *, directory=False):
+    if sys.platform == "win32":
+        return _windows_plain_path(path, directory=directory)
+    return _owner_only(path, directory=directory)
+
+
 def _stage_root(state):
     directory = state / "app-updates"
     directory.mkdir(mode=0o700, exist_ok=True)
-    if directory.is_symlink() or not _owner_only(directory, directory=True):
+    if not _safe_update_path(directory, directory=True):
         raise UpdateError("App update storage is not in a user-owned directory.")
     return directory
 
@@ -140,7 +146,7 @@ def _lock(path):
             path.touch(mode=0o600, exist_ok=False)
         except FileExistsError:
             pass
-    if not _owner_only(path):
+    if not _safe_update_path(path):
         raise UpdateError("The update lock is not owned by this installation.")
     return host.lock_file(path)
 
@@ -485,17 +491,25 @@ class UpdateInstaller:
         return dict(self.data)
 
     async def start(self, version, *, approved_release, install_method):
-        if install_method != "managed-linux":
+        windows = install_method == "native-windows"
+        if not windows and install_method != "managed-linux":
             raise UpdateError(
                 "Use your platform's official installer or package manager."
             )
         if version != approved_release:
             raise UpdateError("Check for updates and review this version first.")
         require_upgrade(version)
-        managed_prefix()
+        verifier = None
+        if windows:
+            from .windows_update import installed_root, validate_state
+
+            validate_state(installed_root(), self.root)
+            verifier = _windows_verifier()
+        else:
+            managed_prefix()
         if self.task is not None and not self.task.done():
             raise UpdateError("An update is already being staged.")
-        if not shutil.which("gh"):
+        if not windows and not shutil.which("gh"):
             raise UpdateError(
                 "Install a current GitHub CLI to verify release provenance."
             )
@@ -511,7 +525,9 @@ class UpdateInstaller:
             bytes_total=None,
             message=None,
         )
-        self.task = asyncio.create_task(self._stage(root, version))
+        self.task = asyncio.create_task(
+            self._stage(root, version, install_method, verifier)
+        )
         self.task.add_done_callback(lambda _: lock.close())
         return self.snapshot()
 
@@ -534,23 +550,28 @@ class UpdateInstaller:
         if count is not None:
             self.data.update(bytes_received=count, bytes_total=total)
 
-    async def _stage(self, root, version):
+    async def _stage(self, root, version, install_method, verifier):
         try:
             async with asyncio.timeout(420):
                 with tempfile.TemporaryDirectory(prefix=".staging-", dir=root) as work:
                     directory = Path(work)
                     await _download_release(
-                        directory, version, "managed-linux", progress=self._progress
+                        directory,
+                        version,
+                        install_method,
+                        verifier=verifier,
+                        progress=self._progress,
                     )
                     staged = root / version
                     if staged.exists() or staged.is_symlink():
-                        if not _owner_only(staged, directory=True):
+                        if not _safe_update_path(staged, directory=True):
                             raise UpdateError(
                                 "Existing staged update storage is invalid."
                             )
                         shutil.rmtree(staged)
                     directory.rename(staged)
-                    _write_ready(root, version)
+                    if install_method == "managed-linux":
+                        _write_ready(root, version)
             self.data.update(state="ready", message=None)
         except asyncio.CancelledError:
             self.data.update(
