@@ -5,7 +5,7 @@ umask 077
 
 prefix="${XDG_DATA_HOME:-$HOME/.local/share}/menagerie/app"
 bin_dir="$HOME/.local/bin"
-version=3.1.0
+version=3.5.0-beta7
 bundle='' wheel='' constraints=''
 service=ask plugin=ask open=ask
 unattended=false rollback=false stage_only=false expected_bundle_sha256=''
@@ -15,7 +15,7 @@ Usage: bash install.sh [options]
   --bundle PATH         Install a local release bundle with adjacent SHA256SUMS
   --wheel PATH          Install a locally built wheel (before publication)
   --constraints PATH    Use release dependency constraints
-  --version VERSION     Release version (default: 3.1.0)
+  --version VERSION     Release version (default: 3.5.0-beta7)
   --prefix PATH         Application directory
   --bin-dir PATH        CLI launcher directory
   --service | --no-service   Enable/start the systemd user service

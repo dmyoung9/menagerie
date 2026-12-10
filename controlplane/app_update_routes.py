@@ -105,8 +105,17 @@ def create_update_install_router(
             or not isinstance(latest.get("asset"), dict)
         ):
             raise HTTPException(409, "Check for an available update first")
-        if method != "managed-linux":
+        if method not in {"managed-linux", "native-windows"}:
             raise HTTPException(409, "This installation is managed outside Menagerie")
+        if (
+            method == "native-windows"
+            and not getattr(
+                getattr(updater, "handoff", None), "supports_update", lambda: False
+            )()
+        ):
+            raise HTTPException(
+                409, "Use the official Windows installer for this installation"
+            )
         try:
             await updater.begin(
                 body.version, approved_release=latest["version"], install_method=method

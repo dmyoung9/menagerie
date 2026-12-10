@@ -61,8 +61,8 @@ export function AppUpdateInstall({
     )
       ? releaseUrl
       : null;
-  if (method === 'managed-linux' && canUpdate)
-    return <LinuxUpdateInstall target={target} />;
+  if ((method === 'managed-linux' || method === 'native-windows') && canUpdate)
+    return <ManagedUpdateInstall target={target} />;
   if (!target) return null;
   const guidance = {
     'managed-linux':
@@ -96,7 +96,7 @@ export function AppUpdateInstall({
   );
 }
 
-function LinuxUpdateInstall({ target }: { target: string | null }) {
+function ManagedUpdateInstall({ target }: { target: string | null }) {
   const [update, setUpdate] = useState<InstallProgress | null>(null);
   const [error, setError] = useState('');
   const [action, setAction] = useState<'start' | 'cancel' | null>(null);
@@ -119,25 +119,6 @@ function LinuxUpdateInstall({ target }: { target: string | null }) {
         if (!active) return;
         if (busy) {
           setError('');
-          try {
-            const status = (await api(
-              '/api/status',
-              undefined,
-              controller.signal,
-            )) as { version?: string };
-            if (active && target && status.version === target) {
-              setUpdate({
-                state: 'complete',
-                version: target,
-                bytes_received: 0,
-                bytes_total: null,
-                message: null,
-              });
-              return;
-            }
-          } catch {
-            // The daemon may be between versions.
-          }
           if (active) timer = setTimeout(() => void refresh(), 1500);
         } else setError(message(e));
       }
