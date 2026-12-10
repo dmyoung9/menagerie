@@ -161,3 +161,34 @@ backups. Review custom paths separately before removing anything.
 - **Client model missing:** check enabled aliases and declared capabilities, then
   reload the client integration. See [OpenCode setup](opencode.md).
 - **Port changed:** pass `--port` to CLI commands and update client gateway settings.
+
+## App updates
+
+Open **Settings → Updates** to see the version and the update method for this
+installation. Checking does not install anything. On a managed Linux install,
+you can download and verify a compatible update while Menagerie is running.
+This requires a GitHub CLI with artifact attestation support. Older releases
+without a signed manifest use the manual installer instead. Do not work around
+failed verification by supplying a token or disabling security checks.
+
+When the update is ready, let requests and downloads finish. Stop the app in
+its terminal, or stop its user service if you use one. Apply the exact version
+shown in Settings from the current installation:
+
+```sh
+menagerie app-update apply --version VERSION --confirm
+```
+
+If this instance uses a custom state directory, pass the same `--state` when
+applying and restarting. The updater keeps the old app and a registry backup.
+It blocks incompatible state instead of migrating it. Restart Menagerie the
+way you normally start it; applying an update does not start it or enable a
+service. If you need to restore the previous compatible version, stop the app
+before running `menagerie app-update rollback --confirm`. Never discard the
+state directory or model cache as part of an upgrade.
+
+On Windows, use the setup executable from the matching release and keep
+existing data. On Docker, Compose, Unraid, or an externally managed install,
+follow the update instructions for that installation. Menagerie does not
+replace containers, launch Windows setup, or update a server from another
+device.
