@@ -367,6 +367,32 @@ def check(installer, worker, baseline=None):
                 b"usage:"
                 in execute([app / "menagerie-update-helper.exe", "--help"]).stdout
             )
+            # Exercise the actual Windows directory swap and Inno setup, then
+            # force a probe failure inside this disposable native smoke test.
+            # The public dashboard and signer are not bypassed in shipped code.
+            from controlplane.app_update_install import UpdateError
+            from controlplane.windows_update import recovery_paths, replace_application
+
+            execute(launch("stop"))
+            before_rollback = (app / "Menagerie.exe").stat().st_ino
+
+            def reject_candidate():
+                assert (app / "Menagerie.exe").is_file()
+                raise UpdateError("Deliberate native smoke-test health failure")
+
+            assert not replace_application(
+                app, lambda: install(installer), reject_candidate, lambda: True
+            )
+            _, rejected = recovery_paths(app)
+            assert (rejected / "Menagerie.exe").is_file()
+            assert (app / "Menagerie.exe").stat().st_ino == before_rollback
+            execute(launch())
+            recovered = request("/api/status")
+            assert recovered["settings"]["retention_days"] == 13
+            assert any(d["id"] == ident for d in recovered["deployments"])
+            assert registry.stat().st_ino == registry_identity
+            assert hashlib.sha256(model.read_bytes()).hexdigest() == before
+            assert request("/health", target=gateway)["ok"]
             execute(
                 [app / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
             )
