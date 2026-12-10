@@ -216,8 +216,8 @@ export function AppUpdates({
                   Release notes
                 </a>
               )}
-              {action?.(data)}
             </div>
+            {action?.(data)}
           </>
         )}
         {(error || data?.error) && (

@@ -49,6 +49,8 @@ from . import (
 )
 from . import apply_ops as aops
 from . import queued_apply as qa
+from .app_update_install import UpdateError, UpdateInstaller
+from .app_update_routes import create_update_install_router
 from .app_updates import AppUpdates, UpdatePreferences, _authorized_local
 from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
@@ -237,6 +239,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
     jobs = Jobs(manager)
     updates = AppUpdates(store.root)
+    update_installer = UpdateInstaller(store.root)
     csrf = secrets.token_urlsafe(32)
     picker_lock = asyncio.Lock()
     runtime_schema_tasks = {}
@@ -272,6 +275,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             updates.start()
             yield
         finally:
+            await update_installer.close()
             await updates.close()
             for task in runtime_schema_tasks.values():
                 task.cancel()
@@ -283,6 +287,12 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
     app.state.app_updates = updates
+    app.state.update_installer = update_installer
+    app.include_router(
+        create_update_install_router(
+            update_installer, lambda: updates.snapshot(local=True), UpdateError
+        )
+    )
 
     reads = DashboardReads()
 
