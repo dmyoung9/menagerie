@@ -84,9 +84,14 @@ class CoordinatedUpdate:
                         break
                     await asyncio.sleep(0.25)
             record(self.store.root, "restarting", version)
-            self.handoff.sendall(
-                json.dumps({"version": version, "identity": saved_identity}).encode()
-            )
+            if hasattr(self.handoff, "send_native"):
+                await self.handoff.send_native(version, saved_identity)
+            else:
+                self.handoff.sendall(
+                    json.dumps(
+                        {"version": version, "identity": saved_identity}
+                    ).encode()
+                )
             self.manager.stopping = True
             self.app.state.request_shutdown()
         except (OSError, TimeoutError, UpdateError, sqlite3.Error) as error:
