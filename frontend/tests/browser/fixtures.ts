@@ -18,6 +18,8 @@ export type Fixture = {
     Pick<Registry, 'models' | 'runtimes' | 'deployments' | 'jobs'>
   >;
   host: HostSnapshot & { ts: number; gpus: GpuSnapshot[] };
+  appUpdate?: AppStatus['app_update'];
+  appUpdateRelease?: AppStatus['app_update_release'];
   latestThroughput?: AppStatus['latest_request_throughput'];
   currentThroughput?: AppStatus['current_request_throughput'];
   modelThroughput?: AppStatus['model_request_throughput'];
@@ -285,6 +287,8 @@ export const test = base.extend<{ fixture: Fixture }>({
           return send({
             csrf_token: 'fixture-token',
             version: '2.0.0',
+            app_update: fixture.appUpdate,
+            app_update_release: fixture.appUpdateRelease,
             queue: 0,
             gateway: '/v1',
             gateway_url: 'http://127.0.0.1:8001/v1',
