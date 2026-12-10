@@ -1,6 +1,7 @@
-"""Browser boundary for local-only update staging; this never activates code."""
+"""Browser boundary for explicitly trusted update staging; this never activates code."""
 
 from collections.abc import Callable
+from ipaddress import IPv4Address, IPv4Network
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -9,6 +10,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 _LOCAL_HOSTS = {"127.0.0.1", "::1"}
 _BROWSER_HOSTS = _LOCAL_HOSTS | {"localhost"}
+_PRIVATE_LAN = tuple(
+    map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+)
+
+
+def _private_lan(host):
+    try:
+        address = IPv4Address(host)
+    except (TypeError, ValueError):
+        return False
+    return any(address in network for network in _PRIVATE_LAN)
 
 
 class UpdateInstallerApi(Protocol):
@@ -21,35 +33,45 @@ class UpdateInstallerApi(Protocol):
     async def cancel(self) -> object: ...
 
 
-def require_local_install(request: Request) -> None:
-    """Do not let an unauthenticated LAN dashboard invoke local staging."""
+def can_stage_update(request: Request, trusted_lan_address: str | None = None) -> bool:
+    """Allow direct loopback or an explicitly trusted private LAN listener."""
     listener, port = request.scope.get("server") or (None, None)
     peer = request.client
     try:
         origin = urlsplit(request.headers.get("origin", ""))
         hostname, url_port = request.url.hostname, request.url.port
     except ValueError:
-        raise HTTPException(
-            403, "Update staging requires the local dashboard"
-        ) from None
-    host = request.headers.get("host")
-    if (
-        listener not in _LOCAL_HOSTS
-        or not peer
-        or peer.host not in _LOCAL_HOSTS
-        or hostname not in _BROWSER_HOSTS
-        or (url_port or 80) != port
-        or request.url.scheme != "http"
-        or any(
+        return False
+    local = (
+        listener in _LOCAL_HOSTS
+        and peer
+        and peer.host in _LOCAL_HOSTS
+        and hostname in _BROWSER_HOSTS
+    )
+    lan = (
+        trusted_lan_address
+        and listener == hostname == trusted_lan_address
+        and _private_lan(listener)
+        and peer
+        and _private_lan(peer.host)
+    )
+    return bool(
+        (local or lan)
+        and (url_port or 80) == port
+        and request.url.scheme == "http"
+        and not any(
             header.startswith("x-forwarded-") or header == "forwarded"
             for header in request.headers
         )
-        or (
-            request.method != "GET"
-            and (origin.scheme != "http" or origin.netloc != host or origin.path)
+        and (
+            request.method == "GET"
+            or (
+                origin.scheme == "http"
+                and origin.netloc == request.headers.get("host")
+                and not (origin.path or origin.query or origin.fragment)
+            )
         )
-    ):
-        raise HTTPException(403, "Update staging requires the local dashboard")
+    )
 
 
 class StageRequest(BaseModel):
@@ -64,18 +86,23 @@ def create_update_install_router(
     installer: UpdateInstallerApi,
     release_snapshot: Callable[[], dict],
     update_error: type[Exception],
+    trusted_lan_address: str | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/app-updates/install")
 
+    def require_allowed(request: Request) -> None:
+        if not can_stage_update(request, trusted_lan_address):
+            raise HTTPException(403, "Update staging requires a trusted dashboard")
+
     @router.get("")
     async def staging_status(request: Request, response: Response) -> dict:
-        require_local_install(request)
+        require_allowed(request)
         response.headers["Cache-Control"] = "no-store"
         return installer.snapshot()
 
     @router.post("/stage")
     async def stage(request: Request, body: StageRequest) -> dict:
-        require_local_install(request)
+        require_allowed(request)
         data = release_snapshot()
         latest = data.get("latest")
         method = data.get("installed", {}).get("method")
@@ -99,7 +126,7 @@ def create_update_install_router(
 
     @router.post("/cancel")
     async def cancel(request: Request) -> dict:
-        require_local_install(request)
+        require_allowed(request)
         try:
             await installer.cancel()
         except update_error as error:

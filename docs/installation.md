@@ -105,6 +105,11 @@ It allows trusted LAN peers to administer Menagerie, with **no login or TLS**.
 Inference routes remain loopback-only. Never port-forward it or expose it to
 untrusted peers. A service can use a reviewed `MENAGERIE_DASHBOARD_ADDRESS`
 override; remove the override and restart to return to loopback-only operation.
+Set `MENAGERIE_ALLOW_LAN_UPDATE_STAGING=1` on the daemon only on a LAN where
+you trust everyone who can reach the dashboard. It allows staging and cancellation
+from other devices on that LAN, not applying updates. It does not add a login or
+TLS, does not accept forwarded staging requests, and does not change signature
+verification. The default is to stage from localhost only.
 
 ## Upgrade and rollback
 

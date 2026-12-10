@@ -50,7 +50,7 @@ from . import (
 from . import apply_ops as aops
 from . import queued_apply as qa
 from .app_update_install import UpdateError, UpdateInstaller
-from .app_update_routes import create_update_install_router
+from .app_update_routes import can_stage_update, create_update_install_router
 from .app_updates import AppUpdates, UpdatePreferences, _authorized_local
 from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
@@ -288,9 +288,17 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
     app.state.manager, app.state.store = manager, store
     app.state.app_updates = updates
     app.state.update_installer = update_installer
+    staging_lan = (
+        dashboard_address
+        if os.environ.get("MENAGERIE_ALLOW_LAN_UPDATE_STAGING") == "1"
+        else None
+    )
     app.include_router(
         create_update_install_router(
-            update_installer, lambda: updates.snapshot(local=True), UpdateError
+            update_installer,
+            lambda: updates.snapshot(local=True),
+            UpdateError,
+            staging_lan,
         )
     )
 
@@ -551,14 +559,21 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             serving_rows(units, settings, totals),
         )
 
+    def update_snapshot(request):
+        result = updates.snapshot(local=_authorized_local(request))
+        return result | {
+            "can_stage": result["installed"]["method"] == "managed-linux"
+            and can_stage_update(request, staging_lan)
+        }
+
     @app.get("/api/app-updates")
     async def app_updates(request: Request):
-        return updates.snapshot(local=_authorized_local(request))
+        return update_snapshot(request)
 
     @app.post("/api/app-updates/check")
     async def check_app_updates(request: Request):
         updates.request_check()
-        return updates.snapshot(local=_authorized_local(request))
+        return update_snapshot(request)
 
     @app.post("/api/app-updates/preferences")
     async def app_update_preferences(request: Request, preferences: UpdatePreferences):
@@ -566,7 +581,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             await updates.set_preferences(preferences)
         except OSError:
             raise HTTPException(503, "Could not save update preferences") from None
-        return updates.snapshot(local=_authorized_local(request))
+        return update_snapshot(request)
 
     @app.get("/api/status")
     async def status(response: Response):

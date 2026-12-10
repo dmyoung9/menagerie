@@ -104,3 +104,36 @@ async def test_nonlocal_forwarded_and_cross_origin_staging_is_refused(
         )
     assert result.status_code == 403
     assert not stager.calls
+
+
+@pytest.mark.parametrize(
+    "opt_in,peer,headers,expected",
+    [
+        (True, "192.168.50.10", {}, 200),
+        (False, "192.168.50.10", {}, 403),
+        (True, "203.0.113.10", {}, 403),
+        (True, "192.168.50.10", {"Forwarded": "proto=https"}, 403),
+        (True, "192.168.50.10", {"Origin": "http://192.168.50.2:8018"}, 403),
+        (True, "192.168.50.10", {"Host": "localhost:8017"}, 403),
+    ],
+)
+async def test_trusted_lan_staging_is_explicit(
+    staging, opt_in, peer, headers, expected
+):
+    _, stager, official = staging
+    app = FastAPI()
+    origin = "http://192.168.50.2:8017"
+    app.include_router(
+        create_update_install_router(
+            stager, lambda: official, Refused, "192.168.50.2" if opt_in else None
+        )
+    )
+    transport = httpx.ASGITransport(app=app, client=(peer, 1444))
+    async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
+        result = await client.post(
+            PATH + "/stage",
+            headers={"Origin": origin} | headers,
+            json={"version": VERSION},
+        )
+    assert result.status_code == expected
+    assert bool(stager.calls) == (expected == 200)

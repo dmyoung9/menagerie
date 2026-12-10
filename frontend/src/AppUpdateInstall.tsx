@@ -34,21 +34,13 @@ const snapshot = d.object<InstallProgress>({
 type Props = {
   method: 'managed-linux' | 'native-windows' | 'container' | 'unmanaged';
   target: string | null;
-  local: boolean;
+  canStage: boolean;
   releaseUrl?: string | null;
 };
 const isBusy = (value: InstallProgress | null) =>
   value?.state === 'downloading' || value?.state === 'verifying';
 
-function directLocalDashboard() {
-  const url = window.location;
-  return (
-    url.protocol === 'http:' &&
-    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  );
-}
-
-export function AppUpdateInstall({ method, target, releaseUrl, local }: Props) {
+export function AppUpdateInstall({ method, target, releaseUrl, canStage }: Props) {
   const officialRelease =
     typeof releaseUrl === 'string' &&
     /^https:\/\/github\.com\/dmyoung9\/menagerie\/releases\/tag\/v[0-9]+\.[0-9]+\.[0-9]+(?:-beta[1-9][0-9]*)?$/.test(
@@ -56,12 +48,12 @@ export function AppUpdateInstall({ method, target, releaseUrl, local }: Props) {
     )
       ? releaseUrl
       : null;
-  if (method === 'managed-linux' && local && directLocalDashboard())
+  if (method === 'managed-linux' && canStage)
     return <LinuxUpdateInstall target={target} />;
   if (!target) return null;
   const guidance = {
     'managed-linux':
-      'Open the local dashboard on the machine running Menagerie to stage an update. This dashboard can only show release information.',
+      'This dashboard can only show release information. Use localhost or ask your administrator to allow staging on the trusted LAN.',
     'native-windows':
       'Download the Windows setup from the official release. Run it on the Windows computer, in the same account, over the existing installation. Menagerie does not run it or dismiss Windows prompts for you.',
     container:

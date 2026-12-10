@@ -1396,7 +1396,7 @@ export function SettingsPage({
           action={(data) => (
             <AppUpdateInstall
               method={data.installed.method}
-              local={data.installed.scope === 'local'}
+              canStage={data.can_stage ?? data.installed.scope === 'local'}
               target={
                 data.status === 'update_available' && !data.checking
                   ? (data.latest?.version ?? null)
