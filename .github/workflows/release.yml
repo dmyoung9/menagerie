@@ -28,8 +28,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Require a tag from main
-        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Verify the tag's source branch
+        run: |
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta[1-9][0-9]*$ ]]; then
+            test "$GITHUB_SHA" = "$(git rev-parse "origin/release/${GITHUB_REF_NAME#v}")"
+            git merge-base --is-ancestor "$(git rev-parse "$GITHUB_SHA^")" origin/develop
+          else
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: menagerie-python-3.12
@@ -43,9 +49,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python - <<'PY'
-          import json, os, subprocess, tomllib, urllib.error, urllib.request
-          version=tomllib.load(open('pyproject.toml','rb'))['project']['version']
-          assert os.environ['GITHUB_REF_NAME']=='v'+version, 'Tag/version mismatch'
+          import json, os, subprocess, urllib.error, urllib.request
+          from pathlib import Path
+          from scripts.prepare_release import python_package_version, validate_version
+          version=validate_version(Path.cwd(), os.environ['GITHUB_REF_NAME'])
+          beta='-beta' in version
           def api(path):
               request=urllib.request.Request('https://api.github.com/'+path,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'})
               try:
@@ -64,14 +72,15 @@ jobs:
               pieces=tag.removeprefix('v').split('.')
               assert len(pieces)==3 and all(piece.isascii() and piece.isdecimal() for piece in pieces), 'Latest release is not a stable version; review manually'
               return tuple(map(int,pieces))
-          assert not latest or stable(latest['tag_name']) < stable('v'+version), 'Refusing to move latest to an older release'
+          if not beta:
+              assert not latest or stable(latest['tag_name']) < stable('v'+version), 'Refusing to move latest to an older release'
           package=api(package_path)
           if package:
               assert not (repo['private'] and package['visibility']=='public'), 'Refusing to publish private-repository artifacts into a public package'
               tags=subprocess.check_output(['gh','api',package_path+'/versions?per_page=100','--paginate','--jq','.[] | .metadata.container.tags[]'],text=True).splitlines()
               assert version not in tags, 'Image version already exists; refusing to overwrite it'
           with open(os.environ['GITHUB_ENV'],'a') as output:
-              output.write('VERSION='+version+'\nIMAGE=ghcr.io/'+os.environ['GITHUB_REPOSITORY'].lower()+'\nPACKAGE_API='+package_path+'\n')
+              output.write('VERSION='+version+'\nPACKAGE_VERSION='+python_package_version(version)+'\nBETA='+str(beta).lower()+'\nPREVIOUS_LATEST='+(latest['tag_name'] if latest else '')+'\nIMAGE=ghcr.io/'+os.environ['GITHUB_REPOSITORY'].lower()+'\nPACKAGE_API='+package_path+'\n')
           PY
       - name: Verify release notes and assets before pushing
         run: |
@@ -92,6 +101,7 @@ jobs:
           push: true
           build-args: |
             VERSION=${{ env.VERSION }}
+            PACKAGE_VERSION=${{ env.PACKAGE_VERSION }}
             REVISION=${{ github.sha }}
           tags: ${{ env.IMAGE }}:${{ env.VERSION }}
       - name: Check the exact versioned container
@@ -123,10 +133,6 @@ jobs:
           notes="${RUNNER_TEMP}/release-notes.md"
           test -s "$ATTESTATION_BUNDLE"
           cp -- "$ATTESTATION_BUNDLE" "$staging/SHA256SUMS.sigstore.json"
-          gh attestation verify "$staging/SHA256SUMS" --repo "$GITHUB_REPOSITORY" \
-            --bundle "$staging/SHA256SUMS.sigstore.json" --source-ref "$GITHUB_REF" \
-            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
-            --deny-self-hosted-runners
           {
             echo '## Install Menagerie'
             echo
@@ -138,15 +144,36 @@ jobs:
             echo
             cat "docs/releases/$VERSION.md"
           } > "$notes"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Menagerie $GITHUB_REF_NAME" --notes-file "$notes" "$staging"/*
+          release_flags=()
+          if [ "$BETA" = true ]; then
+            release_flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft "${release_flags[@]}" --title "Menagerie $GITHUB_REF_NAME" --notes-file "$notes" "$staging"/*
           test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
           mkdir "$readback"
           gh release download "$GITHUB_REF_NAME" --pattern '*' --dir "$readback"
           diff --brief --recursive "$staging" "$readback"
           (cd "$readback" && sha256sum --strict --check SHA256SUMS)
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$GITHUB_REF_NAME"
-      - name: Promote latest only after GitHub release publication
+          repository_id="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.id')"
+          attested_repository_id="$(gh attestation verify "$readback/SHA256SUMS" \
+            --repo "$GITHUB_REPOSITORY" --bundle "$readback/SHA256SUMS.sigstore.json" \
+            --source-ref "$GITHUB_REF" \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --deny-self-hosted-runners --format json \
+            --jq '.[].verificationResult.signature.certificate.sourceRepositoryIdentifier' | sort -u)"
+          test "$attested_repository_id" = "$repository_id"
+          if [ "$BETA" = true ]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --latest=false
+            test "$(gh release view "$GITHUB_REF_NAME" --json isPrerelease,isDraft --jq '.isPrerelease and (.isDraft | not)')" = true
+            if [ -n "$PREVIOUS_LATEST" ]; then
+              test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$PREVIOUS_LATEST"
+            fi
+          else
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$GITHUB_REF_NAME"
+          fi
+      - name: Promote latest only after stable GitHub release publication
+        if: env.BETA == 'false'
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |

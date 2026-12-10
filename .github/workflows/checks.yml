@@ -93,7 +93,8 @@ jobs:
       - name: Build container from inspected artifacts
         run: |
           version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
-          docker build --build-arg VERSION="$version" --build-arg REVISION="$GITHUB_SHA" -f deploy/Dockerfile -t menagerie-check .
+          package_version="$(python -c 'import sys; from scripts.prepare_release import python_package_version; print(python_package_version(sys.argv[1]))' "$version")"
+          docker build --build-arg VERSION="$version" --build-arg PACKAGE_VERSION="$package_version" --build-arg REVISION="$GITHUB_SHA" -f deploy/Dockerfile -t menagerie-check .
       - run: python -m scripts.check_container menagerie-check --user 99:100
   windows:
     runs-on: windows-2022
@@ -109,7 +110,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: uv sync --locked --no-install-project --group windows-build
       - name: Native host and fake-subprocess checks
-        run: uv run --no-sync python -m pytest -q tests/test_host.py tests/test_windows_engines.py tests/test_windows_launcher.py tests/test_uninstall.py
+        run: uv run --no-sync python -m pytest -q tests/test_host.py tests/test_windows_engines.py tests/test_windows_launcher.py tests/test_uninstall.py tests/test_download_worker.py
       - run: uv build
       - name: Inspect wheel and corresponding source
         shell: pwsh
