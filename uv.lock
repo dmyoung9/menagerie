@@ -256,7 +256,7 @@ wheels = [
 
 [[package]]
 name = "menagerie"
-version = "3.1.0"
+version = "3.5.0b5"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

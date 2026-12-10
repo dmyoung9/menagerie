@@ -13,10 +13,27 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
+def python_package_version(version: str) -> str:
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:-beta([1-9][0-9]*))?", version)
+    if match is None:
+        raise ValueError("Invalid release version (expected X.Y.Z or X.Y.Z-betaN)")
+    base, beta_number = match.groups()
+    return f"{base}b{beta_number}" if beta_number else base
+
+
+def validate_installed_version(version: str, installed_version: str):
+    # Hatch can preserve the display version in METADATA even when the wheel
+    # filename and dist-info directory use the normalized PEP 440 version.
+    package_version = python_package_version(version)
+    if installed_version not in {version, package_version}:
+        raise RuntimeError(
+            "Installed wheel does not match the requested installer version"
+        )
+
+
 def validate_version(root: Path, tag: str | None = None) -> str:
     version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError("Release version must be MAJOR.MINOR.PATCH")
+    python_package_version(version)
     if tag is not None and tag != "v" + version:
         raise ValueError("Tag does not match project version")
     for directory in ("frontend", "plugins/opencode"):
@@ -67,7 +84,7 @@ def publication_inputs(directory: Path, version: str) -> list[Path]:
         directory / f"menagerie-{version}-linux.tar.gz",
         directory / "windows" / f"menagerie-{version}-windows-x64-setup.exe",
         directory / "menagerie-unraid.xml",
-        directory / f"menagerie-{version}.tar.gz",
+        directory / f"menagerie-{python_package_version(version)}.tar.gz",
     ]
     if not all(asset.is_file() and asset.stat().st_size for asset in assets):
         raise ValueError("One or more required release assets are missing or empty")
@@ -100,8 +117,8 @@ def checksum_line(asset: Path) -> str:
 
 def prepare(root: Path, directory: Path, tag: str | None = None):
     version = validate_version(root, tag)
-    wheel = directory / f"menagerie-{version}-py3-none-any.whl"
-    source = directory / f"menagerie-{version}.tar.gz"
+    wheel = directory / f"menagerie-{python_package_version(version)}-py3-none-any.whl"
+    source = directory / f"menagerie-{python_package_version(version)}.tar.gz"
     if not wheel.is_file() or not source.is_file():
         raise ValueError("Build matching wheel and source distribution first")
     requirements = directory / f"menagerie-{version}-requirements.txt"
