@@ -386,14 +386,17 @@ function TimelineRow({
             {entry.title}
           </h3>
           <span className="ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-            <time dateTime={new Date(entry.ts * 1000).toISOString()}>
-              {shortTime.format(entry.ts * 1000)}
-            </time>
             {summary && (
               <Badge variant="ghost" className={resultColors[outcome]}>
                 {summary}
               </Badge>
             )}
+            <time
+              className="whitespace-nowrap"
+              dateTime={new Date(entry.ts * 1000).toISOString()}
+            >
+              {shortTime.format(entry.ts * 1000)}
+            </time>
           </span>
         </div>
         {active && entry.job ? (

@@ -131,6 +131,25 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   expect((await ready.boundingBox())!.y).toBeGreaterThan(
     (await starting.boundingBox())!.y,
   );
+  const completed = steps.locator('xpath=ancestor::*[@data-event-row]');
+  const failed = today
+    .locator('[data-event-row]')
+    .filter({ hasText: 'Download fixture/model' });
+  const headerTime = completed.locator('time').first();
+  const chip = completed.getByText('Done', { exact: true });
+  const right = async (locator: typeof headerTime) => {
+    const { x, width } = (await locator.boundingBox())!;
+    return x + width;
+  };
+  expect(await right(chip)).toBeLessThan((await headerTime.boundingBox())!.x);
+  expect(
+    Math.abs(
+      (await right(headerTime)) - (await right(failed.locator('time').first())),
+    ),
+  ).toBeLessThan(1);
+  expect(
+    Math.abs((await right(headerTime)) - (await right(times.nth(0)))),
+  ).toBeLessThan(1);
   for (const label of ['Deployment', 'Logs']) {
     const action = timeline.getByRole('link', { name: label, exact: true });
     await expect(action).toHaveAttribute('title', label);
