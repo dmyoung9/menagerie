@@ -56,6 +56,9 @@ test('groups correlated lifecycle steps and job result without merging concurren
   assert.equal(result.length, 2);
   assert.equal(result[0].steps.length, 3);
   assert.equal(result[0].title, 'Load Example');
+  assert.equal(result[0].action, 'Load deployment');
+  assert.equal(result[0].subject, 'Example');
+  assert.equal(result[1].action, 'Load deployment');
   assert.ok(result[0].links.some((l) => l.href.includes('run=run')));
 });
 test('pressure shows exact measurements; missing historical fields stay missing', () => {
@@ -104,6 +107,8 @@ test('download entries identify their model and link to it', () => {
     ],
   );
   assert.equal(rows[0].title, 'Download example/model · weights.gguf');
+  assert.equal(rows[0].action, 'Download model');
+  assert.equal(rows[0].subject, 'example/model · weights.gguf');
   assert.ok(rows[0].links.some((l) => l.href === '#/models/installed/model'));
 });
 test('legacy lifecycle boundaries batch steps, and legacy job IDs deduplicate', () => {

@@ -144,6 +144,8 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   expect(titleBox.height).toBeGreaterThan(24);
   expect(timeBox.y).toBeLessThan(titleBox.y + 14);
   expect(titleBox.x + titleBox.width).toBeLessThan(timeBox.x);
+  await expect(completed.getByRole('heading')).toContainText('Load deployment');
+  await expect(completed.locator('[data-event-subject]')).toBeVisible();
   const headerTime = completed.locator('time').first();
   const chip = completed.getByText('Done', { exact: true });
   const right = async (locator: typeof headerTime) => {
@@ -319,7 +321,13 @@ test('Overview and Events share request rows, and filters hide runs of events wi
   await expect(today.getByText('Filtered events omitted')).toHaveCount(1);
   const row = timeline
     .getByRole('listitem')
-    .filter({ hasText: 'Request · fixture/example' });
+    .filter({
+      has: page.getByRole('heading', { name: 'Request · fixture/example' }),
+    });
+  await expect(row.getByRole('heading')).toContainText('Inference request');
+  await expect(row.locator('[data-event-subject]')).toHaveText(
+    'fixture/example',
+  );
   await row.getByRole('link', { name: 'Request details' }).click();
   await expect(page).toHaveURL(/events\?type=request&request=target-request$/);
   const details = page.getByRole('dialog', { name: 'Request details' });

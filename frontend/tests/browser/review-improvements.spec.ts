@@ -325,7 +325,7 @@ test('events consolidate jobs and show lifecycle steps with resource links', asy
     page.getByRole('button', { name: 'Sessions', exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByText('Load Example idle', { exact: true }),
+    page.getByRole('heading', { name: 'Load Example idle', exact: true }),
   ).toHaveCount(1);
   await expect(
     page

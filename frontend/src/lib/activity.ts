@@ -25,6 +25,47 @@ export type ActivityEntry = {
   serverLifecycle?: 'started' | 'stopped' | 'restart' | 'unexpected-restart';
 };
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
+type EventEmphasis = Pick<ActivityEntry, 'action' | 'subject'>;
+const emphasize = (action: string, subject: string): EventEmphasis =>
+  subject ? { action, subject } : {};
+
+function jobEmphasis(
+  title: string,
+  operation: string,
+  deployment: string,
+): EventEmphasis {
+  const fromPrefix = (prefix: string, action: string) =>
+    title.startsWith(prefix)
+      ? emphasize(action, title.slice(prefix.length))
+      : {};
+  if (
+    operation === 'load' ||
+    operation === 'unload' ||
+    (!operation && deployment)
+  ) {
+    if (title === 'Load model' || title === 'Start deployment')
+      return emphasize('Load deployment', deployment);
+    if (title === 'Unload model' || title === 'Stop deployment')
+      return emphasize('Unload deployment', deployment);
+    if (title.startsWith('Load '))
+      return fromPrefix('Load ', 'Load deployment');
+    if (title.startsWith('Unload '))
+      return fromPrefix('Unload ', 'Unload deployment');
+  }
+  if (operation === 'shared_deployment_import' || !operation)
+    if (title.startsWith('Import deployment: '))
+      return fromPrefix('Import deployment: ', 'Import deployment');
+  if (operation === 'download_files')
+    return fromPrefix('Download files from ', 'Download model files');
+  if (operation === 'download' && title.includes(' · '))
+    return fromPrefix('Download ', 'Download model');
+  if (operation === 'engine-install')
+    return fromPrefix('Install ', 'Install engine');
+  if (operation === 'engine-pull')
+    return fromPrefix('Pull ', 'Pull engine image');
+  return {};
+}
+
 export function activityEntries(
   events: OperationEvent[],
   deployments: Pick<Deployment, 'id' | 'name' | 'unit_id'>[],
@@ -202,9 +243,17 @@ export function activityEntries(
     if (e.kind === 'state') {
       const action =
         data.to === 'STOPPING' || data.to === 'STOPPED' ? 'Unload' : 'Load';
-      title = `${action} ${d?.name || text(data.name) || '—'}`;
-    } else if (e.kind === 'job') title = job?.name || text(data.name) || '—';
-    else if (e.kind === 'pressure') {
+      const subject = d?.name || text(data.name);
+      title = subject ? `${action} ${subject}` : `${action} deployment`;
+      presentation = emphasize(`${action} deployment`, subject);
+    } else if (e.kind === 'job') {
+      title = job?.name || text(data.name) || '—';
+      presentation = jobEmphasis(
+        title,
+        job?.operation || text(data.operation),
+        d?.name || text(data.deployment_name),
+      );
+    } else if (e.kind === 'pressure') {
       state = data.active ? 'Warning' : 'Resolved';
       const conditions = data.active
         ? data.conditions
@@ -235,7 +284,7 @@ export function activityEntries(
       state = 'Resolved';
       links.push({ label: 'Samples', href: '#/settings/history/samples' });
     } else if (e.kind === 'recovery_required') {
-      title = `Restore ${d?.name || text(data.name) || '—'}`;
+      title = named('Restore deployment', d?.name || text(data.name));
       state = 'Errored';
     } else if (e.kind === 'deployment_created') {
       title = named(
@@ -290,9 +339,10 @@ export function activityEntries(
       prior.ts = e.ts;
       prior.state = state;
       if (e.kind === 'job') {
-        prior.title = title;
-        prior.action = undefined;
-        prior.subject = undefined;
+        if (presentation.subject || !prior.action) {
+          prior.title = title;
+          Object.assign(prior, presentation);
+        }
       }
       if (detail) prior.detail = detail;
       if (originLookupSeq !== undefined)
@@ -354,8 +404,17 @@ export function activityEntries(
       });
     if (download)
       links.push({ label: 'Downloads', href: '#/models/downloads' });
+    const presentation = jobEmphasis(
+      title,
+      job.operation || '',
+      byId.get(job.deployment_id || '')?.name ||
+        (job.deployment_id ? existing?.subject || '' : ''),
+    );
     if (existing) {
-      existing.title = title;
+      if (presentation.subject || !existing.action) {
+        existing.title = title;
+        Object.assign(existing, presentation);
+      }
       existing.state = job.state;
       existing.job = job;
       existing.detail = job.error || existing.detail;
@@ -367,6 +426,7 @@ export function activityEntries(
         id: job.id,
         ts: job.ended_at || job.created_at,
         title,
+        ...presentation,
         state: job.state,
         detail: job.error,
         steps: [],
@@ -387,6 +447,7 @@ export function activityEntries(
       id,
       ts: request.ts,
       title: name ? `Request · ${name}` : 'Inference request',
+      ...emphasize('Inference request', name || ''),
       state: {
         complete: 'SUCCEEDED',
         failed: 'FAILED',
