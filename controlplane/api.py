@@ -401,6 +401,14 @@ def create_app(
             rows.append(row)
         return rows
 
+    def record_deployment_created(saved, resource, c):
+        store.event(
+            "deployment_created",
+            {"name": saved["name"], "resource": resource},
+            saved["id"],
+            c,
+        )
+
     def save_set(data, expected=None, c=None):
         if data.get("id") and model_setup.desired(store, data["id"]):
             raise Conflict(
@@ -466,12 +474,19 @@ def create_app(
             # sibling must not churn every member's revision.
             if mirrored != d:
                 store.put("deployment", mirrored, c=c)
-        store.event(
-            "deployment_configuration",
-            {"name": saved["name"], "members": saved["member_ids"]},
-            ident,
-            c,
-        )
+        if previous is None:
+            record_deployment_created(saved, "pool", c)
+        else:
+            store.event(
+                "deployment_configuration",
+                {
+                    "name": saved["name"],
+                    "resource": "pool",
+                    "members": saved["member_ids"],
+                },
+                ident,
+                c,
+            )
         return saved
 
     @app.exception_handler(KeyError)
@@ -1808,7 +1823,10 @@ def create_app(
             data.setdefault("id", uid())
             data["revision"] = previous["revision"] if previous else 0
             return data
-        return store.put("deployment", data, expected, c=c)
+        saved = store.put("deployment", data, expected, c=c)
+        if previous is None:
+            record_deployment_created(saved, "deployment", c)
+        return saved
 
     @app.post("/api/model-setups")
     async def model_setup_save(body: Deployment, expected: int | None = None):
@@ -1972,6 +1990,10 @@ def create_app(
                     aops.save_op(store, op, c=c)
                 else:
                     saved = store.put("deployment", prepared, expected=expected, c=c)
+                    # A completed shared import already records its own origin
+                    # against this member; don't create a duplicate timeline row.
+                    if previous is None and not imported_id:
+                        record_deployment_created(saved, "deployment", c)
                     if pool:
                         if saved["id"] not in pool["member_ids"]:
                             pool["member_ids"].append(saved["id"])
@@ -2560,6 +2582,7 @@ def create_app(
             # A restored model is still a pool member: it is grouped with a set
             # rather than left as a standalone deployment.
             member = store.put("deployment", restored, c=c)
+            record_deployment_created(member, "deployment", c)
             value = DeploymentSet(
                 name=saved["name"] + " pool",
                 engine_pool=True,
@@ -2637,7 +2660,9 @@ def create_app(
                         reservation_active=0,
                     )
                     d["port"] = None
-                    deployments.append(store.put("deployment", d, c=c)["id"])
+                    member = store.put("deployment", d, c=c)
+                    record_deployment_created(member, "deployment", c)
+                    deployments.append(member["id"])
                 policy = saved.get(
                     "deployment_policy",
                     {
