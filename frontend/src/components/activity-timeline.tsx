@@ -30,7 +30,8 @@ import {
   type ActivityEntry,
 } from '@/lib/activity';
 import { eventText } from '@/ui';
-import { go } from '@/navigation';
+import { eventsPath, go } from '@/navigation';
+import { RequestInspection } from '@/components/request-history';
 import { useRequestHistory } from '@/hooks/use-request-history';
 import type { Deployment, Job, OperationEvent } from '@/types';
 
@@ -111,6 +112,8 @@ type ActivityProps = {
   filters?: boolean;
   filterType?: string;
   filterOutcome?: string;
+  request?: string;
+  flat?: boolean;
 };
 
 const noJobs: Job[] = [];
@@ -118,10 +121,7 @@ const noJobs: Job[] = [];
 // presentation state only: no activity data is written to browser storage.
 const expandedSteps = new Set<string>();
 function changeFilters(type: string, outcome: string) {
-  const query = new URLSearchParams();
-  if (type) query.set('type', type);
-  if (outcome) query.set('outcome', outcome);
-  go('activity/events' + (query.size ? '?' + query : ''));
+  go(eventsPath({ type, outcome }));
 }
 
 export function ActivityTimeline(props: ActivityProps) {
@@ -133,8 +133,33 @@ export function ActivityTimeline(props: ActivityProps) {
 }
 
 function ActivityWithRequests(props: ActivityProps) {
-  const { rows, error } = useRequestHistory(undefined, Boolean(props.limit));
-  return <Timeline {...props} requests={rows} requestError={error} />;
+  const { rows, error, loaded } = useRequestHistory(
+    undefined,
+    Boolean(props.limit),
+  );
+  const inspected = rows.find((row) => row.id === props.request);
+  const deployment = props.deployments.find(
+    (d) => d.id === inspected?.deployment_id,
+  );
+  return (
+    <>
+      <Timeline {...props} requests={rows} requestError={error} />
+      <RequestInspection
+        open={Boolean(props.request)}
+        row={inspected}
+        deploymentName={deployment?.name}
+        state={error ? 'error' : loaded ? 'loaded' : 'loading'}
+        close={() =>
+          go(
+            eventsPath({
+              type: props.filterType,
+              outcome: props.filterOutcome,
+            }),
+          )
+        }
+      />
+    </>
+  );
 }
 
 function Timeline({
@@ -146,6 +171,7 @@ function Timeline({
   filters = false,
   filterType,
   filterOutcome,
+  flat,
   requests,
   requestError,
 }: ActivityProps & {
@@ -262,6 +288,8 @@ function Timeline({
                       entry={entry}
                       deployments={deployments}
                       refresh={refresh}
+                      flat={flat}
+                      eventFilters={filters ? { type, outcome } : undefined}
                     />
                   ),
                 )}
@@ -300,10 +328,14 @@ function TimelineRow({
   entry,
   deployments,
   refresh,
+  flat,
+  eventFilters,
 }: {
   entry: ActivityEntry;
   deployments: Pick<Deployment, 'id' | 'name'>[];
   refresh: () => void;
+  flat?: boolean;
+  eventFilters?: { type: string; outcome: string };
 }) {
   const problemId = useId();
   const [showProblem, setShowProblem] = useState(false);
@@ -339,7 +371,14 @@ function TimelineRow({
         <Icon className="size-4" aria-hidden="true" />
         <span className="sr-only">{activityTypes[type]}</span>
       </span>
-      <div className="min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4">
+      <div
+        data-event-row={flat ? 'flat' : 'card'}
+        className={
+          flat
+            ? 'min-w-0 border-b border-border pb-2.5 pt-2.5 text-xs'
+            : 'min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4'
+        }
+      >
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
           <h3 className="min-w-0 font-heading text-sm font-semibold [overflow-wrap:anywhere] sm:text-base">
             {entry.title}
@@ -439,6 +478,13 @@ function TimelineRow({
                   ? 'Review download'
                   : link.label;
               const ActionIcon = actionIcons[link.label] || Info;
+              const href =
+                eventFilters &&
+                entry.requestId &&
+                link.label === 'Request details'
+                  ? '#/' +
+                    eventsPath({ ...eventFilters, request: entry.requestId })
+                  : link.href;
               return (
                 <a
                   key={link.label}
@@ -446,7 +492,7 @@ function TimelineRow({
                     variant: 'outline',
                     size: 'icon-lg',
                   })}
-                  href={link.href}
+                  href={href}
                   aria-label={label}
                   title={label}
                 >

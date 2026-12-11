@@ -105,7 +105,7 @@ function InspectModel({ id }: { id: string }) {
           try {
             await api(`/api/models/${id}/inspect`, {});
             setNotice(
-              'Inspection queued. Results refresh automatically; see Activity for progress.',
+              'Inspection queued. Results refresh automatically; see Events for progress.',
             );
           } catch (e) {
             setNotice(message(e));
@@ -129,6 +129,7 @@ export function ActivityFeed({
   jobs,
   limit,
   includeRequests,
+  flat,
   refresh,
 }: {
   events: OperationEvent[];
@@ -136,11 +137,13 @@ export function ActivityFeed({
   jobs?: Job[];
   limit?: number;
   includeRequests?: boolean;
+  flat?: boolean;
   refresh?: () => void;
 }) {
   return (
     <ActivityTimeline
       includeRequests={includeRequests}
+      flat={flat}
       refresh={refresh}
       events={events}
       deployments={deployments}
@@ -570,14 +573,11 @@ export function DeploymentDetail({
         <RequestHistory deploymentId={d.id} deployments={data.deployments} />
       )}
       {tab === 'Activity' && (
-        <Card className="mb-5 min-w-0 gap-0 p-0">
-          <CardContent className="p-0">
-            <ActivityFeed
-              events={events.filter((e) => e.deployment_id === d.id)}
-              deployments={data.deployments || []}
-            />
-          </CardContent>
-        </Card>
+        <ActivityFeed
+          flat
+          events={events.filter((e) => e.deployment_id === d.id)}
+          deployments={data.deployments || []}
+        />
       )}
       {tab === 'Logs' && (
         <Card className="mb-5 min-w-0 gap-0 p-5">
@@ -1431,8 +1431,7 @@ export function ModelLibrary({
   );
 }
 
-export function ActivityPage({
-  tab,
+export function EventsPage({
   jobs,
   events,
   deployments,
@@ -1441,7 +1440,6 @@ export function ActivityPage({
   filterOutcome,
   request,
 }: {
-  tab: string;
   jobs: Job[];
   events: OperationEvent[];
   deployments: Deployment[];
@@ -1451,32 +1449,17 @@ export function ActivityPage({
   request?: string;
 }) {
   return (
-    <>
-      <Tabs
-        items={['Events', 'Requests']}
-        value={tab}
-        onChange={(t) => go('activity/' + t.toLowerCase())}
-      />
-      {tab === 'Events' && (
-        <ActivityTimeline
-          events={events}
-          filters
-          includeRequests
-          filterType={filterType}
-          filterOutcome={filterOutcome}
-          deployments={deployments}
-          jobs={jobs}
-          refresh={refreshJobs}
-        />
-      )}
-      {tab === 'Requests' && (
-        <RequestHistory
-          key={request}
-          initialSearch={request}
-          deployments={deployments}
-        />
-      )}
-    </>
+    <ActivityTimeline
+      events={events}
+      filters
+      includeRequests
+      filterType={filterType}
+      filterOutcome={filterOutcome}
+      request={request}
+      deployments={deployments}
+      jobs={jobs}
+      refresh={refreshJobs}
+    />
   );
 }
 

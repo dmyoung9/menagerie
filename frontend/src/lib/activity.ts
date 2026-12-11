@@ -5,6 +5,7 @@ import type {
   OperationEvent,
 } from '../types/index.ts';
 import { requestDuration, requestOutcome } from './request-timeline.ts';
+import { eventsPath } from '../navigation.ts';
 
 export type ActivityEntry = {
   id: string;
@@ -16,6 +17,7 @@ export type ActivityEntry = {
   detail?: string;
   job?: Job;
   request?: true;
+  requestId?: string;
   omitted?: true;
 };
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -228,10 +230,11 @@ export function activityEntries(
       links: [
         {
           label: 'Request details',
-          href: `#/activity/requests?request=${encodeURIComponent(request.id)}`,
+          href: '#/' + eventsPath({ type: 'request', request: request.id }),
         },
       ],
       request: true,
+      requestId: request.id,
     });
   }
   return [...groups.values()]

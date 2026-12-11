@@ -501,7 +501,7 @@ function ImportDeployment({
             Import reuses or downloads the exact pinned model files and matching
             managed engine. It saves the deployment enabled without loading the
             model or replacing an existing setup. You can leave this page once
-            the import is queued. Follow progress in Activity.
+            the import is queued. Follow progress in Events.
           </CardDescription>
         </CardHeader>
         <CardContent>

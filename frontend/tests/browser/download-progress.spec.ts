@@ -395,7 +395,7 @@ test('engine progress stays current after toast dismissal and Activity navigatio
   await expect(toast).toHaveCount(0);
   await page
     .locator('nav')
-    .getByRole('link', { name: 'Activity', exact: true })
+    .getByRole('link', { name: 'Events', exact: true })
     .first()
     .click();
   const timeline = page.getByRole('region', { name: 'Activity timeline' });

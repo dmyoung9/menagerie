@@ -1213,19 +1213,16 @@ export function MultiDeploymentDetail({
         </Card>
       )}
       {tab === 'Activity' && (
-        <Card className="mb-5 min-w-0 gap-0 p-0">
-          <CardContent className="p-0">
-            <ActivityFeed
-              events={events.filter(
-                (e) =>
-                  e.deployment_id === d.id ||
-                  (typeof e.deployment_id === 'string' &&
-                    d.member_ids.includes(e.deployment_id)),
-              )}
-              deployments={[...(data.deployments || []), d]}
-            />
-          </CardContent>
-        </Card>
+        <ActivityFeed
+          flat
+          events={events.filter(
+            (e) =>
+              e.deployment_id === d.id ||
+              (typeof e.deployment_id === 'string' &&
+                d.member_ids.includes(e.deployment_id)),
+          )}
+          deployments={[...(data.deployments || []), d]}
+        />
       )}
       {tab === 'Logs' && (
         <Card className="mb-5 min-w-0 gap-0 p-5">

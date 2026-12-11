@@ -75,12 +75,12 @@ import {
 } from './ServingDeployments';
 import {
   ActivityFeed,
-  ActivityPage,
+  EventsPage,
   DeploymentDetail,
   ModelLibrary,
   SettingsPage,
 } from './Views';
-import { go, canNavigate } from './navigation';
+import { go, canNavigate, eventsPath } from './navigation';
 import { api, Dialog, Empty, Field, Json, message, number, Tabs } from './ui';
 import brandLogo from './assets/logo-mono.png';
 import type {
@@ -103,7 +103,7 @@ const navigation = [
   { id: 'models', label: 'Models', icon: CpuAi },
   { id: 'deployments', label: 'Deployments', icon: Server },
   { id: 'connections', label: 'Connections', icon: Plug },
-  { id: 'activity', label: 'Activity', icon: RefreshCw },
+  { id: 'events', label: 'Events', icon: RefreshCw },
   { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -133,7 +133,7 @@ function MainNavigation({
               <n.icon />
               <span>{n.label}</span>
             </SidebarMenuButton>
-            {n.id === 'activity' && busyCount > 0 && (
+            {n.id === 'events' && busyCount > 0 && (
               <SidebarMenuBadge>{busyCount}</SidebarMenuBadge>
             )}
           </SidebarMenuItem>
@@ -280,7 +280,7 @@ export default function App() {
   const { confirm: confirmApply, confirmation: applyConfirmation } =
     useConfirmation();
   const { route, hashQuery } = useRoute(),
-    page = route[0] || 'overview';
+    page = route[0] === 'activity' ? 'events' : route[0] || 'overview';
   const [slices, setSlices] = useState<Slices>({
       status: initSlice<AppStatus | null>(null),
       models: initSlice<Artifact[]>([]),
@@ -402,9 +402,7 @@ export default function App() {
       due('status', 1800);
       due(
         'jobs',
-        busyJobCount.current || currentPage.current === 'activity'
-          ? 1800
-          : 9000,
+        busyJobCount.current || currentPage.current === 'events' ? 1800 : 9000,
       );
       due('models', 29000);
       due('runtimes', 29000);
@@ -511,7 +509,7 @@ export default function App() {
       void fetchSlice(route[1] === 'downloads' ? 'jobs' : 'models', false);
     if (page === 'settings' && (!route[1] || route[1] === 'engines'))
       void fetchSlice('runtimes', false);
-    if (page === 'activity') void fetchSlice('jobs', false);
+    if (page === 'events') void fetchSlice('jobs', false);
     if (page === 'deployments' && route[2] === 'configuration') {
       void fetchSlice('models', false);
       void fetchSlice('runtimes', false);
@@ -640,7 +638,12 @@ export default function App() {
         ? ['status', 'models', 'runtimes']
         : ['status'],
     connections: ['status'],
-    activity: route[1] === 'requests' ? [] : ['jobs'],
+    events:
+      route[1] === 'requests' ||
+      hashQuery.type === 'request' ||
+      hashQuery.request
+        ? []
+        : ['jobs'],
     settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
   };
   const pageName =
@@ -864,7 +867,10 @@ export default function App() {
       'connections' +
         (modelAlias ? '?model=' + encodeURIComponent(modelAlias) : ''),
     );
-  const activityTab = route[1] === 'requests' ? 'Requests' : 'Events';
+  const eventsType =
+    route[0] === 'activity' && route[1] === 'requests'
+      ? 'request'
+      : hashQuery.type;
   const settingsTab = [
     'engines',
     'host',
@@ -878,9 +884,7 @@ export default function App() {
   const busyJobs = jobs.filter((j) => BUSY_STATES.includes(j.state));
   const toastJobs = busyJobs.filter((job) => !dismissedJobs.includes(job.id));
   useEffect(() => {
-    if (page === 'activity' && ['operations', 'launches'].includes(route[1]))
-      go('activity/events');
-    if (page === 'activity' && route[1] === 'sessions')
+    if (route[0] === 'activity' && route[1] === 'sessions')
       go('settings/history/runs');
     if (page === 'deployments' && route[2] === 'policy')
       go(`deployments/${route[1]}/configuration`);
@@ -1112,7 +1116,7 @@ export default function App() {
                         go(
                           row.state === 'SUCCEEDED' && row.deployment_id
                             ? 'deployments/' + row.deployment_id
-                            : 'activity/events',
+                            : eventsPath(),
                         );
                       }}
                     />
@@ -1147,7 +1151,7 @@ export default function App() {
                       <div className="mt-6">
                         <div className="section-heading">
                           <h2>Activity</h2>
-                          <a href="#/activity">
+                          <a href={'#/' + eventsPath()}>
                             View all <ArrowUpRight size={14} />
                           </a>
                         </div>
@@ -1517,10 +1521,9 @@ export default function App() {
                       modelAlias={hashQuery.model}
                     />
                   )}
-                  {page === 'activity' && (
-                    <ActivityPage
-                      tab={activityTab}
-                      filterType={hashQuery.type}
+                  {page === 'events' && (
+                    <EventsPage
+                      filterType={eventsType}
                       filterOutcome={hashQuery.outcome}
                       request={hashQuery.request}
                       jobs={jobs}
@@ -1572,55 +1575,54 @@ export default function App() {
               )}
             </>
           )}
-          {toastJobs.length > 0 &&
-            !(page === 'activity' && activityTab === 'Events') && (
-              <div
-                className="operation-notifications"
-                aria-label="Operations running"
-              >
-                {toastJobs.slice(0, 3).map((job) => (
-                  <div key={job.id} className="operation-indicator">
-                    <div className="flex min-w-0 items-center justify-between gap-2">
-                      <a
-                        className="flex min-w-0 items-center gap-2"
-                        href={
-                          job.operation === 'download' ||
-                          job.operation === 'download_files'
-                            ? '#/activity/events?type=download'
-                            : '#/activity/events'
-                        }
-                      >
-                        <strong className="min-w-0 truncate" title={job.name}>
-                          {job.name}
-                        </strong>
-                        <ArrowUpRight
-                          size={14}
-                          className="shrink-0"
-                          aria-hidden
-                        />
-                      </a>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Dismiss progress notification for ${job.name}`}
-                        onClick={() =>
-                          setDismissedJobs((ids) => [...ids.slice(-99), job.id])
-                        }
-                      >
-                        <X aria-hidden />
-                      </Button>
-                    </div>
-                    <OperationProgress job={job} compact />
+          {toastJobs.length > 0 && page !== 'events' && (
+            <div
+              className="operation-notifications"
+              aria-label="Operations running"
+            >
+              {toastJobs.slice(0, 3).map((job) => (
+                <div key={job.id} className="operation-indicator">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <a
+                      className="flex min-w-0 items-center gap-2"
+                      href={
+                        job.operation === 'download' ||
+                        job.operation === 'download_files'
+                          ? '#/' + eventsPath({ type: 'download' })
+                          : '#/' + eventsPath()
+                      }
+                    >
+                      <strong className="min-w-0 truncate" title={job.name}>
+                        {job.name}
+                      </strong>
+                      <ArrowUpRight
+                        size={14}
+                        className="shrink-0"
+                        aria-hidden
+                      />
+                    </a>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Dismiss progress notification for ${job.name}`}
+                      onClick={() =>
+                        setDismissedJobs((ids) => [...ids.slice(-99), job.id])
+                      }
+                    >
+                      <X aria-hidden />
+                    </Button>
                   </div>
-                ))}
-                {toastJobs.length > 3 && (
-                  <a href="#/activity/events" className="operation-indicator">
-                    {toastJobs.length - 3} more in Activity
-                  </a>
-                )}
-              </div>
-            )}
+                  <OperationProgress job={job} compact />
+                </div>
+              ))}
+              {toastJobs.length > 3 && (
+                <a href={'#/' + eventsPath()} className="operation-indicator">
+                  {toastJobs.length - 3} more in Events
+                </a>
+              )}
+            </div>
+          )}
         </div>
       </SidebarInset>
       {modal?.type === 'launch' && (

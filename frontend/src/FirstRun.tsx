@@ -110,10 +110,9 @@ export function FirstRun({
           </Button>{' '}
           <a href="#/models">Use an existing model / Add from File</a>
           <p>
-            Downloads and engine installs run in{' '}
-            <a href="#/activity/operations">Activity → Operations</a>, with
-            progress, cancellation, and errors. If interrupted, return here to
-            queue a new attempt; completed files are retained.
+            Downloads and engine installs run in <a href="#/events">Events</a>,
+            with progress, cancellation, and errors. If interrupted, return here
+            to queue a new attempt; completed files are retained.
           </p>
           <h3>3. Create and load a deployment</h3>
           <p>

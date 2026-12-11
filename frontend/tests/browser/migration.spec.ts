@@ -585,7 +585,7 @@ for (const width of [1440, 390])
       'Overview',
       'Models',
       'Deployments',
-      'Activity',
+      'Events',
       'Settings',
     ]) {
       await navigate(page, name);
