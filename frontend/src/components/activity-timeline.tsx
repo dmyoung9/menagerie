@@ -58,14 +58,20 @@ const icons = {
   system: Activity,
 } as const;
 const typeColors = {
-  request: 'after:bg-fuchsia-500/15 text-fuchsia-800 dark:text-fuchsia-300',
-  download: 'after:bg-sky-500/15 text-sky-800 dark:text-sky-300',
-  engine: 'after:bg-violet-500/15 text-violet-800 dark:text-violet-300',
+  request:
+    '[--event-tint:color-mix(in_oklab,var(--color-fuchsia-500)_15%,transparent)] [--event-ink:var(--color-fuchsia-800)] dark:[--event-ink:var(--color-fuchsia-300)] text-[color:var(--event-ink)]',
+  download:
+    '[--event-tint:color-mix(in_oklab,var(--color-sky-500)_15%,transparent)] [--event-ink:var(--color-sky-800)] dark:[--event-ink:var(--color-sky-300)] text-[color:var(--event-ink)]',
+  engine:
+    '[--event-tint:color-mix(in_oklab,var(--color-violet-500)_15%,transparent)] [--event-ink:var(--color-violet-800)] dark:[--event-ink:var(--color-violet-300)] text-[color:var(--event-ink)]',
   'local-model':
-    'after:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
-  model: 'after:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
-  deployment: 'after:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300',
-  system: 'after:bg-cyan-500/15 text-cyan-800 dark:text-cyan-300',
+    '[--event-tint:color-mix(in_oklab,var(--color-emerald-500)_15%,transparent)] [--event-ink:var(--color-emerald-800)] dark:[--event-ink:var(--color-emerald-300)] text-[color:var(--event-ink)]',
+  model:
+    '[--event-tint:color-mix(in_oklab,var(--color-emerald-500)_15%,transparent)] [--event-ink:var(--color-emerald-800)] dark:[--event-ink:var(--color-emerald-300)] text-[color:var(--event-ink)]',
+  deployment:
+    '[--event-tint:color-mix(in_oklab,var(--color-indigo-500)_15%,transparent)] [--event-ink:var(--color-indigo-800)] dark:[--event-ink:var(--color-indigo-300)] text-[color:var(--event-ink)]',
+  system:
+    '[--event-tint:color-mix(in_oklab,var(--color-cyan-500)_15%,transparent)] [--event-ink:var(--color-cyan-800)] dark:[--event-ink:var(--color-cyan-300)] text-[color:var(--event-ink)]',
 };
 const resultColors = {
   active: 'bg-sky-800 text-white',
@@ -346,15 +352,19 @@ function Timeline({
             >
               {available.map(([id, label]) => {
                 const selected = id ? types.includes(id) : !types.length;
-                const FilterIcon = id
-                  ? icons[id === 'models' ? 'model' : id]
-                  : null;
+                const tone = id === 'models' ? 'model' : id;
+                const FilterIcon = tone ? icons[tone] : null;
+                const tint =
+                  selected && tone
+                    ? `${typeColors[tone]} border-[color:color-mix(in_oklab,currentColor_35%,transparent)] bg-[var(--event-tint)] hover:bg-[var(--event-tint)] hover:text-[color:var(--event-ink)] dark:hover:bg-[var(--event-tint)]`
+                    : undefined;
                 return (
                   <Button
                     key={id}
                     type="button"
                     size="sm"
-                    variant={selected ? 'default' : 'outline'}
+                    variant={tint ? 'ghost' : selected ? 'default' : 'outline'}
+                    className={tint}
                     aria-pressed={selected}
                     onClick={() =>
                       changeFilters(
@@ -616,7 +626,7 @@ function TimelineRow({
     >
       <span
         title={activityTypes[type]}
-        className={`relative isolate mt-2 grid size-7 place-items-center rounded-md bg-background before:absolute before:-inset-y-0.5 before:inset-x-0 before:-z-20 before:bg-background after:absolute after:inset-0 after:-z-10 after:rounded-md sm:size-8 ${unexpectedRestart ? 'after:bg-amber-500/15 text-amber-800 dark:text-amber-300' : typeColors[type]}`}
+        className={`relative isolate mt-2 grid size-7 place-items-center rounded-md bg-background before:absolute before:-inset-y-0.5 before:inset-x-0 before:-z-20 before:bg-background after:absolute after:inset-0 after:-z-10 after:rounded-md sm:size-8 ${unexpectedRestart ? 'after:bg-amber-500/15 text-amber-800 dark:text-amber-300' : `after:bg-[var(--event-tint)] ${typeColors[type]}`}`}
         data-event-icon={unexpectedRestart ? 'warning' : type}
       >
         <Icon className="size-4" aria-hidden="true" />

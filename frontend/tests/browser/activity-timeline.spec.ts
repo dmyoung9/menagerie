@@ -328,6 +328,25 @@ test('Overview and Events share request rows, and filters hide runs of events wi
   await expect(downloads.locator('[data-filter-icon=download]')).toHaveClass(
     /lucide-download/,
   );
+  for (const [button, kind] of [
+    [requests, 'request'],
+    [downloads, 'download'],
+  ] as const) {
+    const railIcon = timeline.locator(`[data-event-icon="${kind}"]`).first();
+    await expect
+      .poll(() =>
+        button.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [style.color, style.backgroundColor];
+        }),
+      )
+      .toEqual(
+        await railIcon.evaluate((el) => [
+          getComputedStyle(el).color,
+          getComputedStyle(el, '::after').backgroundColor,
+        ]),
+      );
+  }
   await expect(
     timeline.getByRole('heading', { name: 'Download latest' }),
   ).toBeVisible();
