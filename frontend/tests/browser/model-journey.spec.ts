@@ -65,9 +65,19 @@ for (const width of [1440, 390]) {
     await expect(quick.getByText('Chat template', { exact: true })).toHaveCount(
       0,
     );
-    await quick
-      .getByRole('button', { name: 'Image input Choose a projector' })
-      .click();
+    const strip = quick.getByRole('region', { name: 'Model capabilities' });
+    await expect(strip.getByText('Inputs', { exact: true })).toBeVisible();
+    await expect(
+      strip.getByText('Output modalities', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      strip.getByText('Capabilities', { exact: true }),
+    ).toBeVisible();
+    await expect(strip.getByText('Audio', { exact: true })).toBeVisible();
+    await expect(
+      strip.getByRole('button', { name: /^Audio|^Video/ }),
+    ).toHaveCount(0);
+    await strip.getByRole('button', { name: 'Images Needs projector' }).click();
     const picker = page.getByRole('dialog', {
       name: 'Image input',
       exact: true,
@@ -94,7 +104,9 @@ for (const width of [1440, 390]) {
       .fill('/models/projector.gguf');
     await picker.getByRole('button', { name: 'Use this file' }).click();
     await expect(
-      quick.getByRole('button', { name: 'Image input projector.gguf' }),
+      quick.getByRole('button', {
+        name: 'Images Projector attached projector.gguf',
+      }),
     ).toBeVisible();
     await quick.getByRole('button', { name: 'Customize deployment' }).click();
     const editor = page.getByRole('region', { name: 'Configure deployment' });
@@ -106,7 +118,9 @@ for (const width of [1440, 390]) {
       .getByRole('button', { name: 'Compatibility', exact: true })
       .click();
     await expect(
-      editor.getByRole('button', { name: 'Image input projector.gguf' }),
+      editor.getByRole('button', {
+        name: 'Images Projector attached projector.gguf',
+      }),
     ).toBeVisible();
     await editor.getByRole('button', { name: 'Hardware & context' }).click();
     await expect(editor.getByLabel('Context per request')).toHaveValue('8192');

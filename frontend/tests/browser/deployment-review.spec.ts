@@ -137,7 +137,9 @@ for (const width of [1440, 576, 320]) {
         exact: true,
       }),
     ).toBeVisible();
-    const imageInput = model.getByRole('button', { name: /^Image input/ });
+    const imageInput = model
+      .getByRole('region', { name: 'Model capabilities' })
+      .getByRole('button', { name: /^Images/ });
     const mtp = model.getByRole('group', { name: 'MTP', exact: true });
     await expect(imageInput).toBeVisible();
     await expect(
@@ -160,7 +162,7 @@ for (const width of [1440, 576, 320]) {
     await expect(imageInput).toContainText('example-mmproj.gguf');
     await imageInput.click();
     await imagePicker.getByRole('button', { name: 'Remove projector' }).click();
-    await expect(imageInput).toContainText('Choose a projector');
+    await expect(imageInput).toContainText('Needs projector');
     await imageInput.click();
     await imagePicker
       .getByRole('button', { name: /example-mmproj\.gguf/ })

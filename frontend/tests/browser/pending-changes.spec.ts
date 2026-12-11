@@ -227,7 +227,8 @@ test('unclassified downloaded companions are selectable without losing the edito
   await page.goto('/#/deployments/idle/configuration');
   await openCard(page, 'model');
   await page
-    .getByRole('button', { name: /^Image input/, exact: false })
+    .getByRole('region', { name: 'Model capabilities' })
+    .getByRole('button', { name: /^Images/ })
     .click();
   const picker = page.getByRole('dialog', {
     name: 'Image input',
@@ -256,7 +257,9 @@ test('unclassified downloaded companions are selectable without losing the edito
   await picker.getByRole('button', { name: /unclassified.bin/ }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(
-    page.getByRole('button', { name: 'Image input unclassified.bin' }),
+    page.getByRole('button', {
+      name: 'Images Projector attached unclassified.bin',
+    }),
   ).toBeVisible();
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect

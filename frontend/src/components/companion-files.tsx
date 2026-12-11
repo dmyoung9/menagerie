@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { ChevronRight, FileBox, Image as ImageIcon, Minus } from 'lucide-react';
+import {
+  AudioLines,
+  ChevronRight,
+  FileBox,
+  Image as ImageIcon,
+  Minus,
+} from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import type { CompanionOption } from '@/companion-options';
 import { Dialog, Field, message, readApi } from '@/ui';
@@ -49,7 +55,12 @@ export function CompanionFiles({
   role: CompanionRole;
   selected: (path: string) => void;
   label?: string;
-  selection?: { path: string; linked: CompanionOption[]; allowPath?: boolean };
+  selection?: {
+    path: string;
+    linked: CompanionOption[];
+    allowPath?: boolean;
+    modality?: 'Images' | 'Audio';
+  };
 }) {
   const [screen, setScreen] = useState<'files' | 'download' | null>(null);
   const [files, setFiles] = useState<ReturnType<typeof filesDecoder>>([]);
@@ -201,30 +212,46 @@ export function CompanionFiles({
       ))}
     </ul>
   );
+  const modality = selection?.modality || 'Images';
+  const ModalityIcon = modality === 'Audio' ? AudioLines : ImageIcon;
   return (
     <>
       {selection ? (
-        <Button
+        <button
           type="button"
-          variant="outline"
           aria-haspopup="dialog"
-          className="h-auto min-w-0 w-full justify-start gap-3 whitespace-normal px-3 py-2.5 text-left [overflow-wrap:anywhere]"
+          className="flex min-w-0 items-start gap-2 bg-muted/20 p-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={openFiles}
         >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-            <ImageIcon aria-hidden="true" className="size-4" />
-          </span>
+          <ModalityIcon
+            aria-hidden="true"
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+          />
           <span className="min-w-0 flex-1">
-            <span className="block font-medium">Image input</span>
-            <span className="block text-xs text-muted-foreground">
-              {currentLabel || 'Choose a projector'}
+            <span className="block text-sm font-medium">{modality}</span>
+            <span
+              className={
+                currentLabel
+                  ? 'block text-xs text-emerald-600 dark:text-emerald-400'
+                  : 'block text-xs text-amber-700 dark:text-amber-300'
+              }
+            >
+              {currentLabel ? 'Projector attached' : 'Needs projector'}
             </span>
+            {currentLabel && (
+              <span
+                className="block truncate text-xs text-muted-foreground"
+                title={currentLabel}
+              >
+                {currentLabel}
+              </span>
+            )}
           </span>
           <ChevronRight
             aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground"
+            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
           />
-        </Button>
+        </button>
       ) : (
         <Button type="button" variant="outline" onClick={openFiles}>
           {label}
@@ -244,7 +271,9 @@ export function CompanionFiles({
           title={
             screen === 'files'
               ? selection
-                ? 'Image input'
+                ? modality === 'Audio'
+                  ? 'Audio input'
+                  : 'Image input'
                 : `Choose downloaded ${labelForRole}`
               : 'Download companion files'
           }

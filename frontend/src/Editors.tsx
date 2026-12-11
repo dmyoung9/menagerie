@@ -540,6 +540,7 @@ export function ConfigurationFields({
           value={value}
           schema={schema}
           change={set}
+          showCapabilities
         />
         <CardAdvanced
           title={

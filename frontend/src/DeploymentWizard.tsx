@@ -469,36 +469,29 @@ export function DeploymentWizard({
         !key.startsWith('spec-draft-n-'),
     ),
   );
-  const imageEvidence =
-    findings?.model.input_image?.status === 'supported' ||
-    artifact?.discovered_capabilities?.findings?.input_image?.status ===
-      'supported' ||
-    artifact?.discovered_capabilities?.input?.includes('image') ||
-    Boolean(
-      artifact?.metadata?.projector ||
-      artifact?.companion_files?.some((file) => file.role === 'projector') ||
-      config.mmproj,
-    );
-  const projector = schema.mmproj ? (
-    <ModelCompanions
-      model={artifact}
-      models={data.models || []}
-      value={{
-        ...draft,
-        config: {
-          ...draft.config,
-          mmproj: projectorPath || '',
-        },
-      }}
-      schema={{ mmproj: schema.mmproj }}
-      change={(d) =>
-        setProjectorChoice(
-          typeof d.config.mmproj === 'string' ? d.config.mmproj : '',
-        )
-      }
-      allowProjectorPath
-    />
-  ) : null;
+  const projector =
+    artifact && runtime ? (
+      <ModelCompanions
+        model={artifact}
+        models={data.models || []}
+        value={{
+          ...draft,
+          config: {
+            ...draft.config,
+            mmproj: projectorPath || '',
+          },
+        }}
+        schema={schema.mmproj ? { mmproj: schema.mmproj } : {}}
+        change={(d) =>
+          setProjectorChoice(
+            typeof d.config.mmproj === 'string' ? d.config.mmproj : '',
+          )
+        }
+        allowProjectorPath
+        showCapabilities
+        preview={findings}
+      />
+    ) : null;
   const blocked =
     !available ||
     busy ||
@@ -800,7 +793,7 @@ export function DeploymentWizard({
               ) : (
                 <div className="space-y-4">{identityFields}</div>
               ))}
-            {!workspace && projector && imageEvidence && projector}
+            {!workspace && projector}
             {workspace &&
               artifact &&
               runtime &&
