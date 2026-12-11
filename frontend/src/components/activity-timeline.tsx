@@ -1,5 +1,6 @@
 import {
   Activity,
+  TriangleAlert,
   Box,
   Cpu,
   Download,
@@ -342,12 +343,18 @@ function TimelineRow({
   const problemId = useId();
   const [showProblem, setShowProblem] = useState(false);
   const type = activityType(entry);
-  const Icon = icons[type];
+  const unexpectedRestart = entry.serverLifecycle === 'unexpected-restart';
+  const Icon = unexpectedRestart ? TriangleAlert : icons[type];
   const outcome = activityOutcome(entry);
-  const observed = entry.steps.filter(
-    (step) =>
-      step.kind === 'state' || (entry.steps.length > 1 && step.kind !== 'job'),
-  );
+  const serverRestart =
+    unexpectedRestart || entry.serverLifecycle === 'restart';
+  const observed = serverRestart
+    ? entry.steps
+    : entry.steps.filter(
+        (step) =>
+          step.kind === 'state' ||
+          (entry.steps.length > 1 && step.kind !== 'job'),
+      );
   const problem =
     entry.job?.error || (outcome === 'failed' ? entry.detail : undefined);
   const note = !problem && !entry.job ? entry.detail : undefined;
@@ -368,7 +375,8 @@ function TimelineRow({
     <li className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3">
       <span
         title={activityTypes[type]}
-        className={`relative isolate mt-2 grid size-7 place-items-center rounded-md bg-background before:absolute before:-inset-y-0.5 before:inset-x-0 before:-z-20 before:bg-background after:absolute after:inset-0 after:-z-10 after:rounded-md sm:size-8 ${typeColors[type]}`}
+        className={`relative isolate mt-2 grid size-7 place-items-center rounded-md bg-background before:absolute before:-inset-y-0.5 before:inset-x-0 before:-z-20 before:bg-background after:absolute after:inset-0 after:-z-10 after:rounded-md sm:size-8 ${unexpectedRestart ? 'after:bg-amber-500/15 text-amber-800 dark:text-amber-300' : typeColors[type]}`}
+        data-event-icon={unexpectedRestart ? 'warning' : type}
       >
         <Icon className="size-4" aria-hidden="true" />
         <span className="sr-only">{activityTypes[type]}</span>
@@ -410,6 +418,11 @@ function TimelineRow({
               {entry.job.progress}
             </p>
           )}
+        {unexpectedRestart && (
+          <p className="mt-1 font-medium text-amber-800 dark:text-amber-300">
+            Stopped unexpectedly
+          </p>
+        )}
         {note && (
           <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
             {note}
@@ -427,8 +440,11 @@ function TimelineRow({
             >
               {observed.map((step, index) => {
                 const state = step.data?.to;
-                const label =
-                  step.kind === 'state' && typeof state === 'string'
+                const label = serverRestart
+                  ? step.data?.state === 'stopped'
+                    ? 'Stopped'
+                    : 'Started'
+                  : step.kind === 'state' && typeof state === 'string'
                     ? stateSteps[state] || eventText(step, deployments)
                     : eventText(step, deployments);
                 const current = active && index === observed.length - 1;

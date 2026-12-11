@@ -19,6 +19,7 @@ export type ActivityEntry = {
   request?: true;
   requestId?: string;
   omitted?: true;
+  serverLifecycle?: 'started' | 'stopped' | 'restart' | 'unexpected-restart';
 };
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 export function activityEntries(
@@ -31,9 +32,52 @@ export function activityEntries(
   const byId = new Map(deployments.map((d) => [d.id, d]));
   const jobsById = new Map(jobs.map((job) => [job.id, job]));
   const legacySequences = new Map<string, string>();
+  const serverStops = new Map<string, ActivityEntry>();
   for (const e of [...events].sort((a, b) => a.seq - b.seq)) {
     const data = e.data || {},
       job = jobsById.get(text(data.id));
+    if (
+      e.kind === 'daemon' &&
+      data.lifecycle_version === 1 &&
+      (data.state === 'stopped' || data.state === 'ready')
+    ) {
+      const operation = text(data.operation_id);
+      const started = data.state === 'ready';
+      const unexpected = started && data.unexpected_stop === true;
+      const prior =
+        started && !unexpected && operation
+          ? serverStops.get(operation)
+          : undefined;
+      if (prior) {
+        prior.steps.push(e);
+        prior.title = 'Server restart';
+        prior.state = 'Ready';
+        prior.ts = e.ts;
+        prior.serverLifecycle = 'restart';
+        serverStops.delete(operation);
+      } else {
+        const entry: ActivityEntry = {
+          id: `server-lifecycle:${e.seq}`,
+          ts: e.ts,
+          title: unexpected
+            ? 'Server restart'
+            : started
+              ? 'Server started'
+              : 'Server stopped',
+          state: unexpected ? 'Warning' : started ? 'Ready' : 'Stopped',
+          steps: [e],
+          links: [],
+          serverLifecycle: unexpected
+            ? 'unexpected-restart'
+            : started
+              ? 'started'
+              : 'stopped',
+        };
+        groups.set(entry.id, entry);
+        if (!started && operation) serverStops.set(operation, entry);
+      }
+      continue;
+    }
     let id = text(data.operation_id) || (e.kind === 'job' ? text(data.id) : '');
     // Legacy state rows have explicit transition boundaries but no operation ID.
     // Never batch unrelated events by time proximity.

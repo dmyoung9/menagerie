@@ -276,3 +276,72 @@ test('timeline keeps live tasks in calendar order with completed and failed work
   ]);
   assert.equal(activityOutcome(groups[1].entries[0]), 'cancelled');
 });
+
+test('only versioned daemon events with the same operation form a clean restart', () => {
+  const daemon = (
+    seq: number,
+    data: OperationEvent['data'],
+  ): OperationEvent => ({
+    seq,
+    ts: seq * 10,
+    kind: 'daemon',
+    data,
+  });
+  const rows = activityEntries(
+    [
+      daemon(6, {
+        lifecycle_version: 1,
+        state: 'ready',
+        operation_id: 'unmatched',
+      }),
+      daemon(5, {
+        lifecycle_version: 1,
+        state: 'ready',
+        operation_id: 'lost',
+        unexpected_stop: true,
+      }),
+      daemon(3, {
+        lifecycle_version: 1,
+        state: 'stopped',
+        operation_id: 'restart',
+      }),
+      daemon(4, {
+        lifecycle_version: 1,
+        state: 'ready',
+        operation_id: 'restart',
+      }),
+      daemon(2, {
+        lifecycle_version: 1,
+        state: 'stopped',
+        operation_id: 'older',
+      }),
+      daemon(1, { state: 'ready', unexpected_stop: true }),
+    ],
+    [],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.title),
+    [
+      'Server started',
+      'Server restart',
+      'Server restart',
+      'Server stopped',
+      'Menagerie started',
+    ],
+  );
+  assert.deepEqual(
+    rows[1].steps.map((step) => step.ts),
+    [50],
+  );
+  assert.deepEqual(
+    rows[2].steps.map((step) => step.ts),
+    [30, 40],
+  );
+  assert.deepEqual(
+    rows[3].steps.map((step) => step.ts),
+    [20],
+  );
+  assert.equal(activityOutcome(rows[1]), 'failed');
+  assert.equal(activityOutcome(rows[2]), 'success');
+  assert.ok(rows.every((row) => activityType(row) === 'system'));
+});
