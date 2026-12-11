@@ -110,6 +110,31 @@ def test_portable_input_requires_pinned_files_and_rejects_external_sources():
         sharing.validate(payload)
 
 
+def test_registered_blob_matches_exact_snapshot_weight_not_an_unrelated_file(tmp_path):
+    # The download index preserves the Hub snapshot filename while artifact
+    # inspection resolves that path to a content-addressed cache blob.
+    blob = tmp_path / "blobs" / DIGEST
+    blob.parent.mkdir()
+    blob.write_bytes(b"fixture")
+    snapshot = tmp_path / "snapshots" / REV / "model.gguf"
+    snapshot.parent.mkdir(parents=True)
+    try:
+        snapshot.symlink_to(blob)
+    except OSError:
+        pytest.skip("platform does not permit file symlinks")
+    unrelated = tmp_path / "other.gguf"
+    unrelated.write_bytes(blob.read_bytes())
+
+    ref = body()["share"]["model"]
+    assert sharing.artifact_matches(model(blob), ref, str(snapshot))
+    assert not sharing.artifact_matches(model(blob), ref, str(unrelated))
+    assert not sharing.artifact_matches(
+        model(blob), ref | {"revision": "c" * 40}, str(snapshot)
+    )
+    snapshot.unlink()
+    assert not sharing.artifact_matches(model(blob), ref, str(snapshot))
+
+
 @pytest.mark.asyncio
 async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
     tmp_path, monkeypatch

@@ -294,14 +294,25 @@ def file_plan(ref, manifest):
 
 
 def artifact_matches(model, ref, path=None):
-    return (
+    if not (
         model.get("format") == "gguf"
         and (model.get("repo") or "").casefold() == ref["repo"].casefold()
         and model.get("source_revision") == ref["revision"]
         and model.get("sha256") == ref["sha256"]
         and not model.get("storage_missing")
-        and (path is None or path == model.get("local_path"))
-    )
+    ):
+        return False
+    if path is None:
+        return True
+    registered = model.get("local_path")
+    if not registered:
+        return False
+    # Hub snapshots often link to content-addressed blobs. Artifact inspection
+    # stores the resolved blob, while the download record keeps the named path.
+    try:
+        return Path(path).samefile(registered)
+    except OSError:
+        return False
 
 
 def verify_local(jobs, repo, revision, plan, roles):
