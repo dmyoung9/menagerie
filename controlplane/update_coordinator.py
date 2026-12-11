@@ -2,10 +2,13 @@
 
 import asyncio
 import json
+import logging
 import sqlite3
 
 from .app_update_install import UpdateError
 from .update_supervisor import identity, record, result
+
+log = logging.getLogger(__name__)
 
 
 class CoordinatedUpdate:
@@ -19,12 +22,15 @@ class CoordinatedUpdate:
         self.task = None
         self.draining = False
         self.admitted = 0
+        self.failure = None
 
     def snapshot(self):
         state = self.installer.snapshot()
         if self.draining:
             phase = "restarting" if self.manager.stopping else "draining"
             return state | {"state": phase, "message": None}
+        if self.failure is not None:
+            return state | self.failure
         if self.task is None or self.task.done():
             restart = result(self.store.root)
             if restart:
@@ -45,6 +51,7 @@ class CoordinatedUpdate:
         await self.installer.start(
             version, approved_release=approved_release, install_method=install_method
         )
+        self.failure = None
         self.task = asyncio.create_task(self._finish(version, saved_identity))
 
     async def cancel(self):
@@ -96,11 +103,14 @@ class CoordinatedUpdate:
             self.app.state.request_shutdown()
         except (OSError, TimeoutError, UpdateError, sqlite3.Error) as error:
             self.draining = False
-            record(
-                self.store.root,
-                "failed",
-                version,
+            message = (
                 str(error)
                 if isinstance(error, UpdateError)
-                else "Menagerie could not finish preparing to restart. No update was installed.",
+                else "Menagerie could not finish preparing to restart. No update was installed."
             )
+            self.failure = {"state": "failed", "version": version, "message": message}
+            log.warning("App update did not reach handoff", exc_info=True)
+            try:
+                record(self.store.root, "failed", version, message)
+            except (OSError, UpdateError):
+                log.exception("Could not save app update failure status")

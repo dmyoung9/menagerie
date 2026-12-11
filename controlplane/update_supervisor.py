@@ -50,14 +50,19 @@ def status_path(state):
 
 def record(state, status, version, message=None):
     directory = _stage_root(state)
-    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=directory, delete=False, encoding="utf-8"
+        ) as stream:
+            temporary = Path(stream.name)
             json.dump(dict(state=status, version=version, message=message), stream)
             stream.flush()
             os.fsync(stream.fileno())
-            temporary.replace(status_path(state))
-        finally:
+        # Windows does not allow replacement while this handle is open.
+        temporary.replace(status_path(state))
+    finally:
+        if temporary is not None:
             temporary.unlink(missing_ok=True)
 
 
