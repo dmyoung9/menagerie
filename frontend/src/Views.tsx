@@ -1343,6 +1343,7 @@ export function SettingsPage({
   tab,
   data,
   status,
+  refreshUpdateStatus,
   actions,
   savePolicy,
   purge,
@@ -1354,6 +1355,7 @@ export function SettingsPage({
   tab: string;
   data: Registry;
   status: AppStatus | null;
+  refreshUpdateStatus: () => void;
   actions: Actions;
   savePolicy: (value: import('./types').HostPolicyDraft) => Promise<void>;
   purge: () => void;
@@ -1393,8 +1395,11 @@ export function SettingsPage({
       {tab === 'Storage' && <StoragePage />}
       {tab === 'Updates' && (
         <AppUpdates
-          action={(data) => (
+          serverVersion={status?.version}
+          refreshServer={refreshUpdateStatus}
+          action={(data, onInstalled) => (
             <AppUpdateInstall
+              onInstalled={onInstalled}
               method={data.installed.method}
               canUpdate={data.can_update ?? false}
               target={
