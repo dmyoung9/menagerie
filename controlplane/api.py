@@ -18,6 +18,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -29,21 +30,31 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from . import (
     adapters,
     deployment_sets,
     host,
     lifecycle,
-    manifests,
+    model_library,
+    model_removal,
     model_setup,
+    model_storage,
+    native_picker,
     pool_edit,
     runtime_protocol,
+    storage_usage,
     templates,
 )
 from . import apply_ops as aops
 from . import queued_apply as qa
+from .app_update_install import UpdateError, UpdateInstaller
+from .app_update_routes import can_update, create_update_install_router
+from .app_updates import AppUpdates, UpdatePreferences, _authorized_local
+from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
+from .dashboard_reads import DashboardReads
 from .jobs import Jobs
 from .manager import ACTIVE, Conflict, Manager, redact
 from .schema import (
@@ -60,6 +71,8 @@ from .schema import (
 )
 from .slug import resolve_alias, slug
 from .store import Store, encode, identity, uid
+from .update_coordinator import CoordinatedUpdate
+from .update_supervisor import result as restart_result
 from .version import VERSION
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -91,11 +104,16 @@ def host_view(manager, sample_seconds):
     # is true when sampling stopped (missing/old ts) or when the collector
     # is alive but failing (registry work blocked), so a locked store shows
     # as stale rather than presenting a fresh-but-partial snapshot as live.
-    ts = manager.host.get("ts")
+    host = manager.host | {
+        "os_family": {"linux": "Linux", "win32": "Windows", "darwin": "macOS"}.get(
+            sys.platform
+        ),
+    }
+    ts = host.get("ts")
     if not ts:
-        return manager.host | {"age_seconds": None, "stale": True}
+        return host | {"age_seconds": None, "stale": True}
     age = max(0.0, time.time() - float(ts))
-    return manager.host | {
+    return host | {
         "age_seconds": round(age, 1),
         "stale": (
             manager.collector["consecutive_errors"] > 0
@@ -108,6 +126,52 @@ def measured_token_rate(value):
     if type(value) in (int, float) and 0 <= value <= sys.float_info.max:
         return value
     return None
+
+
+def measured_token_count(value):
+    if type(value) is int and 0 <= value <= 2**31 - 1:
+        return value
+    return None
+
+
+def capture_request_counts(record, usage, final_timings=None):
+    if isinstance(usage, dict):
+        for field, key in (
+            ("prompt_tokens", "prompt_tokens"),
+            ("output_tokens", "completion_tokens"),
+        ):
+            count = measured_token_count(usage.get(key))
+            if count is not None:
+                record[field] = count
+
+    timings = final_timings if isinstance(final_timings, dict) else {}
+    # llama.cpp splits its prompt count into evaluated and reused tokens.
+    processed = measured_token_count(timings.get("prompt_n"))
+    reused = measured_token_count(timings.get("cache_n"))
+    if record["prompt_tokens"] is None and processed is not None and reused is not None:
+        record["prompt_tokens"] = measured_token_count(processed + reused)
+
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    reported = (
+        measured_token_count(details.get("cached_tokens"))
+        if isinstance(details, dict)
+        else None
+    )
+    total = record["prompt_tokens"]
+    if total is not None:
+        # Standard usage wins over native timings. Keep a prior count when
+        # later stream chunks omit usage, but never keep an inconsistent count.
+        record["cached_prompt_tokens"] = next(
+            (
+                count
+                for count in (reported, reused, record.get("cached_prompt_tokens"))
+                if count is not None and count <= total
+            ),
+            None,
+        )
+
+    if record["output_tokens"] is None:
+        record["output_tokens"] = measured_token_count(timings.get("predicted_n"))
 
 
 def capture_request_timings(record, timings):
@@ -171,12 +235,22 @@ def latest_request_throughput(store, deployment_id=None):
     return None
 
 
-def create_app(state=None, dashboard_address=None, gateway_port=8001):
+def create_app(
+    state=None,
+    dashboard_address=None,
+    gateway_port=8001,
+    *,
+    handoff=None,
+    boot_check=False,
+):
     store = Store(host.state_path(state))
     manager = Manager(store)
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
     jobs = Jobs(manager)
+    updates = AppUpdates(store.root)
+    update_installer = UpdateInstaller(store.root)
     csrf = secrets.token_urlsafe(32)
+    picker_lock = asyncio.Lock()
     runtime_schema_tasks = {}
     current_stream_timings = {}
 
@@ -185,7 +259,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         os.umask(0o077)
         await manager.start()
         for job in store.list("job"):
-            if job["state"] in {"RUNNING", "QUEUED"}:
+            if job["state"] in {"RUNNING", "QUEUED", "STOPPING"}:
                 store.put(
                     "job",
                     job
@@ -199,12 +273,19 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         instance_file = store.root / "instance.json"
         try:
             await jobs.recover_downloaded_models()
+            try:
+                await asyncio.to_thread(model_library.sync, store)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
             if metadata:
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
                 temporary.replace(instance_file)
+            updates.start()
             yield
         finally:
+            await update_installer.close()
+            await updates.close()
             for task in runtime_schema_tasks.values():
                 task.cancel()
             await asyncio.gather(*runtime_schema_tasks.values(), return_exceptions=True)
@@ -214,6 +295,21 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
+    app.state.app_updates = updates
+    app.state.update_installer = update_installer
+    coordinated_update = CoordinatedUpdate(
+        app, update_installer, store, manager, jobs, handoff
+    )
+    app.include_router(
+        create_update_install_router(
+            coordinated_update,
+            lambda: updates.snapshot(local=True),
+            UpdateError,
+            dashboard_address,
+        )
+    )
+
+    reads = DashboardReads()
 
     def deployment_rows(units=None, settings=None, totals=None):
         if units is None:
@@ -416,12 +512,34 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     },
                     411,
                 )
-        response = await call_next(request)
+        guarded = request.method not in {
+            "GET",
+            "HEAD",
+            "OPTIONS",
+        } or request.url.path.startswith("/v1/")
+        if guarded and (
+            coordinated_update.draining
+            or (
+                boot_check
+                and request.url.path != "/api/daemon/shutdown"
+                and restart_result(store.root).get("state") == "restarting"
+            )
+        ):
+            return JSONResponse({"error": "Menagerie is restarting to update"}, 503)
+        if guarded:
+            coordinated_update.admitted += 1
+        try:
+            response = await call_next(request)
+        finally:
+            if guarded:
+                coordinated_update.admitted -= 1
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    mount_benchmarks(app, manager)
 
     @app.post("/api/resources/preview")
     async def resource_preview(body: ResourcePreview):
@@ -451,11 +569,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 return max(matching, key=lambda sample: sample["ts"])
         return None
 
-    @app.get("/api/status")
-    async def status():
-        # A store lock must not take the health endpoint down: fall back to
-        # defaults so /api/status keeps answering and can still report
-        # collector degradation.
+    def load_status():
         try:
             settings = manager.settings()
         except Exception:
@@ -465,24 +579,77 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             throughput = latest_request_throughput(store)
         units = deployment_sets.units(store)
         totals = store.request_totals()
+        return (
+            settings,
+            throughput,
+            deployment_rows(units, settings, totals),
+            serving_rows(units, settings, totals),
+        )
+
+    def update_snapshot(request):
+        result = updates.snapshot(local=_authorized_local(request))
+        return result | {
+            "can_update": handoff is not None
+            and (
+                result["installed"]["method"] == "managed-linux"
+                or (
+                    result["installed"]["method"] == "native-windows"
+                    and getattr(handoff, "supports_update", lambda: False)()
+                )
+            )
+            and can_update(request, dashboard_address),
+        }
+
+    @app.get("/api/app-updates")
+    async def app_updates(request: Request):
+        return update_snapshot(request)
+
+    @app.post("/api/app-updates/check")
+    async def check_app_updates(request: Request):
+        updates.request_check()
+        return update_snapshot(request)
+
+    @app.post("/api/app-updates/preferences")
+    async def app_update_preferences(request: Request, preferences: UpdatePreferences):
+        try:
+            await updates.set_preferences(preferences)
+        except OSError:
+            raise HTTPException(503, "Could not save update preferences") from None
+        return update_snapshot(request)
+
+    @app.get("/api/status")
+    async def status(response: Response):
+        state, stale = await reads.get("status", load_status)
+        settings, throughput, deployed, serving = state
+        if stale:
+            response.headers["X-Menagerie-Stale"] = "1"
         ranked_samples = active_throughput_samples()
         live_by_model = {}
         for samples in ranked_samples:
             for sample in sorted(samples, key=lambda s: s["ts"], reverse=True):
                 live_by_model.setdefault(sample["deployment_id"], sample)
+        update = updates.snapshot()
+        release = update["latest"] if update["status"] == "update_available" else None
         return {
             "latest_request_throughput": throughput,
             "current_request_throughput": next(iter(live_by_model.values()), None),
             "model_request_throughput": list(live_by_model.values()),
             "version": VERSION,
+            "app_update": update["status"],
+            "app_update_release": (
+                {"version": release["version"], "prerelease": release["prerelease"]}
+                if release
+                else None
+            ),
             "instance_id": getattr(app.state, "instance_metadata", {}).get(
                 "instance_id"
             ),
             "csrf_token": csrf,
-            "host": host_view(manager, settings.get("sample_seconds", 2)),
+            "host": host_view(manager, settings.get("sample_seconds", 2))
+            | ({"stale": True} if stale else {}),
             "collector": manager.collector,
-            "deployments": deployment_rows(units, settings, totals),
-            "serving_deployments": serving_rows(units, settings, totals),
+            "deployments": deployed,
+            "serving_deployments": serving,
             "queue": manager.waiting,
             "settings": settings,
             "gateway": "/v1",
@@ -553,11 +720,34 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         The dashboard reads models from the registry, while API clients use
         /api/models; both must carry the templates the pickers select from."""
         acquired = store.list("downloaded_file")
+        weight_names = {}
+        for file in acquired:
+            owner = file.get("registered_artifact_id")
+            name = file.get("name")
+            if (
+                owner
+                and isinstance(name, str)
+                and not name.startswith("/")
+                and not any(part in {"", ".", ".."} for part in name.split("/"))
+                and "\\" not in name
+                and name.lower().endswith((".gguf", ".safetensors"))
+                and file.get("role") not in {"projector", "draft-head"}
+            ):
+                weight_names.setdefault(
+                    (owner, file.get("repo"), file.get("source_revision")), set()
+                ).add(name)
         return [
             row
             | {
+                "weight_files": sorted(
+                    weight_names.get(
+                        (row["id"], row.get("repo"), row.get("source_revision")), ()
+                    )
+                ),
                 "companion_files": [
                     {
+                        "id": file["id"],
+                        "role": file.get("role") or "projector",
                         "name": file["name"],
                         "size_bytes": file.get("size_bytes"),
                         "status": (
@@ -570,17 +760,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                             else file.get("status", "not_downloaded")
                         ),
                     }
-                    for file in acquired
-                    if row.get("source") == "huggingface"
-                    and row.get("repo")
-                    and row.get("source_revision")
-                    and file.get("repo") == row["repo"]
-                    and file.get("source_revision") == row["source_revision"]
-                    and (
-                        file.get("role") == "projector"
-                        or manifests.COMPANION.search(file["name"])
-                    )
-                    and file["name"].lower().endswith((".gguf", ".mmproj"))
+                    for file in model_storage.companion_rows(row, acquired)
                 ],
                 "templates": [
                     _template_public(asset)
@@ -602,8 +782,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         "downloaded_files": "downloaded_file",
     }
 
-    @app.get("/api/registry/{kind}")
-    async def registry(kind: str):
+    def load_registry(kind):
         if kind not in kinds:
             raise HTTPException(404)
         if kind == "deployments":
@@ -625,6 +804,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 for r in _model_rows()
             ]
         return store.list(kinds[kind])
+
+    @app.get("/api/registry/{kind}")
+    async def registry(kind: str, response: Response):
+        if kind not in kinds:
+            raise HTTPException(404)
+        data, stale = await reads.get("registry:" + kind, lambda: load_registry(kind))
+        if stale:
+            response.headers["X-Menagerie-Stale"] = "1"
+        return jobs.dashboard_jobs(data, stale) if kind == "jobs" else data
 
     @app.get("/api/models")
     async def models():
@@ -1229,15 +1417,108 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 )
             return {"deleted": unit["name"], "members": [m["name"] for m in members]}
 
+    @app.post("/api/models/local/pick")
+    async def pick_local_model(
+        request: Request, kind: Literal["file", "directory", "model"]
+    ):
+        # This opens GUI on the daemon host. Token and same-origin middleware
+        # still apply; the peer, listener, Host, and browser Origin must also
+        # describe a direct local dashboard request, not the LAN listener.
+        server, port = request.scope.get("server") or (None, None)
+        peer = request.client
+        origin = request.headers.get("origin")
+        page = urlsplit(origin or "")
+        if (
+            server not in {"127.0.0.1", "::1"}
+            or not peer
+            or peer.host not in {"127.0.0.1", "::1"}
+            or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or (request.url.port or 80) != port
+            or page.scheme != "http"
+            or page.netloc != request.headers.get("host")
+            or any(
+                header.startswith("x-forwarded-") or header == "forwarded"
+                for header in request.headers
+            )
+        ):
+            raise HTTPException(403, "The system picker requires the local dashboard")
+        if picker_lock.locked():
+            raise HTTPException(
+                409, "Close the open system picker before opening another"
+            )
+
+        async with picker_lock:
+            try:
+                # Consume the small POST body before waiting for disconnect;
+                # only this task reads ASGI receive while the picker is open.
+                await request.body()
+            except ClientDisconnect:
+                return {"path": None}
+            initial = None
+            if kind == "model":
+                initial = store.root / "models"
+                initial.mkdir(mode=0o700, exist_ok=True)
+            monitor = asyncio.create_task(request.receive())
+            picker = asyncio.create_task(
+                native_picker.choose_model_path(kind, initial)
+                if initial is not None
+                else native_picker.choose_model_path(kind)
+            )
+            try:
+                done, _ = await asyncio.wait(
+                    {picker, monitor}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if monitor in done:
+                    # The body was consumed, so the next ASGI event is the
+                    # browser closing/aborting the request.
+                    monitor.result()
+                    return {"path": None}
+                return {"path": picker.result()}
+            except native_picker.PickerUnavailable as exc:
+                raise HTTPException(503, str(exc)) from exc
+            finally:
+                monitor.cancel()
+                if not picker.done():
+                    picker.cancel()
+                await asyncio.gather(monitor, picker, return_exceptions=True)
+
     @app.post("/api/models/local")
     async def add_local_model(request: Request):
         body = await request.json()
 
         async def work(ident):
-            jobs.progress(ident, "Reading metadata and hashing weights")
+            jobs.progress(ident, "Reading model metadata")
+            loop = asyncio.get_running_loop()
+            started = time.monotonic()
+            last = started
+
+            def report(done, total):
+                nonlocal last
+                now = time.monotonic()
+                # A local disk can read many chunks between dashboard updates.
+                # Keep store writes bounded and emit the first and last sample.
+                if done != 0 and done != total and now - last < 0.35:
+                    return
+                last = now
+                elapsed = now - started
+                loop.call_soon_threadsafe(
+                    jobs.progress,
+                    ident,
+                    "Fingerprinting model files",
+                    {
+                        "done_bytes": done,
+                        "total_bytes": total,
+                        "rate_bytes_per_second": done / elapsed
+                        if done and elapsed
+                        else None,
+                    },
+                )
+
             artifact = await asyncio.to_thread(
-                adapters.inspect_artifact, body["path"], True
+                adapters.inspect_artifact, body["path"], True, report
             )
+            jobs.progress(ident, "Registering model")
+
             artifact.update(
                 id="artifact-"
                 + (artifact["sha256"] or identity(artifact["local_path"]))[:20],
@@ -1259,7 +1540,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             )
             return existing or store.put("artifact", artifact)
 
-        return jobs.submit("Add local model", work)
+        return jobs.submit("Add local model", work, operation="local-model")
 
     @app.post("/api/runtimes")
     async def runtime(body: Runtime):
@@ -1499,8 +1780,36 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     @app.post("/api/model-setups")
     async def model_setup_save(body: Deployment, expected: int | None = None):
+        return await save_model_setup(body, expected)
+
+    async def save_model_setup(body: Deployment, expected=None, *, imported_id=None):
         async with manager.lock:
             data = body.model_dump(exclude_none=True)
+            if imported_id:
+                existing = next(
+                    (d for d in store.list("deployment") if d["id"] == imported_id),
+                    None,
+                )
+                if existing:
+                    return model_setup.projection(store, existing)
+                names = store.list("deployment") + [
+                    row["data"]
+                    for snapshot in store.list("desired")
+                    for row in snapshot["rows"]
+                    if row["kind"] == "deployment"
+                ]
+                data["alias"] = resolve_alias(
+                    data["name"], {row["alias"] for row in names}
+                )
+                occupied = {
+                    row.get("port")
+                    for kind in ("deployment", "deployment_set")
+                    for row in store.list(kind)
+                }
+                port = next((p for p in range(8120, 65536) if p not in occupied), None)
+                if port is None:
+                    raise Conflict("There are no free pool ports")
+                data["pool"]["port"] = port
             if "template_override" in body.model_fields_set:
                 data["template_override"] = body.template_override
             pool_id = data.pop("pool_id", None)
@@ -1564,6 +1873,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     data["runtime_id"] = pool["runtime_id"]
                     data["gpu"] = pool["gpu"]
                     data["port"] = None
+                if imported_id:
+                    data["id"] = imported_id
                 prepared = save_member(
                     data, c=c, owner_id=pool_id_for_member, prepare=True
                 )
@@ -1634,6 +1945,81 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                             pool["member_ids"].append(saved["id"])
                         store.put("deployment_set", pool, c=c)
             return model_setup.projection(store, saved)
+
+    @app.post("/api/shared-deployments/import", status_code=202)
+    async def shared_deployment_import(request: Request):
+        from . import shared_deployment
+
+        raw = await request.body()
+        if len(raw) > 8192:
+            raise HTTPException(413, "Shared deployment is too large")
+        try:
+            share = shared_deployment.validate(json.loads(raw))
+        except (UnicodeError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        ident = "shared-" + identity(share)[:32]
+        existing = next((d for d in store.list("deployment") if d["id"] == ident), None)
+        for previous in store.list("job"):
+            if (
+                previous.get("operation") == "shared_deployment_import"
+                and previous.get("deployment_id") == ident
+                and (
+                    previous["state"] in {"QUEUED", "RUNNING"}
+                    or previous["state"] == "SUCCEEDED"
+                    and existing is not None
+                )
+            ):
+                return previous
+
+        async def work(job_id):
+            # If the daemon was interrupted after the atomic save but before
+            # marking success, retry returns the existing deployment unchanged.
+            saved = next(
+                (d for d in store.list("deployment") if d["id"] == ident), None
+            )
+            if saved is not None:
+                return {"deployment_id": ident}
+            artifact, runtime, config = await shared_deployment.acquire(
+                jobs, job_id, share
+            )
+            jobs.progress(job_id, "Saving the deployment")
+            policy = {**share["policy"], "residency": "on-demand"}
+            body = Deployment.model_validate(
+                {
+                    "name": share["name"],
+                    "alias": "shared-import",
+                    "artifact_id": artifact["id"],
+                    "runtime_id": runtime["id"],
+                    "identifier_mode": "generated",
+                    "runtime_assignment": "automatic",
+                    "gpu": None,
+                    "port": None,
+                    "config": config,
+                    "raw_args": [],
+                    "catalog": {},
+                    "enabled": True,
+                    **policy,
+                    "pool": {
+                        "name": share["name"] + " runtime",
+                        "runtime_id": runtime["id"],
+                        "gpu": None,
+                        "port": 8120,
+                        **policy,
+                    },
+                }
+            )
+            await save_model_setup(body, imported_id=ident)
+            return {"deployment_id": ident}
+
+        # These admission checks and the persisted queued insert do not yield,
+        # so identical submissions can't enqueue two active imports.
+        return jobs.submit(
+            "Import deployment: " + share["name"],
+            work,
+            operation="shared_deployment_import",
+            repo=share["model"]["repo"],
+            deployment_id=ident,
+        )
 
     @app.post("/api/deployments/{ident}/validate")
     async def validate(ident: str):
@@ -2033,7 +2419,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     @app.get("/api/events")
     async def events(after: int = 0):
-        return store.events(after)
+        return await asyncio.to_thread(store.events, after)
 
     @app.get("/api/events/stream")
     async def stream_events(request: Request, after: int = 0):
@@ -2045,16 +2431,13 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         async def generate():
             cursor = after
             while not manager.stopping and not await request.is_disconnected():
-                try:
-                    sample_seconds = manager.settings()["sample_seconds"]
-                except Exception:
-                    sample_seconds = 2
+                sample_seconds = manager.sample_interval
                 # Emit telemetry before touching the store so a locked registry
                 # still delivers a fresh (possibly stale-flagged) snapshot and
                 # does not kill the stream.
                 yield f"event: telemetry\ndata: {encode(host_view(manager, sample_seconds))}\n\n"
                 try:
-                    for event in store.events(cursor):
+                    for event in await asyncio.to_thread(store.events, cursor):
                         cursor = event["seq"]
                         yield f"id: {cursor}\nevent: operation\ndata: {encode(event)}\n\n"
                 except Exception:
@@ -2074,6 +2457,19 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         return sorted(
             store.list("session"), key=lambda x: x["started_at"], reverse=True
         )
+
+    @app.get("/api/deployments/{ident}/effective-settings")
+    async def effective_settings(ident: str):
+        from .effective_settings import context_for
+
+        deployment = store.get("deployment", ident)
+        profile = deployment["profile_snapshot"]
+        runtime = store.get("runtime", profile["runtime_id"])
+        artifact = store.get("artifact", profile["artifact_id"])
+        context = await asyncio.to_thread(
+            context_for, store, deployment, runtime, artifact, manager.host
+        )
+        return {"revision": deployment["revision"], "context": context}
 
     @app.get("/api/history/resources")
     async def resource_history(artifact_id: str | None = None):
@@ -2295,6 +2691,93 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 )
             ]
 
+    def require_idle_model_storage():
+        if any(
+            j.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+            for j in store.list("job")
+        ):
+            raise Conflict("Wait for active operations before removing model files.")
+        if any(d["state"] in ACTIVE for d in store.list("deployment")):
+            raise Conflict("Unload running models before removing model files.")
+
+    async def clear_managed_weights(ident, artifact, token):
+        require_idle_model_storage()
+        try:
+            result = await asyncio.to_thread(
+                model_storage.remove, store, artifact, token
+            )
+        except (OSError, RuntimeError) as exc:
+            raise Conflict(
+                "The model files are busy or changed. Review them again."
+            ) from exc
+        try:
+            await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+        except (OSError, RuntimeError, ValueError):
+            store.event("model_library_unavailable", {})
+        store.event("model_storage_removed", {"artifact_id": ident, **result})
+        return result
+
+    @app.get("/api/models/{ident}/library-removal")
+    async def preview_model_library_removal(ident: str):
+        async with manager.lock:
+            review = model_removal.preview(manager, ident)
+            artifact = store.get("artifact", ident)
+            if artifact.get("source") != "huggingface":
+                return review | {
+                    "files": None,
+                    "files_reason": "Menagerie does not own these files.",
+                }
+            if artifact.get("storage_missing"):
+                return review | {
+                    "files": None,
+                    "files_reason": "The downloaded weights have already been removed.",
+                }
+            try:
+                require_idle_model_storage()
+                files, _, _ = await asyncio.to_thread(
+                    model_storage.plan, store, artifact
+                )
+            except ValueError as exc:
+                return review | {"files": None, "files_reason": str(exc)}
+            except (OSError, RuntimeError):
+                return review | {
+                    "files": None,
+                    "files_reason": "Menagerie could not verify these downloaded files.",
+                }
+            return review | {
+                "files": {"bytes": files["bytes"], "token": files["token"]}
+            }
+
+    @app.post("/api/models/{ident}/library-removal")
+    async def remove_model_from_library(
+        ident: str,
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+        file_token: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
+    ):
+        async with manager.lock:
+            if not file_token:
+                return model_removal.remove(manager, ident, token)
+            review = model_removal.preview(manager, ident)
+            if token != review["token"]:
+                raise Conflict(
+                    "The model or its deployments changed. Review removal again."
+                )
+            if review["blockers"]:
+                raise Conflict(" ".join(review["blockers"]))
+            artifact = store.get("artifact", ident)
+            result = await clear_managed_weights(ident, artifact, file_token)
+            if result["skipped"]:
+                raise Conflict(
+                    "Some files could not be removed. The model and deployments were kept."
+                )
+            return model_removal.remove(
+                manager,
+                ident,
+                token,
+                before_files_revision=artifact["revision"],
+                removed_bytes=result["bytes"],
+            )
+
     @app.post("/api/registry/{kind}/{ident}/delete")
     async def delete_record(kind: str, ident: str, remove_files: bool = False):
         if kind not in {"models", "runtimes", "deployments"}:
@@ -2376,6 +2859,122 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 )
             return {"deleted": ident, "disk_files_preserved": not remove_files}
 
+    @app.post("/api/models/{ident}/storage/file-removal")
+    async def preview_file_removal(ident: str, selected: list[str]):
+        artifact = store.get("artifact", ident)
+        plan, _ = await asyncio.to_thread(
+            model_storage.batch_plan, store, artifact, selected
+        )
+        return plan
+
+    @app.post("/api/models/{ident}/storage/remove-files")
+    async def remove_model_files(
+        ident: str,
+        selected: list[str],
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+    ):
+        async with manager.lock:
+            require_idle_model_storage()
+            try:
+                result = await asyncio.to_thread(
+                    model_storage.batch_remove,
+                    store,
+                    store.get("artifact", ident),
+                    selected,
+                    token,
+                )
+            except (OSError, RuntimeError) as exc:
+                raise Conflict(
+                    "The files are busy or changed. Review them again."
+                ) from exc
+            try:
+                await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
+            store.event("model_storage_removed", {"artifact_id": ident, **result})
+            return result
+
+    @app.get("/api/models/{ident}/storage/removal")
+    async def model_storage_plan(ident: str):
+        artifact = store.get("artifact", ident)
+        try:
+            plan, _, _ = await asyncio.to_thread(model_storage.plan, store, artifact)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {
+                "available": False,
+                "reason": str(exc)
+                if isinstance(exc, ValueError)
+                else "Managed file state could not be verified.",
+            }
+        return {"available": True, "plan": plan}
+
+    @app.post("/api/models/{ident}/storage/remove")
+    async def remove_model_storage(
+        ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+    ):
+        async with manager.lock:
+            return await clear_managed_weights(
+                ident, store.get("artifact", ident), token
+            )
+
+    @app.post("/api/models/{ident}/storage/restore")
+    async def restore_model_storage(ident: str):
+        artifact = store.get("artifact", ident)
+        if not artifact.get("storage_missing"):
+            raise Conflict("This model does not need its files restored.")
+        for job in store.list("job"):
+            if job.get("restore_artifact_id") == ident and job.get("state") in {
+                "QUEUED",
+                "RUNNING",
+                "STOPPING",
+            }:
+                return job
+        return jobs.submit(
+            f"Re-download {artifact['name']}",
+            lambda job: model_storage.restore(jobs, job, artifact),
+            operation="download_files",
+            restore_artifact_id=ident,
+            repo=artifact.get("repo"),
+        )
+
+    @app.get("/api/storage")
+    async def storage():
+        # No periodic scans: calculate once on entry or explicit refresh.
+        return await asyncio.to_thread(storage_usage.overview, store.root)
+
+    @app.get("/api/storage/partial-downloads")
+    async def partial_storage_plan():
+        def plan_storage():
+            return storage_usage.partial_plan(
+                store.root, storage_usage.references(store)
+            )[0]
+
+        plan = await asyncio.to_thread(plan_storage)
+        return plan
+
+    @app.post("/api/storage/partial-downloads/clear")
+    async def clear_partial_storage(
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+    ):
+        async with manager.lock:
+            if any(
+                job.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+                for job in store.list("job")
+            ):
+                raise Conflict(
+                    "Wait for active operations to finish before clearing storage"
+                )
+
+            def clear_storage():
+                return storage_usage.clear_partials(
+                    store.root, token, storage_usage.references(store)
+                )
+
+            result = await asyncio.to_thread(clear_storage)
+            if result["removed"]:
+                store.event("storage_cleanup", result)
+            return result
+
     @app.post("/api/settings")
     async def settings(body: Settings):
         return store.put("settings", body.model_dump() | {"id": "host"})
@@ -2448,8 +3047,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "content": await jobs.hf_readme(repo, revision),
         }
 
-    def submit_model_download(repo, filename, selection, **context):
-        return jobs.submit(
+    async def submit_model_download(repo, filename, selection, **context):
+        return await jobs.submit_download(
             f"Download {repo} · {filename}",
             lambda job: jobs.download(
                 job,
@@ -2473,15 +3072,22 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             selection["projector"] = body.projector
         if body.draft:
             selection["draft"] = body.draft
-        return submit_model_download(body.repo, body.filename, selection)
+        return await submit_model_download(body.repo, body.filename, selection)
+
+    @app.post("/api/downloads/{ident}/stop")
+    async def stop_download(ident: str):
+        try:
+            return await jobs.cancel_download(ident)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @app.post("/api/downloads/{ident}/retry")
     async def retry_download(ident: str):
-        original = store.get("job", ident)
+        original = await asyncio.to_thread(store.get, "job", ident)
         selection = original.get("download_selection") or {}
         if (
             original.get("operation") != "download"
-            or original["state"] != "FAILED"
+            or original["state"] not in {"FAILED", "CANCELLED"}
             or not original.get("repo")
             or not original.get("filename")
             or not re.fullmatch(
@@ -2489,12 +3095,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             )
         ):
             raise HTTPException(409, "This download cannot be retried from history")
-        # No awaits between checking history and submitting: repeat clicks
-        # (including from another tab) reuse the same retry job.
-        for row in store.list("job"):
-            if row.get("retry_of") == ident:
-                return row
-        return submit_model_download(
+        return await submit_model_download(
             original["repo"], original["filename"], selection, retry_of=ident
         )
 
@@ -2513,6 +3114,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 body.get("revision", "main"),
                 bundle_map=body.get("bundle_map"),
                 selected=body.get("selected"),
+                verify_local=body.get("verify_local") is True,
             )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -2532,7 +3134,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 400,
                 "revision must be the resolved 40-character sha from /api/downloads/manifest",
             )
-        return jobs.submit(
+        return await jobs.submit_download(
             "Download files from " + body["repo"],
             lambda job: jobs.download_files(
                 job,
@@ -2540,6 +3142,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                 body["revision"],
                 selected,
                 bundle_map=body.get("bundle_map"),
+                verify_local=body.get("verify_local") is True,
             ),
             operation="download_files",
             repo=body["repo"],
@@ -2728,6 +3331,11 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
 
     @app.websocket("/v1/realtime")
     async def realtime(socket: WebSocket):
+        if coordinated_update.draining or (
+            boot_check and restart_result(store.root).get("state") == "restarting"
+        ):
+            await socket.close(code=1012, reason="Menagerie is restarting to update")
+            return
         # Starlette HTTP middleware does not run for WebSocket connections.
         # Keep this as loopback-only as the inference gateway is on the LAN.
         address = (socket.scope.get("server") or (None, None))[0]
@@ -2887,6 +3495,8 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
             "correlation_id": correlation,
             "error": None,
             "ttft": None,
+            "prompt_tokens": None,
+            "cached_prompt_tokens": None,
             "output_tokens": None,
         }
 
@@ -2999,7 +3609,7 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
         if not body.get("stream"):
             try:
                 data = json.loads(await upstream.aread())
-                record["output_tokens"] = data.get("usage", {}).get("completion_tokens")
+                capture_request_counts(record, data.get("usage"), data.get("timings"))
                 capture_request_timings(record, data.get("timings"))
                 finish()
                 return JSONResponse(
@@ -3030,9 +3640,9 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                     pending += chunk
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
-                        if line.startswith(b"data: ") and line[6:].strip() != b"[DONE]":
+                        if line.startswith(b"data:") and line[5:].strip() != b"[DONE]":
                             try:
-                                item = json.loads(line[6:])
+                                item = json.loads(line[5:])
                                 choices = item.get("choices", [])
                                 for choice in choices:
                                     delta = choice.get("delta", {})
@@ -3048,14 +3658,15 @@ def create_app(state=None, dashboard_address=None, gateway_port=8001):
                                         and record["ttft"] is None
                                     ):
                                         record["ttft"] = time.monotonic() - started
-                                if item.get("usage"):
-                                    record["output_tokens"] = item["usage"].get(
-                                        "completion_tokens"
-                                    )
                                 timings = item.get("timings")
                                 intermediate = bool(choices) and all(
                                     choice.get("finish_reason") is None
                                     for choice in choices
+                                )
+                                capture_request_counts(
+                                    record,
+                                    item.get("usage"),
+                                    None if intermediate else timings,
                                 )
                                 if not add_stream_timings or not intermediate:
                                     capture_request_timings(record, timings)

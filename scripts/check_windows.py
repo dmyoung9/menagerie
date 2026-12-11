@@ -36,6 +36,22 @@ def require_disposable_account():
                 )
 
 
+def protocol_registration():
+    import winreg
+
+    key = r"Software\Classes\menagerie"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as protocol:
+            marker, marker_type = winreg.QueryValueEx(protocol, "URL Protocol")
+            with winreg.OpenKey(protocol, r"shell\open\command") as cmd:
+                command, command_type = winreg.QueryValueEx(cmd, "")
+    except FileNotFoundError:
+        return None
+    assert marker == "" and marker_type == winreg.REG_SZ
+    assert command_type == winreg.REG_SZ
+    return command
+
+
 def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -114,7 +130,7 @@ def check(installer, worker, baseline=None):
                     )
             return result
 
-        def install(path):
+        def install(path, *, register_protocol=None):
             execute(
                 [
                     path,
@@ -123,6 +139,15 @@ def check(installer, worker, baseline=None):
                     "/NORESTART",
                     "/SP-",
                     f"/DIR={app}",
+                    *(
+                        [
+                            "/MERGETASKS=protocol"
+                            if register_protocol
+                            else "/MERGETASKS=!protocol"
+                        ]
+                        if register_protocol is not None
+                        else []
+                    ),
                 ]
             )
             assert (app / "Menagerie.exe").is_file()
@@ -166,7 +191,11 @@ def check(installer, worker, baseline=None):
         installed = False
         try:
             install(baseline or installer)
+            registered_command = f'"{app / "Menagerie.exe"}" open-link -- "%1"'
+            if baseline is None:
+                assert protocol_registration() == registered_command
             old_build = (app / "build.json").read_bytes()
+            assert b"gh version " in execute([app / "gh.exe", "--version"]).stdout
             installed = True
             assert (
                 b"Menagerie" in execute([app / "menagerie-cli.exe", "--version"]).stdout
@@ -329,22 +358,91 @@ def check(installer, worker, baseline=None):
             execute(launch())
             assert request("/api/status")["instance_id"] != first
             assert any(d["id"] == ident for d in request("/api/status")["deployments"])
+            request("/api/settings", {"retention_days": 13})
+            registry = state / "registry.sqlite3"
+            before_upgrade = request("/api/status")
+            assert Path(before_upgrade["state_path"]).samefile(state)
+            assert before_upgrade["settings"]["retention_days"] == 13
+            registry_identity = registry.stat().st_ino
             # Upgrade while running, then reopen with the same saved registry.
-            install(installer)
+            # This exercises the installer directly, not the dashboard updater.
+            install(installer, register_protocol=True)
+            assert protocol_registration() == registered_command
             if baseline:
                 assert (app / "build.json").read_bytes() != old_build, (
                     "Upgrade did not replace the baseline payload"
                 )
+            execute(launch())
+            after_upgrade = request("/api/status")
+            assert after_upgrade["instance_id"] != before_upgrade["instance_id"]
+            assert (
+                after_upgrade["version"]
+                == json.loads((app / "build.json").read_text(encoding="utf-8"))[
+                    "version"
+                ]
+            )
+            assert Path(after_upgrade["state_path"]).samefile(state)
+            assert registry.stat().st_ino == registry_identity
+            assert after_upgrade["settings"]["retention_days"] == 13
+            assert any(d["id"] == ident for d in after_upgrade["deployments"])
+            linked_instance = after_upgrade["instance_id"]
+            for uri in (
+                "menagerie://open/models/repo/Example/Model?view=about",
+                "menagerie://open/share?deployment=eyJ2IjoxfQ",
+            ):
+                execute([app / "Menagerie.exe", "--no-browser", "open-link", "--", uri])
+                assert request("/api/status")["instance_id"] == linked_instance
+            # Turning off the task removes our association; upgrades remember it.
+            install(installer, register_protocol=False)
+            assert protocol_registration() is None
+            install(installer)
+            assert protocol_registration() is None
+            install(installer, register_protocol=True)
+            assert protocol_registration() == registered_command
             execute(launch())
             assert any(d["id"] == ident for d in request("/api/status")["deployments"])
             assert any(
                 m["id"] == artifact["id"] and m["local_path"] == artifact["local_path"]
                 for m in request("/api/models")
             )
+            assert hashlib.sha256(model.read_bytes()).hexdigest() == before
+            assert request("/health", target=gateway)["ok"]
+            assert request("/api/app-updates")["can_update"]
+            assert (
+                b"usage:"
+                in execute([app / "menagerie-update-helper.exe", "--help"]).stdout
+            )
+            # Exercise the actual Windows directory swap and Inno setup, then
+            # force a probe failure inside this disposable native smoke test.
+            # The public dashboard and signer are not bypassed in shipped code.
+            from controlplane.app_update_install import UpdateError
+            from controlplane.windows_update import recovery_paths, replace_application
+
+            execute(launch("stop"))
+            before_rollback = (app / "Menagerie.exe").stat().st_ino
+
+            def reject_candidate():
+                assert (app / "Menagerie.exe").is_file()
+                raise UpdateError("Deliberate native smoke-test health failure")
+
+            assert not replace_application(
+                app, lambda: install(installer), reject_candidate, lambda: True
+            )
+            _, rejected = recovery_paths(app)
+            assert (rejected / "Menagerie.exe").is_file()
+            assert (app / "Menagerie.exe").stat().st_ino == before_rollback
+            execute(launch())
+            recovered = request("/api/status")
+            assert recovered["settings"]["retention_days"] == 13
+            assert any(d["id"] == ident for d in recovered["deployments"])
+            assert registry.stat().st_ino == registry_identity
+            assert hashlib.sha256(model.read_bytes()).hexdigest() == before
+            assert request("/health", target=gateway)["ok"]
             execute(
                 [app / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
             )
             installed = False
+            assert protocol_registration() is None
             assert (state / "registry.sqlite3").is_file()
             assert retained_engine.read_bytes() == b"synthetic retained engine data"
             assert hashlib.sha256(model.read_bytes()).hexdigest() == before

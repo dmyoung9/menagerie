@@ -1,3 +1,4 @@
+import { FileTypeChip } from '@/components/file-inventory';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,7 +11,7 @@ import { FieldSet, FieldLegend } from '@/components/ui/field';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/workspace';
 import { ArrowUpRight, Download, LoaderCircle } from 'lucide-react';
-import { byteSize, hfVariants } from './variants';
+import { byteSize, hfVariants, matchesVariantQuery } from './variants';
 import { Input } from '@/components/ui/input';
 import {
   projectorForBuild,
@@ -31,6 +32,8 @@ import { array } from './decode';
 import { catalogFiles, catalogRevision, catalogModel } from './contracts';
 type Props = {
   source: 'hf';
+  starter?: { revision: string; file: string };
+  pinnedRevision?: string;
   host: HostSnapshot;
   settings?: Pick<HostSettings, 'gpu_headroom_mib' | 'sample_seconds'>;
   name: string;
@@ -48,10 +51,14 @@ export function VariantDialog({
   close,
   queued,
   openModel,
+  starter,
+  pinnedRevision,
 }: Props) {
   const [data, setData] = useState<CatalogFiles | null>(null),
     [refs, setRefs] = useState<CatalogRevision[]>([]),
-    [revision, setRevision] = useState('main');
+    [revision, setRevision] = useState(
+      starter?.revision ?? pinnedRevision ?? 'main',
+    );
   const [exact, setExact] = useState(''),
     [filter, setFilter] = useState(''),
     [limit, setLimit] = useState(8),
@@ -76,7 +83,13 @@ export function VariantDialog({
     budget && variants.length > 1 && variants.some((v) => v.format === 'GGUF')
       ? recommendVariant(variants, dependencies, budget.bytes)
       : null;
-  const suggestedId = fit?.candidate?.id;
+  const starterId =
+    starter &&
+    data?.revision === starter.revision &&
+    variants.some((v) => v.id === starter.file && v.complete)
+      ? starter.file
+      : undefined;
+  const suggestedId = starterId ?? fit?.candidate?.id;
   const selected =
     variants.length === 1
       ? variants[0]
@@ -89,10 +102,7 @@ export function VariantDialog({
       ]
     : variants;
   const visible = ordered.filter((variant) =>
-    [variant.id, variant.label, variant.quant, variant.suffix, variant.format]
-      .join(' ')
-      .toLowerCase()
-      .includes(filter.trim().toLowerCase()),
+    matchesVariantQuery(variant, filter),
   );
   const drafts = dependencies.filter(
     (item) =>
@@ -245,6 +255,16 @@ export function VariantDialog({
                 setRevision(e.target.value);
               }}
             >
+              {starter && (
+                <NativeSelectOption value={starter.revision}>
+                  Checked version · {starter.revision.slice(0, 7)}
+                </NativeSelectOption>
+              )}
+              {pinnedRevision && pinnedRevision !== starter?.revision && (
+                <NativeSelectOption value={pinnedRevision}>
+                  Linked commit · {pinnedRevision.slice(0, 7)}
+                </NativeSelectOption>
+              )}
               {!refs.some((r) => r.name === 'main') && (
                 <NativeSelectOption value="main">main</NativeSelectOption>
               )}
@@ -289,7 +309,7 @@ export function VariantDialog({
                   <FieldLegend>
                     Available builds · {variants.length}
                   </FieldLegend>
-                  {fit && budget && (
+                  {!starterId && fit && budget && (
                     <p className="mb-2 text-sm text-muted-foreground">
                       {fit.candidate
                         ? `Largest build within the ${byteSize(budget.bytes)} budget on ${budget.gpu}${fit.candidate.companionBytes ? ', allowing for a projector' : ''}.`
@@ -337,11 +357,14 @@ export function VariantDialog({
                             }}
                           />
                           <span className="variant-build-name">
+                            <FileTypeChip role="Model weights" />
                             <strong>{variant.label}</strong>
                             {variant.id === suggestedId && (
                               <span className="mt-1 block">
                                 <Badge variant="secondary">
-                                  Recommended for this GPU
+                                  {variant.id === starterId
+                                    ? 'From starter list'
+                                    : 'Recommended for this GPU'}
                                 </Badge>
                               </span>
                             )}
@@ -383,7 +406,10 @@ export function VariantDialog({
                 selected?.format === 'GGUF' &&
                 !!projectors.length && (
                   <label className="variant-companion">
-                    Multimodal projector
+                    <span>
+                      <FileTypeChip role="Projector candidate" /> Multimodal
+                      projector
+                    </span>
                     <NativeSelect
                       value={projectorChoice}
                       disabled={submitting}
@@ -436,7 +462,10 @@ export function VariantDialog({
                 selected?.format === 'GGUF' &&
                 drafts.length > 0 && (
                   <label className="variant-companion">
-                    MTP draft head (optional)
+                    <span>
+                      <FileTypeChip role="Drafting head candidate" /> MTP draft
+                      head (optional)
+                    </span>
                     <NativeSelect
                       value={selectedDraft?.name || ''}
                       disabled={submitting}

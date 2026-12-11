@@ -56,23 +56,27 @@ for (const width of [1440, 320]) {
       },
     ];
     await page.goto('/#/activity/operations');
+    const activity = page.getByRole('region', { name: 'Activity timeline' });
     await expect(
-      page.getByText('Downloading · 2.5 GiB / 5.5 GiB'),
+      activity.getByText('Downloading · 2.5 GiB / 5.5 GiB'),
     ).toBeVisible();
-    await expect(page.getByText('46%', { exact: true })).toBeVisible();
+    await expect(activity.getByText('46%', { exact: true })).toBeVisible();
     await expect(
-      page.getByRole('progressbar', {
-        name: 'Download Example measured download',
+      activity.getByRole('progressbar', {
+        name: 'Progress for Example measured download',
       }),
     ).toHaveAttribute('aria-valuenow', '50');
-    await expect(page.getByText('10.0 MiB/s · 1m 42s remaining')).toBeVisible();
     await expect(
-      page.getByRole('progressbar', {
-        name: 'Download Example unknown download',
+      activity.getByText('10.0 MiB/s · 1m 42s remaining'),
+    ).toBeVisible();
+    await expect(
+      activity.getByRole('progressbar', {
+        name: 'Progress for Example unknown download',
       }),
     ).not.toHaveAttribute('aria-valuenow');
-    await expect(page.getByText('Connection interrupted')).toBeVisible();
-    await expect(page.getByRole('progressbar')).toHaveCount(3);
+    await activity.getByRole('button', { name: 'View error' }).click();
+    await expect(activity.getByText('Connection interrupted')).toBeVisible();
+    await expect(activity.getByRole('progressbar')).toHaveCount(4);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -133,8 +137,11 @@ test('Downloads offers the next step for the exact installed result', async ({
   await expect(
     page.getByRole('heading', { name: 'In progress' }),
   ).toBeVisible();
-  await expect(page.getByText(/Downloading image projector/)).toBeVisible();
-  await expect(page.getByRole('progressbar')).toHaveAttribute(
+  const active = page
+    .getByRole('listitem')
+    .filter({ hasText: 'fixture/second' });
+  await expect(active.getByText(/Downloading image projector/)).toBeVisible();
+  await expect(active.getByRole('progressbar')).toHaveAttribute(
     'aria-valuenow',
     '75',
   );
@@ -230,4 +237,147 @@ test('first download failure offers exact retry and returns to the installed mod
   await expect(
     page.getByRole('dialog').getByLabel('Deployment name', { exact: true }),
   ).not.toHaveValue('');
+});
+
+test('Cancel applies to one download and shows cancellation before the final result', async ({
+  page,
+  fixture,
+}) => {
+  const a = {
+    id: 'stop-me',
+    revision: 1,
+    name: 'Download fixture/stop',
+    operation: 'download_files',
+    repo: 'fixture/stop',
+    state: 'RUNNING',
+    created_at: 1,
+    progress: 'Downloading',
+    transfer: { done_bytes: 55, total_bytes: 100 },
+  };
+  const b = {
+    ...a,
+    id: 'leave-alone',
+    repo: 'fixture/keep',
+    name: 'Download fixture/keep',
+    state: 'QUEUED',
+  };
+  fixture.registry.jobs = [a, b];
+  await page.route('**/api/downloads/stop-me/stop', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({});
+    a.state = 'STOPPING';
+    a.progress = 'Cancelling download…';
+    await route.fulfill({ json: a });
+  });
+  await page.goto('/#/models/downloads');
+  const target = page.getByRole('listitem').filter({ hasText: 'fixture/stop' });
+  const neighbor = page
+    .getByRole('listitem')
+    .filter({ hasText: 'fixture/keep' });
+  await target.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(
+    target.getByRole('button', { name: 'Cancelling…' }),
+  ).toBeDisabled();
+  await expect(target.getByText('Cancelling download…')).toBeVisible();
+  await expect(
+    neighbor.getByRole('button', { name: 'Cancel', exact: true }),
+  ).toBeEnabled();
+  a.state = 'CANCELLED';
+  a.progress = 'Download cancelled';
+  await expect(target.getByText(/^Download cancelled/)).toBeVisible();
+  await expect(
+    target.getByRole('button', { name: 'Cancel', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    neighbor.getByRole('button', { name: 'Cancel', exact: true }),
+  ).toBeEnabled();
+});
+
+test('operation toasts and Activity share real or indeterminate progress', async ({
+  page,
+  fixture,
+}) => {
+  const job = {
+    id: 'local',
+    revision: 1,
+    name: 'Add local model',
+    operation: 'local-model',
+    state: 'RUNNING',
+    progress: 'Reading model metadata',
+    created_at: 1,
+    transfer: null as { done_bytes: number; total_bytes: number } | null,
+  };
+  fixture.registry.jobs = [job];
+  await page.goto('/#/activity/events');
+  const toast = page.getByLabel('Operations running');
+  const activity = page.getByRole('region', { name: 'Activity timeline' });
+  const toastBar = toast.getByRole('progressbar', {
+    name: 'Progress for Add local model',
+  });
+  const activityBar = activity.getByRole('progressbar', {
+    name: 'Progress for Add local model',
+  });
+  await expect(toast).toHaveCount(0);
+  await expect(activityBar).toBeVisible();
+  await expect(activityBar).not.toHaveAttribute('aria-valuenow');
+
+  await page.goto('/#/settings');
+  await expect(toastBar).toBeVisible();
+  await expect(toastBar).not.toHaveAttribute('aria-valuenow');
+
+  job.progress = 'Fingerprinting model files';
+  job.transfer = { done_bytes: 1048576, total_bytes: 4194304 };
+  job.revision++;
+  await page.reload();
+  await expect(toastBar).toHaveAttribute('aria-valuenow', '25');
+
+  await page.goto('/#/activity/events');
+  await expect(toast).toHaveCount(0);
+  await expect(activityBar).toHaveAttribute('aria-valuenow', '25');
+  await expect(
+    activity.getByText('Fingerprinting model files · 1.0 MiB / 4.0 MiB'),
+  ).toBeVisible();
+
+  job.state = 'SUCCEEDED';
+  job.progress = 'Complete';
+  job.transfer = null;
+  job.revision++;
+  await page.reload();
+  await expect(toast).toHaveCount(0);
+  const finished = activity.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: 'Add local model', exact: true }),
+  });
+  await expect(finished.getByText('Done', { exact: true })).toBeVisible();
+});
+
+test('managed engine downloads show readable transfer bars in Activity and toasts', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.jobs = [
+    {
+      id: 'engine-archive',
+      revision: 1,
+      name: 'Install llama.cpp example',
+      state: 'RUNNING',
+      created_at: 1,
+      progress: 'Downloading archive 2 of 2',
+      transfer: { done_bytes: 1048576, total_bytes: 4194304 },
+    },
+  ];
+  for (const [route, label] of [
+    ['/#/activity/events', 'Activity timeline'],
+    ['/#/settings', 'Operations running'],
+  ]) {
+    await page.goto(route);
+    const surface = page.getByLabel(label, { exact: true });
+    await expect(
+      surface.getByRole('progressbar', {
+        name: 'Progress for Install llama.cpp example',
+      }),
+    ).toHaveAttribute('aria-valuenow', '25');
+    await expect(
+      surface.getByText('Downloading archive 2 of 2 · 1.0 MiB / 4.0 MiB'),
+    ).toBeVisible();
+  }
 });

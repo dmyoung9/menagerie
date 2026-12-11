@@ -1,10 +1,12 @@
+import { AppUpdateFooter, AppUpdateOverview } from './AppUpdateNotices';
+import { CompareDeployments } from './CompareDeployments';
 import {
   clientModelId,
   deploymentPresentation,
   runtimeOwner,
 } from './deployment-presentation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Card,
   CardHeader,
@@ -44,6 +46,7 @@ import { ModelCatalog } from './ModelCatalog';
 import { ModelHome } from './ModelHome';
 import { OverviewLive } from './OverviewLive';
 import { useCatalogSearch } from './hooks/use-catalog-search';
+import { PasteShareButton, SharedDeploymentPage } from './Sharing';
 import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
@@ -52,6 +55,7 @@ import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
 import { Downloads } from '@/components/downloads';
+import { OperationProgress } from '@/components/operation-progress';
 import { pendingFirstDownload } from '@/lib/model-downloads';
 import { ProcessResources } from '@/components/process-resources';
 import { TelemetrySeries } from '@/components/charts/telemetry-series';
@@ -158,15 +162,7 @@ function useRoute() {
   // and `returnTo`.
   const readHashQuery = (): Record<string, string> => {
     const raw = window.location.hash.slice(2).split('?')[1] || '';
-    const out: Record<string, string> = {};
-    for (const pair of raw.split('&')) {
-      const idx = pair.indexOf('=');
-      if (idx === -1) continue;
-      const key = decodeURIComponent(pair.slice(0, idx));
-      const value = decodeURIComponent(pair.slice(idx + 1));
-      out[key] = value;
-    }
-    return out;
+    return Object.fromEntries(new URLSearchParams(raw));
   };
   const [route, setRoute] = useState(() => readRoute());
   const [hashQuery, setHashQuery] = useState<Record<string, string>>(() =>
@@ -218,7 +214,6 @@ const affectedSlices = (kind?: string): SliceKey[] => {
   switch (kind) {
     case 'models':
     case 'artifacts':
-    case 'local-model':
       return ['models'];
     case 'runtimes':
       return ['runtimes'];
@@ -236,11 +231,14 @@ const affectedSlices = (kind?: string): SliceKey[] => {
   }
 };
 
-const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING'];
+const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING', 'STOPPING'];
 
 const completedJobSlices = (job: Job): SliceKey[] => {
+  if (job.operation === 'shared_deployment_import')
+    return ['status', 'runtimes', 'models'];
   if (
     job.operation === 'download' ||
+    job.operation === 'local-model' ||
     job.repo !== undefined ||
     job.filename !== undefined
   ) {
@@ -559,6 +557,9 @@ export default function App() {
     },
     [fetchSlice],
   );
+  const refreshUpdateStatus = useCallback(() => {
+    void refreshSlices(['status']);
+  }, [refreshSlices]);
   const completed = (text = '', invalidates?: SliceKey[]) => {
     open(null);
     if (text) setNotice(text);
@@ -623,6 +624,7 @@ export default function App() {
   // not unmount a last-good page, discard its draft, or notify the whole app.
   const pageKeys: Record<string, SliceKey[]> = {
     overview: ['status'],
+    share: ['status', 'models', 'runtimes'],
     hardware: ['status'],
     models:
       route[1] === 'downloads'
@@ -638,7 +640,10 @@ export default function App() {
     activity: route[1] === 'requests' ? [] : ['jobs'],
     settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
   };
-  const pageName = navigation.find((n) => n.id === page)?.label || 'Workspace';
+  const pageName =
+    page === 'share'
+      ? 'Shared deployment'
+      : navigation.find((n) => n.id === page)?.label || 'Workspace';
   const missing = (pageKeys[page] || []).filter(
     (key) => slices[key].updatedAt === null,
   );
@@ -661,7 +666,9 @@ export default function App() {
           ? 'Reconnecting automatically'
           : hardwareStale
             ? 'Hardware readings are catching up'
-            : 'Up to date';
+            : status?.version
+              ? `Connected to server (${status.version})`
+              : 'Connecting to server…';
   const syncTone =
     reconnecting || hardwareStale
       ? 'caution'
@@ -822,9 +829,12 @@ export default function App() {
           : [modal.row]
       : [];
   const newPool = () => open({ type: 'pool-wizard' });
+  const compareRoute = page === 'deployments' && route[1] === 'compare';
   const depView = route[1] === 'disabled' ? 'inactive' : route[1] || 'enabled',
     detail =
-      page === 'deployments' && !['enabled', 'inactive'].includes(depView);
+      page === 'deployments' &&
+      !compareRoute &&
+      !['enabled', 'inactive'].includes(depView);
   const selected = detail
     ? configured.find((d) => d.id === depView) ||
       serving.find((d) => d.id === depView)
@@ -852,12 +862,17 @@ export default function App() {
         (modelAlias ? '?model=' + encodeURIComponent(modelAlias) : ''),
     );
   const activityTab = route[1] === 'requests' ? 'Requests' : 'Events';
-  const settingsTab = ['engines', 'host', 'history', 'recovery'].includes(
-    route[1],
-  )
+  const settingsTab = [
+    'engines',
+    'host',
+    'storage',
+    'history',
+    'recovery',
+    'updates',
+  ].includes(route[1])
     ? titleCase(route[1])
     : 'Engines';
-  const busyJobs = jobs.filter((j) => ['QUEUED', 'RUNNING'].includes(j.state));
+  const busyJobs = jobs.filter((j) => BUSY_STATES.includes(j.state));
   useEffect(() => {
     if (page === 'activity' && ['operations', 'launches'].includes(route[1]))
       go('activity/events');
@@ -891,6 +906,13 @@ export default function App() {
     if (unique.length) void refreshSlices(unique);
     finishedJobs.current = current;
   }, [jobs, refreshSlices]);
+  const partialOffloadSupported =
+    data.runtimes.some(
+      (runtime) =>
+        runtime.engine === 'llama.cpp' &&
+        !!runtime.capabilities?.schema?.['gpu-layers'] &&
+        !runtime.capabilities.schema['gpu-layers'].cpu_only,
+    ) || undefined;
   return (
     <SidebarProvider>
       {applyConfirmation}
@@ -915,6 +937,7 @@ export default function App() {
           <MainNavigation page={page} busyCount={busyJobs.length} />
         </SidebarContent>
         <SidebarFooter>
+          <AppUpdateFooter status={status} />
           <div className="connection" role="status" aria-label="Data freshness">
             <i aria-hidden="true" className={syncTone} />
             <span className="truncate" title={syncMessage}>
@@ -963,11 +986,10 @@ export default function App() {
                   setSuspendedWizard(null);
                   close();
                 }}
-                acquireModel={(local) => {
+                acquireModel={() => {
                   if (modal?.type === 'wizard') setSuspendedWizard(modal);
                   close();
-                  go(local ? 'models' : 'models/discover');
-                  if (local) open({ type: 'local-model', path: '' });
+                  go('models/discover');
                 }}
                 installEngine={() => {
                   if (modal?.type === 'wizard') setSuspendedWizard(modal);
@@ -991,6 +1013,7 @@ export default function App() {
           {!(modal?.type === 'wizard' && deploymentWorkspace) && (
             <>
               {!detail &&
+                page !== 'share' &&
                 !(
                   page === 'models' &&
                   (route[1] === 'repo' ||
@@ -1002,20 +1025,15 @@ export default function App() {
                         'Page not found'}
                     </h1>
                     <div className="actions">
-                      {page === 'models' && (
-                        <Button
-                          variant="outline"
-                          type="button"
-                          onClick={() =>
-                            open({ type: 'local-model', path: '' })
-                          }
-                        >
-                          <Plus size={16} />
-                          Add from File
-                        </Button>
-                      )}
-                      {page === 'deployments' && (
+                      {page === 'deployments' && !compareRoute && (
                         <>
+                          <a
+                            className={buttonVariants({ variant: 'outline' })}
+                            href="#/deployments/compare"
+                          >
+                            Compare models
+                          </a>
+                          <PasteShareButton />
                           <Button
                             variant="default"
                             type="button"
@@ -1075,6 +1093,26 @@ export default function App() {
                       </AlertDescription>
                     </Alert>
                   )}
+                  {page === 'share' && (
+                    <SharedDeploymentPage
+                      payload={hashQuery.deployment || ''}
+                      data={data}
+                      host={host}
+                      onQueued={(row) => {
+                        completed(
+                          row.state === 'SUCCEEDED'
+                            ? 'Deployment already imported'
+                            : 'Import queued',
+                          ['jobs', 'status'],
+                        );
+                        go(
+                          row.state === 'SUCCEEDED' && row.deployment_id
+                            ? 'deployments/' + row.deployment_id
+                            : 'activity/events',
+                        );
+                      }}
+                    />
+                  )}
                   {page === 'overview' && (
                     <>
                       {status && (
@@ -1083,6 +1121,7 @@ export default function App() {
                           metricsDelayed={Boolean(slices.status.error)}
                         />
                       )}
+                      <AppUpdateOverview status={status} />
                       <ModelHome
                         deployments={deployments}
                         pools={pools}
@@ -1091,11 +1130,13 @@ export default function App() {
                           slices.models.updatedAt === null ||
                           slices.jobs.updatedAt === null
                             ? null
-                            : data.models.length > 0
+                            : data.models.some(
+                                (m) => !m.storage_missing?.length,
+                              )
                         }
                         actions={actions}
                         connect={connect}
-                        addFile={() => open({ type: 'local-model', path: '' })}
+
                         discover={() => go('models/discover')}
                         deploy={() => newDeployment()}
                       />
@@ -1201,6 +1242,9 @@ export default function App() {
                       repo={repo}
                       revision={repoRevision}
                       returnTo={repoReturnTo}
+                      host={host}
+                      settings={status?.settings}
+                      partialOffloadSupported={partialOffloadSupported}
                       jobs={jobs}
                       initialSection={
                         hashQuery.view === 'about' ? 'About' : 'Files'
@@ -1214,6 +1258,7 @@ export default function App() {
                         )
                         .map(({ id, name }) => ({ id, name }))}
                       onJobFinished={onRepoJobFinished}
+                      refreshJobs={() => void refreshSlices(['jobs'])}
                     />
                   )}
                   {page === 'models' && route[1] !== 'repo' && (
@@ -1229,17 +1274,24 @@ export default function App() {
                         <ModelLibrary
                           selectedId={route[2]}
                           data={data}
+                          host={host}
+                          fitOptions={{
+                            gpuHeadroomMiB: status?.settings.gpu_headroom_mib,
+                            ramHeadroomMiB: status?.settings.ram_headroom_mib,
+                            sampleSeconds: status?.settings.sample_seconds,
+                            partialOffloadSupported,
+                          }}
                           query={query}
                           setQuery={setQuery}
                           create={newDeployment}
                           inspect={(title, value) =>
                             open({ type: 'model', title, value })
                           }
-                          addFromFile={() =>
-                            open({ type: 'local-model', path: '' })
-                          }
+
                           discover={() => go('models/discover')}
-                          removed={() => void refreshSlices(['models'])}
+                          removed={() =>
+                            void refreshSlices(['models', 'status'])
+                          }
                         />
                       ) : modelTab === 'Downloads' ? (
                         <Downloads
@@ -1248,6 +1300,7 @@ export default function App() {
                           deployments={data.deployments}
                           deploy={newDeployment}
                           discover={() => go('models/discover')}
+                          refresh={() => void refreshSlices(['jobs'])}
                           retry={async (id) => {
                             await api(
                               `/api/downloads/${encodeURIComponent(id)}/retry`,
@@ -1276,7 +1329,9 @@ export default function App() {
                     </>
                   )}
                   {page === 'deployments' &&
-                    (detail ? (
+                    (compareRoute ? (
+                      <CompareDeployments deployments={deployments} />
+                    ) : detail ? (
                       selected ? (
                         selected.multi_model ? (
                           <MultiDeploymentDetail
@@ -1465,6 +1520,7 @@ export default function App() {
                       jobs={jobs}
                       events={events}
                       deployments={deployments}
+                      refreshJobs={() => void refreshSlices(['jobs'])}
                     />
                   )}
                   {page === 'settings' && (
@@ -1477,6 +1533,7 @@ export default function App() {
                       tab={settingsTab}
                       data={data}
                       status={status}
+                      refreshUpdateStatus={refreshUpdateStatus}
                       actions={actions}
                       savePolicy={async (value) => {
                         await api('/api/settings', value);
@@ -1504,27 +1561,43 @@ export default function App() {
               )}
             </>
           )}
-          {busyJobs.length > 0 && (
-            <div
-              className="operation-notifications"
-              aria-label="Operations running"
-            >
-              {busyJobs.map((job) => (
-                <a
-                  key={job.id}
-                  className="operation-indicator"
-                  href="#/activity/events"
-                >
-                  <RefreshCw
-                    size={14}
-                    className={job.state === 'RUNNING' ? 'spin' : undefined}
-                  />
-                  {job.name}
-                  <ArrowUpRight size={14} />
-                </a>
-              ))}
-            </div>
-          )}
+          {busyJobs.length > 0 &&
+            !(page === 'activity' && activityTab === 'Events') && (
+              <div
+                className="operation-notifications"
+                aria-label="Operations running"
+              >
+                {busyJobs.slice(0, 3).map((job) => (
+                  <a
+                    key={job.id}
+                    className="operation-indicator"
+                    href={
+                      job.operation === 'download' ||
+                      job.operation === 'download_files'
+                        ? '#/models/downloads'
+                        : '#/activity/events'
+                    }
+                  >
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <strong className="min-w-0 truncate" title={job.name}>
+                        {job.name}
+                      </strong>
+                      <ArrowUpRight
+                        size={14}
+                        className="shrink-0"
+                        aria-hidden
+                      />
+                    </div>
+                    <OperationProgress job={job} compact />
+                  </a>
+                ))}
+                {busyJobs.length > 3 && (
+                  <a href="#/activity/events" className="operation-indicator">
+                    {busyJobs.length - 3} more in Activity
+                  </a>
+                )}
+              </div>
+            )}
         </div>
       </SidebarInset>
       {modal?.type === 'launch' && (
@@ -1612,20 +1685,19 @@ export default function App() {
                       '?'
                     : modal.type === 'delete'
                       ? 'Remove ' + modal.value.name + '?'
-                      : modal.type === 'local-model'
-                        ? 'Add from File'
-                        : modal.type === 'policy'
-                          ? 'Host policy'
-                          : modal.type === 'purge'
-                            ? 'Purge telemetry'
-                            : modal.type === 'backup'
-                              ? 'Registry backup'
-                              : modal.type === 'restore'
-                                ? 'Restore configuration?'
-                                : ('title' in modal && modal.title) || 'Details'
+                      : modal.type === 'policy'
+                        ? 'Host policy'
+                        : modal.type === 'purge'
+                          ? 'Purge telemetry'
+                          : modal.type === 'backup'
+                            ? 'Registry backup'
+                            : modal.type === 'restore'
+                              ? 'Restore configuration?'
+                              : ('title' in modal && modal.title) || 'Details'
             }
             close={close}
             busy={busy}
+            centered={['delete', 'purge', 'restore'].includes(modal.type)}
             editor={modal.type === 'edit' || modal.type === 'policy'}
             wide={['inspect', 'model', 'edit'].includes(modal.type)}
           >
@@ -1669,7 +1741,7 @@ export default function App() {
                       );
                       if (editor.kind === 'deployments') {
                         const row = contracts.deployment(result);
-                        if (row.changes_pending)
+                        if (row.changes_pending && mode !== 'stage')
                           await applyConfiguration(row.id, mode, confirmApply);
                       }
                       return result;
@@ -1842,43 +1914,6 @@ export default function App() {
                 </div>
               </>
             )}
-            {modal.type === 'local-model' && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void perform(
-                    () => api('/api/models/local', { path: modal.path }),
-                    '',
-                    true,
-                    ['models', 'jobs'],
-                  );
-                }}
-              >
-                <Field
-                  label="Path on the Menagerie host"
-                  hint="GGUF file or safetensors directory. Files stay in place; this does not upload files from your browser."
-                >
-                  <Input
-                    autoFocus
-                    required
-                    placeholder="/path/to/model.gguf"
-                    value={modal.path}
-                    onChange={(e) =>
-                      setModal({ ...modal, path: e.target.value })
-                    }
-                  />
-                </Field>
-                <div className="dialog-actions">
-                  <Button
-                    variant="default"
-                    type="submit"
-                    disabled={busy || !modal.path}
-                  >
-                    Add from File
-                  </Button>
-                </div>
-              </form>
-            )}
             {modal.type === 'inspect' && (
               <StructuredDetails value={modal.value} />
             )}
@@ -1897,7 +1932,6 @@ export default function App() {
                       ),
                     ],
                     ['Source', modal.value.source],
-                    ['Path', modal.value.local_path],
                     [
                       'Checksum',
                       modal.value.sha256 ? 'Verified' : 'Not verified',

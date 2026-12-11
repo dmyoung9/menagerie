@@ -3,21 +3,31 @@ import asyncio
 import os
 import secrets
 import socket
+import sys
 
 import psutil
 import uvicorn
 
 from .api import create_app
+from .host import state_path
+from .update_supervisor import BOOT_CHECK, child_handoff
 
 
 async def serve(args):
     if not all(1 <= p <= 65535 for p in (args.port, args.gateway_port)):
         raise ValueError("Ports must be 1..65535")
     os.umask(0o077)
+    handoff = child_handoff()
+    if handoff is None and sys.platform == "win32" and getattr(sys, "frozen", False):
+        from .windows_update_handoff import WindowsHandoff
+
+        handoff = WindowsHandoff(state_path(args.state), args.dashboard_address)
     app = create_app(
         args.state,
         dashboard_address=args.dashboard_address,
         gateway_port=args.gateway_port,
+        handoff=handoff,
+        boot_check=os.environ.pop(BOOT_CHECK, None) == "1",
     )
     app.state.instance_metadata = {
         "pid": os.getpid(),
@@ -64,6 +74,8 @@ async def serve(args):
         app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
         await server.serve(sockets=sockets)
     finally:
+        if handoff is not None:
+            handoff.close()
         for sock in sockets:
             sock.close()
 

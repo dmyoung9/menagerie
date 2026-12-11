@@ -19,11 +19,14 @@ def quote(value, environment=False):
     return '"' + value + '"'
 
 
-def unit(state, port, gateway_port, interpreter=None):
+def unit(state, port, gateway_port, interpreter=None, prefix=None):
     if not all(1 <= p <= 65535 for p in (port, gateway_port)):
         raise ValueError("Ports must be 1..65535")
     # Keep the venv interpreter path, not its resolved system-Python symlink.
     executable = os.path.abspath(interpreter or sys.executable)
+    entrypoint = "controlplane.cli serve" if prefix else "controlplane"
+    writable = f" {quote(prefix)}" if prefix else ""
+    kill_mode = "mixed" if prefix else "control-group"
     return (
         MARKER
         + f"""[Unit]
@@ -32,17 +35,17 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart={quote(executable, environment=True)} -m controlplane --state {quote(state, environment=True)} --port {port} --gateway-port {gateway_port}
+ExecStart={quote(executable, environment=True)} -m {entrypoint} --state {quote(state, environment=True)} --port {port} --gateway-port {gateway_port}
 Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=90
-KillMode=control-group
+KillMode={kill_mode}
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths={quote(state)}
+ReadWritePaths={quote(state)}{writable}
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
@@ -92,8 +95,15 @@ def manage(operation, state, port, gateway_port, interpreter=None):
             )
         path.unlink(missing_ok=True)
     else:
-        content = unit(state, port, gateway_port, interpreter)
-        if path.exists() and path.read_text() != content:
+        from .app_update_install import UpdateError, managed_prefix
+
+        try:
+            prefix = managed_prefix()
+        except UpdateError:
+            prefix = None
+        content = unit(state, port, gateway_port, interpreter, prefix)
+        legacy = unit(state, port, gateway_port, interpreter)
+        if path.exists() and path.read_text() not in {content, legacy}:
             raise ValueError(
                 "A different managed unit exists; stop/disable and remove it explicitly before reinstalling"
             )

@@ -1,6 +1,6 @@
 # Security
 
-Menagerie is intended for a single trusted Linux user and defaults to loopback.
+Menagerie is intended for a single trusted user and defaults to loopback.
 It has no login, TLS, tenant isolation, or protection against malicious local
 processes. An enabled LAN dashboard grants administration to trusted LAN peers.
 Do not expose the dashboard or gateway to the public internet.

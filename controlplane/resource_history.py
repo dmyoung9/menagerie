@@ -4,7 +4,7 @@ import json
 import time
 
 from .resources import run_profile_hash
-from .store import encode
+from .store import encode, identity
 
 
 def performance_samples(store, ident, hours):
@@ -98,10 +98,114 @@ def retained(store, settings):
     ]
 
 
+def fit_hardware(host):
+    """Conservatively match one reported device topology on the local host."""
+    devices = host.get("gpus") or []
+    if len(devices) != 1:
+        return None
+    d = devices[0]
+    if not d.get("name") or type(d.get("index")) is not int:
+        return None
+    total, ram, cpu = (
+        d.get("total_mib"),
+        host.get("ram_total_mib"),
+        host.get("cpu_count"),
+    )
+    if not all(type(v) in (int, float) and 0 < v < 10**9 for v in (total, ram, cpu)):
+        return None
+    return identity([d["index"], d["name"], total, ram, cpu])
+
+
+def fit_worker_evidence(runs, fingerprint, config, hardware):
+    """Use completed, matching model-worker runs; keep them out of admission."""
+    ctx = config.get("ctx-size", config.get("max-model-len"))
+    if type(ctx) is not int or ctx < 1 or hardware is None:
+        return None
+    matches = []
+    for run in runs:
+        if (
+            run.get("outcome") != "stopped"
+            or not run.get("ended_at")
+            or run.get("worker_fit_hardware") != hardware
+            or run.get("worker_fit_context") != ctx
+            or run_profile_hash(run) != fingerprint
+        ):
+            continue
+        size = (run.get("worker_buffers") or {}).get("gpu_mib")
+        if type(size) in (float, int) and 0 < size < 10**9:
+            matches.append(size)
+    return (
+        {"context_tokens": ctx, "sample_count": len(matches), "gpu_mib": max(matches)}
+        if matches
+        else None
+    )
+
+
+def observed_context(observation):
+    placement = observation.get("placement") or {}
+    memory = observation.get("memory") or {}
+    if placement.get("devices"):
+        return placement.get("n_ctx")
+    if memory.get("status") == "measured":
+        return (memory.get("effective") or {}).get("n_ctx")
+    return None
+
+
+def retain_worker_buffers(previous, observation):
+    """Preserve observed per-worker buffer totals, never a router process peak."""
+    if observation.get("residency") != "resident":
+        return previous
+    placement = observation.get("placement") or {}
+    memory = observation.get("memory") or {}
+    if placement.get("devices"):
+        devices = placement["devices"]
+        source = "worker-log-buffers"
+        fields = (
+            "model",
+            "mapped_model",
+            "kv",
+            "compute",
+            "pinned_compute",
+            "draft_kv",
+            "draft_compute",
+            "pinned_draft_compute",
+            "projector_compute",
+        )
+    elif memory.get("status") == "measured":
+        devices = (memory.get("effective") or {}).get("devices") or []
+        source = "native-measured-buffers"
+        fields = ("model", "context", "compute")
+    else:
+        return previous
+    if not any(
+        type(d.get("model")) is int
+        and d["model"] > 0
+        or type(d.get("mapped_model")) is int
+        and d["mapped_model"] > 0
+        for d in devices
+    ):
+        return previous
+    totals = {}
+    prior = previous if previous and previous.get("source") == source else {}
+    for kind, field in (("device", "gpu_mib"), ("host", "host_buffer_mib")):
+        samples = [
+            d[key]
+            for d in devices
+            if d.get("kind") == kind
+            for key in fields
+            if type(d.get(key)) is int and d[key] >= 0
+        ]
+        if samples:
+            totals[field] = max(sum(samples) / 1048576, prior.get(field, 0))
+        elif field in prior:
+            totals[field] = prior[field]
+    return {"source": source} | totals if totals else previous
+
+
 def summaries(store, settings, artifact_id=None):
     groups = {}
     for run in retained(store, settings):
-        if run.get("pool_aggregate"):
+        if run.get("pool_aggregate") and not run.get("worker_buffers"):
             continue
         artifact = run.get("artifact_identity", {})
         if artifact_id is not None and artifact.get("id") != artifact_id:
@@ -133,9 +237,13 @@ def summaries(store, settings, artifact_id=None):
                     "peak_gpu_mib",
                     "peak_ram_mib",
                     "runtime_observation",
+                    "worker_buffers",
                 )
             }
         )
+        if run.get("pool_aggregate"):
+            # Keep the worker evidence, not the router's RSS or GPU process peak.
+            group["runs"][-1].update(peak_gpu_mib=None, peak_ram_mib=None)
     result = []
     for group in groups.values():
         runs = sorted(group["runs"], key=lambda r: r["started_at"], reverse=True)
@@ -155,6 +263,20 @@ def summaries(store, settings, artifact_id=None):
                 "sample_count": len(values),
                 "mean_peak_mib": sum(values) / len(values) if values else None,
                 "max_peak_mib": max(values) if values else None,
+            }
+        worker_runs = [
+            r["worker_buffers"]
+            for r in runs
+            if r["worker_buffers"] and r.get("outcome") == "stopped"
+        ]
+        if worker_runs:
+            group["worker_buffers"] = {
+                field: {
+                    "sample_count": len(values),
+                    "max_mib": max(values, default=None),
+                }
+                for field in ("gpu_mib", "host_buffer_mib")
+                if (values := [r[field] for r in worker_runs if field in r])
             }
         result.append(group)
     return sorted(result, key=lambda g: g["last_run_at"], reverse=True)
@@ -184,6 +306,9 @@ def prune(store, settings, c):
                         "peak_gpu_mib",
                         "peak_ram_mib",
                         "runtime_observation",
+                        "worker_buffers",
+                        "worker_fit_hardware",
+                        "worker_fit_context",
                     )
                 }
             )
@@ -192,6 +317,9 @@ def prune(store, settings, c):
             run.pop("peak_gpu_mib", None)
             run.pop("peak_ram_mib", None)
             run.pop("runtime_observation", None)
+            run.pop("worker_buffers", None)
+            run.pop("worker_fit_hardware", None)
+            run.pop("worker_fit_context", None)
             store.put(
                 "session",
                 run | {"resource_history_retained": False},

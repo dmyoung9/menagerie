@@ -253,6 +253,34 @@ export function DraftResources({
                 </div>
               ))}
             </dl>
+            {preview.members.map(
+              ({ key, name, native_fit_evidence: evidence }) =>
+                evidence ? (
+                  <section
+                    key={key}
+                    aria-label={`Past runs for ${name}`}
+                    className="mt-3 border-t pt-2 text-sm"
+                  >
+                    <h3 className="font-medium">Measured in matching runs</h3>
+                    <p>
+                      {memory(evidence.gpu_mib)} GPU buffers on{' '}
+                      {evidence.gpu_name} at{' '}
+                      {evidence.context_tokens.toLocaleString()} context ·{' '}
+                      {evidence.sample_count}{' '}
+                      {evidence.sample_count === 1 ? 'run' : 'runs'}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {evidence.available_mib === null
+                        ? 'Current GPU budget unavailable.'
+                        : evidence.gpu_mib > evidence.available_mib
+                          ? 'Past buffers exceed the current free GPU budget.'
+                          : 'Current free GPU budget covers past buffers.'}{' '}
+                      Buffers exclude some runtime overhead. Fit is not
+                      guaranteed.
+                    </p>
+                  </section>
+                ) : null,
+            )}
             {telemetryStale(
               { ts: preview.sample_ts ?? undefined },
               preview.sample_seconds,

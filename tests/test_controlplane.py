@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from controlplane import adapters
-from controlplane.api import create_app
+from controlplane.api import capture_request_counts, create_app
 from controlplane.catalog import normalize
 from controlplane.manager import Conflict, Manager
 from controlplane.store import Store
@@ -304,6 +304,45 @@ async def test_capacity_port_conflict_and_stale_plan(store, tmp_path):
     await m.close()
 
 
+@pytest.mark.parametrize(
+    ("usage", "timings", "expected"),
+    [
+        (None, {"prompt_n": 12, "cache_n": 0}, 12),
+        (None, {"prompt_n": 2, "cache_n": 10}, 12),
+        (None, {"prompt_n": 2}, None),
+        (None, {"prompt_n": True, "cache_n": 10}, None),
+        (None, {"prompt_n": 2, "cache_n": -1}, None),
+        (None, {"prompt_n": 2**31 - 1, "cache_n": 1}, None),
+        ({"prompt_tokens": 0}, {"prompt_n": 2, "cache_n": 10}, 0),
+    ],
+)
+def test_capture_prompt_counts(usage, timings, expected):
+    record = {"prompt_tokens": None, "output_tokens": None}
+    capture_request_counts(record, usage, timings)
+    assert record["prompt_tokens"] == expected
+
+
+@pytest.mark.parametrize(
+    ("details", "timings", "expected"),
+    [
+        ({"cached_tokens": 8}, {"cache_n": 10}, 8),
+        ({"cached_tokens": 0}, {"cache_n": 10}, 0),
+        (None, {"cache_n": 10}, 10),
+        ({"cached_tokens": 13}, {}, None),
+        ({"cached_tokens": True}, {}, None),
+        (None, {}, None),
+    ],
+)
+def test_capture_cached_prompt_count(details, timings, expected):
+    record = {"prompt_tokens": None, "output_tokens": None}
+    capture_request_counts(
+        record, {"prompt_tokens": 12, "prompt_tokens_details": details}, timings
+    )
+    assert record["cached_prompt_tokens"] == expected
+    capture_request_counts(record, None)
+    assert record["cached_prompt_tokens"] == expected
+
+
 async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
     app = create_app(tmp_path / "api")
     store, m = app.state.store, app.state.manager
@@ -331,7 +370,15 @@ async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
             assert response.json()["usage"]["completion_tokens"] == 2
             assert not m.inflight["a"]
             rows = (await c.get("/api/history/requests")).json()
-            assert len(rows) == 2 and any(r["data"]["ttft"] is not None for r in rows)
+            assert len(rows) == 2
+            plain, stream = (r["data"] for r in rows)
+            assert plain["output_tokens"] == 2
+            assert plain["prompt_tokens"] == 12
+            assert stream["output_tokens"] == 3
+            assert stream["prompt_tokens"] == 12
+            assert stream["cached_prompt_tokens"] == 10
+            assert plain["cached_prompt_tokens"] is None
+            assert stream["ttft"] is not None
             with store.connect() as db:
                 now = time.time()
                 db.executemany(
@@ -683,12 +730,13 @@ async def test_monitor_survives_a_locked_store(store, tmp_path, monkeypatch):
         await m.close()
 
 
-async def test_collector_error_is_redacted_before_exposure(
-    store, tmp_path, monkeypatch
-):
+async def test_collector_error_is_redacted_before_exposure(tmp_path, monkeypatch):
     app = create_app(tmp_path / "api")
     m = app.state.manager
-    m.host = baseline()
+    # Fail the collector's read, not the status handler's independent read.
+    store = Store(app.state.store.root)
+    monkeypatch.setattr(m, "store", store)
+    monkeypatch.setattr("controlplane.manager.telemetry.sample", baseline)
     store.put("settings", {"id": "host", "sample_seconds": 1})
     listed = store.list
 
@@ -713,16 +761,30 @@ async def test_collector_error_is_redacted_before_exposure(
                 break
         assert m.collector["consecutive_errors"] >= 1, "no failure recorded"
         last_error = m.collector["last_error"]
+        assert "database is locked" in last_error
         assert "hf_abc123" not in last_error
         assert "bearer xyz" not in last_error
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            status = (await client.get("/api/status")).json()
-            exposed = status["collector"]["last_error"]
+            # A cold snapshot may legitimately exceed the production read
+            # budget on CI. Wait for an actual successful status response.
+            async with asyncio.timeout(3):
+                while True:
+                    response = await client.get("/api/status")
+                    if response.status_code != 503:
+                        break
+                    assert response.json() == {
+                        "detail": "Dashboard storage is busy; retry shortly"
+                    }
+                    await asyncio.sleep(0.01)
+            assert response.status_code == 200, response.text
+            exposed = response.json()["collector"]["last_error"]
+            assert exposed == last_error
             assert "hf_abc123" not in exposed
             assert "bearer xyz" not in exposed
     finally:
+        m.store = app.state.store
         await m.close()
 
 

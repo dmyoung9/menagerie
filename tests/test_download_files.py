@@ -642,3 +642,109 @@ async def test_installed_companions_come_from_pinned_inventory(tmp_path):
             assert set(companions) == {"vision.mmproj", "missing-mmproj.gguf"}
             assert companions["vision.mmproj"]["status"] == "downloaded"
             assert companions["missing-mmproj.gguf"]["status"] == "missing"
+
+
+@pytest.mark.parametrize("swap", [False, True])
+async def test_manifest_marks_only_verified_local_content_aliases(
+    tmp_path, monkeypatch, swap
+):
+    source_name, alias_name = "draft.gguf", "MTP/draft-Q8_0.gguf"
+    if swap:
+        source_name, alias_name = alias_name, source_name
+    path = tmp_path / "blob"
+    contents = b"verified"
+    path.write_bytes(contents)
+    digest = hashlib.sha256(contents).hexdigest()
+    size = len(contents)
+    jobs, _ = make_jobs(
+        tmp_path,
+        [
+            {"name": source_name, "size": size, "sha256": digest},
+            {"name": alias_name, "size": size, "sha256": digest},
+            hf_file("different.gguf", size),
+            hf_file("unverified.gguf", size, verified=False),
+        ],
+        monkeypatch,
+    )
+
+    def record(revision, sha=digest):
+        jobs._set_file(
+            REPO,
+            revision,
+            source_name,
+            status="downloaded",
+            local_path=str(path),
+            sha256=sha,
+        )
+
+    async def aliases():
+        manifest = await jobs.manifest(REPO, SHA, selected=[alias_name])
+        files = {f["name"]: f for f in manifest["files"]}
+        assert files[alias_name]["status"] == "not_downloaded"
+        assert files[alias_name]["local_path"] is None
+        assert manifest["pending"] == [alias_name]
+        assert jobs._get_file(REPO, SHA, alias_name) is None
+        return {f["name"] for f in files.values() if f.get("available_locally")}
+
+    record("b" * 40)
+    assert await aliases() == set()
+    record(SHA, "0" * 64)
+    assert await aliases() == set()
+    record(SHA)
+    assert await aliases() == {alias_name}
+    path.write_bytes(b"truncated-or-replaced")
+    assert await aliases() == set()
+    path.unlink()
+    assert await aliases() == set()
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+async def test_acquisition_reads_each_unchanged_weight_once(
+    tmp_path, monkeypatch, snapshot
+):
+    name = "model.safetensors" if snapshot else "model.gguf"
+    payload = b"fixture weights" if snapshot else b"GGUF" + struct.pack("<IQQ", 3, 0, 0)
+    inputs = {name: payload}
+    if snapshot:
+        inputs["config.json"] = b'{"model_type":"synthetic"}'
+    files = [
+        {"name": n, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        for n, data in inputs.items()
+    ]
+    jobs, store = make_jobs(tmp_path, files, monkeypatch)
+    reads = []
+    original_hash = jobs_module.adapters.file_hash
+
+    def cache_download(**kwargs):
+        path = tmp_path / "snapshot" / kwargs["filename"]
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(inputs[path.name])
+        return str(path)
+
+    def counted_hash(path):
+        reads.append(jobs_module.Path(path).name)
+        return original_hash(path)
+
+    monkeypatch.setattr(jobs_module, "hf_hub_download", cache_download)
+    monkeypatch.setattr(jobs_module.adapters, "file_hash", counted_hash)
+    job = store.put("job", {"id": "verify-once", "state": "RUNNING"})
+    bundle_map = {"Snapshot": list(inputs)} if snapshot else {}
+    selected = ["bundle-Snapshot"] if snapshot else [name]
+    await jobs.download_files(job["id"], REPO, SHA, selected, bundle_map)
+    (artifact,) = store.list("artifact")
+    assert reads.count(name) == 1
+    if snapshot:
+        assert artifact["metadata"]["file_sha256"][name] == files[0]["sha256"]
+    else:
+        assert artifact["sha256"] == files[0]["sha256"]
+
+
+def test_acquisition_rehashes_replaced_bytes(tmp_path):
+    path = tmp_path / "fixture.bin"
+    path.write_bytes(b"old")
+    checksums = jobs_module._AcquisitionChecksums()
+    assert checksums.digest(path) == hashlib.sha256(b"old").hexdigest()
+    other = tmp_path / "replacement"
+    other.write_bytes(b"new")
+    other.replace(path)
+    assert checksums.digest(path) == hashlib.sha256(b"new").hexdigest()

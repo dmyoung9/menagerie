@@ -18,10 +18,11 @@ export function activityEntries(
 ): ActivityEntry[] {
   const groups = new Map<string, ActivityEntry>();
   const byId = new Map(deployments.map((d) => [d.id, d]));
+  const jobsById = new Map(jobs.map((job) => [job.id, job]));
   const legacySequences = new Map<string, string>();
   for (const e of [...events].sort((a, b) => a.seq - b.seq)) {
     const data = e.data || {},
-      job = jobs.find((j) => j.id === data.id);
+      job = jobsById.get(text(data.id));
     let id = text(data.operation_id) || (e.kind === 'job' ? text(data.id) : '');
     // Legacy state rows have explicit transition boundaries but no operation ID.
     // Never batch unrelated events by time proximity.
@@ -37,7 +38,13 @@ export function activityEntries(
     const d = byId.get(e.deployment_id || '');
     const links: ActivityEntry['links'] = [];
     const target = e.deployment_id || text(data.deployment_id);
-    if (target) {
+    if (
+      target &&
+      !(
+        data.operation === 'shared_deployment_import' &&
+        data.state !== 'SUCCEEDED'
+      )
+    ) {
       const unit = byId.get(target)?.unit_id || target;
       links.push({ label: 'Deployment', href: `#/deployments/${unit}` });
       links.push({
@@ -142,12 +149,22 @@ export function activityEntries(
         ? `Download ${job.repo || text(resultRecord.repo) || '—'} · ${job.filename || text(resultRecord.name) || '—'}`
         : job.name;
     const links: ActivityEntry['links'] = [];
-    if (job.deployment_id)
+    if (
+      job.deployment_id &&
+      (job.operation !== 'shared_deployment_import' ||
+        job.state === 'SUCCEEDED')
+    )
       links.push(
         { label: 'Deployment', href: `#/deployments/${job.deployment_id}` },
         { label: 'Logs', href: `#/deployments/${job.deployment_id}/logs` },
       );
-    if (job.model_id || (result && download))
+    if (
+      job.model_id ||
+      (result &&
+        (download ||
+          job.operation === 'local-model' ||
+          job.name === 'Add local model'))
+    )
       links.push({
         label: 'Model',
         href: `#/models/installed/${job.model_id || result}`,
@@ -190,4 +207,107 @@ export function activityEntries(
       return { ...entry, links: [...links.values()] };
     })
     .sort((a, b) => b.ts - a.ts);
+}
+
+export const activityTypes = {
+  download: 'Model download',
+  engine: 'Engine install',
+  'local-model': 'Model import',
+  deployment: 'Deployment',
+  system: 'System',
+} as const;
+
+export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
+  const op =
+    entry.job?.operation ||
+    entry.steps.map((step) => text(step.data?.operation)).find(Boolean);
+  if (op === 'download' || op === 'download_files') return 'download';
+  if (op === 'engine-install' || op === 'engine-pull') return 'engine';
+  if (op === 'local-model') return 'local-model';
+  if (op === 'load' || op === 'unload' || op === 'shared_deployment_import')
+    return 'deployment';
+  // Older records did not persist a kind for these specific job names.
+  if (!op && (entry.job || entry.steps.some((step) => step.kind === 'job'))) {
+    if (/^Download\b/.test(entry.title)) return 'download';
+    if (/^(Install|Pull)\b/.test(entry.title)) return 'engine';
+    if (entry.title === 'Add local model') return 'local-model';
+  }
+  if (
+    entry.job?.deployment_id ||
+    entry.steps.some((step) =>
+      [
+        'state',
+        'deployment',
+        'deployment_configuration',
+        'deployment_separated',
+      ].includes(step.kind),
+    )
+  )
+    return 'deployment';
+  return 'system';
+}
+
+export const activityOutcomes = {
+  active: 'In progress',
+  success: 'Completed',
+  failed: 'Failed or warning',
+  cancelled: 'Cancelled',
+  recorded: 'Recorded',
+} as const;
+
+export function activityOutcome(
+  entry: ActivityEntry,
+): keyof typeof activityOutcomes {
+  switch (entry.state.toUpperCase()) {
+    case 'QUEUED':
+    case 'RUNNING':
+    case 'STOPPING':
+    case 'STARTING':
+    case 'VALIDATING':
+      return 'active';
+    case 'SUCCEEDED':
+    case 'READY':
+    case 'STOPPED':
+    case 'RESOLVED':
+      return 'success';
+    case 'FAILED':
+    case 'ERRORED':
+    case 'DEGRADED':
+    case 'WARNING':
+      return 'failed';
+    case 'CANCELLED':
+    case 'CANCELED':
+      return 'cancelled';
+    default:
+      return 'recorded';
+  }
+}
+
+export function activitySections(entries: ActivityEntry[], today = new Date()) {
+  const key = (d: Date) =>
+    [d.getFullYear(), d.getMonth(), d.getDate()].join('-');
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const past = new Map<
+    string,
+    { id: string; title: string; entries: ActivityEntry[] }
+  >();
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  for (const entry of [...entries].sort((a, b) => b.ts - a.ts)) {
+    const date = new Date(entry.ts * 1000);
+    const id = key(date);
+    const section = past.get(id) ?? {
+      id,
+      title:
+        id === key(today)
+          ? 'Today'
+          : id === key(yesterday)
+            ? 'Yesterday'
+            : format.format(date),
+      entries: [],
+    };
+    section.entries.push(entry);
+    past.set(id, section);
+  }
+  return [...past.values()];
 }

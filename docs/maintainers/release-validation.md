@@ -13,8 +13,10 @@ that a particular host, engine, or release has passed them.
    Run `python -m scripts.check_distribution dist/*.whl dist/*.tar.gz` for bounded
    checks of credential-like literals, personal home paths, generated/private
    files, and nested archives. This is not an exhaustive secret or image scanner.
-5. If installer code changed, run the opt-in container check with explicit local
-    baseline and candidate artifacts; see [testing](testing.md).
+5. If installer code changed, run the opt-in container check with the prior
+   release installer and the candidate Linux bundle; see [testing](testing.md).
+   Refusing an incompatible registry protects the data, but it is not a passing
+   upgrade. Confirm a supported upgrade path before publication.
 6. For Windows, require the native installed-installer and real-subprocess checks,
    inspect the frozen payload (including embedded code and dependency notices),
    and pair the installer/checksum with its matching source archive. CI's synthetic
@@ -38,17 +40,23 @@ workflow actually exercised. Fake runtimes and intercepted APIs cannot establish
 GPU compatibility, memory fit, thermal safety, context limits, or model quality.
 Upstream release discovery does not certify newly discovered builds.
 
-For 3.0 configuration/capability intelligence, execute every scenario in the
-[release hardware matrix](releases/3.0.0.md#hardware-acceptance-status): upstream
-llama.cpp, a Prism-compatible executable, reasoning, multimodal projector/input,
-native routing/residency/eviction/resource attribution, unknown-feature recovery,
-and explicit rejection of unsupported non-router workflows. Record GPU and CPU
-combinations separately.
-Keep unexecuted combinations marked unverified; metadata and intercepted-browser
-results must never be promoted to hardware acceptance.
+For configuration and capability changes, run the relevant scenarios below.
+Record the engine, model, build, and result without personal host details.
+
+| Scenario           | What to verify                                                         |
+| ------------------ | ---------------------------------------------------------------------- |
+| Upstream llama.cpp | Load, inference, context, concurrency, and unload                      |
+| Compatible fork    | Feature check and inference                                            |
+| Reasoning          | Control settings and output                                            |
+| Media model        | Compatible projector and image-input inference                         |
+| Native pool        | Multiple models, routing, loading, unloading, and resource attribution |
+| Unknown feature    | Warning, manual setup, and engine failure handling                     |
+
+Record GPU and CPU combinations separately. Mark untested combinations as
+unverified. Packaging or synthetic tests do not establish hardware support.
 
 Windows delivery additionally needs a clean Windows 11 installation without
-developer prerequisites and an authorized RTX 5060 acceptance run. Capture exact
+developer prerequisites and an authorized run on a representative NVIDIA GPU. Capture exact
 OS, application, driver, engine/backend and model versions, plus sanitized results
 for onboarding, streaming, cancellation, stop/reopen and upgrade/removal. Record
 actual security prompts and unresolved blockers; do not disable host protection

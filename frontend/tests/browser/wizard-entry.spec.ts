@@ -43,7 +43,12 @@ test('Page head offers model setup and keeps pool management advanced', async ({
   await expect(dialog.getByLabel('Deployment name')).toHaveCount(1);
   await expect(dialog.getByLabel('Chat template')).not.toBeVisible();
   await expect(dialog.getByLabel('Model', { exact: true })).toBeVisible();
-  await expect(dialog.getByLabel('Engine', { exact: true })).toHaveCount(0);
+  const engine = dialog.getByLabel('Engine', { exact: true });
+  await expect(engine).toBeVisible();
+  await expect(engine).toHaveValue('engine');
+  await expect(
+    dialog.getByRole('button', { name: 'New pool', exact: true }),
+  ).toHaveCount(0);
 });
 
 test('New pool opens a pool wizard that lists the pool-ready engine', async ({
@@ -85,6 +90,9 @@ test('empty library detour retains deployment intent', async ({
     .getByRole('button', { name: 'Return to deployment', exact: true })
     .click();
   await expect(
-    dialogOf(page).getByRole('button', { name: 'Add from file', exact: true }),
+    dialogOf(page).getByRole('button', {
+      name: 'Discover models',
+      exact: true,
+    }),
   ).toBeVisible();
 });

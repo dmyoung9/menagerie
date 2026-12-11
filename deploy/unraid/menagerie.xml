@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Container version="2">
   <Name>menagerie</Name>
-  <Repository>ghcr.io/dmyoung9/menagerie:3.1.0</Repository>
+  <Repository>ghcr.io/dmyoung9/menagerie:3.5.0</Repository>
   <Registry>https://github.com/dmyoung9/menagerie/pkgs/container/menagerie</Registry>
   <Network>host</Network>
   <Privileged>false</Privileged>
   <Support>https://github.com/dmyoung9/menagerie/issues</Support>
   <Project>https://github.com/dmyoung9/menagerie</Project>
-  <Overview>Local model management and inference. Set the dashboard address to this server's trusted private IPv4 address. The dashboard has no login or TLS. Inference remains loopback-only; host-network clients can use the local gateway. Persistent models, engines and configuration belong in /data. CPU works without GPU passthrough. NVIDIA acceleration requires the host NVIDIA driver/container integration and explicit GPU passthrough. This version is privately distributed; registry access is required. Actual Unraid hardware acceptance is pending.</Overview>
+  <Overview>Run local AI models and connect clients through one API. Map /data to a permanent folder for your settings, models, and engines. Leave the dashboard local unless you need access from another trusted device. The dashboard has no login or TLS, and the inference API remains local to the server. To use an NVIDIA GPU, install the host driver and give the container GPU access.</Overview>
   <Category>Tools:</Category>
   <WebUI>http://[IP]:8017/</WebUI>
   <ExtraParams>--user=99:100 --cap-drop=ALL --security-opt=no-new-privileges</ExtraParams>

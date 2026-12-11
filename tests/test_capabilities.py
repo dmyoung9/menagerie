@@ -434,3 +434,60 @@ async def test_projector_is_explicit_pinned_and_checksummed(tmp_path, monkeypatc
         )
     finally:
         await app.state.manager.client.aclose()
+
+
+async def test_hf_inspects_infix_projector_but_does_not_assume_compatibility(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from controlplane import companions
+    from controlplane import jobs as module
+
+    names = [
+        "Product-Modified-Q4_0.gguf",
+        "Product-Modified-MTP.gguf",
+        "Product-mmproj-Q8_0.gguf",
+    ]
+    sha = "e" * 40
+    files = [
+        SimpleNamespace(rfilename=name, size=1000, lfs=SimpleNamespace(sha256="a" * 64))
+        for name in names
+    ]
+    monkeypatch.setattr(
+        module,
+        "HfApi",
+        lambda: SimpleNamespace(
+            model_info=lambda *a, **k: SimpleNamespace(sha=sha, siblings=files)
+        ),
+    )
+    probes = []
+
+    async def prefix(_client, url, *, partial=False):
+        assert partial and f"/resolve/{sha}/" in url
+        probes.append(url.rsplit("/", 1)[-1])
+        if url.endswith(names[2]):
+            return {
+                "general.architecture": "clip",
+                "general.name": "Hf",
+                "clip.projector_type": "qwen3vl_merger",
+            }
+        return {"general.architecture": "example", "general.name": "Hf"}
+
+    monkeypatch.setattr(companions, "prefix_metadata", prefix)
+    app = create_app(tmp_path)
+    try:
+        result = await Jobs(app.state.manager).hf_files("org/model")
+        assert names[2] in probes
+        assert {f["name"]: f.get("role") for f in result["files"]}[
+            names[2]
+        ] == "projector"
+        projector = result["capabilities"]["dependencies"][0]
+        assert projector["name"] == names[2]
+        assert projector["kind"] == "projector"
+        assert projector["status"] == "header-confirmed"
+        assert not projector.get("matched_weights")
+        assert not projector.get("suggested")
+        assert result["capabilities"]["input"] == ["text"]
+    finally:
+        await app.state.manager.close()

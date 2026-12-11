@@ -1,0 +1,197 @@
+import { test, expect } from './fixtures';
+
+const revision = 'd'.repeat(40);
+const gib = 1024 ** 3;
+
+test('keeps trending and checks two starter files only after a task is chosen', async ({
+  page,
+  fixture,
+}) => {
+  const queries: URLSearchParams[] = [];
+  await page.route('**/api/catalog/hf/files?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    queries.push(params);
+    return route.fulfill({
+      json: {
+        revision,
+        files: [
+          { name: 'example-Q4_K_M.gguf', size: 2 * gib },
+          { name: 'example-F16.gguf', size: 12 * gib },
+        ],
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/models/discover');
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await expect(guide).toBeVisible();
+  await expect(page.getByText(/Trending on Hugging Face/)).toBeVisible();
+  expect(queries).toHaveLength(0);
+  await guide.getByRole('button', { name: 'Help with code' }).click();
+  await expect(guide.getByText(/Files within GPU budget/)).toHaveCount(2);
+  await expect(
+    guide.getByText(/Context and engine support aren’t checked/),
+  ).toBeVisible();
+  expect(queries).toHaveLength(2);
+  await expect(
+    guide.getByText('Try this for explaining code or writing small snippets.'),
+  ).toBeVisible();
+  expect(
+    await guide.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+
+  await guide
+    .getByRole('button', { name: 'Review files for Qwen2.5 Coder 3B' })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByRole('radio', { name: /example-Q4_K_M.gguf/ }),
+  ).toBeChecked();
+  await expect(
+    dialog.getByRole('radio', { name: /example-F16.gguf/ }),
+  ).not.toBeChecked();
+  expect(queries[2].get('revision')).toBe(revision);
+  expect(fixture.writes).toEqual([]);
+});
+
+test('does not give a vision fit label without a known associated projector', async ({
+  page,
+}) => {
+  await page.route('**/api/catalog/hf/files?*', (route) => {
+    const repo = new URL(route.request().url()).searchParams.get('repo');
+    const weight = 'example-Q4_K_M.gguf';
+    const projector = 'mmproj.gguf';
+    return route.fulfill({
+      json: {
+        revision,
+        files: [
+          { name: weight, size: 2 * gib },
+          { name: projector, size: gib },
+        ],
+        capabilities: {
+          input: ['image', 'text'],
+          evidence: [],
+          dependencies: repo?.startsWith('LiquidAI')
+            ? [
+                {
+                  name: projector,
+                  size: gib,
+                  kind: 'projector',
+                  suggested: true,
+                  matched_weights: [weight],
+                },
+              ]
+            : [],
+        },
+      },
+    });
+  });
+  await page.goto('/#/models/discover');
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await guide.getByRole('button', { name: 'Work with images' }).click();
+  await expect(guide.getByText(/Files within GPU budget/)).toHaveCount(1);
+  await expect(guide.getByText('Not enough file information')).toBeVisible();
+  await expect(guide.getByRole('listitem').first()).toContainText('LFM3 VL 2B');
+  await guide
+    .getByRole('button', { name: 'Review files for LFM3 VL 2B' })
+    .click();
+  await expect(
+    page.getByRole('dialog').getByText('2 files included', { exact: true }),
+  ).toBeVisible();
+});
+
+test('offers manual review on missing GPU telemetry or supplier failure', async ({
+  page,
+  fixture,
+}) => {
+  fixture.host.gpus = [];
+  await page.route('**/api/catalog/hf/files?*', (route) => {
+    const repo = new URL(route.request().url()).searchParams.get('repo');
+    if (repo?.startsWith('bartowski'))
+      return route.fulfill({ status: 503, json: { detail: 'offline' } });
+    return route.fulfill({
+      json: { revision, files: [{ name: 'example-Q4_K_M.gguf', size: gib }] },
+    });
+  });
+  await page.goto('/#/models/discover');
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await guide.getByRole('button', { name: 'Write and summarize' }).click();
+  await expect(guide.getByText('GPU budget unavailable')).toBeVisible();
+  await expect(guide.getByText('Couldn’t check files')).toBeVisible();
+  await expect(guide.getByText('Files within GPU budget')).toHaveCount(0);
+  await expect(
+    guide.getByRole('button', { name: 'Review files for Qwen2.5 0.5B' }),
+  ).toBeEnabled();
+});
+
+test('distinguishes over-budget weights from incomplete manifests', async ({
+  page,
+}) => {
+  await page.route('**/api/catalog/hf/files?*', (route) => {
+    const repo = new URL(route.request().url()).searchParams.get('repo');
+    return route.fulfill({
+      json: {
+        revision,
+        files: [
+          repo?.startsWith('bartowski')
+            ? { name: 'example-F16.gguf', size: 15 * gib }
+            : { name: 'example-Q4_K_M-00001-of-00002.gguf', size: gib },
+          ...(repo?.startsWith('bartowski')
+            ? []
+            : [{ name: 'example-F16.gguf', size: 15 * gib }]),
+        ],
+      },
+    });
+  });
+  await page.goto('/#/models/discover');
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await guide.getByRole('button', { name: 'Write and summarize' }).click();
+  await expect(guide.getByText('Files exceed GPU budget')).toBeVisible();
+  await expect(guide.getByText('Not enough file information')).toBeVisible();
+  await expect(guide.getByText('Files within GPU budget')).toHaveCount(0);
+});
+
+test('an older task cannot reappear after the user switches tasks', async ({
+  page,
+}) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const oldRequests = { started: 0, finished: 0 };
+  await page.route('**/api/catalog/hf/files?*', async (route) => {
+    const repo = new URL(route.request().url()).searchParams.get('repo');
+    const older = repo?.includes('Coder');
+    if (older) {
+      oldRequests.started += 1;
+      await gate;
+    }
+    try {
+      await route.fulfill({
+        json: { revision, files: [{ name: 'example-Q4_K_M.gguf', size: gib }] },
+      });
+    } catch (error) {
+      if (!older) throw error;
+      // The browser may already have canceled these superseded requests.
+    } finally {
+      if (older) oldRequests.finished += 1;
+    }
+  });
+  await page.goto('/#/models/discover');
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await guide.getByRole('button', { name: 'Help with code' }).click();
+  try {
+    await expect.poll(() => oldRequests.started).toBe(2);
+    await guide.getByRole('button', { name: 'Write and summarize' }).click();
+    await expect(
+      guide.getByText('Start here for drafting and summarizing text.'),
+    ).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect.poll(() => oldRequests.finished).toBe(2);
+  await expect(
+    guide.getByText('Qwen2.5 Coder 3B', { exact: true }),
+  ).toHaveCount(0);
+  await expect(guide.getByText('Qwen2.5 3B', { exact: true })).toBeVisible();
+});

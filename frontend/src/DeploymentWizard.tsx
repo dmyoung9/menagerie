@@ -1,5 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowLeft, Settings2 } from 'lucide-react';
+import { ArrowLeft, Cpu, Settings2, X } from 'lucide-react';
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle,
+} from '@/components/ui/drawer';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { SettingsSection } from '@/components/settings-section';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import { setNavigationGuard } from './navigation';
@@ -35,7 +43,7 @@ import {
 import { setupPlacement } from './setup-placement';
 import { useSuggestedAlias } from './hooks/use-suggested-alias';
 import { localAliasFallback } from './alias-suggestion';
-import { Dialog, Field, Tabs, message, readApi, type Registry } from './ui';
+import { Field, Tabs, message, readApi, type Registry } from './ui';
 import {
   deploymentName,
   detectedCapabilities,
@@ -112,13 +120,14 @@ export function DeploymentWizard({
   poolId?: string;
   close: () => void;
   created: (row: Deployment) => void;
-  acquireModel: (local: boolean) => void;
+  acquireModel: () => void;
   installEngine: () => void;
   suspended?: boolean;
   workspace?: boolean;
   openWorkspace: () => void;
 }) {
   const formId = useId();
+  const mobile = useIsMobile();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [section, setSection] = useState('Deployment');
@@ -127,8 +136,11 @@ export function DeploymentWizard({
     if (workspace && !suspended) heading.current?.focus();
   }, [workspace, suspended]);
   const [selected, select] = useState(modelId ?? '');
-  const artifactId = selected || data.models?.[0]?.id || '';
-  const artifact = data.models?.find((row) => row.id === artifactId);
+  const artifactId =
+    selected || data.models?.find((m) => !m.storage_missing?.length)?.id || '';
+  const artifact = data.models?.find(
+    (row) => row.id === artifactId && !row.storage_missing?.length,
+  );
   const [name, setName] = useState<string | null>(null);
   const [customAlias, setCustomAlias] = useState<string | null>(null);
   const [runtimeId, setRuntimeId] = useState('');
@@ -162,7 +174,10 @@ export function DeploymentWizard({
   const choice = placement || (poolId ? 'pool:' + poolId : options.placement);
   const owner = options.pools.find((p) => choice === 'pool:' + p.id);
   const runtime = options.engines.find(
-    (r) => r.id === (owner?.runtime_id || runtimeId || options.runtimeId),
+    (r) =>
+      r.id ===
+      (owner?.runtime_id ||
+        (choice === 'new' ? runtimeId || options.runtimeId : undefined)),
   );
   const runtimeKey = runtime ? runtime.id + ':' + runtime.revision : '';
   useEffect(() => {
@@ -423,6 +438,7 @@ export function DeploymentWizard({
       (await confirm(
         'Leave without creating this deployment? Your changes will be discarded.',
         'Discard changes',
+        { title: 'Discard unsaved changes?', cancel: 'Keep editing' },
       )));
   guard.current = async () => {
     if (!(await mayLeave())) return false;
@@ -434,7 +450,18 @@ export function DeploymentWizard({
       return setNavigationGuard(() => guard.current());
   }, [workspace, suspended]);
 
+  useEffect(() => {
+    if (workspace || suspended || !changed) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [changed, suspended, workspace]);
+
   if (suspended) return null;
+  const needsEngine = Boolean(artifact && !options.engines.length);
   const generation = SAMPLING_KEYS.filter((key) => schema[key]);
   const extraSchema = Object.fromEntries(
     Object.entries(schema).filter(
@@ -503,17 +530,19 @@ export function DeploymentWizard({
                     : 'Choose an available engine or runtime under Deployment.'}
         </p>
       ) : (
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => {
-            setSection('Deployment');
-            openWorkspace();
-          }}
-          disabled={busy || !artifact}
-        >
-          <Settings2 data-icon="inline-start" /> Customize deployment
-        </Button>
+        !needsEngine && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setSection('Deployment');
+              openWorkspace();
+            }}
+            disabled={busy || !artifact}
+          >
+            <Settings2 data-icon="inline-start" /> Customize deployment
+          </Button>
+        )
       )}
       <div className="ml-auto flex gap-2">
         <Button
@@ -524,24 +553,204 @@ export function DeploymentWizard({
         >
           Cancel
         </Button>
-        <Button type="submit" form={formId} disabled={blocked}>
-          {busy ? 'Deploying…' : 'Deploy model'}
-        </Button>
+        {!workspace && needsEngine ? (
+          <Button type="button" disabled={busy} onClick={installEngine}>
+            <Cpu data-icon="inline-start" /> Install engine
+          </Button>
+        ) : (
+          <Button type="submit" form={formId} disabled={blocked}>
+            {busy ? 'Deploying…' : 'Deploy model'}
+          </Button>
+        )}
       </div>
     </footer>
   );
   const identity = !workspace || !runtime || section === 'Deployment';
+  const identityFields = (
+    <>
+      <section
+        className="grid gap-x-5 gap-y-3 sm:grid-cols-2"
+        aria-label="Model and deployment"
+      >
+        <Field label="Model">
+          <NativeSelect
+            value={artifactId}
+            onChange={(e) => {
+              select(e.target.value);
+              setName(null);
+              setCustomAlias(null);
+              setRuntimeId('');
+              setPlacement('');
+              setProjectorChoice(null);
+              setTemplate(null);
+              setManualCaps({});
+              setManualCatalog({
+                reasoning: { presets: defaultReasoningOptions() },
+              });
+              resetEngine();
+            }}
+          >
+            {!artifact && (
+              <NativeSelectOption value="">
+                Select an installed model
+              </NativeSelectOption>
+            )}
+            {(data.models || [])
+              .filter((m) => !m.storage_missing?.length)
+              .map((m) => (
+                <NativeSelectOption key={m.id} value={m.id}>
+                  {deploymentName(m, [])}
+                </NativeSelectOption>
+              ))}
+          </NativeSelect>
+        </Field>
+        <Field label="Deployment name">
+          <Input
+            required
+            value={displayName}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+      </section>
+      {!artifact && (
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" onClick={acquireModel}>
+            Discover models
+          </Button>
+        </div>
+      )}
+      {needsEngine && (
+        <Alert>
+          <Cpu />
+          <AlertDescription>
+            <p className="font-medium text-foreground">
+              This model needs an engine
+            </p>
+            <p>
+              Install a compatible engine to deploy it. Your settings will be
+              here when you return.
+            </p>
+            {workspace && (
+              <Button type="button" onClick={installEngine}>
+                Install engine
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {options.pools.length > 0 && (workspace || !owner) && (
+        <Field
+          label="Runtime"
+          hint="Reuse an unloaded runtime or create a separate one."
+        >
+          <NativeSelect
+            value={choice}
+            onChange={(e) => {
+              setPlacement(e.target.value);
+              resetEngine();
+            }}
+          >
+            <NativeSelectOption value="">Choose a runtime</NativeSelectOption>
+            {options.pools.map((p) => (
+              <NativeSelectOption key={p.id} value={'pool:' + p.id}>
+                {p.name}
+                {p.runtime_id
+                  ? ` · ${options.engines.find((r) => r.id === p.runtime_id)?.name || 'llama.cpp'}`
+                  : ''}
+              </NativeSelectOption>
+            ))}
+            <NativeSelectOption value="new">
+              Separate runtime
+            </NativeSelectOption>
+          </NativeSelect>
+        </Field>
+      )}
+      {artifact && options.engines.length > 0 && (
+        <div className="space-y-2">
+          <Field
+            label="Engine"
+            hint={
+              owner
+                ? 'Choose another engine to create a separate runtime.'
+                : options.running.length
+                  ? 'A compatible runtime is running. Choose an engine to create a separate runtime without unloading it.'
+                  : 'Menagerie will create a separate runtime for this deployment.'
+            }
+          >
+            <NativeSelect
+              value={runtime?.id ?? ''}
+              onChange={(e) => {
+                setPlacement('new');
+                setRuntimeId(e.target.value);
+                resetEngine();
+              }}
+            >
+              {(!runtime || options.engines.length > 1) && (
+                <NativeSelectOption value="" disabled>
+                  Choose an installed engine
+                </NativeSelectOption>
+              )}
+              {options.engines.map((r) => (
+                <NativeSelectOption key={r.id} value={r.id}>
+                  {r.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={installEngine}
+          >
+            <Cpu data-icon="inline-start" /> Install another engine
+          </Button>
+        </div>
+      )}
+
+      {workspace && (
+        <Field
+          label="API model ID"
+          hint="Leave blank to generate an ID from the deployment name."
+        >
+          <Input
+            value={customAlias || ''}
+            placeholder={alias || 'Generated from name'}
+            aria-invalid={hasConflict}
+            onChange={(e) => setCustomAlias(e.target.value || null)}
+          />
+        </Field>
+      )}
+      {workspace && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+          />
+          Available to clients
+        </label>
+      )}
+      {!workspace && schema[ctx] && (
+        <Field
+          label="Context per request"
+          hint="Leave blank to use the engine default."
+        >
+          <Input
+            type="number"
+            min={1}
+            step={1}
+            placeholder="Engine default"
+            value={context}
+            aria-invalid={invalidContext}
+            onChange={(e) => setContext(e.target.value)}
+          />
+        </Field>
+      )}
+    </>
+  );
   const content = (
     <>
-      {!workspace && (
-        <p className="muted mb-4">
-          {enabled
-            ? (owner?.residency ?? 'on-demand') === 'on-demand'
-              ? 'Save to make the model available to clients. The first request loads it.'
-              : 'Save the configuration here, then manage loading from the deployment page.'
-            : 'This deployment will be saved but hidden from clients until you enable it.'}
-        </p>
-      )}
       {error && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>{error}</AlertDescription>
@@ -561,215 +770,18 @@ export function DeploymentWizard({
           }}
         >
           <FieldSet disabled={busy}>
-            {identity && (
-              <SettingsSection
-                name="deployment"
-                title="Deployment identity"
-                description="Choose the model and how clients will find it."
-              >
-                <section
-                  className="grid gap-x-5 gap-y-3 sm:grid-cols-2"
-                  aria-label="Model and deployment"
+            {identity &&
+              (workspace ? (
+                <SettingsSection
+                  name="deployment"
+                  title="Deployment identity"
+                  description="Choose the model and how clients will find it."
                 >
-                  <Field label="Model">
-                    <NativeSelect
-                      value={artifactId}
-                      onChange={(e) => {
-                        select(e.target.value);
-                        setName(null);
-                        setCustomAlias(null);
-                        setRuntimeId('');
-                        setPlacement('');
-                        setProjectorChoice(null);
-                        setTemplate(null);
-                        setManualCaps({});
-                        setManualCatalog({
-                          reasoning: { presets: defaultReasoningOptions() },
-                        });
-                        resetEngine();
-                      }}
-                    >
-                      {!artifact && (
-                        <NativeSelectOption value="">
-                          Select an installed model
-                        </NativeSelectOption>
-                      )}
-                      {(data.models || []).map((m) => (
-                        <NativeSelectOption key={m.id} value={m.id}>
-                          {deploymentName(m, [])}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </Field>
-                  <Field label="Deployment name">
-                    <Input
-                      required
-                      value={displayName}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </Field>
-                </section>
-                {!artifact && (
-                  <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => acquireModel(false)}
-                    >
-                      Discover models
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => acquireModel(true)}
-                    >
-                      Add from file
-                    </Button>
-                  </div>
-                )}
-                {artifact && !options.engines.length && (
-                  <Alert>
-                    <AlertDescription>
-                      <p>No compatible runtime is installed for this model.</p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={installEngine}
-                      >
-                        Install engine
-                      </Button>
-                    </AlertDescription>
-                  </Alert>
-                )}
-                {artifact &&
-                  options.running.length > 0 &&
-                  !options.pools.length &&
-                  !choice && (
-                    <Alert>
-                      <AlertDescription>
-                        <p>
-                          A compatible runtime is running. Unload it in
-                          Deployments to reuse it, or use a separate runtime
-                          without interrupting it.
-                        </p>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => setPlacement('new')}
-                        >
-                          Use a separate runtime
-                        </Button>
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                {!workspace && owner && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                    <span className="min-w-0 break-words">
-                      <span className="text-muted-foreground">Engine:</span>{' '}
-                      {runtime?.name}
-                    </span>
-                    <button
-                      type="button"
-                      className="underline underline-offset-2"
-                      onClick={() => {
-                        setSection('Deployment');
-                        openWorkspace();
-                      }}
-                    >
-                      Change engine
-                    </button>
-                  </div>
-                )}
-                {options.pools.length > 0 &&
-                  (workspace || (!owner && choice !== 'new')) && (
-                    <Field
-                      label="Runtime"
-                      hint="Reuse a runtime or start a separate one to choose a different engine."
-                    >
-                      <NativeSelect
-                        value={choice}
-                        onChange={(e) => {
-                          setPlacement(e.target.value);
-                          resetEngine();
-                        }}
-                      >
-                        <NativeSelectOption value="">
-                          Choose a runtime
-                        </NativeSelectOption>
-                        {options.pools.map((p) => (
-                          <NativeSelectOption key={p.id} value={'pool:' + p.id}>
-                            {p.name}
-                            {p.runtime_id
-                              ? ` · ${options.engines.find((r) => r.id === p.runtime_id)?.name || 'llama.cpp'}`
-                              : ''}
-                          </NativeSelectOption>
-                        ))}
-                        <NativeSelectOption value="new">
-                          Separate runtime
-                        </NativeSelectOption>
-                      </NativeSelect>
-                    </Field>
-                  )}
-                {choice === 'new' && options.engines.length > 1 && (
-                  <Field label="Engine">
-                    <NativeSelect
-                      value={runtimeId}
-                      onChange={(e) => {
-                        setRuntimeId(e.target.value);
-                        resetEngine();
-                      }}
-                    >
-                      <NativeSelectOption value="">
-                        Choose an installed engine
-                      </NativeSelectOption>
-                      {options.engines.map((r) => (
-                        <NativeSelectOption key={r.id} value={r.id}>
-                          {r.name}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </Field>
-                )}
-
-                {workspace && (
-                  <Field
-                    label="API model ID"
-                    hint="Leave blank to generate an ID from the deployment name."
-                  >
-                    <Input
-                      value={customAlias || ''}
-                      placeholder={alias || 'Generated from name'}
-                      aria-invalid={hasConflict}
-                      onChange={(e) => setCustomAlias(e.target.value || null)}
-                    />
-                  </Field>
-                )}
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={enabled}
-                    onChange={(e) => setEnabled(e.target.checked)}
-                  />
-                  Available to clients
-                </label>
-                {!workspace && schema[ctx] && (
-                  <Field
-                    label="Context per request"
-                    hint="Leave blank to use the engine default."
-                  >
-                    <Input
-                      type="number"
-                      min={1}
-                      step={1}
-                      placeholder="Engine default"
-                      value={context}
-                      aria-invalid={invalidContext}
-                      onChange={(e) => setContext(e.target.value)}
-                    />
-                  </Field>
-                )}
-              </SettingsSection>
-            )}
+                  {identityFields}
+                </SettingsSection>
+              ) : (
+                <div className="space-y-4">{identityFields}</div>
+              ))}
             {!workspace && projector && imageEvidence && (
               <Alert>
                 <AlertDescription>
@@ -1029,22 +1041,51 @@ export function DeploymentWizard({
     </>
   );
 
-  if (!workspace)
-    return (
-      <Dialog
-        title="Deploy model"
-        close={close}
-        busy={busy}
-        changed={changed}
-        footer={footer}
-      >
-        {content}
-      </Dialog>
-    );
-
   const discard = async () => {
     if (await mayLeave()) close();
   };
+  if (!workspace)
+    return (
+      <Drawer
+        open
+        swipeDirection={mobile ? 'down' : 'right'}
+        onOpenChange={(open, details) => {
+          if (!open) {
+            details.cancel();
+            void discard();
+          }
+        }}
+      >
+        <DrawerContent>
+          {confirmation}
+          <DrawerHeader>
+            <div className="flex items-center justify-between gap-2">
+              <DrawerTitle className="text-lg">Deploy model</DrawerTitle>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close deployment panel"
+                disabled={busy}
+                onClick={() => void discard()}
+              >
+                <X />
+              </Button>
+            </div>
+            <DrawerDescription>
+              {needsEngine
+                ? 'Install an engine to continue.'
+                : 'Choose a model and give the deployment a name.'}
+            </DrawerDescription>
+          </DrawerHeader>
+          <div className="dialog-body min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
+            {content}
+          </div>
+          {footer(() => void discard())}
+        </DrawerContent>
+      </Drawer>
+    );
+
   return (
     <section aria-labelledby={headingId} className="max-w-5xl space-y-5">
       {confirmation}

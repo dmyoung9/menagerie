@@ -1,0 +1,41 @@
+# Find and manage models
+
+## Download a model
+
+1. Open **Models → Discover**. Search for a model or paste its Hugging Face
+   repository link.
+2. Open the repository and choose a file or variant. A variant is a copy of the
+   model in a particular format or precision. A smaller file usually needs less
+   memory, but file size alone does not tell you whether it will run.
+3. Download the variant. When a model is split across several files, keep the
+   complete set. Some models require another file, such as a projector for
+   image input.
+4. Open **Models → Downloads** to check progress, cancel a download, or see an
+   error. Open the installed model to see the variants you have and to set one up.
+
+## Use a model file you already have
+
+If **Add from File** is available in your version, use it to register a model
+from the computer that runs Menagerie. The file stays in place. A path on the
+computer where you opened the browser does not work unless Menagerie can access
+that same path.
+
+## Remove a model
+
+Open **Models → Installed → Files → Remove model**. The confirmation lists
+the deployments that will be removed. Clear the option to delete the downloaded
+weights if you want to keep them. Removing a deployment alone leaves the files.
+
+To remove only selected files, use the checkboxes or trash buttons on **Files**.
+Menagerie keeps files still needed by another model. If an installed model is
+missing its managed files, **Re-download model files** restores them from the
+pinned revision without changing its deployment settings.
+
+## Free up storage
+
+Open **Settings → Storage** to see how much space models, engines, and caches
+use. You can review eligible incomplete downloads before clearing them.
+Clearing a partial download means those bytes must be downloaded again on retry.
+It does not remove installed models or deployments.
+
+Next: [create a deployment](forms.md) or [check which features a model supports](model-capabilities.md).

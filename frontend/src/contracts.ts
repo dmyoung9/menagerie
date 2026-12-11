@@ -183,6 +183,7 @@ const metadata: d.Decoder<T.ArtifactMetadata> = (value, path) => {
     result.draft_head = d.object({
       name: d.string,
       path: d.string,
+      sha256: opt(d.string),
     })(result.draft_head, `${path}.draft_head`);
   if (result.projector !== undefined && result.projector !== null)
     result.projector = d.object({
@@ -230,9 +231,13 @@ export const artifact = d.object<T.Artifact>({
   discovered_capabilities: opt(discoveredCapabilities),
   template_default: opt(d.nullable(templateSelection)),
   templates: opt(d.array(templateAssetPublic)),
+  weight_files: opt(d.array(d.string)),
+  storage_missing: opt(d.array(d.string)),
   companion_files: opt(
     d.array(
       d.object({
+        id: opt(d.string),
+        role: opt(d.string),
         name: d.string,
         size_bytes: maybeNumber,
         status: d.string,
@@ -460,6 +465,7 @@ const deploymentMetrics = d.object<T.HostDeploymentMetrics>({
   pids: opt(d.array(d.number)),
 });
 export const host = d.object<T.HostSnapshot>({
+  os_family: d.optional(d.nullable(d.oneOf('Linux', 'Windows', 'macOS'))),
   ts: opt(d.number),
   age_seconds: opt(d.number),
   stale: opt(d.boolean),
@@ -530,8 +536,65 @@ export const deploymentLive = d.object<T.DeploymentLive>({
     }),
   ),
 });
+export const appUpdateState = d.oneOf(
+  'not_checked',
+  'update_available',
+  'up_to_date',
+  'unsupported',
+  'check_failed',
+);
+const officialReleaseUrl: d.Decoder<string> = (value, path = '$') => {
+  const url = d.string(value, path);
+  return /^https:\/\/github\.com\/dmyoung9\/menagerie\/releases\/(tag|download)\/v[0-9][A-Za-z0-9./-]*$/.test(
+    url,
+  )
+    ? url
+    : d.fail(path, 'an official release URL');
+};
+export const appUpdates = d.object<T.AppUpdateSnapshot>({
+  can_update: d.optional(d.boolean),
+  installed: d.object({
+    version: d.string,
+    method: d.oneOf(
+      'managed-linux',
+      'native-windows',
+      'container',
+      'unmanaged',
+    ),
+    platform: d.string,
+    scope: d.oneOf('local', 'server'),
+  }),
+  channel: d.oneOf('stable', 'preview'),
+  background: d.boolean,
+  status: appUpdateState,
+  checking: d.boolean,
+  last_success_at: d.nullable(d.number),
+  last_attempt_at: d.nullable(d.number),
+  retry_at: d.nullable(d.number),
+  latest: d.nullable(
+    d.object({
+      version: d.string,
+      prerelease: d.boolean,
+      release_url: officialReleaseUrl,
+      image_ref: d.nullable(d.string),
+      asset: d.nullable(
+        d.object({
+          name: d.string,
+          url: officialReleaseUrl,
+          size: d.number,
+          digest: d.nullable(d.string),
+        }),
+      ),
+    }),
+  ),
+  error: d.nullable(d.string),
+});
 export const status = d.object<T.AppStatus>({
   version: d.string,
+  app_update: opt(appUpdateState),
+  app_update_release: opt(
+    d.nullable(d.object({ version: d.string, prerelease: d.boolean })),
+  ),
   csrf_token: d.string,
   host,
   latest_request_throughput: opt(d.nullable(modelRequestThroughput)),
@@ -675,6 +738,15 @@ export const resourcePreview = d.object<T.ResourcePreview>({
       name: d.string,
       gpu: d.nullable(d.number),
       estimate: resourceEstimate,
+      native_fit_evidence: opt(
+        d.object({
+          context_tokens: d.number,
+          sample_count: d.number,
+          gpu_mib: d.number,
+          gpu_name: d.string,
+          available_mib: d.nullable(d.number),
+        }),
+      ),
       recommendation: opt(recommendation),
     }),
   ),
@@ -811,6 +883,7 @@ const manifestFile = d.object<T.ManifestFile>({
   size: d.nullable(d.number),
   sha256: maybeString,
   status: acquisitionStatus,
+  available_locally: opt(d.boolean),
   local_path: opt(d.nullable(d.string)),
   error: opt(d.nullable(d.string)),
 });
@@ -838,7 +911,7 @@ export const repositoryManifest = d.object<T.RepositoryManifest>({
 export const repositoryReadme = d.object<T.RepositoryReadme>({
   repo: d.string,
   revision: d.string,
-  content: d.string,
+  content: d.nullable(d.string),
 });
 export const historySession = d.object<T.HistorySession>({
   id: d.string,
@@ -865,6 +938,8 @@ export const historyRequest = d.object<T.HistoryRequest>({
     model_alias: opt(d.string),
     latency: maybeNumber,
     ttft: maybeNumber,
+    prompt_tokens: maybeNumber,
+    cached_prompt_tokens: maybeNumber,
     output_tokens: maybeNumber,
     error: maybeString,
   }),

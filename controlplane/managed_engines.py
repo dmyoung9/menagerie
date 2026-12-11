@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import tarfile
+import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -128,6 +129,65 @@ def release_recipes(source, releases, machine, system="Linux"):
             # Present builds in the order upstream published them.
             order[backend] = assets.index(chosen)
     return [recipes[backend] for backend in sorted(recipes, key=order.get)]
+
+
+async def exact_share_recipe(client, store, source_id, version, backend, recipe_id):
+    """Resolve only a catalog build; share data never supplies a URL or command."""
+    system = platform.system()
+    # Older links only bind to the original platform's recipe fingerprint.
+    if source_id is None:
+        if not re.fullmatch(r"[a-f0-9]{64}", str(recipe_id or "")):
+            raise ValueError("This link does not identify a managed engine build")
+        try:
+            recipe = store.get("engine_recipe", recipe_id)
+        except KeyError:
+            await catalog(client, store)
+            try:
+                recipe = store.get("engine_recipe", recipe_id)
+            except KeyError:
+                raise ValueError(
+                    "This older link has no matching build on this platform"
+                ) from None
+        if (
+            recipe.get("engine") != "llama.cpp"
+            or recipe.get("system", "Linux") != system
+            or (version and version != recipe["version"])
+            or (backend and backend != recipe["backend"])
+        ):
+            raise ValueError("This older link has no matching build on this platform")
+        return recipe
+
+    item = engine_catalog.source(source_id)
+    if (
+        not item
+        or item["protocol"] != "llama.cpp"
+        or system not in item["systems"]
+        or not isinstance(version, str)
+        or not re.fullmatch(item["tags"], version)
+        or not isinstance(backend, str)
+    ):
+        raise ValueError("No matching managed engine build is supported here")
+    response = await client.get(
+        f"https://api.github.com/repos/{item['repository']}/releases/tags/{version}",
+        timeout=30,
+    )
+    response.raise_for_status()
+    release = response.json()
+    if release.get("tag_name") != version:
+        raise ValueError("Engine release did not resolve to the requested version")
+    candidates = [
+        recipe
+        for recipe in release_recipes(item, [release], platform.machine(), system)
+        if recipe["backend"] == backend
+    ]
+    if len(candidates) != 1:
+        raise ValueError(
+            "No checksummed build matches the shared engine on this platform"
+        )
+    recipe = candidates[0]
+    recipe["id"] = identity(recipe)
+    store.put("engine_recipe", recipe, historical=False)
+    return recipe
 
 
 async def catalog(client, store):
@@ -292,8 +352,12 @@ async def install(jobs, ident, recipe_id):
                     root / f"download-{index}.{recipe.get('archive_format', 'tar.gz')}"
                 )
                 digest, received = hashlib.sha256(), 0
+                phase = "Downloading"
+                if len(recipe["assets"]) > 1:
+                    phase += f" archive {index + 1} of {len(recipe['assets'])}"
+                started = last_update = time.monotonic()
                 jobs.progress(
-                    ident, f"Downloading {recipe['engine']} {recipe['version']}"
+                    ident, phase, {"done_bytes": 0, "total_bytes": asset["size"]}
                 )
                 async with jobs.manager.client.stream(
                     "GET", asset["url"], follow_redirects=True, timeout=120
@@ -308,10 +372,21 @@ async def install(jobs, ident, recipe_id):
                                 )
                             output.write(block)
                             digest.update(block)
-                            jobs.progress(
-                                ident,
-                                f"Downloading · {received:,} / {asset['size']:,} bytes",
-                            )
+                            now = time.monotonic()
+                            if now - last_update >= 0.35 or received == asset["size"]:
+                                elapsed = now - started
+                                jobs.progress(
+                                    ident,
+                                    phase,
+                                    {
+                                        "done_bytes": received,
+                                        "total_bytes": asset["size"],
+                                        "rate_bytes_per_second": received / elapsed
+                                        if elapsed >= 0.35
+                                        else None,
+                                    },
+                                )
+                                last_update = now
                 if received != asset["size"] or digest.hexdigest() != asset["sha256"]:
                     raise ValueError("Engine download failed SHA-256/size verification")
                 jobs.progress(ident, "Verified SHA-256; extracting engine")

@@ -1,6 +1,6 @@
 # Contributor guide
 
-For installation and daily use, start with the [README](../README.md).
+For installation and daily use, start with the [README](../../README.md).
 This page describes source development; [testing](testing.md) defines isolation
 and opt-in checks, and [release validation](release-validation.md) defines release gates.
 
@@ -52,8 +52,8 @@ components, styling, contracts, or accessibility behavior.
 
 Discovery uses the Hub's trending order by default, rather than ranking by
 download count. Format and publisher filters go upstream before results are
-limited. A pasted model URL is a repository query and is never fetched as an
-arbitrary URL. The app requests bounded pages and keeps the last good result
+limited. A pasted model URL looks up the exact repository without applying browse
+filters and is never fetched as an arbitrary URL. The app requests bounded pages and keeps the last good result
 set on transient errors. Since the Hub ranking can change between pages, the
 dashboard deduplicates repositories; its direct Hub link covers deeper browsing.
 
@@ -69,6 +69,16 @@ candidates do not produce fit claims. The picker remains fully manual when no
 credible suggestion is available. Once open, live telemetry does not move the
 suggestion or replace the selected file. This is download guidance only; runtime
 admission and placement remain separate.
+
+### Stopping model downloads
+
+`POST /api/downloads/{id}/stop` only stops an active model download, never a
+runtime, deployment, or unrelated job. A running request becomes `STOPPING`
+until its isolated Hub transfer process exits. `CANCELLED` means the transfer
+has stopped. If completion wins the race, its original result remains visible.
+Verified files remain in the cache; retry is explicit and partial-byte reuse
+depends on the transfer backend. Cancelling the parent coroutine alone is not
+sufficient to stop Hub's blocking or native transfer code.
 
 ### Serving deployment contracts
 
@@ -268,7 +278,7 @@ catalog contracts must remain compatible; a plugin disk update does not reload
 a running client server.
 
 Version alignment, release artifacts and tag-triggered publication are described
-in [releasing](releasing.md). Container deployment is documented in [Unraid](unraid.md).
+in [releasing](releasing.md). Container deployment is documented in [Unraid](../unraid.md).
 
 ## Native Windows packaging (contributors)
 

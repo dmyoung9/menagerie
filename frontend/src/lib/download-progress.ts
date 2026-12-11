@@ -1,9 +1,9 @@
 import type { Job } from '../types/index.ts';
 
-/** Older running daemons only publish tqdm text. Keep that byte-only fallback bounded. */
+/** Older running daemons publish transfer counters in text. Keep that byte-only fallback bounded. */
 export function downloadProgress(job: Job) {
   const legacy = job.progress?.match(
-    /^downloading(?: bytes)?:\s*([\d,]+)\s*\/\s*([\d,]+|\?)\s*B$/i,
+    /^downloading(?: bytes)?(?::|\s+·)\s*([\d,]+)\s*\/\s*([\d,]+|\?)\s*(?:B|bytes)$/i,
   );
   const transfer =
     job.transfer ??

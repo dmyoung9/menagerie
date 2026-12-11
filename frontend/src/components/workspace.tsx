@@ -216,6 +216,7 @@ export function Dialog({
   wide = false,
   editor = false,
   guardChanges = true,
+  centered = false,
   changed,
   footer,
 }: {
@@ -226,6 +227,7 @@ export function Dialog({
   wide?: boolean;
   editor?: boolean;
   guardChanges?: boolean;
+  centered?: boolean;
   changed?: boolean;
   footer?: (dismiss: () => void) => ReactNode;
 }) {
@@ -260,12 +262,12 @@ export function Dialog({
     >
       <DialogContent
         showCloseButton={false}
+        centered={centered}
         aria-describedby={undefined}
         className={cn(
-          'flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg',
-          wide && 'sm:max-w-3xl',
-          editor &&
-            'editor-page h-dvh max-h-dvh max-w-full rounded-none sm:max-w-full',
+          'flex flex-col gap-0 overflow-hidden p-0',
+          centered ? 'max-h-[90dvh] sm:max-w-lg' : wide && 'md:max-w-3xl',
+          editor && 'editor-page md:max-w-5xl',
         )}
         onChangeCapture={(event) => {
           if ((event.target as HTMLElement).closest('form'))

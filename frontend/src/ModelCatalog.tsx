@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { ModelCard } from './ModelCard';
 import { VariantDialog } from './VariantDialog';
+import { DiscoverGuide, type StarterChoice } from './DiscoverGuide';
 import { parameterSize } from './variants';
 import './catalog.css';
 
@@ -22,6 +23,10 @@ import type { HostSnapshot, HostSettings } from './types';
 import { array } from './decode';
 import { catalogModel } from './contracts';
 import { go, repoPath } from '@/navigation';
+const HF_MODEL_URL =
+  /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/i;
+const HF_PINNED_MODEL_URL =
+  /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)\/(?:tree|blob|resolve|commit)\/([a-f0-9]{40})(?=[/?#]|$)/i;
 const PAGE_SIZE = 24;
 const MAX_OFFSET = 240;
 
@@ -49,6 +54,13 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
     request,
   } = catalog;
   const [model, setModel] = useState<string | null>(null);
+  const [starter, setStarter] = useState<StarterChoice>();
+  const [pinnedRevision, setPinnedRevision] = useState<string>();
+  function openModel(repo: string, choice?: StarterChoice, revision?: string) {
+    setStarter(choice);
+    setPinnedRevision(revision);
+    setModel(repo);
+  }
   const rows = results?.rows ?? [];
   const sortLink = {
     trending_score: 'trending',
@@ -57,9 +69,8 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
   };
   let hf = new URL('https://huggingface.co/models');
   const resultQuery = results?.query ?? query.trim();
-  const repoLink = resultQuery.match(
-    /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/i,
-  );
+  const repoLink = resultQuery.match(HF_MODEL_URL);
+  const pinnedLink = results?.query.match(HF_PINNED_MODEL_URL);
   const label = repoLink?.[1] ?? resultQuery;
   if (repoLink) hf = new URL(repoLink[1], 'https://huggingface.co');
   if (resultQuery && !repoLink) hf.searchParams.set('search', resultQuery);
@@ -84,7 +95,8 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
       offset: String(offset),
       limit: String(PAGE_SIZE + 1),
     });
-    if (selection.format) params.set('format', selection.format);
+    const exactLink = HF_MODEL_URL.test(selection.query);
+    if (selection.format && !exactLink) params.set('format', selection.format);
     try {
       const path = '/api/catalog/hf?' + params;
       const response = await api(path, undefined, controller.signal);
@@ -129,6 +141,12 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
       className="mb-5 min-w-0 model-catalog"
       aria-label="Model catalog"
     >
+      <DiscoverGuide
+        api={api}
+        host={host}
+        settings={settings}
+        open={openModel}
+      />
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -217,8 +235,8 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
             ? 'Searching Hugging Face…'
             : results
               ? rows.length
-                ? `${isTrending ? 'Trending on Hugging Face · ' : ''}Showing ${rows.length} ${rows.length === 1 ? 'result' : 'results'}${resultQuery ? ` for “${label}”` : ''}${results.format ? ` · ${results.format === 'gguf' ? 'GGUF' : 'Safetensors'}` : ''}`
-                : `No matching models${resultQuery ? ` for “${label}”` : ''}. Try another name or choose All formats.`
+                ? `${isTrending ? 'Trending on Hugging Face · ' : ''}Showing ${rows.length} ${rows.length === 1 ? 'result' : 'results'}${resultQuery ? ` for “${label}”` : ''}${results.format && !repoLink ? ` · ${results.format === 'gguf' ? 'GGUF' : 'Safetensors'}` : ''}`
+                : `No matching models${resultQuery ? ` for “${label}”` : ''}. ${repoLink ? 'Check the link and whether you can access the repository.' : 'Try another name or choose All formats.'}`
               : error
                 ? 'Search again to retry.'
                 : 'Loading trending models…'}
@@ -239,6 +257,10 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
       <div className="catalog-grid">
         {rows.map((row) => {
           const name = row.id;
+          const revision =
+            pinnedLink?.[1].toLowerCase() === name.toLowerCase()
+              ? pinnedLink[2].toLowerCase()
+              : undefined;
           const tags: string[] = row.tags || [];
           const formats = [
             'GGUF',
@@ -293,6 +315,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
                   onClick={() =>
                     go(
                       repoPath(name, {
+                        revision,
                         returnTo: 'models/discover',
                         view: 'about',
                       }),
@@ -304,7 +327,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
                 <Button
                   variant="outline"
                   type="button"
-                  onClick={() => setModel(name)}
+                  onClick={() => openModel(name, undefined, revision)}
                 >
                   Choose variant
                 </Button>
@@ -333,7 +356,9 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
           api={api}
           close={() => setModel(null)}
           queued={queued}
-          openModel={setModel}
+          openModel={openModel}
+          starter={starter?.repo === model ? starter : undefined}
+          pinnedRevision={pinnedRevision}
         />
       )}
     </section>

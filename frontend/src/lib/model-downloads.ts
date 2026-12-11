@@ -1,7 +1,7 @@
 import type { Job } from '@/types';
 
 export function downloadActive(job: Job) {
-  return job.state === 'RUNNING' || job.state === 'QUEUED';
+  return ['RUNNING', 'QUEUED', 'STOPPING'].includes(job.state);
 }
 
 export function modelDownloads(jobs: Job[]) {

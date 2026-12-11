@@ -2,16 +2,19 @@
 
 Menagerie is a single-user, loopback-first inference control plane: FastAPI in
 `controlplane/`, React/Vite in `frontend/`, and an OpenCode V2 discovery plugin in
-`plugins/opencode/`. Read `docs/development.md` for checks/builds,
-`docs/testing.md` before changing tests or running integration checks, and
-`docs/release-validation.md` before preparing artifacts. For frontend components
-or styling, also read `docs/frontend-design-system.md`.
+`plugins/opencode/`. Read `docs/maintainers/development.md` for checks/builds,
+`docs/maintainers/testing.md` before changing tests or running integration checks, and
+`docs/maintainers/release-validation.md` before preparing artifacts. For frontend components
+or styling, also read `docs/maintainers/frontend-design-system.md`.
 
 ## Scope and privacy
 
 - Write user guides around supported tasks, limitations, and recovery. Put
   implementation details in clearly labeled contributor references. Verify claims
   against behavior; do not turn a development session into product documentation.
+- Keep work plans in the issue tracker. Put adopted decisions in
+  `docs/architecture/` and explain them in short, direct sentences with defined
+  terms and no test-machine details.
 - Use synthetic examples and fixtures. Keep personal paths, machine/network
   identifiers, application inventories, authentication workflows, live screenshots,
   and raw diagnostics out of tracked files and distributable artifacts.

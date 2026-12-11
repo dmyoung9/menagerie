@@ -1,0 +1,370 @@
+import {
+  Activity,
+  Box,
+  Cpu,
+  Download,
+  FileText,
+  Info,
+  Settings2,
+  Server,
+} from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button, buttonVariants } from '@/components/ui/button';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
+import { DownloadStop } from '@/components/download-stop';
+import { OperationProgress } from '@/components/operation-progress';
+import {
+  activityEntries,
+  activityOutcome,
+  activityOutcomes,
+  activitySections,
+  activityType,
+  activityTypes,
+  type ActivityEntry,
+} from '@/lib/activity';
+import { eventText } from '@/ui';
+import type { Deployment, Job, OperationEvent } from '@/types';
+
+const icons = {
+  download: Download,
+  engine: Cpu,
+  'local-model': Box,
+  deployment: Server,
+  system: Activity,
+} as const;
+const typeColors = {
+  download: 'bg-sky-500/15 text-sky-800 dark:text-sky-300',
+  engine: 'bg-violet-500/15 text-violet-800 dark:text-violet-300',
+  'local-model': 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
+  deployment: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-300',
+  system: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300',
+};
+const resultColors = {
+  active: 'bg-sky-800 text-white',
+  success: 'bg-emerald-800 text-white',
+  cancelled: 'bg-amber-800 text-white',
+  failed: 'bg-red-800 text-white',
+  recorded: '',
+};
+const actionIcons: Record<string, typeof Info> = {
+  Deployment: Server,
+  Logs: FileText,
+  Model: Box,
+  Downloads: Download,
+  'Host policy': Settings2,
+  Samples: Activity,
+};
+const typeFilters = [
+  ['', 'All activity'],
+  ['models', 'Models'],
+  ['engine', 'Engines'],
+  ['deployment', 'Deployments'],
+  ['system', 'System'],
+] as const;
+const shortTime = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+});
+const resultLabels = {
+  active: 'In progress',
+  success: 'Done',
+  cancelled: 'Cancelled',
+  failed: 'Needs attention',
+  recorded: '',
+} as const;
+const stateSteps: Record<string, string> = {
+  VALIDATING: 'Validating',
+  QUEUED: 'Queued',
+  STARTING: 'Starting',
+  LOADING: 'Loading',
+  READY: 'Ready',
+  STOPPING: 'Stopping',
+  STOPPED: 'Stopped',
+  FAILED: 'Failed',
+  DEGRADED: 'Degraded',
+};
+
+export function ActivityTimeline({
+  events,
+  deployments,
+  jobs,
+  refresh,
+}: {
+  events: OperationEvent[];
+  deployments: Deployment[];
+  jobs: Job[];
+  refresh: () => void;
+}) {
+  const [type, setType] = useState('');
+  const [outcome, setOutcome] = useState('');
+  const entries = useMemo(
+    () => activityEntries(events, deployments, jobs),
+    [events, deployments, jobs],
+  );
+  const visible = entries.filter(
+    (entry) =>
+      (!type ||
+        activityType(entry) === type ||
+        (type === 'models' &&
+          ['download', 'local-model'].includes(activityType(entry)))) &&
+      (!outcome || activityOutcome(entry) === outcome),
+  );
+  const filtersOn = !!(type || outcome);
+
+  return (
+    <section aria-label="Activity timeline" className="min-w-0">
+      <p className="mb-4 text-sm text-muted-foreground">
+        What’s running, what finished, and what needs attention.
+      </p>
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <div
+          role="group"
+          aria-label="Activity type"
+          className="flex flex-wrap items-center gap-2"
+        >
+          {typeFilters.map(([id, label]) => (
+            <Button
+              key={id}
+              type="button"
+              size="sm"
+              variant={type === id ? 'default' : 'outline'}
+              aria-pressed={type === id}
+              onClick={() => setType(id)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <label className="min-w-32 grow sm:ms-auto sm:grow-0">
+          <span className="sr-only">Outcome</span>
+          <NativeSelect
+            value={outcome}
+            onChange={(e) => setOutcome(e.target.value)}
+          >
+            <NativeSelectOption value="">All outcomes</NativeSelectOption>
+            {Object.entries(activityOutcomes).map(([key, label]) => (
+              <NativeSelectOption key={key} value={key}>
+                {label}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </label>
+        {filtersOn && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setType('');
+              setOutcome('');
+            }}
+          >
+            Clear filters
+          </Button>
+        )}
+      </div>
+      <div className="mb-5">
+        <div className="space-y-5">
+          {!visible.length && (
+            <p className="text-sm text-muted-foreground">
+              {filtersOn
+                ? 'No activity matches these filters.'
+                : 'No recent activity yet.'}
+            </p>
+          )}
+          {activitySections(visible).map(({ id, title, entries: rows }) => (
+            <section key={id} aria-label={title} className="space-y-2">
+              <h2 className="font-heading text-lg font-semibold">{title}</h2>
+              <ol className="relative space-y-2 before:absolute before:inset-y-4 before:start-[0.875rem] before:w-px before:bg-border sm:before:start-4">
+                {rows.map((entry) => (
+                  <TimelineRow
+                    key={entry.id}
+                    entry={entry}
+                    deployments={deployments}
+                    refresh={refresh}
+                  />
+                ))}
+              </ol>
+            </section>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function TimelineRow({
+  entry,
+  deployments,
+  refresh,
+}: {
+  entry: ActivityEntry;
+  deployments: Deployment[];
+  refresh: () => void;
+}) {
+  const problemId = useId();
+  const [showProblem, setShowProblem] = useState(false);
+  const type = activityType(entry);
+  const Icon = icons[type];
+  const outcome = activityOutcome(entry);
+  const observed = entry.steps.filter(
+    (step) =>
+      step.kind === 'state' || (entry.steps.length > 1 && step.kind !== 'job'),
+  );
+  const problem =
+    entry.job?.error || (outcome === 'failed' ? entry.detail : undefined);
+  const note = !problem && !entry.job ? entry.detail : undefined;
+  const summary = resultLabels[outcome];
+  const active = outcome === 'active';
+  // Prefer the recorded run link over the generic destination, without
+  // swallowing separately named actions.
+  const links = new Map<string, ActivityEntry['links'][number]>();
+  for (const link of entry.links) {
+    const previous = links.get(link.label);
+    if (
+      !previous ||
+      (!previous.href.includes('run=') && link.href.includes('run='))
+    )
+      links.set(link.label, link);
+  }
+  return (
+    <li className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3">
+      <span
+        title={activityTypes[type]}
+        className={`relative mt-2 grid size-7 place-items-center rounded-md sm:size-8 ${typeColors[type]}`}
+      >
+        <Icon className="size-4" aria-hidden="true" />
+        <span className="sr-only">{activityTypes[type]}</span>
+      </span>
+      <div className="min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <h3 className="min-w-0 font-heading text-sm font-semibold [overflow-wrap:anywhere] sm:text-base">
+            {entry.title}
+          </h3>
+          <span className="ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+            <time dateTime={new Date(entry.ts * 1000).toISOString()}>
+              {shortTime.format(entry.ts * 1000)}
+            </time>
+            {summary && (
+              <Badge variant="ghost" className={resultColors[outcome]}>
+                {summary}
+              </Badge>
+            )}
+          </span>
+        </div>
+        {active && entry.job ? (
+          <OperationProgress job={entry.job} compact showTransferRate />
+        ) : null}
+        {!active &&
+          entry.job?.progress &&
+          !problem &&
+          !['Complete', 'Done'].includes(entry.job.progress) && (
+            <p className="text-muted-foreground [overflow-wrap:anywhere]">
+              {entry.job.progress}
+            </p>
+          )}
+        {note && (
+          <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
+            {note}
+          </p>
+        )}
+        {observed.length > 0 && (
+          <ol
+            aria-label="Observed steps"
+            className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-muted-foreground"
+          >
+            {observed.map((step, index) => {
+              const state = step.data?.to;
+              const label =
+                step.kind === 'state' && typeof state === 'string'
+                  ? stateSteps[state] || eventText(step, deployments)
+                  : eventText(step, deployments);
+              const current = active && index === observed.length - 1;
+              const dot =
+                state === 'FAILED' || state === 'DEGRADED'
+                  ? 'bg-red-500'
+                  : state === 'READY' || state === 'STOPPED'
+                    ? 'bg-emerald-500'
+                    : current
+                      ? 'bg-sky-500'
+                      : 'bg-current';
+              return (
+                <li
+                  key={step.seq}
+                  aria-current={current ? 'step' : undefined}
+                  className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'font-medium text-card-foreground' : ''}`}
+                >
+                  <span
+                    className={`size-1.5 shrink-0 self-center rounded-full ${dot}`}
+                    aria-hidden="true"
+                  />
+                  <span className="[overflow-wrap:anywhere]">{label}</span>
+                  <time
+                    className="sr-only"
+                    dateTime={new Date(step.ts * 1000).toISOString()}
+                  >
+                    {shortTime.format(step.ts * 1000)}
+                  </time>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {(problem || entry.job || links.size > 0) && (
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 empty:hidden">
+            {entry.job && <DownloadStop job={entry.job} refresh={refresh} />}
+            {[...links.values()].map((link) => {
+              const label =
+                link.label === 'Downloads' &&
+                ['FAILED', 'CANCELLED'].includes(entry.state)
+                  ? 'Review download'
+                  : link.label;
+              const ActionIcon = actionIcons[link.label] || Info;
+              return (
+                <a
+                  key={link.label}
+                  className={buttonVariants({
+                    variant: 'outline',
+                    size: 'icon-lg',
+                  })}
+                  href={link.href}
+                  aria-label={label}
+                  title={label}
+                >
+                  <ActionIcon aria-hidden="true" />
+                </a>
+              );
+            })}
+            {problem && (
+              <Button
+                type="button"
+                size="icon-lg"
+                variant="outline"
+                aria-label={showProblem ? 'Hide error' : 'View error'}
+                title={showProblem ? 'Hide error' : 'View error'}
+                aria-controls={problemId}
+                aria-expanded={showProblem}
+                onClick={() => setShowProblem(!showProblem)}
+              >
+                <Info aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        )}
+        {problem && (
+          <p
+            id={problemId}
+            hidden={!showProblem}
+            className="mt-2 text-destructive [overflow-wrap:anywhere]"
+          >
+            {problem}
+          </p>
+        )}
+      </div>
+    </li>
+  );
+}

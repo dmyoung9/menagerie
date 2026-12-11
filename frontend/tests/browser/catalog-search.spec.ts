@@ -169,3 +169,80 @@ test('a slow default browse response cannot replace a submitted query', async ({
     page.getByLabel('Open fixture/late-trending supplier page'),
   ).toHaveCount(0);
 });
+
+test('a pasted repository URL bypasses a leftover browse format filter', async ({
+  page,
+}) => {
+  const calls: URLSearchParams[] = [];
+  await page.route('**/api/catalog/hf?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    calls.push(params);
+    if (params.get('q')?.startsWith('https://')) {
+      await route.fulfill({
+        json: params.has('format') ? [] : [{ id: 'fixture/model-gguf' }],
+      });
+      return;
+    }
+    await route.fulfill({ json: [{ id: 'fixture/browse-result' }] });
+  });
+  await page.goto('/#/models/discover');
+  const format = page.getByRole('combobox', { name: 'Format', exact: true });
+  await format.selectOption('safetensors');
+  await expect.poll(() => calls.at(-1)?.get('format')).toBe('safetensors');
+  const search = page.getByRole('textbox', { name: 'Catalog search' });
+  await search.fill('https://huggingface.co/fixture/model-gguf/tree/main');
+  await search.press('Enter');
+  await expect(
+    page.getByLabel('Open fixture/model-gguf supplier page'),
+  ).toBeVisible();
+  expect(calls.at(-1)?.has('format')).toBe(false);
+  await expect(format).toHaveValue('safetensors');
+  await search.fill('another model');
+  await search.press('Enter');
+  await expect.poll(() => calls.at(-1)?.get('q')).toBe('another model');
+  expect(calls.at(-1)?.get('format')).toBe('safetensors');
+});
+
+test('a pasted pinned Hub link keeps its revision in both model entry points', async ({
+  page,
+}) => {
+  // Reproducer: a pinned public Prism model link. Keep browser tests
+  // offline with an equivalent synthetic catalog, manifest and file response.
+  const repo = 'fixture/pinned-model';
+  const pinned = '839bd57023c1558945afea70a74fa83c054f35f9';
+  const catalogLink = `https://huggingface.co/${repo}/blob/${pinned}/model.gguf`;
+  const variantRevisions: (string | null)[] = [];
+  const manifestRevisions: (string | null)[] = [];
+  await page.route('**/api/catalog/hf?*', async (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q');
+    await route.fulfill({ json: query === catalogLink ? [{ id: repo }] : [] });
+  });
+  await page.route('**/api/catalog/hf/files?*', async (route) => {
+    variantRevisions.push(
+      new URL(route.request().url()).searchParams.get('revision'),
+    );
+    await route.fulfill({
+      json: {
+        repo,
+        revision: pinned,
+        files: [{ name: 'model.gguf', size: 100 }],
+      },
+    });
+  });
+  await page.route('**/api/downloads/manifest', async (route) => {
+    manifestRevisions.push(route.request().postDataJSON()?.revision ?? null);
+    await route.fulfill({
+      json: { repo, revision: pinned, groups: [], files: [] },
+    });
+  });
+  await page.goto('/#/models/discover');
+  const search = page.getByRole('textbox', { name: 'Catalog search' });
+  await search.fill(catalogLink);
+  await search.press('Enter');
+  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await expect.poll(() => variantRevisions[0]).toBe(pinned);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Explore model' }).click();
+  await expect(page).toHaveURL(new RegExp(`revision=${pinned}`));
+  await expect.poll(() => manifestRevisions[0]).toBe(pinned);
+});

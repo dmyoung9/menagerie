@@ -15,7 +15,7 @@ until the owner separately approves public visibility.
    limitations. Do not include personal environment reports or raw diagnostics.
 3. Run current checks and build wheel/source from the same reviewed revision.
    `python -m scripts.prepare_release --tag vVERSION` validates version alignment,
-   exports locked runtime constraints and prepares installer/template/checksums.
+   exports locked runtime constraints and builds the versioned Linux bundle.
 4. Inspect nested distribution contents with `scripts.check_distribution`. Follow
    [release validation](release-validation.md), including installed-artifact and
    authorized disposable-container checks. No real inference runs in CI.
@@ -36,21 +36,32 @@ publication to fail rather than silently publishing private-source artifacts.
 GitHub package creation/linkage policies can block the workflow; resolve those
 with the owner without changing visibility or introducing embedded credentials.
 
-After image publication succeeds, the workflow creates a draft GitHub release,
-uploads exact matching artifacts, then publishes it. Published assets include:
+The workflow pushes the versioned container and tests that exact digest. It
+uploads an explicit set of assets to a GitHub draft, downloads them again, and
+checks the bytes before publishing. Only a published stable GitHub release can
+move the container's `:latest` tag. Published assets include:
 
-- versioned wheel and corresponding source archive;
-- native Windows x64 installer and its checksum, built and checked on Windows;
-- `install.sh` and `menagerie-unraid.xml`;
-- versioned runtime dependency constraints;
-- individual `.sha256` files and aggregate `SHA256SUMS`;
-- `container-image.txt`, recording the immutable image digest.
+- `install.sh`, which fetches the versioned Linux bundle and verifies it against
+  `SHA256SUMS`. The bundle contains the wheel and pinned dependency constraints.
+- The Windows x64 setup executable, built and checked on Windows.
+- Individual checksums for the Linux script and Windows setup executable.
+- The Unraid template and `container-image.txt`, which records the image digest.
+- The matching source archive and `SHA256SUMS` for release downloads.
+- `SHA256SUMS.sigstore.json`, a GitHub Actions attestation of the checksum
+  manifest. The managed updater independently verifies the repository ID and
+  exact tagged release workflow identity before trusting any checksum. Older
+  unsigned releases and verifier failures use the official manual update path.
 
-Both `ghcr.io/OWNER/menagerie:VERSION` and `:latest` identify the release image;
-deployments should prefer a version or digest. No public PyPI publication or
-Community Applications submission happens automatically. If publication fails,
-inspect the run and rerun reviewed jobs; do not move a tag or overwrite a published
-release to hide a failure.
+Keep wheels and constraints as build inputs. Do not upload them separately or
+recommend installing them directly. Download the script from the desired
+release, not from a branch; older releases keep their original installer and
+asset layout. No PyPI or Community Applications publication happens automatically.
+
+If a job fails after it creates a versioned image or draft, inspect the exact
+tag and artifact digests before resuming. The workflow will not overwrite an
+existing image or release. If only `:latest` promotion fails, verify the
+published release is still the latest and promote the digest recorded in
+`container-image.txt`; do not rebuild or re-publish the release.
 
 ## Verify and hand off
 
@@ -61,7 +72,7 @@ acceleration and telemetry distinguished. An image build and synthetic network/
 persistence checks are not evidence of actual GPU serving.
 
 Windows build success likewise does not establish native GPU support. Before
-claiming Windows 11 / RTX 5060 acceptance, record first-model onboarding,
+claiming Windows 11 GPU compatibility, record first-model onboarding,
 inference, streaming, cancellation, clean shutdown and upgrade/state preservation
 on that target. Record actual browser/SmartScreen/Defender/firewall prompts from
 a fresh download, not assumed prompts from CI. Keep application, runtime, CUDA

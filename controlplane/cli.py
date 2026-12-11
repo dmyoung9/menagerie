@@ -6,6 +6,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -181,6 +182,28 @@ def parser():
         help="OpenCode config directory (default: OPENCODE_CONFIG_DIR or XDG_CONFIG_HOME/opencode)",
     )
     plugin.add_argument("--gateway-port", type=int, default=8001)
+    for action, help_text in (
+        ("open-link", "Open a Menagerie share in this device's chosen dashboard"),
+        ("register-links", "Register Menagerie links on this Linux desktop"),
+    ):
+        links = commands.add_parser(action, parents=[common], help=help_text)
+        links.add_argument("--dashboard", help="Recipient dashboard HTTP(S) origin")
+        if action == "open-link":
+            links.add_argument("uri", help="The menagerie:// link to open")
+        else:
+            links.add_argument("--keep-existing", action="store_true")
+    updater = commands.add_parser(
+        "app-update",
+        parents=[common],
+        help="Apply a staged Linux update or restore the compatible previous app while stopped",
+    )
+    updater.add_argument("operation", choices=("apply", "rollback"))
+    updater.add_argument(
+        "--version", help="Exact version reviewed in Settings → Updates"
+    )
+    updater.add_argument(
+        "--confirm", action="store_true", help="Approve this local app change"
+    )
     cleanup = commands.add_parser(
         "remove-data",
         parents=[common],
@@ -214,6 +237,20 @@ def main(argv=None):
         p.error("port must be 1..65535 and timeout must be positive")
     code = 0
     try:
+        if args.action == "app-update":
+            from .app_update_install import apply_update
+
+            result = apply_update(
+                state=args.state,
+                version=args.version,
+                confirm=args.confirm,
+                rollback=args.operation == "rollback",
+            )
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"Selected Menagerie {result['version']}. Start it when ready.")
+            return 0
         if args.action == "remove-data":
             from .uninstall import remove_data
 
@@ -226,10 +263,36 @@ def main(argv=None):
             import asyncio
 
             from .__main__ import serve
+            from .update_supervisor import run as run_supervisor
 
+            code = run_supervisor(args)
+            if code is not None:
+                return code
             asyncio.run(serve(args))
             return 0
-        if args.action == "plugin":
+        if args.action in ("open-link", "register-links"):
+            from .share_handler import install, open_link
+
+            if args.action == "open-link":
+                if args.dashboard:
+                    result = open_link(args.uri, args.dashboard)
+                else:
+                    from .launcher import open_shared_link
+
+                    open_shared_link(args.uri, state=args.state, port=args.port)
+                    result = {"opened": True}
+            else:
+                try:
+                    # A non-default --port refers to an already running instance.
+                    dashboard = args.dashboard or (
+                        Client(args.port).base if args.port != 8017 else None
+                    )
+                    result = install(
+                        dashboard, sys.argv[0], keep_existing=args.keep_existing
+                    )
+                except subprocess.CalledProcessError as exc:
+                    raise RuntimeError("Desktop link registration failed.") from exc
+        elif args.action == "plugin":
             from .plugin_install import manage
 
             result = manage(args.operation, args.config_dir, args.gateway_port)

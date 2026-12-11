@@ -117,7 +117,7 @@ export type DiscoveredCapabilities = {
 export type ArtifactMetadata = UnknownRecord & {
   config?: (UnknownRecord & { text_config?: UnknownRecord | null }) | null;
   projector?: { name: string; path: string; modalities?: string[] } | null;
-  draft_head?: { name: string; path: string } | null;
+  draft_head?: { name: string; path: string; sha256?: string } | null;
 };
 export type TemplateKind = 'published' | 'embedded' | 'custom';
 export type TemplateSource = 'automatic' | TemplateKind;
@@ -162,7 +162,11 @@ export type Artifact = {
   discovered_capabilities?: DiscoveredCapabilities;
   template_default?: TemplateSelection | null;
   templates?: TemplateAssetPublic[];
+  weight_files?: string[];
+  storage_missing?: string[];
   companion_files?: {
+    id?: string;
+    role?: string;
     name: string;
     size_bytes?: number | null;
     status: string;
@@ -362,6 +366,7 @@ export type ProcessSample = {
   gpu_mib: number | null;
 };
 export type HostSnapshot = {
+  os_family?: 'Linux' | 'Windows' | 'macOS' | null;
   ts?: number;
   age_seconds?: number;
   stale?: boolean;
@@ -413,8 +418,45 @@ export type CollectorHealth = {
   last_error?: string | null;
   last_error_at?: number | null;
 };
+export type AppUpdateState =
+  | 'not_checked'
+  | 'update_available'
+  | 'up_to_date'
+  | 'unsupported'
+  | 'check_failed';
+export type AppUpdateSnapshot = {
+  can_update?: boolean;
+  installed: {
+    version: string;
+    method: 'managed-linux' | 'native-windows' | 'container' | 'unmanaged';
+    platform: string;
+    scope: 'local' | 'server';
+  };
+  channel: 'stable' | 'preview';
+  background: boolean;
+  status: AppUpdateState;
+  checking: boolean;
+  last_success_at: number | null;
+  last_attempt_at: number | null;
+  retry_at: number | null;
+  latest: {
+    version: string;
+    prerelease: boolean;
+    release_url: string;
+    image_ref: string | null;
+    asset: {
+      name: string;
+      url: string;
+      size: number;
+      digest: string | null;
+    } | null;
+  } | null;
+  error: string | null;
+};
 export type AppStatus = {
   version: string;
+  app_update?: AppUpdateState;
+  app_update_release?: { version: string; prerelease: boolean } | null;
   csrf_token: string;
   host: HostSnapshot;
   collector?: CollectorHealth;
@@ -515,6 +557,13 @@ export type ResourcePreviewMember = {
   name: string;
   gpu: number | null;
   estimate: ResourceEstimate;
+  native_fit_evidence?: {
+    context_tokens: number;
+    sample_count: number;
+    gpu_mib: number;
+    gpu_name: string;
+    available_mib: number | null;
+  };
   recommendation?: RuntimeRecommendation & {
     context_default?: number | null;
     context_recommended_max?: number | null;
@@ -620,7 +669,6 @@ export type ModalState =
   | DeleteModal
   | { type: 'inspect'; title: string; value: unknown }
   | { type: 'model'; title: string; value: Artifact }
-  | { type: 'local-model'; path: string }
   | { type: 'policy' }
   | { type: 'purge'; days: number }
   | { type: 'backup'; path?: string }
@@ -670,6 +718,8 @@ export type ManifestFile = {
   size: number | null;
   sha256?: string | null;
   status: AcquisitionStatus;
+  /** Identical bytes are available via another path at this revision. */
+  available_locally?: boolean;
   local_path?: string | null;
   error?: string | null;
 };
@@ -703,7 +753,7 @@ export type RepositoryManifest = {
 export type RepositoryReadme = {
   repo: string;
   revision: string;
-  content: string;
+  content: string | null;
 };
 
 export type DeploymentActions = {
@@ -729,6 +779,8 @@ export type HistoryRequest = {
     model_alias?: string;
     latency?: number | null;
     ttft?: number | null;
+    prompt_tokens?: number | null;
+    cached_prompt_tokens?: number | null;
     output_tokens?: number | null;
     error?: string | null;
   } & UnknownRecord;
