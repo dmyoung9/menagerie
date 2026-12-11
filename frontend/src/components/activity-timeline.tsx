@@ -381,11 +381,11 @@ function TimelineRow({
             : 'min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4'
         }
       >
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 sm:gap-x-3">
           <h3 className="min-w-0 font-heading text-sm font-semibold [overflow-wrap:anywhere] sm:text-base">
             {entry.title}
           </h3>
-          <span className="ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
             {summary && (
               <Badge variant="ghost" className={resultColors[outcome]}>
                 {summary}

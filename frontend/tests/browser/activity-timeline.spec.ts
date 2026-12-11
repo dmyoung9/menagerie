@@ -6,6 +6,8 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
 }) => {
   await page.setViewportSize({ width: 360, height: 860 });
   const ts = new Date().setHours(12, 0, 0, 0) / 1000;
+  const failedTitle =
+    'Download a long fixture/model name that wraps on narrow screens';
   fixture.registry.jobs = [
     {
       id: 'engine',
@@ -28,7 +30,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
     {
       id: 'failed',
       revision: 1,
-      name: 'Download fixture/model',
+      name: failedTitle,
       operation: 'download',
       repo: 'fixture/model',
       state: 'FAILED',
@@ -89,7 +91,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   const outcome = timeline.getByRole('combobox', { name: 'Outcome' });
   await outcome.selectOption('failed');
   await expect(
-    timeline.getByRole('heading', { name: 'Download fixture/model' }),
+    timeline.getByRole('heading', { name: failedTitle }),
   ).toBeVisible();
   await expect(
     today.getByRole('heading', { name: 'Install Prism fixture' }),
@@ -134,7 +136,13 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   const completed = steps.locator('xpath=ancestor::*[@data-event-row]');
   const failed = today
     .locator('[data-event-row]')
-    .filter({ hasText: 'Download fixture/model' });
+    .filter({ hasText: failedTitle });
+  const titleBox = (await failed.getByRole('heading').boundingBox())!;
+  const failedTime = failed.locator('time').first();
+  const timeBox = (await failedTime.boundingBox())!;
+  expect(titleBox.height).toBeGreaterThan(24);
+  expect(timeBox.y).toBeLessThan(titleBox.y + 14);
+  expect(titleBox.x + titleBox.width).toBeLessThan(timeBox.x);
   const headerTime = completed.locator('time').first();
   const chip = completed.getByText('Done', { exact: true });
   const right = async (locator: typeof headerTime) => {
