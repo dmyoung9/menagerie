@@ -282,7 +282,7 @@ test('a failed engine install can be retried without abandoning first deployment
   const catalog = page.getByRole('region', { name: 'Install engines' });
   await catalog.getByRole('button', { name: 'Install', exact: true }).click();
   await expect(
-    catalog.getByRole('button', { name: 'Queued — see Activity' }),
+    catalog.getByRole('button', { name: 'Queued — see Events' }),
   ).toBeDisabled();
 
   Object.assign(fixture.registry.jobs[0], {
@@ -299,7 +299,7 @@ test('a failed engine install can be retried without abandoning first deployment
 
   await retry.click();
   await expect(
-    catalog.getByRole('button', { name: 'Queued — see Activity' }),
+    catalog.getByRole('button', { name: 'Queued — see Events' }),
   ).toBeDisabled();
   await expect(catalog.getByText(/NVIDIA driver does not meet/)).toHaveCount(0);
   expect(submissions).toEqual([
