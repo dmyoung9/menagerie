@@ -345,3 +345,33 @@ test('only versioned daemon events with the same operation form a clean restart'
   assert.equal(activityOutcome(rows[2]), 'success');
   assert.ok(rows.every((row) => activityType(row) === 'system'));
 });
+
+test('named removal records describe the action and distinguish a pool from its engine', () => {
+  const [pool, deployment] = activityEntries(
+    [
+      {
+        seq: 1,
+        ts: 1,
+        kind: 'deployment_removed',
+        deployment_id: 'gone',
+        data: { name: 'Example deployment', pool: 'Example shared pool' },
+      },
+      {
+        seq: 2,
+        ts: 2,
+        kind: 'pool_deleted',
+        deployment_id: 'pool',
+        data: { name: 'Example runtime pool', members: [] },
+      },
+    ],
+    [],
+  );
+  assert.equal(pool.title, 'Removed runtime pool · Example runtime pool');
+  assert.equal(pool.detail, 'The installed engine and model files were kept.');
+  assert.equal(deployment.title, 'Removed deployment · Example deployment');
+  assert.equal(deployment.detail, 'From Example shared pool');
+  for (const row of [deployment, pool]) {
+    assert.equal(activityType(row), 'deployment');
+    assert.equal(row.links.length, 0);
+  }
+});

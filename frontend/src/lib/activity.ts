@@ -95,6 +95,7 @@ export function activityEntries(
     const target = e.deployment_id || text(data.deployment_id);
     if (
       target &&
+      !['deployment_removed', 'pool_deleted'].includes(e.kind) &&
       !(
         data.operation === 'shared_deployment_import' &&
         data.state !== 'SUCCEEDED'
@@ -114,7 +115,9 @@ export function activityEntries(
     if (repo) links.push({ label: 'Downloads', href: '#/models/downloads' });
     let title: string;
     let state = text(data.to) || text(data.state) || 'Recorded';
-    const detail = text(data.reason) || text(data.error);
+    let detail = text(data.reason) || text(data.error);
+    const named = (action: string, name: string) =>
+      name ? `${action} · ${name}` : action;
     if (e.kind === 'state') {
       const action =
         data.to === 'STOPPING' || data.to === 'STOPPED' ? 'Unload' : 'Load';
@@ -159,12 +162,36 @@ export function activityEntries(
       title = `Separate models · ${text(data.name) || '—'}`;
     else if (e.kind === 'deployment')
       title = `${data.enabled ? 'Enable' : 'Disable'} ${d?.name || text(data.name) || text(data.alias) || '—'}`;
-    else if (e.kind === 'delete')
+    else if (e.kind === 'deployment_removed') {
+      title = named('Removed deployment', text(data.name) || d?.name || '');
+      const pool = text(data.pool);
+      if (pool && pool !== text(data.name)) detail = `From ${pool}`;
+    } else if (e.kind === 'pool_deleted') {
+      title = named('Removed runtime pool', text(data.name));
+      detail = 'The installed engine and model files were kept.';
+    } else if (e.kind === 'deployment_member_moved')
+      title = named(
+        'Moved deployment between pools',
+        d?.name || text(data.name),
+      );
+    else if (e.kind === 'install') title = 'Ran engine build step';
+    else if (e.kind === 'model_storage_removed')
+      title = 'Removed local model files';
+    else if (e.kind === 'storage_cleanup') title = 'Cleared partial downloads';
+    else if (e.kind === 'model_library_unavailable') {
+      title = 'Could not refresh model library';
+      state = 'Warning';
+    } else if (e.kind === 'model_registration_failed') {
+      title = 'Could not register downloaded model';
+      state = 'Errored';
+    } else if (e.kind === 'delete')
       title = `Remove ${text(data.kind) || 'resource'}`;
     else if (e.kind === 'purge')
       title = `Remove telemetry older than ${data.older_than_days ?? '—'} days`;
     else
-      title = text(data.name) || text(data.message) || text(data.reason) || '—';
+      title =
+        text(data.message) ||
+        named('Recorded event', text(data.name) || e.kind.replaceAll('_', ' '));
     const prior = groups.get(id);
     if (prior) {
       prior.steps.push(e);
@@ -315,7 +342,16 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
     entry.job?.operation ||
     entry.steps.map((step) => text(step.data?.operation)).find(Boolean);
   if (op === 'download' || op === 'download_files') return 'download';
-  if (op === 'engine-install' || op === 'engine-pull') return 'engine';
+  if (
+    op === 'engine-install' ||
+    op === 'engine-pull' ||
+    entry.steps.some(
+      (step) =>
+        step.kind === 'install' ||
+        (step.kind === 'delete' && text(step.data?.kind) === 'runtimes'),
+    )
+  )
+    return 'engine';
   if (op === 'local-model') return 'local-model';
   if (op === 'load' || op === 'unload' || op === 'shared_deployment_import')
     return 'deployment';
@@ -333,6 +369,9 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
         'deployment',
         'deployment_configuration',
         'deployment_separated',
+        'deployment_removed',
+        'deployment_member_moved',
+        'pool_deleted',
       ].includes(step.kind),
     )
   )
@@ -342,6 +381,11 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
     entry.steps.some(
       (step) =>
         Boolean(step.data?.model_id) ||
+        [
+          'model_storage_removed',
+          'model_library_unavailable',
+          'model_registration_failed',
+        ].includes(step.kind) ||
         (step.kind === 'delete' &&
           ['model', 'artifact'].includes(text(step.data?.kind))),
     ) ||
