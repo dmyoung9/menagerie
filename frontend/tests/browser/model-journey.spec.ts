@@ -38,9 +38,18 @@ for (const width of [1440, 390]) {
     fixture,
   }, testInfo) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-    fixture.registry.models[0].discovered_capabilities = {
-      input: ['text', 'image'],
+    const example = fixture.registry.models[0];
+    example.discovered_capabilities = {
+      input: ['text', 'image', 'audio', 'video'],
+      output: ['text'],
       decision_model: true,
+    };
+    example.companion_files = [
+      { name: 'fixture-mmproj.gguf', role: 'projector', status: 'downloaded' },
+    ];
+    example.metadata = {
+      ...example.metadata,
+      [`${example.architecture}.decision.type`]: 'action',
     };
     Object.assign(fixture.registry.runtimes[0].capabilities!.schema!, {
       temp: { type: 'number', label: 'Temperature', min: 0, max: 2 },
@@ -74,13 +83,9 @@ for (const width of [1440, 390]) {
     await expect(
       strip.getByText('Capabilities', { exact: true }),
     ).toBeVisible();
-    await expect(strip.getByText('Decisions', { exact: false })).toBeVisible();
+    await expect(strip.getByText('Decisions', { exact: true })).toBeVisible();
     await expect(
-      strip.getByText('Decisions · Advertised', { exact: true }),
-    ).toBeVisible();
-    await expect(strip.getByText('Audio', { exact: true })).toBeVisible();
-    await expect(
-      strip.getByRole('button', { name: /^Audio|^Video/ }),
+      strip.getByText(/Not verified|Advertised|Audio|Video/),
     ).toHaveCount(0);
     await strip.getByRole('button', { name: 'Images Needs projector' }).click();
     const picker = page.getByRole('dialog', {

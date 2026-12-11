@@ -86,7 +86,6 @@ export function Capabilities({
     { id: 'text', label: 'Text' },
     { id: 'image', label: 'Images' },
     { id: 'audio', label: 'Audio' },
-    { id: 'video', label: 'Video' },
   ];
   const check = (
     name: string,

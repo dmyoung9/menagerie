@@ -221,7 +221,10 @@ for (const width of [1440, 576, 320]) {
       name: 'Capabilities',
       exact: true,
     });
-    await expect(inputs.getByRole('checkbox')).toHaveCount(4);
+    await expect(inputs.getByRole('checkbox')).toHaveCount(3);
+    await expect(
+      inputs.getByRole('checkbox', { name: 'Video', exact: true }),
+    ).toHaveCount(0);
     await expect(
       inputs.getByRole('checkbox', { name: 'Tools', exact: true }),
     ).toHaveCount(0);

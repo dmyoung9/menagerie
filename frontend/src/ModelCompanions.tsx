@@ -14,7 +14,6 @@ import {
   Image,
   SlidersHorizontal,
   Type,
-  Video,
 } from 'lucide-react';
 import { CompanionFiles } from '@/components/companion-files';
 import { DraftTokenRange } from './DraftTokenRange';
@@ -39,7 +38,6 @@ const modalities = [
   { key: 'text', label: 'Text', Icon: Type },
   { key: 'image', label: 'Images', Icon: Image },
   { key: 'audio', label: 'Audio', Icon: AudioLines },
-  { key: 'video', label: 'Video', Icon: Video },
 ] as const;
 
 function CapabilityStrip({
@@ -89,9 +87,34 @@ function CapabilityStrip({
   const outputNames = modalities
     .filter(
       ({ key }) =>
-        outputs.has(key) || evidence('output_' + key) === 'supported',
+        preview?.effective['output_' + key]?.status === 'supported' ||
+        (key === 'text' &&
+          (outputs.has(key) || evidence('output_text') === 'supported')),
     )
     .map(({ label }) => label);
+  const inputTiles = modalities.flatMap((modality) => {
+    const { key } = modality;
+    const reported = preview?.effective['input_' + key]?.status === 'supported';
+    const status = evidence('input_' + key);
+    const companion =
+      key === 'image'
+        ? hasImageFile || Boolean(projector && !hasAudioFile)
+        : key === 'audio' && hasAudioFile;
+    const editable = Boolean(
+      schema.mmproj &&
+      status !== 'unsupported' &&
+      key !== 'text' &&
+      (companion || (key === 'image' && status === 'supported')),
+    );
+    if (
+      editable ||
+      reported ||
+      (key === 'text' && status !== 'unsupported' && inputs.has(key))
+    ) {
+      return [{ ...modality, editable }];
+    }
+    return [];
+  });
   const capabilities = [
     [
       'Tools',
@@ -115,115 +138,105 @@ function CapabilityStrip({
     typeof nativeType === 'string' &&
     nativeType !== '' &&
     nativeType !== 'none';
-  const decisionStatus =
-    preview?.effective.decisions?.status === 'supported'
-      ? 'System One'
-      : hasDecisionType ||
-          discovered?.decision_model ||
-          evidence('decisions') === 'supported'
-        ? 'Advertised'
-        : evidence('decisions') === 'unsupported'
-          ? 'Unsupported'
-          : 'Not verified';
+  const canShowDecisions =
+    preview?.effective.decisions?.status === 'supported' ||
+    (preview?.effective.decisions?.status !== 'unsupported' && hasDecisionType);
   return (
     <section
       aria-label="Model capabilities"
       className="grid min-w-0 gap-2.5 rounded-lg border bg-muted/10 p-3"
     >
-      <div className="grid gap-2">
-        <h3 className="text-xs font-semibold text-muted-foreground">Inputs</h3>
-        <div className="grid min-w-0 grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
-          {modalities.map(({ key, label, Icon }) => {
-            const status = evidence('input_' + key);
-            const advertised = status === 'supported' || inputs.has(key);
-            const companion =
-              key === 'image'
-                ? hasImageFile || Boolean(projector && !hasAudioFile)
-                : key === 'audio'
-                  ? hasAudioFile
-                  : false;
-            const editable = Boolean(
-              schema.mmproj &&
-              status !== 'unsupported' &&
-              ((key === 'image' && (companion || advertised)) ||
-                (key === 'audio' && companion)),
-            );
-            // A file may be chosen without declaring live inference verified.
-            if (editable)
+      {inputTiles.length > 0 && (
+        <div className="grid gap-2">
+          <h3 className="text-xs font-semibold text-muted-foreground">
+            Inputs
+          </h3>
+          <div
+            className={`grid min-w-0 gap-px overflow-hidden rounded-lg border bg-border ${
+              inputTiles.length === 1
+                ? 'grid-cols-1'
+                : inputTiles.length === 2
+                  ? 'grid-cols-2'
+                  : 'grid-cols-3'
+            }`}
+          >
+            {inputTiles.map(({ key, label, Icon, editable }) => {
+              // A file may be chosen without declaring live inference verified.
+              if (editable)
+                return (
+                  <CompanionFiles
+                    key={key}
+                    model={model}
+                    role="projector"
+                    selection={{
+                      path: projector,
+                      linked: projectors,
+                      allowPath: allowProjectorPath,
+                      modality: key === 'audio' ? 'Audio' : 'Images',
+                    }}
+                    selected={change}
+                  />
+                );
               return (
-                <CompanionFiles
+                <div
                   key={key}
-                  model={model}
-                  role="projector"
-                  selection={{
-                    path: projector,
-                    linked: projectors,
-                    allowPath: allowProjectorPath,
-                    modality: key === 'audio' ? 'Audio' : 'Images',
-                  }}
-                  selected={change}
-                />
-              );
-            const observed = preview?.effective['input_' + key]?.status;
-            const labelState =
-              status === 'unsupported'
-                ? 'Unsupported'
-                : observed === 'supported'
-                  ? 'Ready'
-                  : key === 'text' && advertised
-                    ? 'Built in'
-                    : advertised
-                      ? 'Advertised'
-                      : 'Not verified';
-            return (
-              <div
-                key={key}
-                className="flex min-w-0 items-start gap-2 bg-card p-2"
-              >
-                <Icon
-                  aria-hidden="true"
-                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium">{label}</span>
-                  <span className="block text-xs text-muted-foreground">
-                    {labelState}
+                  className="flex min-w-0 items-start gap-2 bg-card p-2"
+                >
+                  <Icon
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{label}</span>
                   </span>
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-x-6 gap-y-2">
-        <div>
-          <h3 className="text-xs font-semibold text-muted-foreground">
-            Output modalities
-          </h3>
-          <p className="mt-1 text-sm">
-            {outputNames.join(' · ') || 'Not verified'}
-          </p>
-        </div>
-        <div>
-          <h3 className="text-xs font-semibold text-muted-foreground">
-            Capabilities
-          </h3>
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            {knownCapabilities.map(([label]) => (
-              <span
-                key={label}
-                className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-foreground"
-              >
-                {label}
-              </span>
-            ))}
-            <span className="rounded-full border px-2 py-0.5 text-xs text-foreground">
-              Decisions{' '}
-              <span className="text-muted-foreground">· {decisionStatus}</span>
-            </span>
+                </div>
+              );
+            })}
           </div>
         </div>
-      </div>
+      )}
+      {(outputNames.length > 0 ||
+        knownCapabilities.length > 0 ||
+        canShowDecisions) && (
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
+          {outputNames.length > 0 && (
+            <div>
+              <h3 className="text-xs font-semibold text-muted-foreground">
+                Output modalities
+              </h3>
+              <p className="mt-1 text-sm">{outputNames.join(' · ')}</p>
+            </div>
+          )}
+          {(knownCapabilities.length > 0 || canShowDecisions) && (
+            <div>
+              <h3 className="text-xs font-semibold text-muted-foreground">
+                Capabilities
+              </h3>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {knownCapabilities.map(([label]) => (
+                  <span
+                    key={label}
+                    className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-foreground"
+                  >
+                    {label}
+                  </span>
+                ))}
+                {canShowDecisions && (
+                  <span className="rounded-full border px-2 py-0.5 text-xs text-foreground">
+                    Decisions
+                    {preview?.effective.decisions?.status === 'supported' && (
+                      <span className="text-muted-foreground">
+                        {' '}
+                        · System One
+                      </span>
+                    )}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       {actions && (
         <div className="flex flex-wrap items-center gap-2 border-t pt-2">
           {actions}
