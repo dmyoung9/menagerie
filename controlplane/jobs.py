@@ -292,6 +292,16 @@ class Jobs:
                 current.update(state="FAILED", error=redact(str(exc)))
             finally:
                 current["ended_at"] = time.time()
+                files = self.download_views.get(job["id"], {}).get("file_names")
+                if files:
+                    current["file_names"] = files
+                result = current.get("result")
+                failed = (
+                    result.get("failed")
+                    if context.get("operation") == "download_files"
+                    and isinstance(result, dict)
+                    else None
+                )
 
                 def persist():
                     self.store.put("job", current, historical=False)
@@ -304,6 +314,8 @@ class Jobs:
                             "state": current["state"],
                             "error": current.get("error"),
                             **context,
+                            **({"file_names": files} if files else {}),
+                            **({"failed_file_count": failed} if failed else {}),
                         },
                         context.get("deployment_id"),
                     )
@@ -1187,6 +1199,11 @@ class Jobs:
             bundle_map if bundle_map is not None else metadata.get("bundle_map"),
         )
         required = manifests.required_files(manifest, selected)
+        # Selection strings identify groups, not necessarily individual paths.
+        # Keep the exact resolved files in the live job and final event; do not
+        # make history reconstruct a pinned manifest or guess bundle members.
+        if ident in self.download_views:
+            self.download_views[ident] |= {"file_names": required}
 
         name_to_group = {n: g["id"] for g in manifest["groups"] for n in g["required"]}
         files_by_name = {f["name"]: f for f in metadata["files"]}

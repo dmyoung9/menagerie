@@ -500,6 +500,8 @@ export type Job = {
   model_id?: string;
   repo?: string;
   filename?: string;
+  file_names?: string[];
+  selected?: string[];
   download_selection?: {
     source_revision: string;
     projector?: string;

@@ -458,3 +458,98 @@ test('managed engine downloads show readable transfer bars in Activity and toast
     ).toBeVisible();
   }
 });
+
+test('Events and Models Downloads use one timeline and show only recorded file paths', async ({
+  page,
+  fixture,
+}) => {
+  const repo = 'LiquidAI/LFM3-Omni-2B-GGUF';
+  const timestamp = Math.floor(Date.now() / 1000);
+  fixture.registry.jobs = [
+    {
+      id: 'bf16',
+      revision: 1,
+      name: 'Download files from ' + repo,
+      operation: 'download_files',
+      repo,
+      state: 'SUCCEEDED',
+      created_at: timestamp,
+      selected: ['LFM3-Omni-2B-BF16.gguf'],
+      result: {
+        files: [{ name: 'LFM3-Omni-2B-BF16.gguf', status: 'downloaded' }],
+        failed: 0,
+      },
+    },
+    {
+      id: 'batch',
+      revision: 1,
+      name: 'Download files from example/many',
+      operation: 'download_files',
+      repo: 'example/many',
+      state: 'SUCCEEDED',
+      created_at: timestamp - 1,
+      selected: ['bundle-opaque.gguf'],
+      file_names: [
+        'folder/a.gguf',
+        'folder/b.gguf',
+        'mmproj.gguf',
+        'folder/d.gguf',
+      ],
+      result: {
+        files: [{ name: 'folder/d.gguf', status: 'failed' }],
+        failed: 1,
+      },
+    },
+    {
+      id: 'legacy',
+      revision: 1,
+      name: 'Download files from example/legacy',
+      operation: 'download_files',
+      repo: 'example/legacy',
+      state: 'SUCCEEDED',
+      created_at: timestamp - 2,
+      selected: ['bundle-not-a-file.gguf', 'gguf-undecodable-00002'],
+    },
+    {
+      id: 'selected',
+      revision: 1,
+      name: 'Download files from example/standalone',
+      operation: 'download_files',
+      repo: 'example/standalone',
+      state: 'SUCCEEDED',
+      created_at: timestamp - 3,
+      selected: ['recorded-standalone.gguf', 'bundle-group'],
+    },
+  ];
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cases = [
+    ['/#/events?type=download', 'Activity timeline'],
+    ['/#/models/downloads', 'Recent downloads timeline'],
+  ];
+  for (const [path, region] of cases) {
+    await page.goto(path);
+    const timeline = page.getByRole('region', { name: region, exact: true });
+    const model = timeline
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('heading', { name: new RegExp(repo) }) });
+    await expect(
+      model.getByText('LFM3-Omni-2B-BF16.gguf', { exact: true }),
+    ).toBeVisible();
+    const batch = timeline
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('heading', { name: /example\/many/ }) });
+    await expect(
+      batch.getByText('Partial download', { exact: true }),
+    ).toBeVisible();
+    await expect(batch.getByText('folder/d.gguf')).toBeHidden();
+    await batch.getByText('Show 1 more file').click();
+    await expect(batch.getByText('folder/d.gguf')).toBeVisible();
+    await expect(timeline.getByText('recorded-standalone.gguf')).toBeVisible();
+    await expect(timeline.getByText('File names not recorded')).toBeVisible();
+    await expect(timeline.getByText('bundle-not-a-file.gguf')).toHaveCount(0);
+    if (path.includes('models'))
+      await expect(
+        batch.getByRole('link', { name: 'Choose files again' }),
+      ).toHaveAttribute('href', /models\/repo\/example\/many/);
+  }
+});

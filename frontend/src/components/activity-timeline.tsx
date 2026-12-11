@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   Activity,
   TriangleAlert,
@@ -20,6 +21,11 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { DownloadStop } from '@/components/download-stop';
+import {
+  jobResultObject,
+  partiallyDownloaded,
+  recordedDownloadFiles,
+} from '@/lib/model-downloads';
 import { OperationProgress } from '@/components/operation-progress';
 import {
   activityEntries,
@@ -124,6 +130,8 @@ type ActivityProps = {
   request?: string;
   event?: string;
   origin?: string;
+  scopeLabel?: string;
+  renderDownloadActions?: (job: Job) => ReactNode;
 };
 
 const noJobs: Job[] = [];
@@ -165,6 +173,8 @@ function Timeline({
   filterOutcome,
   event,
   origin,
+  scopeLabel,
+  renderDownloadActions,
   requests,
   requestError,
   requestsLoaded,
@@ -276,7 +286,9 @@ function Timeline({
 
   return (
     <section
-      aria-label={limit ? 'Recent activity' : 'Activity timeline'}
+      aria-label={
+        scopeLabel ?? (limit ? 'Recent activity' : 'Activity timeline')
+      }
       className="min-w-0"
     >
       {filters && (
@@ -376,6 +388,7 @@ function Timeline({
                       entry={entry}
                       deployments={deployments}
                       refresh={refresh}
+                      renderDownloadActions={renderDownloadActions}
                       eventFilters={filters ? { type, outcome } : undefined}
                       focusKey={entry === visible[focusIndex] ? focusKey : null}
                       requestRow={
@@ -443,6 +456,7 @@ function TimelineRow({
   focusIndex,
   requestRow,
   originHref,
+  renderDownloadActions,
 }: {
   entry: ActivityEntry;
   deployments: Pick<Deployment, 'id' | 'name'>[];
@@ -452,6 +466,7 @@ function TimelineRow({
   requestRow?: HistoryRequest;
   focusIndex: number;
   originHref?: string;
+  renderDownloadActions?: (job: Job) => ReactNode;
 }) {
   const problemId = useId();
   const rowRef = useRef<HTMLLIElement>(null);
@@ -484,6 +499,17 @@ function TimelineRow({
   const problem =
     entry.job?.error || (outcome === 'failed' ? entry.detail : undefined);
   const note = !problem && !entry.job ? entry.detail : undefined;
+  const scopedDownload = Boolean(renderDownloadActions) && type === 'download';
+  const partial =
+    type === 'download' && partiallyDownloaded(entry.job, entry.steps);
+  const fallbackResult = jobResultObject(entry.job);
+  const scopedTitle =
+    scopedDownload && entry.job
+      ? entry.job.repo ||
+        (typeof fallbackResult.repo === 'string' ? fallbackResult.repo : '') ||
+        entry.title
+      : '';
+
   const terminal = entry.state.toUpperCase();
   const stopped = terminal === 'STOPPED';
   const summary = requestRow
@@ -492,12 +518,15 @@ function TimelineRow({
       ? 'Stopped'
       : terminal === 'READY'
         ? 'Ready'
-        : resultLabels[outcome];
+        : partial
+          ? 'Partial download'
+          : resultLabels[outcome];
   const active = outcome === 'active';
   // Prefer the recorded run link over the generic destination, without
   // swallowing separately named actions.
   const links = new Map<string, ActivityEntry['links'][number]>();
   for (const link of entry.links) {
+    if (scopedDownload && ['Model', 'Downloads'].includes(link.label)) continue;
     const previous = links.get(link.label);
     if (
       !previous ||
@@ -534,8 +563,8 @@ function TimelineRow({
             aria-label={entry.subject ? entry.title : undefined}
             className="min-w-0 font-heading text-sm font-semibold [overflow-wrap:anywhere] sm:text-base"
           >
-            {entry.action ?? entry.title}
-            {entry.subject && (
+            {scopedTitle || (entry.action ?? entry.title)}
+            {!scopedTitle && entry.subject && (
               <span
                 data-event-subject
                 className="mt-0.5 block font-sans text-xs font-normal text-muted-foreground sm:text-sm"
@@ -548,8 +577,14 @@ function TimelineRow({
             {summary && (
               <Badge
                 variant={stopped ? 'secondary' : 'ghost'}
-                className={stopped ? undefined : resultColors[outcome]}
-                data-event-status={stopped ? 'stopped' : outcome}
+                className={
+                  stopped
+                    ? undefined
+                    : resultColors[partial ? 'failed' : outcome]
+                }
+                data-event-status={
+                  stopped ? 'stopped' : partial ? 'failed' : outcome
+                }
               >
                 {summary}
               </Badge>
@@ -579,6 +614,12 @@ function TimelineRow({
           </span>
         </div>
         {requestRow && <RequestEventFacts row={requestRow} />}
+        {type === 'download' && <DownloadFiles entry={entry} />}
+        {partial && (
+          <p className="mt-1 font-medium text-destructive">
+            Some files could not be downloaded
+          </p>
+        )}
         {active && entry.job ? (
           <OperationProgress job={entry.job} compact showTransferRate />
         ) : null}
@@ -665,6 +706,7 @@ function TimelineRow({
         {(problem || entry.job || links.size > 0) && (
           <div className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden">
             {entry.job && <DownloadStop job={entry.job} refresh={refresh} />}
+            {scopedDownload && entry.job && renderDownloadActions?.(entry.job)}
             {[...links.values()].map((link) => {
               const label =
                 link.label === 'Downloads' &&
@@ -687,7 +729,7 @@ function TimelineRow({
                 </a>
               );
             })}
-            {problem && (
+            {problem && !scopedDownload && (
               <Button
                 type="button"
                 size="icon-lg"
@@ -706,7 +748,7 @@ function TimelineRow({
         {problem && (
           <p
             id={problemId}
-            hidden={!showProblem}
+            hidden={!showProblem && !scopedDownload}
             className="mt-2 text-destructive [overflow-wrap:anywhere]"
           >
             {problem}
@@ -714,5 +756,61 @@ function TimelineRow({
         )}
       </div>
     </li>
+  );
+}
+
+function DownloadFiles({ entry }: { entry: ActivityEntry }) {
+  const files = recordedDownloadFiles(entry.job, entry.steps);
+  if (!files.length) {
+    const result = jobResultObject(entry.job);
+    // Legacy model results may expose a display name rather than an exact
+    // repository path. Preserve the display name without calling it a file.
+    const displayName =
+      entry.job?.name === 'Download model' && typeof result.name === 'string'
+        ? result.name
+        : '';
+    const queued = entry.state === 'QUEUED';
+    const resolving = entry.state === 'RUNNING' && !entry.job?.file_names;
+    return (
+      <div className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
+        {displayName && <p>{displayName}</p>}
+        {!queued && !resolving && (
+          <p>
+            {entry.job?.filename === '__safetensors__'
+              ? 'Safetensors snapshot · file names not recorded'
+              : 'File names not recorded'}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  function fileList(selection: typeof files) {
+    return (
+      <ul
+        aria-label="Files in this download"
+        className="space-y-0.5 text-muted-foreground"
+      >
+        {selection.map(({ name, label }) => (
+          <li key={name} className="min-w-0 [overflow-wrap:anywhere]">
+            {label ? `${label}: ` : ''}
+            {name}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <div className="mt-1">
+      {fileList(files.slice(0, 3))}
+      {files.length > 3 && (
+        <details className="mt-1 text-muted-foreground">
+          <summary className="cursor-pointer">
+            Show {files.length - 3} more {files.length === 4 ? 'file' : 'files'}
+          </summary>
+          {fileList(files.slice(3))}
+        </details>
+      )}
+    </div>
   );
 }

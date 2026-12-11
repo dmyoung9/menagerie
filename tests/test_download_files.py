@@ -806,3 +806,74 @@ async def test_direct_safetensors_download_uses_only_the_resolved_bundle(tmp_pat
         await jobs.download(job["id"], REPO, SHA, "__safetensors__")
     assert calls == [names]
     await app.state.manager.close()
+
+
+async def test_batch_records_manifest_paths_in_live_jobs_and_completed_events(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path / "state")
+    first_name, second_name = "folder/config.json", "folder/readme.md"
+    names = [first_name, second_name]
+    monkeypatch.setattr(
+        Jobs,
+        "hf_files",
+        hf_files_factory([hf_file(name, verified=False) for name in names]),
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def transfer(self, ident, method, *, filename, **options):
+        if filename == second_name:
+            raise RuntimeError("fixture failure")
+        entered.set()
+        await release.wait()
+        path = tmp_path / "downloaded-config"
+        path.write_text("{}")
+        return path
+
+    async def register(self, *args, **kwargs):
+        return []
+
+    monkeypatch.setattr(Jobs, "transfer", transfer)
+    monkeypatch.setattr(Jobs, "_register_downloaded_models", register)
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            token = (await client.get("/api/status")).json()["csrf_token"]
+            response = await client.post(
+                "/api/downloads/files",
+                headers={"X-Menagerie-Token": token},
+                json={
+                    "repo": REPO,
+                    "revision": SHA,
+                    "selected": ["bundle-Fixture"],
+                    "bundle_map": {"Fixture": names},
+                },
+            )
+            assert response.status_code == 200, response.text
+            ident = response.json()["id"]
+            await asyncio.wait_for(entered.wait(), 5)
+            running = (await client.get("/api/registry/jobs")).json()
+            assert (
+                next(job for job in running if job["id"] == ident)["file_names"]
+                == names
+            )
+            release.set()
+            async with asyncio.timeout(5):
+                while not (
+                    events := [
+                        e["data"]
+                        for e in app.state.store.events()
+                        if e["kind"] == "job" and e["data"].get("id") == ident
+                    ]
+                ):
+                    await asyncio.sleep(0.02)
+            assert events[0]["file_names"] == names
+            assert events[0]["failed_file_count"] == 1
+            finished = app.state.store.get("job", ident)
+            assert finished["file_names"] == names
+            assert [f["name"] for f in finished["result"]["files"]] == names
+    finally:
+        release.set()
+        await app.state.manager.close()
