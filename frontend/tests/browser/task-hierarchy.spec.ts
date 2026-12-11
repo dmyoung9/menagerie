@@ -128,10 +128,13 @@ test('a loaded runtime is not interrupted or silently duplicated', async ({
   expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
     false,
   );
-  await dialog.getByRole('button', { name: 'Use a separate runtime' }).click();
-  await expect(dialog.getByLabel('Engine', { exact: true })).toHaveValue(
-    'engine',
-  );
+  const engine = dialog.getByLabel('Engine', { exact: true });
+  await expect(engine).toBeVisible();
+  await expect(engine).toHaveValue('');
+  await expect(
+    dialog.getByRole('button', { name: 'Use a separate runtime' }),
+  ).toHaveCount(0);
+  await engine.selectOption('engine');
   await expect(
     dialog.getByRole('button', { name: 'Install another engine' }),
   ).toBeEnabled();
@@ -173,7 +176,7 @@ test('engine install and selection stay in the model deployment flow', async ({
     exact: true,
   });
   await dialog.getByLabel('Deployment name').fill('Separate engine deployment');
-  await dialog.getByRole('button', { name: 'Use a separate runtime' }).click();
+  await expect(dialog.getByLabel('Engine', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Install another engine' }).click();
   await expect(page).toHaveURL(/#\/settings\/engines$/);
   // Emulate a compatible engine appearing, without installing anything.

@@ -174,7 +174,10 @@ export function DeploymentWizard({
   const choice = placement || (poolId ? 'pool:' + poolId : options.placement);
   const owner = options.pools.find((p) => choice === 'pool:' + p.id);
   const runtime = options.engines.find(
-    (r) => r.id === (owner?.runtime_id || runtimeId || options.runtimeId),
+    (r) =>
+      r.id ===
+      (owner?.runtime_id ||
+        (choice === 'new' ? runtimeId || options.runtimeId : undefined)),
   );
   const runtimeKey = runtime ? runtime.id + ':' + runtime.revision : '';
   useEffect(() => {
@@ -635,44 +638,10 @@ export function DeploymentWizard({
           </AlertDescription>
         </Alert>
       )}
-      {artifact &&
-        options.running.length > 0 &&
-        !options.pools.length &&
-        !choice && (
-          <Alert>
-            <AlertDescription>
-              <p>
-                A compatible runtime is running. Unload it in Deployments to
-                reuse it, or use a separate runtime without interrupting it.
-              </p>
-              <Button type="button" onClick={() => setPlacement('new')}>
-                Use a separate runtime
-              </Button>
-            </AlertDescription>
-          </Alert>
-        )}
-      {!workspace && owner && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <span className="min-w-0 break-words">
-            <span className="text-muted-foreground">Engine:</span>{' '}
-            {runtime?.name}
-          </span>
-          <button
-            type="button"
-            className="underline underline-offset-2"
-            onClick={() => {
-              setSection('Deployment');
-              openWorkspace();
-            }}
-          >
-            Change engine
-          </button>
-        </div>
-      )}
       {options.pools.length > 0 && (workspace || !owner) && (
         <Field
           label="Runtime"
-          hint="Reuse a runtime or start a separate one to choose a different engine."
+          hint="Reuse an unloaded runtime or create a separate one."
         >
           <NativeSelect
             value={choice}
@@ -696,20 +665,27 @@ export function DeploymentWizard({
           </NativeSelect>
         </Field>
       )}
-      {artifact && choice === 'new' && options.engines.length > 0 && (
+      {artifact && options.engines.length > 0 && (
         <div className="space-y-2">
           <Field
             label="Engine"
-            hint="Menagerie will create a separate runtime for this deployment."
+            hint={
+              owner
+                ? 'Choose another engine to create a separate runtime.'
+                : options.running.length
+                  ? 'A compatible runtime is running. Choose an engine to create a separate runtime without unloading it.'
+                  : 'Menagerie will create a separate runtime for this deployment.'
+            }
           >
             <NativeSelect
               value={runtime?.id ?? ''}
               onChange={(e) => {
+                setPlacement('new');
                 setRuntimeId(e.target.value);
                 resetEngine();
               }}
             >
-              {options.engines.length > 1 && (
+              {(!runtime || options.engines.length > 1) && (
                 <NativeSelectOption value="" disabled>
                   Choose an installed engine
                 </NativeSelectOption>

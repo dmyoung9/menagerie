@@ -675,10 +675,15 @@ test('an automatically suggested runtime can be changed and the selected downloa
   await expect(dialog).toContainText(
     'Image input is on with mmproj-fixture-Q8_0.gguf',
   );
-  await dialog.getByRole('button', { name: 'Change engine' }).click();
+  await dialog.getByLabel('Engine', { exact: true }).selectOption('mainline');
+  await dialog.getByRole('button', { name: 'Customize deployment' }).click();
   const editor = page.getByRole('region', { name: 'Configure deployment' });
-  await editor.getByLabel('Runtime', { exact: true }).selectOption('new');
-  await editor.getByLabel('Engine', { exact: true }).selectOption('mainline');
+  await expect(editor.getByLabel('Runtime', { exact: true })).toHaveValue(
+    'new',
+  );
+  await expect(editor.getByLabel('Engine', { exact: true })).toHaveValue(
+    'mainline',
+  );
   await editor
     .getByRole('button', { name: 'Compatibility', exact: true })
     .click();
