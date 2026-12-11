@@ -71,7 +71,7 @@ export function FirstRun({
           ) ? (
             <p>
               llama.cpp engine installed. You can manage versions in{' '}
-              <a href="#/settings/engines">Settings → Engines</a>.
+              <a href="#/engines">Engines</a>.
             </p>
           ) : (
             <EngineCatalog

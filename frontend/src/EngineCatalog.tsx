@@ -11,11 +11,13 @@ export function EngineCatalog({
   recommended,
   actions,
   installQueued,
+  headingId,
 }: {
   runtimes: Runtime[];
   jobs: Job[];
   recommended?: string;
   actions?: ReactNode;
+  headingId?: string;
   installQueued?: (recipeId: string, receipt: Job) => void;
 }) {
   const [engines, setEngines] = useState<EngineCatalogEntry[]>([]),
@@ -66,7 +68,9 @@ export function EngineCatalog({
   return (
     <section aria-label="Install engines">
       <div className="section-heading">
-        <h2>Install an engine</h2>
+        <h2 id={headingId} tabIndex={headingId ? -1 : undefined}>
+          Install an engine
+        </h2>
         <div className="actions">
           {actions}
           <Button

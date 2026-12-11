@@ -31,16 +31,14 @@ import {
 } from '@/components/ui/native-select';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, FolderOpen, Info, Plus } from 'lucide-react';
+import { ArrowLeft, BookOpen, FolderOpen, Info } from 'lucide-react';
 import {
   active,
   api,
   CopyButton,
   Empty,
   Field,
-  Menu,
   isRecord,
   message,
   mode,
@@ -70,7 +68,6 @@ import { DeploymentLiveCards } from '@/components/deployment-live-cards';
 import { RequestHistory } from '@/components/request-history';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
-import { EngineCatalog } from './EngineCatalog';
 import { byteSize, parameterSize, quantization } from './variants';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import type {
@@ -82,7 +79,6 @@ import type {
   Job,
   MetricSample,
   OperationEvent,
-  Runtime,
   TemplateAssetPublic,
   TemplateSelection,
   TemplateSource,
@@ -1467,54 +1463,25 @@ export function EventsPage({
 
 export function SettingsPage({
   tab,
-  data,
   status,
   refreshUpdateStatus,
-  actions,
   savePolicy,
   purge,
   backup,
-  install,
-  pull,
-  engineQueued,
 }: {
   tab: string;
-  data: Registry;
   status: AppStatus | null;
   refreshUpdateStatus: () => void;
-  actions: Actions;
   savePolicy: (value: import('./types').HostPolicyDraft) => Promise<void>;
   purge: () => void;
   backup: () => void;
-  install: () => void;
-  pull: () => void;
-  engineQueued?: (recipeId: string, receipt: Job) => void;
 }) {
-  const { confirm, confirmation } = useConfirmation();
   const [notice, setNotice] = useState(''),
     [policyBusy, setPolicyBusy] = useState(false);
-  async function removeEngine(runtime: Runtime) {
-    if (
-      !(await confirm(
-        `Remove ${runtime.name} and its installed files? Referenced engines cannot be removed.`,
-      ))
-    )
-      return;
-    try {
-      await api(
-        `/api/registry/runtimes/${runtime.id}/delete?remove_files=true`,
-        {},
-      );
-      setNotice('Engine removed.');
-    } catch (e) {
-      setNotice(message(e));
-    }
-  }
   return (
     <>
-      {confirmation}
       <Tabs
-        items={['Engines', 'Host', 'Storage', 'History', 'Recovery', 'Updates']}
+        items={['Host', 'Storage', 'History', 'Recovery', 'Updates']}
         value={tab}
         onChange={(t) => go('settings/' + t.toLowerCase())}
       />
@@ -1537,80 +1504,6 @@ export function SettingsPage({
             />
           )}
         />
-      )}
-      {tab === 'Engines' && (
-        <>
-          <EngineCatalog
-            runtimes={data.runtimes || []}
-            jobs={data.jobs}
-            installQueued={engineQueued}
-            actions={
-              <>
-                <Button
-                  variant="outline"
-                  onClick={() => actions.edit('runtimes')}
-                >
-                  <Plus data-icon="inline-start" />
-                  Register existing engine
-                </Button>
-                <Button variant="outline" onClick={install}>
-                  Build from source
-                </Button>
-                <Button variant="outline" onClick={pull}>
-                  Pull image
-                </Button>
-              </>
-            }
-          />
-          <h2>Installed engines</h2>
-          {notice && <p role="status">{notice}</p>}
-          <div className="engine-list">
-            {(data.runtimes || []).map((r) => (
-              <section className="engine-row" key={r.id}>
-                <div>
-                  <h3>{r.name}</h3>
-                  <p className="muted">{r.engine}</p>
-                </div>
-                <div>
-                  <Badge
-                    variant="secondary"
-                    className="max-w-full whitespace-normal break-words"
-                  >
-                    {r.managed ? 'Managed' : r.execution_kind}
-                  </Badge>
-                </div>
-                <div className="card-actions">
-                  <Button
-                    variant="outline"
-                    type="button"
-                    onClick={() => actions.inspect(r.name, r)}
-                  >
-                    Details
-                  </Button>
-                  <Menu label={'Actions for ' + r.name}>
-                    <DropdownMenuItem
-                      onClick={() => actions.edit('runtimes', r)}
-                    >
-                      Edit
-                    </DropdownMenuItem>
-                    {r.managed ? (
-                      <DropdownMenuItem onClick={() => removeEngine(r)}>
-                        Remove engine files
-                      </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem
-                        onClick={() => actions.edit('runtimes', r, true)}
-                      >
-                        Duplicate
-                      </DropdownMenuItem>
-                    )}
-                  </Menu>
-                </div>
-              </section>
-            ))}
-          </div>
-          {!data.runtimes?.length && <Empty title="No engines installed" />}
-        </>
       )}
       {tab === 'History' && <HistorySettings />}
       {tab === 'Host' && status && (

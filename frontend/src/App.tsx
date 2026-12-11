@@ -18,6 +18,8 @@ import {
   SidebarProvider,
   Sidebar,
   SidebarHeader,
+  SidebarGroup,
+  SidebarGroupLabel,
   SidebarContent,
   SidebarFooter,
   SidebarMenu,
@@ -36,6 +38,7 @@ import {
   ArrowUpRight,
   CpuAi,
   CircuitBoard,
+  Cog,
   Server,
   Plug,
   Plus,
@@ -52,6 +55,7 @@ import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
 import { array } from './decode';
+import { EnginesPage } from './EnginesPage';
 import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
@@ -98,15 +102,27 @@ import type {
   ServingDeployment,
 } from './types';
 
-const navigation = [
-  { id: 'overview', label: 'Overview', icon: Activity },
-  { id: 'models', label: 'Models', icon: CpuAi },
-  { id: 'deployments', label: 'Deployments', icon: Server },
-  { id: 'connections', label: 'Connections', icon: Plug },
-  { id: 'events', label: 'Events', icon: RefreshCw },
-  { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
-  { id: 'settings', label: 'Settings', icon: Settings },
+const navigationGroups = [
+  { links: [{ id: 'overview', label: 'Overview', icon: Activity }] },
+  {
+    label: 'Run',
+    links: [
+      { id: 'models', label: 'Models', icon: CpuAi },
+      { id: 'engines', label: 'Engines', icon: Cog },
+      { id: 'deployments', label: 'Deployments', icon: Server },
+      { id: 'connections', label: 'Connections', icon: Plug },
+    ],
+  },
+  {
+    label: 'Operate',
+    links: [
+      { id: 'events', label: 'Events', icon: RefreshCw },
+      { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
+      { id: 'settings', label: 'Settings', icon: Settings },
+    ],
+  },
 ];
+const navigation = navigationGroups.flatMap((group) => group.links);
 function MainNavigation({
   page,
   busyCount,
@@ -116,29 +132,34 @@ function MainNavigation({
 }) {
   const { setOpenMobile } = useSidebar();
   return (
-    <nav aria-label="Main navigation" className="px-2">
-      <SidebarMenu>
-        {navigation.map((n) => (
-          <SidebarMenuItem key={n.id}>
-            <SidebarMenuButton
-              isActive={page === n.id}
-              onClick={() => setOpenMobile(false)}
-              render={
-                <a
-                  href={'#/' + n.id}
-                  aria-current={page === n.id ? 'page' : undefined}
-                />
-              }
-            >
-              <n.icon />
-              <span>{n.label}</span>
-            </SidebarMenuButton>
-            {n.id === 'events' && busyCount > 0 && (
-              <SidebarMenuBadge>{busyCount}</SidebarMenuBadge>
-            )}
-          </SidebarMenuItem>
-        ))}
-      </SidebarMenu>
+    <nav aria-label="Main navigation">
+      {navigationGroups.map(({ label, links }) => (
+        <SidebarGroup key={label || 'overview'}>
+          {label && <SidebarGroupLabel>{label}</SidebarGroupLabel>}
+          <SidebarMenu aria-label={label}>
+            {links.map((n) => (
+              <SidebarMenuItem key={n.id}>
+                <SidebarMenuButton
+                  isActive={page === n.id}
+                  onClick={() => setOpenMobile(false)}
+                  render={
+                    <a
+                      href={'#/' + n.id}
+                      aria-current={page === n.id ? 'page' : undefined}
+                    />
+                  }
+                >
+                  <n.icon />
+                  <span>{n.label}</span>
+                </SidebarMenuButton>
+                {n.id === 'events' && busyCount > 0 && (
+                  <SidebarMenuBadge>{busyCount}</SidebarMenuBadge>
+                )}
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </SidebarGroup>
+      ))}
     </nav>
   );
 }
@@ -147,6 +168,15 @@ const titleCase = (s: string) =>
 function useRoute() {
   const readRoute = () => {
     const parts = window.location.hash.slice(2).split('?')[0].split('/');
+    // Old engine-management links still open engine management.
+    if (parts[0] === 'settings' && parts[1] === 'engines') {
+      window.history.replaceState(
+        null,
+        '',
+        window.location.hash.replace(/^#\/settings\/engines/, '#/engines'),
+      );
+      return ['engines'];
+    }
     // The retired Advanced tab now lives inside Configuration cards.
     if (parts[0] === 'deployments' && parts[2] === 'advanced') {
       parts[2] = 'configuration';
@@ -412,8 +442,7 @@ export default function App() {
       void fetchSlice('status', false);
       void fetchSlice('jobs', false);
       if (currentPage.current === 'models') void fetchSlice('models', false);
-      if (currentPage.current === 'settings')
-        void fetchSlice('runtimes', false);
+      if (currentPage.current === 'engines') void fetchSlice('runtimes', false);
     };
     void fetchSlice('status', false);
     const warm = window.setTimeout(poll, 400);
@@ -507,8 +536,10 @@ export default function App() {
   useEffect(() => {
     if (page === 'models')
       void fetchSlice(route[1] === 'downloads' ? 'jobs' : 'models', false);
-    if (page === 'settings' && (!route[1] || route[1] === 'engines'))
+    if (page === 'engines') {
       void fetchSlice('runtimes', false);
+      void fetchSlice('jobs', false);
+    }
     if (page === 'events') void fetchSlice('jobs', false);
     if (page === 'deployments' && route[2] === 'configuration') {
       void fetchSlice('models', false);
@@ -645,7 +676,8 @@ export default function App() {
       hashQuery.origin
         ? []
         : ['jobs'],
-    settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
+    settings: ['status'],
+    engines: ['runtimes'],
   };
   const pageName =
     page === 'share'
@@ -873,7 +905,6 @@ export default function App() {
       ? 'request'
       : hashQuery.type;
   const settingsTab = [
-    'engines',
     'host',
     'storage',
     'history',
@@ -881,7 +912,7 @@ export default function App() {
     'updates',
   ].includes(route[1])
     ? titleCase(route[1])
-    : 'Engines';
+    : 'Host';
   const busyJobs = jobs.filter((j) => BUSY_STATES.includes(j.state));
   const toastJobs = busyJobs.filter((job) => !dismissedJobs.includes(job.id));
   useEffect(() => {
@@ -1007,7 +1038,7 @@ export default function App() {
                     target: 'model',
                   });
                   close();
-                  go('settings/engines');
+                  go('engines');
                 }}
                 created={(row) => {
                   setSuspendedWizard(null);
@@ -1535,8 +1566,12 @@ export default function App() {
                       refreshJobs={() => void refreshSlices(['jobs'])}
                     />
                   )}
-                  {page === 'settings' && (
-                    <SettingsPage
+                  {page === 'engines' && (
+                    <EnginesPage
+                      data={data}
+                      edit={actions.edit}
+                      inspect={actions.inspect}
+                      refresh={() => void refreshSlices(['runtimes'])}
                       engineQueued={(recipeId, receipt) => {
                         // A fast install can finish before the first job poll.
                         // Remember the admitted state so completion refreshes
@@ -1547,17 +1582,6 @@ export default function App() {
                         );
                         void refreshSlices(['jobs']);
                       }}
-                      tab={settingsTab}
-                      data={data}
-                      status={status}
-                      refreshUpdateStatus={refreshUpdateStatus}
-                      actions={actions}
-                      savePolicy={async (value) => {
-                        await api('/api/settings', value);
-                        await refresh();
-                      }}
-                      purge={() => open({ type: 'purge', days: 7 })}
-                      backup={() => open({ type: 'backup' })}
                       install={() => open({ type: 'source' })}
                       pull={() =>
                         open({
@@ -1572,6 +1596,19 @@ export default function App() {
                           },
                         })
                       }
+                    />
+                  )}
+                  {page === 'settings' && (
+                    <SettingsPage
+                      tab={settingsTab}
+                      status={status}
+                      refreshUpdateStatus={refreshUpdateStatus}
+                      savePolicy={async (value) => {
+                        await api('/api/settings', value);
+                        await refresh();
+                      }}
+                      purge={() => open({ type: 'purge', days: 7 })}
+                      backup={() => open({ type: 'backup' })}
                     />
                   )}
                 </>
@@ -1664,7 +1701,7 @@ export default function App() {
               returnTo: window.location.hash.slice(2) || 'deployments',
             });
             close();
-            go('settings/engines');
+            go('engines');
           }}
           close={() => {
             if (suspendedWizard) {
