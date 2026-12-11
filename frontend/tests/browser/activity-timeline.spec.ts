@@ -163,6 +163,13 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
     await expect(action).toHaveAttribute('title', label);
     await expect(action.locator('svg')).toBeVisible();
   }
+  const logsAction = completed.getByRole('link', { name: 'Logs', exact: true });
+  expect(
+    Math.abs((await right(logsAction)) - (await right(headerTime))),
+  ).toBeLessThan(1);
+  expect((await logsAction.boundingBox())!.y).toBeGreaterThan(
+    (await ready.boundingBox())!.y,
+  );
   await expect(
     timeline.getByRole('button', { name: /show steps|hide steps/i }),
   ).toHaveCount(0);

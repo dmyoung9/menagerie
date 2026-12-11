@@ -464,7 +464,7 @@ function TimelineRow({
           </div>
         )}
         {(problem || entry.job || links.size > 0) && (
-          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 empty:hidden">
+          <div className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden">
             {entry.job && <DownloadStop job={entry.job} refresh={refresh} />}
             {[...links.values()].map((link) => {
               const label =
