@@ -360,6 +360,11 @@ async def test_failed_application_preserves_desired_configuration(
     assert model_setup.desired(store, key)
     assert store.get("deployment", first["id"])["alias"] == "alpha"
     assert key not in manager.apply_holds
+    assert not any(
+        event["kind"] == "deployment_configuration"
+        and event["deployment_id"] == first["id"]
+        for event in store.events()
+    )
     if change != "launch":
         assert stopped == []
     assert apply_ops.find_op(store, key).state in {"failed", "expired"}
@@ -693,6 +698,20 @@ async def test_create_history_keeps_exact_member_and_pool_origins(setup):
         draft("Renamed alpha", port()) | {"id": model["id"], "alias": "renamed-alpha"},
         store.get("deployment", model["id"])["revision"],
     )
+    beta_edit = draft("Renamed beta", port()) | {
+        "id": direct_id,
+        "alias": "renamed-beta",
+        "port": None,
+    }
+    for _ in range(2):
+        # Submitting the same effective configuration twice must not create
+        # a second event merely because the stored revision advances.
+        direct_edit = await client.post(
+            "/api/deployments",
+            params={"expected": store.get("deployment", direct_id)["revision"]},
+            json=beta_edit,
+        )
+        assert direct_edit.status_code == 200, direct_edit.text
     removed = await client.post(
         f"/api/deployment-sets/{pool['id']}/members/{direct_id}/remove",
         params={"expected": store.get("deployment_set", pool["id"])["revision"]},
@@ -721,6 +740,19 @@ async def test_create_history_keeps_exact_member_and_pool_origins(setup):
     assert configuration["deployment_id"] == pool["id"]
     assert configuration["data"]["resource"] == "pool"
     assert configuration["seq"] > created[pool["id"]]["seq"]
+    for ident, name in (
+        (model["id"], "Renamed alpha"),
+        (direct_id, "Renamed beta"),
+    ):
+        edits = [
+            event
+            for event in events
+            if event["kind"] == "deployment_configuration"
+            and event["deployment_id"] == ident
+        ]
+        assert len(edits) == 1
+        assert edits[0]["data"] == {"name": name, "resource": "deployment"}
+        assert edits[0]["seq"] > created[ident]["seq"]
     removal = next(event for event in events if event["kind"] == "deployment_removed")
     assert removal["deployment_id"] == direct_id
     assert removal["seq"] > created[direct_id]["seq"]

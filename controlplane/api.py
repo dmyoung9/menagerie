@@ -409,6 +409,21 @@ def create_app(
             c,
         )
 
+    def record_member_edit(previous, saved, c):
+        # The API can persist an unchanged body or a new volatile revision.
+        # Only a real change to the committed configuration belongs here.
+        if any(
+            previous.get(key) != saved.get(key)
+            for key in Deployment.model_fields
+            if key not in {"id", "pool", "pool_id"}
+        ):
+            store.event(
+                "deployment_configuration",
+                {"name": saved["name"], "resource": "deployment"},
+                saved["id"],
+                c,
+            )
+
     def save_set(data, expected=None, c=None):
         if data.get("id") and model_setup.desired(store, data["id"]):
             raise Conflict(
@@ -1669,7 +1684,9 @@ def create_app(
                         gpu=pool.get("gpu"),
                         port=None,
                     )
-                saved = save_member(data, expected, c, owner_id=pool_id)
+                saved = save_member(
+                    data, expected, c, owner_id=pool_id, record_edit=True
+                )
                 if creating and pool_id:
                     pool = store.get("deployment_set", pool_id, c)
                     save_set(
@@ -1695,6 +1712,7 @@ def create_app(
         prepare=False,
         pool_settings=None,
         cleared=(),
+        record_edit=False,
     ):
         data.setdefault("gpu", None)
         all_d = store.list("deployment", c)
@@ -1826,6 +1844,8 @@ def create_app(
         saved = store.put("deployment", data, expected, c=c)
         if previous is None:
             record_deployment_created(saved, "deployment", c)
+        elif record_edit:
+            record_member_edit(previous, saved, c)
         return saved
 
     @app.post("/api/model-setups")
@@ -1994,6 +2014,8 @@ def create_app(
                     # against this member; don't create a duplicate timeline row.
                     if previous is None and not imported_id:
                         record_deployment_created(saved, "deployment", c)
+                    elif previous is not None:
+                        record_member_edit(previous, saved, c)
                     if pool:
                         if saved["id"] not in pool["member_ids"]:
                             pool["member_ids"].append(saved["id"])
