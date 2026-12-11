@@ -361,7 +361,8 @@ function ImportDeployment({
     Boolean(runtime || canResolveSharedBuild(shared.runtime));
   const artifact = data.models.find((a) => matchingArtifact(shared.model, a));
   const projector = localProjector(shared.model, artifact);
-  const ready = Boolean(projector || !shared.model.projector);
+  const ready =
+    Boolean(projector || !shared.model.projector) && !shared.model.draft;
   const config = {
     ...shared.config,
     ...(projector ? { mmproj: projector } : {}),
@@ -420,16 +421,23 @@ function ImportDeployment({
         setProgress,
         assertCurrent,
       );
-      const { artifact, runtime, projector } = acquired;
+      const { artifact, runtime, projector, draft } = acquired;
       const config = {
         ...shared.config,
         ...(projector ? { mmproj: projector } : {}),
+        ...(draft && shared.model.draft
+          ? { [shared.model.draft.flag]: draft }
+          : {}),
       };
       setProgress('Saving the disabled deployment…');
       const caps = await readApi(
         '/api/runtimes/' + encodeURIComponent(runtime.id) + '/capabilities',
         runtimeCapabilities,
       );
+      if (draft && !caps.schema?.['spec-type']?.choices?.includes('draft-mtp'))
+        throw new Error(
+          'The selected engine does not advertise detached MTP support.',
+        );
       const unsupported = Object.keys(config).filter(
         (key) => !caps.schema?.[key],
       );
@@ -510,11 +518,12 @@ function ImportDeployment({
             {shared.model.projector && (
               <p>Projector: {shared.model.projector}</p>
             )}
+            {shared.model.draft && <p>MTP draft: {shared.model.draft.path}</p>}
             <p role="status">
               {artifact
                 ? ready
                   ? 'Exact model files found'
-                  : 'Import will verify and acquire the exact projector if needed'
+                  : 'Import will verify and acquire the exact companion files if needed'
                 : 'Import will acquire the exact pinned files'}
             </p>
             <Button variant="outline" type="button" onClick={() => go(repo)}>

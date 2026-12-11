@@ -117,7 +117,7 @@ export type DiscoveredCapabilities = {
 export type ArtifactMetadata = UnknownRecord & {
   config?: (UnknownRecord & { text_config?: UnknownRecord | null }) | null;
   projector?: { name: string; path: string; modalities?: string[] } | null;
-  draft_head?: { name: string; path: string } | null;
+  draft_head?: { name: string; path: string; sha256?: string } | null;
 };
 export type TemplateKind = 'published' | 'embedded' | 'custom';
 export type TemplateSource = 'automatic' | TemplateKind;

@@ -808,6 +808,53 @@ def create_app(
     async def models():
         return _model_rows()
 
+    @app.post("/api/models/{ident}/verify-shared-draft")
+    async def verify_shared_draft(ident: str, request: Request):
+        """Resolve a shared repository file to verified local MTP bytes."""
+        from .speculation import head_matches_target
+
+        body = await request.json()
+        if not isinstance(body, dict) or set(body) != {"name", "sha256"}:
+            raise HTTPException(400, "Expected a draft filename and checksum")
+        name, digest = body["name"], body["sha256"]
+        if (
+            not isinstance(name, str)
+            or len(name) > 400
+            or not name.lower().endswith(".gguf")
+            or not all(
+                re.fullmatch(r"[\w.() -]+", part) and part not in {".", ".."}
+                for part in name.split("/")
+            )
+            or not re.fullmatch(r"[a-f0-9]{64}", str(digest))
+        ):
+            raise HTTPException(400, "Invalid shared MTP file identity")
+        model = store.get("artifact", ident)
+        file = jobs._get_file(model.get("repo"), model.get("source_revision"), name)
+        if (
+            model.get("format") != "gguf"
+            or not model.get("source_revision")
+            or not file
+            or file.get("status") != "downloaded"
+            or file.get("role") != "draft-head"
+            or file.get("sha256") != digest
+            or not file.get("local_path")
+        ):
+            raise HTTPException(409, "The exact MTP head is not installed")
+
+        def verify():
+            path = Path(file["local_path"])
+            return (
+                path.is_file()
+                and adapters.file_hash(path) == digest
+                and head_matches_target(
+                    adapters.gguf_metadata(path), model.get("metadata", {})
+                )
+            )
+
+        if not await asyncio.to_thread(verify):
+            raise HTTPException(409, "The MTP head does not match the target model")
+        return {"path": file["local_path"]}
+
     @app.post("/api/capabilities/preview")
     async def capability_preview(body: CapabilityPreview):
         from .capabilities import effective

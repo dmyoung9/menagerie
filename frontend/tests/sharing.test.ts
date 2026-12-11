@@ -431,7 +431,12 @@ test('exact import queues only the trusted engine identity and complete pinned g
     ],
     [
       '/api/downloads/files',
-      { repo: f.shared.model.repo, revision, selected: ['quant-q4', 'vision'] },
+      {
+        repo: f.shared.model.repo,
+        revision,
+        selected: ['quant-q4', 'vision'],
+        verify_local: true,
+      },
     ],
   ]);
   writes.length = 0;
@@ -480,4 +485,69 @@ test('missing shard, foreign revision or mismatched projector checksum blocks im
       ),
     /not a recognized projector/,
   );
+});
+
+test('same-repository pinned MTP head round trips without its sender path', () => {
+  const f = importFixture();
+  const digest = 'e'.repeat(64);
+  const relative = 'speculation/draft.gguf';
+  const path = '/private/sender/head.gguf';
+  const link = makeDeploymentShare(
+    {
+      ...row,
+      config: { ...row.config, 'spec-draft-model': path, 'draft-max': 4 },
+    },
+    {
+      ...model,
+      metadata: {
+        ...model.metadata,
+        draft_head: { name: relative, path, sha256: digest },
+      },
+    },
+    runtime,
+    {},
+  )!;
+  assert.equal(link.v, 2);
+  assert.deepEqual(link.model.draft, {
+    path: relative,
+    sha256: digest,
+    flag: 'spec-draft-model',
+  });
+  assert.equal(link.config['spec-type'], 'draft-mtp');
+  assert.equal(link.config['draft-max'], 4);
+  assert.equal(JSON.stringify(link).includes(path), false);
+  assert.equal(decodeShare(encodeShare(link))?.model.draft?.sha256, digest);
+  const manifest = f.manifest(false);
+  manifest.files.push({
+    name: relative,
+    size: 10,
+    sha256: digest,
+    status: 'not_downloaded',
+  });
+  manifest.groups.push({
+    ...manifest.groups[1],
+    id: 'draft',
+    required: [relative],
+  });
+  assert.deepEqual(sharedFileGroups(link.model, manifest), [
+    'quant-q4',
+    'vision',
+    'draft',
+  ]);
+  assert.equal(
+    sharedFileGroups(
+      { ...link.model, draft: { ...link.model.draft!, sha256: sha } },
+      manifest,
+    ),
+    null,
+  );
+  const omitted = makeDeploymentShare(
+    { ...row, config: { ...row.config, 'model-draft': path } },
+    model,
+    runtime,
+    {},
+  )!;
+  assert.equal(omitted.model.draft, undefined);
+  assert.equal(omitted.config['spec-type'], undefined);
+  assert.equal(omitted.omitted, true);
 });

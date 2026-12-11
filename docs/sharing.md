@@ -30,4 +30,6 @@ Opening a link alone never installs, downloads, or starts a model. Keep the
 review page open during import. If you leave, completed downloads and installs
 remain available when you reopen the link and click **Import deployment** again.
 Older links can reuse the original build but may need a new link to identify a
-matching build on another platform. Detached draft files are not yet portable.
+matching build on another platform. A detached MTP head installed with the
+model can travel with the link if its pinned repository identity is known.
+Locally supplied draft files and unsupported adapters are not portable.

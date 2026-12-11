@@ -31,10 +31,15 @@ export function sharedFilePlan(
       'The exact pinned weights or projector could not be identified.',
     );
   const weights = manifest.groups.find((group) => group.id === selected[0])!;
-  const projector = selected[1]
+  const projector = model.projector
     ? manifest.groups.find((group) => group.id === selected[1])!.required[0]
     : undefined;
-  const names = [...weights.required, ...(projector ? [projector] : [])];
+  const draft = model.draft?.path;
+  const names = [
+    ...weights.required,
+    ...(projector ? [projector] : []),
+    ...(draft ? [draft] : []),
+  ];
   const files = names.map((name) =>
     manifest.files.find((entry) => entry.name === name),
   );
@@ -45,6 +50,7 @@ export function sharedFilePlan(
     repo: manifest.repo,
     revision: manifest.revision,
     projector,
+    draft,
     files: files.map((file) => file!),
   };
 }
@@ -78,7 +84,9 @@ export function verifiedFiles(
       throw new Error('Required file is not verified: ' + file.name);
     return record;
   });
-  const weightFiles = local.filter((file) => file.name !== plan.projector);
+  const weightFiles = local.filter(
+    (file) => file.name !== plan.projector && file.name !== plan.draft,
+  );
   // llama.cpp discovers the remaining shards next to the first shard by name.
   const folders = new Set(
     weightFiles.map((file) => {
@@ -97,6 +105,11 @@ export function verifiedFiles(
     plan.projector && local.find((file) => file.name === plan.projector);
   if (plan.projector && (!projector || projector.role !== 'projector'))
     throw new Error('The downloaded companion is not a recognized projector.');
+  const draft = plan.draft && local.find((file) => file.name === plan.draft);
+  if (plan.draft && (!draft || draft.role !== 'draft-head'))
+    throw new Error(
+      'The downloaded companion is not a recognized detached MTP head.',
+    );
   return {
     weights: local[0].local_path,
     projector: projector ? (projector.local_path ?? undefined) : undefined,
@@ -225,10 +238,20 @@ export async function acquireSharedDeployment(
     throw new Error(
       'The exact model files did not resolve to one complete installed variant.',
     );
+  const draft =
+    shared.model.draft &&
+    (await read(
+      '/api/models/' +
+        encodeURIComponent(matches[0].id) +
+        '/verify-shared-draft',
+      d.object({ path: d.string }),
+      { name: shared.model.draft.path, sha256: shared.model.draft.sha256 },
+    ));
   assertCurrent();
   return {
     artifact: matches[0],
     runtime: selectedRuntime,
     projector: local.projector,
+    draft: draft ? draft.path : undefined,
   };
 }
