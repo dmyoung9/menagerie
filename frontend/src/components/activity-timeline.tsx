@@ -175,7 +175,7 @@ function Timeline({
       )
     : entries;
   const displayed = visible.slice(0, rowLimit);
-  if (displayed.at(-1)?.omitted) displayed.pop();
+  const hasMatch = visible.some((entry) => !entry.omitted);
 
   return (
     <section
@@ -240,7 +240,7 @@ function Timeline({
       )}
       <div className="mb-5">
         <div className="space-y-5">
-          {!visible.length && (
+          {!hasMatch && (
             <p className="text-sm text-muted-foreground">
               {filtersOn
                 ? 'No activity matches these filters.'

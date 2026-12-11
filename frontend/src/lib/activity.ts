@@ -377,26 +377,29 @@ export function activityWithGaps(
   entries: ActivityEntry[],
   passes: (entry: ActivityEntry) => boolean,
 ) {
-  const result: ActivityEntry[] = [];
-  let gap = false;
-  for (const entry of entries) {
-    if (!passes(entry)) {
-      gap = result.length > 0;
-      continue;
+  return activitySections(entries).flatMap(({ id, entries: day }) => {
+    const result: ActivityEntry[] = [];
+    const omission = (key: string, ts: number): ActivityEntry => ({
+      id: 'gap:' + key,
+      ts,
+      title: '',
+      state: '',
+      steps: [],
+      links: [],
+      omitted: true,
+    });
+    let hiddenRun = false;
+    for (const entry of day) {
+      if (!passes(entry)) {
+        hiddenRun = true;
+        continue;
+      }
+      // Day headings already reveal the date, but a gap should never carry
+      // the time, identity, or count of any omitted record.
+      if (hiddenRun) result.push(omission(entry.id, entry.ts));
+      result.push(entry);
+      hiddenRun = false;
     }
-    if (gap) {
-      result.push({
-        id: 'gap:' + entry.id,
-        ts: result.at(-1)!.ts,
-        title: '',
-        state: '',
-        steps: [],
-        links: [],
-        omitted: true,
-      });
-    }
-    result.push(entry);
-    gap = false;
-  }
-  return result;
+    return result.length ? result : [omission('day:' + id, day[0].ts)];
+  });
 }

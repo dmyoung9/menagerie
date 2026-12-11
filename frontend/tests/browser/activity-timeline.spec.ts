@@ -237,22 +237,23 @@ test('Overview and Events share request rows, and filters hide runs of events wi
   const timeline = page.getByRole('region', { name: 'Activity timeline' });
   await expect(timeline.getByText('Total time: 480 ms')).toBeVisible();
   await expect(timeline.getByText('Filtered events omitted')).toHaveCount(0);
+  const today = timeline.getByRole('region', { name: 'Today', exact: true });
   const type = timeline.getByRole('group', { name: 'Activity type' });
   await type.getByRole('button', { name: 'Downloads' }).click();
   await expect(page).toHaveURL(/activity\/events\?type=download$/);
-  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(2);
+  await expect(today.getByText('Filtered events omitted')).toHaveCount(2);
   await expect(timeline.getByText('Install hidden engine')).toHaveCount(0);
   await expect(timeline.getByText('Runtime stopped')).toHaveCount(0);
   await expect(
     timeline.getByRole('heading', { name: /Download (latest|middle|older)/ }),
   ).toHaveText(['Download latest', 'Download middle', 'Download older']);
   await page.reload();
-  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(2);
+  await expect(today.getByText('Filtered events omitted')).toHaveCount(2);
   await type.getByRole('button', { name: 'Requests' }).click();
   await expect(
     timeline.getByRole('heading', { name: 'Request · fixture/example' }),
   ).toBeVisible();
-  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(0);
+  await expect(today.getByText('Filtered events omitted')).toHaveCount(1);
   const row = timeline
     .getByRole('listitem')
     .filter({ hasText: 'Request · fixture/example' });
@@ -261,4 +262,67 @@ test('Overview and Events share request rows, and filters hide runs of events wi
   const table = page.getByRole('table', { name: 'Requests' });
   await expect(table.getByText('fixture/example')).toBeVisible();
   await expect(table.getByText('fixture/failure')).toHaveCount(0);
+});
+
+test('filtered timeline keeps empty days and the leading gap before a match', async ({
+  page,
+  fixture,
+}) => {
+  const dayAtNoon = (daysAgo: number) => {
+    const day = new Date();
+    day.setDate(day.getDate() - daysAgo);
+    day.setHours(12, 0, 0, 0);
+    return day.getTime() / 1000;
+  };
+  const job = (id: string, operation: string, created_at: number) => ({
+    id,
+    name: id,
+    operation,
+    created_at,
+    state: 'SUCCEEDED',
+    revision: 1,
+  });
+  fixture.registry.jobs = [
+    job('Hidden today 1', 'engine-install', dayAtNoon(0)),
+    job('Hidden today 2', 'engine-install', dayAtNoon(0) - 60),
+    job('Hidden yesterday', 'engine-install', dayAtNoon(1)),
+    job('Hidden before first match', 'engine-install', dayAtNoon(2)),
+    job('Download match', 'download', dayAtNoon(2) - 60),
+    job('Hidden after all matches', 'engine-install', dayAtNoon(3)),
+  ];
+
+  await page.goto('/#/activity/events?type=download');
+  const timeline = page.getByRole('region', { name: 'Activity timeline' });
+  await expect(
+    timeline.getByRole('heading', { name: 'Download match' }),
+  ).toBeVisible();
+  for (const day of ['Today', 'Yesterday']) {
+    const section = timeline.getByRole('region', { name: day, exact: true });
+    await expect(
+      section.getByRole('heading', { name: day, exact: true }),
+    ).toBeVisible();
+    await expect(section.getByRole('listitem')).toHaveCount(1);
+    await expect(section.getByText('Filtered events omitted')).toHaveCount(1);
+    await expect(section.locator('time')).toHaveCount(0);
+  }
+  const matchingDay = timeline.getByRole('region').filter({
+    has: page.getByRole('heading', { name: 'Download match' }),
+  });
+  await expect(matchingDay.getByRole('listitem').first()).toHaveText(
+    'Filtered events omitted',
+  );
+  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(4);
+  await expect(
+    timeline.getByText(
+      /Hidden today|Hidden yesterday|Hidden before|Hidden after/,
+    ),
+  ).toHaveCount(0);
+
+  await timeline.getByRole('button', { name: 'Requests', exact: true }).click();
+  await expect(
+    timeline.getByText('No activity matches these filters.'),
+  ).toBeVisible();
+  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(4);
+  await timeline.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(0);
 });
