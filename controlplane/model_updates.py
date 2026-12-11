@@ -13,6 +13,9 @@ REPO = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?")
 # Only names selected as branches are recorded. Never accept a URL as a ref.
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_.-]{0,159}")
 MAX_FILES = 512
+SAFETENSORS_SHARD = re.compile(
+    r"(?P<stem>.+)-(?P<index>\d{5})-of-(?P<total>\d{5})\.safetensors"
+)
 
 
 def branch(value):
@@ -96,7 +99,25 @@ def _selection(artifact, acquired, pinned, deployments):
             for name, row in rows.items()
             if row.get("registered_artifact_id") == artifact["id"]
         ]
-        names = metadata.get("repository_files") or registered or list(digests)
+        names = metadata.get("repository_files") or registered
+        if not names:
+            # A legacy directory inspection may have captured unrelated files
+            # already cached in that snapshot. Only accept a single root
+            # weights file or a complete root shard series without a bundle.
+            names = list(digests)
+            weights = [name for name in names if name.endswith(".safetensors")]
+            if any("/" in name for name in weights):
+                raise ValueError("The installed snapshot's variant is ambiguous")
+            if len(weights) > 1:
+                first = SAFETENSORS_SHARD.fullmatch(weights[0])
+                if not first or not 2 <= int(first["total"]) <= MAX_FILES:
+                    raise ValueError("The installed snapshot's variant is ambiguous")
+                expected = {
+                    f"{first['stem']}-{index:05d}-of-{first['total']}.safetensors"
+                    for index in range(1, int(first["total"]) + 1)
+                }
+                if set(weights) != expected:
+                    raise ValueError("The installed snapshot's variant is ambiguous")
         if not any(n.endswith(".safetensors") for n in names):
             raise ValueError("Incomplete installed snapshot inventory")
         for name in names:

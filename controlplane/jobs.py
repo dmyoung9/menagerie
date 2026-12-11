@@ -994,7 +994,9 @@ class Jobs:
                 source_revision=revision,
             )
             artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
-            artifact["metadata"]["repository_files"] = [file["name"] for file in files]
+            snapshot_group = (metadata.get("bundle_map") or {}).get("Model snapshot")
+            if snapshot_group:
+                artifact["metadata"]["repository_files"] = snapshot_group
             if upstream_ref:
                 artifact["upstream_ref"] = upstream_ref
             await self._persist_template_assets(

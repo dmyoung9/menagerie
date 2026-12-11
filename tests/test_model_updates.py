@@ -199,3 +199,23 @@ def test_only_companions_used_by_this_deployment_are_compared(installed):
     assert [f["name"] for f in result["files"] if f["status"] == "changed"] == [
         NAMES[2]
     ]
+
+
+def test_snapshot_never_guesses_between_cached_variants(installed):
+    _, artifact, _, files, pinned, latest, _ = installed
+    artifact["format"] = "safetensors"
+    artifact["metadata"] = {
+        "file_sha256": {
+            "model.safetensors": files[0]["sha256"],
+            "other-quant.safetensors": files[1]["sha256"],
+        }
+    }
+    pinned["model.safetensors"] = hub_file("model.safetensors", files[0]["sha256"])
+    pinned["other-quant.safetensors"] = hub_file(
+        "other-quant.safetensors", files[1]["sha256"]
+    )
+    latest["model.safetensors"] = pinned["model.safetensors"]
+    latest["other-quant.safetensors"] = hub_file("other-quant.safetensors", OTHER, 4)
+    assert model_updates.check(artifact, [])["status"] == "could_not_check"
+    artifact["metadata"]["repository_files"] = ["model.safetensors"]
+    assert model_updates.check(artifact, [])["status"] == "up_to_date"
