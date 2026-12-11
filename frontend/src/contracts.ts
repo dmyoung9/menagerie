@@ -841,6 +841,7 @@ const catalogFile = d.object<import('./variants').CatalogFile>({
 });
 export const catalogFiles = d.object<T.CatalogFiles>({
   revision: d.string,
+  bundle_map: opt(d.object({ 'Model snapshot': opt(stringArray) })),
   files: d.array(catalogFile),
   capabilities: opt(
     d.object({

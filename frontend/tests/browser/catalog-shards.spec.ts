@@ -440,3 +440,52 @@ test('a projector explicitly matched to other weights is not offered for this bu
     dialog.getByRole('option', { name: /mmproj-this-model/ }),
   ).toHaveCount(0);
 });
+
+test('Safetensors picker uses published bundle members and refuses missing indexed shards', async ({
+  page,
+  fixture,
+}) => {
+  const shards = [
+    'model-00001-of-00002.safetensors',
+    'model-00002-of-00002.safetensors',
+  ];
+  const required = ['config.json', 'model.safetensors.index.json', ...shards];
+  let incomplete = true;
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'b'.repeat(40),
+        files: [...required, 'adapter_model.safetensors']
+          .filter((name) => !incomplete || name !== shards[1])
+          .map((name) => ({ name, size: 1024 })),
+        bundle_map: { 'Model snapshot': required },
+      },
+    }),
+  );
+  await page.goto('/#/models/discover');
+  await page.getByRole('button', { name: 'Choose variant' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByText('The published snapshot is missing required files'),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close dialog' }).click();
+  incomplete = false;
+  await page.getByRole('button', { name: 'Choose variant' }).first().click();
+  await expect(dialog.getByText('4 files included')).toBeVisible();
+  await dialog.getByText('4 files included').click();
+  await expect(dialog.getByText(shards[1], { exact: true })).toBeVisible();
+  await expect(dialog.getByText('adapter_model.safetensors')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Download', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        fixture.writes.find((write) => write.path === '/api/downloads')?.body,
+    )
+    .toMatchObject({
+      revision: 'b'.repeat(40),
+      filename: '__safetensors__',
+    });
+});

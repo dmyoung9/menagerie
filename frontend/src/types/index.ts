@@ -690,6 +690,7 @@ export type CatalogModel = {
 };
 export type CatalogFiles = {
   revision: string;
+  bundle_map?: { 'Model snapshot'?: string[] };
   files: import('../variants').CatalogFile[];
   capabilities?: {
     input: string[];

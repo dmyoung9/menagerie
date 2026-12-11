@@ -748,3 +748,61 @@ def test_acquisition_rehashes_replaced_bytes(tmp_path):
     other.write_bytes(b"new")
     other.replace(path)
     assert checksums.digest(path) == hashlib.sha256(b"new").hexdigest()
+
+
+async def test_direct_safetensors_download_uses_only_the_resolved_bundle(tmp_path):
+    app = create_app(tmp_path / "state")
+    jobs = Jobs(app.state.manager)
+    shards = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+    names = sorted(["config.json", "model.safetensors.index.json", *shards])
+    unrelated = "adapter_model.safetensors"
+    cache = tmp_path / "snapshot"
+    cache.mkdir()
+    contents = {
+        "config.json": b'{"model_type":"test"}',
+        "model.safetensors.index.json": b"{}",
+        shards[0]: b"first shard",
+        shards[1]: b"second shard",
+        unrelated: b"unrelated cached weights",
+    }
+    for name, content in contents.items():
+        (cache / name).write_bytes(content)
+    incomplete = False
+
+    async def metadata(repo, revision):
+        return {
+            "repo": repo,
+            "revision": revision,
+            "files": [
+                {
+                    "name": name,
+                    "size": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                }
+                for name, content in contents.items()
+                if not incomplete or name != shards[1]
+            ],
+            "bundle_map": {"Model snapshot": names},
+        }
+
+    calls = []
+
+    async def transfer(_ident, method, **options):
+        assert method == "snapshot"
+        calls.append(options["allow_patterns"])
+        return cache
+
+    jobs.hf_files = metadata
+    jobs.transfer = transfer
+    store = app.state.store
+    job = store.put("job", {"id": "snapshot", "state": "RUNNING"})
+    artifact = await jobs.download(job["id"], REPO, SHA, "__safetensors__")
+    assert calls == [names]
+    assert set(artifact["metadata"]["file_sha256"]) == set(names)
+    assert artifact["size_bytes"] == sum(len(contents[name]) for name in names)
+
+    incomplete = True
+    with pytest.raises(ValueError, match="No complete indexed safetensors snapshot"):
+        await jobs.download(job["id"], REPO, SHA, "__safetensors__")
+    assert calls == [names]
+    await app.state.manager.close()

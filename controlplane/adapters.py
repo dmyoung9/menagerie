@@ -615,7 +615,9 @@ def runtime_observation(properties):
     }
 
 
-def inspect_artifact(path, checksum=False, progress=None, *, hash_file=None):
+def inspect_artifact(
+    path, checksum=False, progress=None, *, hash_file=None, snapshot_files=None
+):
     """Inspect with measured progress or reuse hashes from a verified acquisition."""
     if progress is not None and hash_file is not None:
         raise ValueError("Inspection cannot report bytes read for reused hashes")
@@ -642,8 +644,18 @@ def inspect_artifact(path, checksum=False, progress=None, *, hash_file=None):
     if not p.exists():
         raise ValueError("Artifact path does not exist")
     if p.is_dir():
-        files = list(p.glob("*.safetensors"))
-        if not files:
+        if snapshot_files is None:
+            contents = sorted(f for f in p.rglob("*") if f.is_file())
+        else:
+            # Exact, already validated repository selection. Other files
+            # previously fetched into the same cache do not belong to it.
+            contents = sorted(p / name for name in snapshot_files)
+            if not all(f.is_file() for f in contents):
+                raise ValueError("A required snapshot file is missing")
+        if not any(
+            f.suffix == ".safetensors" and (snapshot_files is not None or f.parent == p)
+            for f in contents
+        ):
             raise ValueError("Directory must contain safetensors weights")
         config = (
             json.loads((p / "config.json").read_text())
@@ -660,7 +672,6 @@ def inspect_artifact(path, checksum=False, progress=None, *, hash_file=None):
             hints["tokenizer_config"] = json.loads(tokenizer.read_text())
         if template.is_file() and template.stat().st_size <= 1024 * 1024:
             hints["chat_template"] = template.read_text()
-        contents = sorted(f for f in p.rglob("*") if f.is_file())
         size = sum(f.stat().st_size for f in contents)
         manifest = {}
         if checksum:

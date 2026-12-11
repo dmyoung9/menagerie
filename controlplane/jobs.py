@@ -953,11 +953,29 @@ class Jobs:
             return await self._finish_storage(self.store.put, "artifact", artifact)
 
         if filename == "__safetensors__":
-            allowed = (".safetensors", ".json", ".model", ".tiktoken", ".txt", ".jinja")
-            files = [f for f in metadata["files"] if f["name"].endswith(allowed)]
-            if not any(f["name"].endswith(".safetensors") for f in files) or any(
-                f["size"] is None for f in files
+            groups = manifests.detect_groups(
+                metadata["files"], metadata.get("bundle_map")
+            )
+            group = next(
+                (g for g in groups if g["id"] == "bundle-Model snapshot"), None
+            )
+            by_name = {f["name"]: f for f in metadata["files"]}
+            if not group or not group["complete"]:
+                raise ValueError(
+                    "No complete indexed safetensors snapshot. Review the repository files."
+                )
+            names = group["required"]
+            # Hub snapshot allow_patterns are globs, not literal paths.
+            if any(
+                re.search(r"[*?\[\]\\]", name)
+                or any(part in {"", ".", ".."} for part in name.split("/"))
+                for name in names
             ):
+                raise ValueError(
+                    "Snapshot contains a file path that cannot be selected exactly"
+                )
+            files = [by_name[name] for name in names]
+            if any(not f["size"] for f in files):
                 raise ValueError(
                     "A safetensors snapshot with known file sizes is required"
                 )
@@ -978,7 +996,9 @@ class Jobs:
                 cache_dir=str(destination / "hf"),
             )
             self.progress(ident, "Verifying repository file checksums")
-            artifact = await asyncio.to_thread(adapters.inspect_artifact, path, True)
+            artifact = await asyncio.to_thread(
+                adapters.inspect_artifact, path, True, snapshot_files=names
+            )
             for file in files:
                 if (
                     file["sha256"]

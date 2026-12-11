@@ -30,6 +30,7 @@ import type { api as request } from './ui';
 import { readApi } from './ui';
 import { array } from './decode';
 import { catalogFiles, catalogRevision, catalogModel } from './contracts';
+import { repoPath } from './navigation';
 type Props = {
   source: 'hf';
   starter?: { revision: string; file: string };
@@ -69,7 +70,14 @@ export function VariantDialog({
     [related, setRelated] = useState<CatalogModel[] | null>(null),
     [relatedBusy, setRelatedBusy] = useState(false);
   const [projector, setProjector] = useState<string | null>(null);
-  const variants = useMemo(() => (data ? hfVariants(data.files) : []), [data]);
+  const variants = useMemo(
+    () =>
+      data ? hfVariants(data.files, data.bundle_map?.['Model snapshot']) : [],
+    [data],
+  );
+  const unidentifiedSnapshot =
+    data?.files.some((file) => file.name.endsWith('.safetensors')) &&
+    !data.bundle_map?.['Model snapshot'];
   // Don't change the checked file or reorder rows during a live VRAM update.
   const [budget] = useState(() =>
     variantBudget(host, settings?.gpu_headroom_mib, settings?.sample_seconds),
@@ -306,6 +314,19 @@ export function VariantDialog({
                 <p>
                   No primary downloadable weights were found in this repository.
                   Try a linked quantization below.
+                </p>
+              )}
+              {unidentifiedSnapshot && (
+                <p className="text-sm text-muted-foreground">
+                  No Safetensors snapshot could be identified.{' '}
+                  <a
+                    href={'#/' + repoPath(name, { revision: data.revision })}
+                    className="underline"
+                    onClick={close}
+                  >
+                    Browse repository files
+                  </a>{' '}
+                  to inspect published weights and adapters separately.
                 </p>
               )}
               {data.capabilities && (
