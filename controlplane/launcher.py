@@ -183,6 +183,9 @@ def main():
         parser.add_argument("--state")
         parser.add_argument("--port", type=int, default=8017)
         parser.add_argument("--gateway-port", type=int, default=8001)
+        parser.add_argument(
+            "--dashboard-address", default=os.environ.get("MENAGERIE_DASHBOARD_ADDRESS")
+        )
         parser.add_argument("--no-browser", action="store_true")
         args = parser.parse_args(argv)
     if args.action == "serve":
@@ -198,6 +201,8 @@ def main():
             "--gateway-port",
             str(args.gateway_port),
         ]
+        if args.dashboard_address:
+            sys.argv.extend(["--dashboard-address", args.dashboard_address])
         raise SystemExit(cli())
     try:
         if args.action == "open-link":

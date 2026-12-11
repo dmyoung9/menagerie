@@ -84,13 +84,14 @@ test('managed update uses one action and can be cancelled before restart', async
   expect(stages).toBe(2);
 });
 
-test('Windows opens the official release without offering in-app staging', async ({
+test('unmanaged Windows opens the official release without offering in-app staging', async ({
   page,
 }) => {
   await page.route('**/api/app-updates', (route) =>
     route.fulfill({
       json: {
         ...offer,
+        can_update: false,
         installed: {
           ...offer.installed,
           method: 'native-windows',
@@ -105,5 +106,51 @@ test('Windows opens the official release without offering in-app staging', async
   ).toHaveAttribute('href', release);
   await expect(
     page.getByRole('button', { name: 'Update to 4.0.0' }),
+  ).toHaveCount(0);
+});
+
+test('managed Windows exposes the same one-click updater', async ({ page }) => {
+  await page.route('**/api/app-updates', (route) =>
+    route.fulfill({
+      json: {
+        ...offer,
+        installed: {
+          ...offer.installed,
+          method: 'native-windows',
+          platform: 'win-x64',
+        },
+      },
+    }),
+  );
+  await page.route('**/api/app-updates/install', (route) =>
+    route.fulfill({
+      json: {
+        state: 'idle',
+        version: null,
+        bytes_received: 0,
+        bytes_total: null,
+        message: null,
+      },
+    }),
+  );
+  let attempts = 0;
+  await page.route('**/api/app-updates/install/start', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ version });
+    attempts++;
+    return route.fulfill({
+      json: {
+        state: 'restarting',
+        version,
+        bytes_received: 2048,
+        bytes_total: 2048,
+        message: null,
+      },
+    });
+  });
+  await page.goto('/#/settings/updates');
+  await page.getByRole('button', { name: 'Update to 4.0.0' }).click();
+  expect(attempts).toBe(1);
+  await expect(
+    page.getByRole('link', { name: 'Open official release' }),
   ).toHaveCount(0);
 });

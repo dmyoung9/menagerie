@@ -195,6 +195,7 @@ def check(installer, worker, baseline=None):
             if baseline is None:
                 assert protocol_registration() == registered_command
             old_build = (app / "build.json").read_bytes()
+            assert b"gh version " in execute([app / "gh.exe", "--version"]).stdout
             installed = True
             assert (
                 b"Menagerie" in execute([app / "menagerie-cli.exe", "--version"]).stdout
@@ -357,7 +358,14 @@ def check(installer, worker, baseline=None):
             execute(launch())
             assert request("/api/status")["instance_id"] != first
             assert any(d["id"] == ident for d in request("/api/status")["deployments"])
+            request("/api/settings", {"retention_days": 13})
+            registry = state / "registry.sqlite3"
+            before_upgrade = request("/api/status")
+            assert Path(before_upgrade["state_path"]).samefile(state)
+            assert before_upgrade["settings"]["retention_days"] == 13
+            registry_identity = registry.stat().st_ino
             # Upgrade while running, then reopen with the same saved registry.
+            # This exercises the installer directly, not the dashboard updater.
             install(installer, register_protocol=True)
             assert protocol_registration() == registered_command
             if baseline:
@@ -365,7 +373,19 @@ def check(installer, worker, baseline=None):
                     "Upgrade did not replace the baseline payload"
                 )
             execute(launch())
-            linked_instance = request("/api/status")["instance_id"]
+            after_upgrade = request("/api/status")
+            assert after_upgrade["instance_id"] != before_upgrade["instance_id"]
+            assert (
+                after_upgrade["version"]
+                == json.loads((app / "build.json").read_text(encoding="utf-8"))[
+                    "version"
+                ]
+            )
+            assert Path(after_upgrade["state_path"]).samefile(state)
+            assert registry.stat().st_ino == registry_identity
+            assert after_upgrade["settings"]["retention_days"] == 13
+            assert any(d["id"] == ident for d in after_upgrade["deployments"])
+            linked_instance = after_upgrade["instance_id"]
             for uri in (
                 "menagerie://open/models/repo/Example/Model?view=about",
                 "menagerie://open/share?deployment=eyJ2IjoxfQ",
@@ -385,6 +405,39 @@ def check(installer, worker, baseline=None):
                 m["id"] == artifact["id"] and m["local_path"] == artifact["local_path"]
                 for m in request("/api/models")
             )
+            assert hashlib.sha256(model.read_bytes()).hexdigest() == before
+            assert request("/health", target=gateway)["ok"]
+            assert request("/api/app-updates")["can_update"]
+            assert (
+                b"usage:"
+                in execute([app / "menagerie-update-helper.exe", "--help"]).stdout
+            )
+            # Exercise the actual Windows directory swap and Inno setup, then
+            # force a probe failure inside this disposable native smoke test.
+            # The public dashboard and signer are not bypassed in shipped code.
+            from controlplane.app_update_install import UpdateError
+            from controlplane.windows_update import recovery_paths, replace_application
+
+            execute(launch("stop"))
+            before_rollback = (app / "Menagerie.exe").stat().st_ino
+
+            def reject_candidate():
+                assert (app / "Menagerie.exe").is_file()
+                raise UpdateError("Deliberate native smoke-test health failure")
+
+            assert not replace_application(
+                app, lambda: install(installer), reject_candidate, lambda: True
+            )
+            _, rejected = recovery_paths(app)
+            assert (rejected / "Menagerie.exe").is_file()
+            assert (app / "Menagerie.exe").stat().st_ino == before_rollback
+            execute(launch())
+            recovered = request("/api/status")
+            assert recovered["settings"]["retention_days"] == 13
+            assert any(d["id"] == ident for d in recovered["deployments"])
+            assert registry.stat().st_ino == registry_identity
+            assert hashlib.sha256(model.read_bytes()).hexdigest() == before
+            assert request("/health", target=gateway)["ok"]
             execute(
                 [app / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
             )
