@@ -50,7 +50,9 @@ test('sharing writes nothing; save creates a disabled copy with recipient IDs', 
   });
   Object.assign(fixture.registry.runtimes[0].capabilities!, {
     sha256: 'c'.repeat(64),
+    formats: ['gguf'],
   });
+  fixture.registry.runtimes[0].trust = true;
   const source = fixture.registry.deployments.find((d) => d.id === 'idle')!;
   source.config = { 'ctx-size': 16384 };
   source.profile_snapshot = {
@@ -70,22 +72,57 @@ test('sharing writes nothing; save creates a disabled copy with recipient IDs', 
   expect(parsed?.omitted).toBe(true);
   fixture.registry.models[0].id = 'recipient-weights';
   fixture.registry.runtimes[0].id = 'recipient-engine';
+  const modelFile = {
+    name: 'example.gguf',
+    sha256: sha,
+    size: 1024,
+    status: 'downloaded',
+    local_path: fixture.registry.models[0].local_path,
+  };
+  await page.route('**/api/downloads/manifest', (route) =>
+    route.fulfill({
+      json: {
+        repo,
+        revision,
+        files: [modelFile],
+        groups: [
+          {
+            id: 'q4',
+            name: 'q4',
+            kind: 'standalone',
+            required: [modelFile.name],
+            complete: true,
+            local_status: { [modelFile.name]: 'downloaded' },
+            downloaded_count: 1,
+            failed_count: 0,
+            downloading_count: 0,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/models', (route) =>
+    route.fulfill({ json: fixture.registry.models }),
+  );
+  await page.route('**/api/registry/downloaded_files', (route) =>
+    route.fulfill({
+      json: [{ ...modelFile, repo, source_revision: revision }],
+    }),
+  );
   await page.goto('/#/deployments');
   await page.reload();
   await page.getByRole('button', { name: 'Open shared link' }).click();
   await page.getByRole('textbox', { name: 'Shared Menagerie link' }).fill(link);
   await page.getByRole('button', { name: 'Open here' }).click();
   await expect(page.getByText('Exact model files found')).toBeVisible();
-  await expect(
-    page.getByRole('combobox', { name: 'Local engine build' }),
-  ).toHaveValue('recipient-engine');
+  await expect(page.getByText('Matching engine installed')).toBeVisible();
   expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
     false,
   );
   await page
     .getByRole('textbox', { name: 'Deployment name' })
     .fill('Imported Sparrow');
-  await page.getByRole('button', { name: 'Save as disabled' }).click();
+  await page.getByRole('button', { name: 'Import deployment' }).click();
   await expect(
     page.getByRole('heading', { name: 'Imported Sparrow', exact: true }),
   ).toBeVisible();

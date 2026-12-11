@@ -1074,10 +1074,12 @@ class Jobs:
         artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
         return await attach_companions(artifact)
 
-    async def download_files(self, ident, repo, revision, selected, bundle_map=None):
+    async def download_files(
+        self, ident, repo, revision, selected, bundle_map=None, *, verify_local=False
+    ):
         async with self.acquisition_lock:
             return await self._download_files(
-                ident, repo, revision, selected, bundle_map
+                ident, repo, revision, selected, bundle_map, verify_local=verify_local
             )
 
     @staticmethod
@@ -1102,7 +1104,9 @@ class Jobs:
         ):
             raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
 
-    async def _download_files(self, ident, repo, revision, selected, bundle_map=None):
+    async def _download_files(
+        self, ident, repo, revision, selected, bundle_map=None, *, verify_local=False
+    ):
         """Download selected files and register complete model groups.
         Partial success: one file failing never
         cancels the others — each file is recorded with its own status and the
@@ -1123,7 +1127,9 @@ class Jobs:
 
         name_to_group = {n: g["id"] for g in manifest["groups"] for n in g["required"]}
         files_by_name = {f["name"]: f for f in metadata["files"]}
-        statuses = await asyncio.to_thread(self._file_statuses, repo, resolved)
+        statuses = await asyncio.to_thread(
+            self._file_statuses, repo, resolved, verify_local=verify_local
+        )
 
         destination = self.store.root / "models" / "hf"
         # Reserve space only for the bytes we actually intend to transfer (skip
@@ -1411,12 +1417,26 @@ class Jobs:
             if errors:
                 self.store.event("model_registration_failed", {"errors": errors})
 
-    def _file_statuses(self, repo, resolved):
+    @staticmethod
+    def _file_local_status(record):
+        status = record.get("status", "not_downloaded")
+        path = record.get("local_path")
+        return (
+            "missing"
+            if status == "downloaded" and not (path and Path(path).is_file())
+            else status
+        )
+
+    def _file_statuses(self, repo, resolved, *, verify_local=False):
         """Current local acquisition status per file at (repo, resolved)."""
         statuses = {}
         for record in self.store.list("downloaded_file"):
             if record.get("repo") == repo and record.get("source_revision") == resolved:
-                statuses[record["name"]] = record.get("status", "not_downloaded")
+                statuses[record["name"]] = (
+                    self._file_local_status(record)
+                    if verify_local
+                    else record.get("status", "not_downloaded")
+                )
         return statuses
 
     def _get_file(self, repo, resolved, name):
@@ -1497,7 +1517,15 @@ class Jobs:
                     break
         return available
 
-    async def manifest(self, repo, revision="main", bundle_map=None, selected=None):
+    async def manifest(
+        self,
+        repo,
+        revision="main",
+        bundle_map=None,
+        selected=None,
+        *,
+        verify_local=False,
+    ):
         """Repository file manifest (groups) enriched with current local per-file
         acquisition status; plus required/pending/retry for the given selection
         (if any). No bytes are transferred. Raises ``ValueError`` if the
@@ -1515,9 +1543,14 @@ class Jobs:
             for row in self.store.list("downloaded_file")
             if row.get("repo") == repo and row.get("source_revision") == resolved
         }
-        statuses = {
-            name: row.get("status", "not_downloaded") for name, row in records.items()
-        }
+        statuses = await asyncio.to_thread(
+            lambda: {
+                name: self._file_local_status(row)
+                if verify_local
+                else row.get("status", "not_downloaded")
+                for name, row in records.items()
+            }
+        )
         available = await asyncio.to_thread(
             self._local_aliases, manifest["files"], records
         )

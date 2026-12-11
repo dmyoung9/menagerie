@@ -79,7 +79,7 @@ export const portableSettings = z
   })
   .partial();
 export const shareSchema = z.strictObject({
-  v: z.literal(1),
+  v: z.union([z.literal(1), z.literal(2)]),
   kind: z.literal('deployment'),
   name: cleanLabel,
   model: z.strictObject({
@@ -104,6 +104,7 @@ export const shareSchema = z.strictObject({
       .optional(),
     sha256: digest.optional(),
     recipe: buildVersion.optional(),
+    source: z.enum(['llama.cpp', 'prism']).optional(),
     backend: z
       .enum(['cpu', 'cuda', 'vulkan', 'metal', 'rocm', 'sycl'])
       .optional(),
@@ -120,6 +121,11 @@ export const shareSchema = z.strictObject({
     .optional(),
   omitted: z.boolean(),
 });
+const versionedShareSchema = shareSchema.refine(
+  (share) =>
+    share.v === 1 ? !share.runtime.source : Boolean(share.runtime.source),
+  'Shared engine source requires version 2',
+);
 export type DeploymentShare = z.infer<typeof shareSchema>;
 
 export function modelLinks(repo: string, revision?: string | null) {
@@ -140,7 +146,7 @@ export function portableLink(path: string) {
 
 export function encodeShare(share: DeploymentShare) {
   const bytes = new TextEncoder().encode(
-    JSON.stringify(shareSchema.parse(share)),
+    JSON.stringify(versionedShareSchema.parse(share)),
   );
   return btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, '-')
@@ -160,7 +166,7 @@ export function decodeShare(payload: string): DeploymentShare | undefined {
     const json = new TextDecoder('utf-8', { fatal: true }).decode(
       Uint8Array.from(binary, (c) => c.charCodeAt(0)),
     );
-    return safeParse(shareSchema, JSON.parse(json));
+    return safeParse(versionedShareSchema, JSON.parse(json));
   } catch {
     return undefined;
   }
@@ -218,6 +224,10 @@ export function runtimeIdentity(
     commit: safeParse(shareSchema.shape.runtime.shape.commit, runtime.commit),
     sha256: safeParse(digest, runtime.capabilities.sha256),
     recipe: safeParse(buildVersion, runtime.managed?.recipe_id),
+    source: safeParse(
+      shareSchema.shape.runtime.shape.source,
+      runtime.managed?.source,
+    ),
     backend: safeParse(
       shareSchema.shape.runtime.shape.backend,
       runtime.managed?.backend,
@@ -232,6 +242,17 @@ export function matchingBuild(
   const local = runtimeIdentity(runtime);
   if (!local) return false;
   if (source.sha256 && local.sha256 === source.sha256) return true;
+  if (source.source)
+    return (
+      local.source === source.source &&
+      Boolean(
+        source.version &&
+        local.version === source.version &&
+        source.backend &&
+        local.backend === source.backend,
+      ) &&
+      (!source.commit || source.commit === local.commit)
+    );
   if (
     !source.recipe ||
     source.recipe !== local.recipe ||
@@ -309,7 +330,7 @@ export function makeDeploymentShare(
       : undefined;
   const name = safeParse(cleanLabel, deployment.name) ?? 'Shared deployment';
   return safeParse(shareSchema, {
-    v: 1,
+    v: runtimeRef.source ? 2 : 1,
     kind: 'deployment',
     name,
     model: {

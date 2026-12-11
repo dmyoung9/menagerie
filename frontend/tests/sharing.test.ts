@@ -11,6 +11,12 @@ import {
   portableLink,
   sharedFileGroups,
 } from '../src/share-links.ts';
+import {
+  acquireSharedDeployment,
+  sharedFilePlan,
+  verifiedFiles,
+} from '../src/shared-acquisition.ts';
+import type { Decoder } from '../src/decode.ts';
 import type {
   Artifact,
   Deployment,
@@ -249,5 +255,229 @@ test('pinned manifest selects complete split weights and rejects ambiguous compa
       ],
     }),
     null,
+  );
+});
+
+test('a new portable managed build keeps the source but never serializes an install URL', () => {
+  const source = {
+    ...runtime,
+    managed: { ...runtime.managed, source: 'prism' },
+  };
+  const link = makeDeploymentShare(row, model, source, {})!;
+  assert.equal(link.v, 2);
+  assert.equal(link.runtime.source, 'prism');
+  assert.deepEqual(
+    decodeShare(encodeShare(link)),
+    JSON.parse(JSON.stringify(link)),
+  );
+  assert.equal(
+    matchingBuild(link.runtime, {
+      ...source,
+      capabilities: { flags: ['models-preset'], sha256: 'f'.repeat(64) },
+      managed: {
+        source: 'prism',
+        backend: 'cuda',
+        recipe_id: 'windows-fingerprint',
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    matchingBuild(link.runtime, {
+      ...source,
+      capabilities: { flags: ['models-preset'] },
+      managed: { source: 'llama.cpp', backend: 'cuda' },
+    }),
+    false,
+  );
+});
+
+function importFixture() {
+  const shared = makeDeploymentShare(
+    row,
+    model,
+    {
+      ...runtime,
+      managed: { ...runtime.managed, source: 'prism' },
+    },
+    {},
+  )!;
+  const files = [
+    { name: 'gguf/model-00001-of-00002.gguf', sha256: sha, size: 10 },
+    { name: 'gguf/model-00002-of-00002.gguf', sha256: 'c'.repeat(64), size: 9 },
+    { name: 'vision/mmproj.gguf', sha256: 'd'.repeat(64), size: 2 },
+  ];
+  const group = (
+    id: string,
+    kind: 'gguf_split' | 'companion',
+    names: string[],
+  ) => ({
+    id,
+    kind,
+    required: names,
+    name: id,
+    complete: true,
+    local_status: {},
+    downloaded_count: 0,
+    failed_count: 0,
+    downloading_count: 0,
+  });
+  const groups = [
+    group(
+      'quant-q4',
+      'gguf_split',
+      files.slice(0, 2).map((file) => file.name),
+    ),
+    group('vision', 'companion', [files[2].name]),
+  ];
+  const localPath = (name: string) =>
+    'C:\\cache\\' + name.replaceAll('/', '\\');
+  const manifest = (downloaded: boolean): RepositoryManifest => ({
+    repo: shared.model.repo,
+    revision: shared.model.revision,
+    groups,
+    files: files.map((file) => ({
+      ...file,
+      status: downloaded ? 'downloaded' : 'not_downloaded',
+      ...(downloaded ? { local_path: localPath(file.name) } : {}),
+    })),
+  });
+  const records = files.map((file, i) => ({
+    ...file,
+    repo: shared.model.repo,
+    source_revision: shared.model.revision,
+    status: 'downloaded',
+    role: i === 2 ? 'projector' : null,
+    local_path: localPath(file.name),
+  }));
+  return { shared, manifest, records };
+}
+
+test('exact import queues only the trusted engine identity and complete pinned groups', async () => {
+  const f = importFixture();
+  const readyEngine: Runtime = {
+    ...runtime,
+    id: 'recipient-engine',
+    trust: true,
+    managed: { source: 'prism', recipe_id: 'windows-recipe', backend: 'cuda' },
+    capabilities: { flags: ['models-preset'], formats: ['gguf'] },
+  };
+  const jobs = ['engine', 'weights'].map((id) => ({
+    id,
+    state: 'SUCCEEDED',
+    revision: 1,
+    name: id,
+    created_at: 1,
+  }));
+  const writes: [string, unknown][] = [];
+  let installed = false;
+  let downloaded = false;
+  const read = <T>(
+    path: string,
+    decoder: Decoder<T>,
+    body?: unknown,
+  ): Promise<T> => {
+    let result: unknown;
+    switch (path) {
+      case '/api/registry/runtimes':
+        result = installed ? [readyEngine] : [];
+        break;
+      case '/api/downloads/manifest':
+        result = f.manifest(downloaded);
+        break;
+      case '/api/registry/jobs':
+        result = jobs;
+        break;
+      case '/api/models':
+        result = downloaded
+          ? [{ ...model, local_path: f.records[0].local_path }]
+          : [];
+        break;
+      case '/api/registry/downloaded_files':
+        result = f.records;
+        break;
+      case '/api/engines/install-shared':
+        writes.push([path, body]);
+        installed = true;
+        result = jobs[0];
+        break;
+      case '/api/downloads/files':
+        writes.push([path, body]);
+        downloaded = true;
+        result = jobs[1];
+        break;
+      default:
+        throw new Error('Unexpected ' + path);
+    }
+    return Promise.resolve(decoder(result));
+  };
+  const result = await acquireSharedDeployment(
+    f.shared,
+    read,
+    () => {},
+    () => {},
+  );
+  assert.equal(result.runtime.id, readyEngine.id);
+  assert.equal(result.projector, f.records[2].local_path);
+  assert.deepEqual(writes, [
+    [
+      '/api/engines/install-shared',
+      {
+        source: 'prism',
+        recipe: 'llama-mainline',
+        version: 'b12973',
+        backend: 'cuda',
+      },
+    ],
+    [
+      '/api/downloads/files',
+      { repo: f.shared.model.repo, revision, selected: ['quant-q4', 'vision'] },
+    ],
+  ]);
+  writes.length = 0;
+  await acquireSharedDeployment(
+    f.shared,
+    read,
+    () => {},
+    () => {},
+  );
+  assert.deepEqual(writes, []);
+});
+
+test('missing shard, foreign revision or mismatched projector checksum blocks import', () => {
+  const f = importFixture();
+  const original = f.manifest(true);
+  const plan = sharedFilePlan(f.shared.model, original);
+  assert.throws(
+    () =>
+      verifiedFiles(
+        plan,
+        original,
+        f.records.filter((_, i) => i !== 1),
+      ),
+    /not verified/,
+  );
+  assert.throws(
+    () =>
+      verifiedFiles(plan, { ...original, revision: 'f'.repeat(40) }, f.records),
+    /revision changed/,
+  );
+  assert.throws(
+    () =>
+      verifiedFiles(
+        plan,
+        original,
+        f.records.map((r, i) => (i === 2 ? { ...r, sha256: sha } : r)),
+      ),
+    /not verified/,
+  );
+  assert.throws(
+    () =>
+      verifiedFiles(
+        plan,
+        original,
+        f.records.map((r, i) => (i === 2 ? { ...r, role: null } : r)),
+      ),
+    /not a recognized projector/,
   );
 });

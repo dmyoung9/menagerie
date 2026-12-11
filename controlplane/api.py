@@ -1004,6 +1004,32 @@ def create_app(
             lambda ident: install(jobs, ident, recipe["id"]),
         )
 
+    @app.post("/api/engines/install-shared")
+    async def engine_install_shared(request: Request):
+        from .managed_engines import exact_share_recipe, install
+
+        body = await request.json()
+        if not isinstance(body, dict) or not set(body) <= {
+            "source",
+            "version",
+            "backend",
+            "recipe",
+        }:
+            raise HTTPException(400, "Only managed engine identity fields are accepted")
+
+        async def action(ident):
+            recipe = await exact_share_recipe(
+                manager.client,
+                store,
+                body.get("source"),
+                body.get("version"),
+                body.get("backend"),
+                body.get("recipe"),
+            )
+            return await install(jobs, ident, recipe["id"])
+
+        return jobs.submit("Install shared engine build", action)
+
     @app.get("/api/models/{ident}/engine-recommendation")
     async def engine_recommendation(ident: str):
         from .engine_catalog import recommend
@@ -2999,6 +3025,7 @@ def create_app(
                 body.get("revision", "main"),
                 bundle_map=body.get("bundle_map"),
                 selected=body.get("selected"),
+                verify_local=body.get("verify_local") is True,
             )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -3026,6 +3053,7 @@ def create_app(
                 body["revision"],
                 selected,
                 bundle_map=body.get("bundle_map"),
+                verify_local=body.get("verify_local") is True,
             ),
             operation="download_files",
             repo=body["repo"],

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Link2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -9,10 +9,6 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
 import { go, repoPath } from './navigation';
 import { Dialog, Field, message, readApi } from './ui';
 import { deployment, runtimeCapabilities } from './contracts';
@@ -27,9 +23,12 @@ import {
   modelLinks,
   pastedSharePath,
   portableLink,
-  runtimeIdentity,
   type DeploymentShare,
 } from './share-links';
+import {
+  acquireSharedDeployment,
+  canResolveSharedBuild,
+} from './shared-acquisition';
 import type {
   Artifact,
   Deployment,
@@ -307,7 +306,6 @@ export function SharedDeploymentPage({
     <ImportDeployment
       key={payload}
       shared={shared}
-      payload={payload}
       data={data}
       host={host}
       onCreated={onCreated}
@@ -330,26 +328,37 @@ export function SharedDeploymentPage({
 
 function ImportDeployment({
   shared,
-  payload,
   data,
   host,
   onCreated,
 }: {
   shared: DeploymentShare;
-  payload: string;
   data: Registry;
   host: HostSnapshot;
   onCreated: (row: Deployment) => void;
 }) {
   const [name, setName] = useState(shared.name);
-  const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const compatible = data.runtimes.filter(
-    (r) => runtimeIdentity(r) && r.capabilities?.formats?.includes('gguf'),
+  const [progress, setProgress] = useState('');
+  const active = useRef(false);
+  const pending = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const exact = data.runtimes.filter(
+    (candidate) =>
+      candidate.trust &&
+      candidate.capabilities?.formats?.includes('gguf') &&
+      matchingBuild(shared.runtime, candidate),
   );
-  const exact = compatible.find((r) => matchingBuild(shared.runtime, r));
-  const runtime = compatible.find((r) => r.id === (selected ?? exact?.id));
+  const runtime = exact.length === 1 ? exact[0] : undefined;
+  const importable =
+    exact.length <= 1 &&
+    Boolean(runtime || canResolveSharedBuild(shared.runtime));
   const artifact = data.models.find((a) => matchingArtifact(shared.model, a));
   const projector = localProjector(shared.model, artifact);
   const ready = Boolean(projector || !shared.model.projector);
@@ -394,15 +403,29 @@ function ImportDeployment({
   ]
     .filter(Boolean)
     .join(' · ');
-  const repo = repoPath(shared.model.repo, {
-    revision: shared.model.revision,
-    returnTo: 'share?deployment=' + payload,
-  });
+  const repo = repoPath(shared.model.repo, { revision: shared.model.revision });
   async function save() {
-    if (!artifact || !runtime || !ready || !name.trim() || busy) return;
+    if (!importable || !name.trim() || pending.current) return;
+    pending.current = true;
     setBusy(true);
     setError('');
+    const assertCurrent = () => {
+      if (!active.current)
+        throw new Error('Open the shared link again to continue.');
+    };
     try {
+      const acquired = await acquireSharedDeployment(
+        shared,
+        readApi,
+        setProgress,
+        assertCurrent,
+      );
+      const { artifact, runtime, projector } = acquired;
+      const config = {
+        ...shared.config,
+        ...(projector ? { mmproj: projector } : {}),
+      };
+      setProgress('Saving the disabled deployment…');
       const caps = await readApi(
         '/api/runtimes/' + encodeURIComponent(runtime.id) + '/capabilities',
         runtimeCapabilities,
@@ -423,6 +446,7 @@ function ImportDeployment({
       while (occupied.has(port) && port <= 65535) port++;
       if (port > 65535) throw new Error('There are no free pool ports.');
       const policy = { ...shared.policy, residency: 'on-demand' };
+      assertCurrent();
       const entry = await readApi('/api/model-setups', deployment, {
         name: label,
         alias,
@@ -445,11 +469,15 @@ function ImportDeployment({
           ...policy,
         },
       });
-      onCreated(entry);
+      if (active.current) onCreated(entry);
     } catch (cause) {
-      setError(message(cause));
+      if (active.current) setError(message(cause));
     } finally {
-      setBusy(false);
+      pending.current = false;
+      if (active.current) {
+        setBusy(false);
+        setProgress('');
+      }
     }
   }
   const sender = shared.sender && systemSummary(shared.sender);
@@ -486,13 +514,11 @@ function ImportDeployment({
               {artifact
                 ? ready
                   ? 'Exact model files found'
-                  : 'Matching projector not installed'
-                : 'Exact weights not installed'}
+                  : 'Import will verify and acquire the exact projector if needed'
+                : 'Import will acquire the exact pinned files'}
             </p>
             <Button variant="outline" type="button" onClick={() => go(repo)}>
-              {artifact && ready
-                ? 'View repository'
-                : 'Find files at this revision'}
+              View repository
             </Button>
           </CardContent>
         </Card>
@@ -517,8 +543,10 @@ function ImportDeployment({
         <CardHeader>
           <CardTitle>Add a local copy</CardTitle>
           <CardDescription>
-            Nothing starts or replaces an existing deployment. You can edit and
-            enable the copy afterward.
+            Import reuses or downloads the exact pinned model files and matching
+            managed engine. It saves a disabled deployment without starting it
+            or replacing an existing setup. Keep this page open until it
+            finishes.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -533,39 +561,25 @@ function ImportDeployment({
               <Field label="Deployment name">
                 <Input
                   value={name}
+                  disabled={busy}
                   onChange={(event) => setName(event.target.value)}
                   maxLength={100}
                   required
                 />
               </Field>
-              <Field label="Local engine build">
-                <NativeSelect
-                  value={runtime?.id ?? ''}
-                  onChange={(event) => setSelected(event.target.value)}
-                >
-                  <NativeSelectOption value="">
-                    Choose an installed llama.cpp build
-                  </NativeSelectOption>
-                  {compatible.map((r) => (
-                    <NativeSelectOption key={r.id} value={r.id}>
-                      {r.name}
-                      {matchingBuild(shared.runtime, r)
-                        ? ' · matching build'
-                        : ''}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+              <Field label="Engine build">
+                <p>{runtime?.name ?? runtimeName}</p>
+                <p className="text-sm text-muted-foreground">
+                  {exact.length > 1
+                    ? 'Multiple matching local engines. Resolve the duplicate installs before importing.'
+                    : runtime
+                      ? 'Matching engine installed'
+                      : importable
+                        ? 'Import will install the exact managed build if available here.'
+                        : 'Install the exact engine or ask for a link that identifies a managed build.'}
+                </p>
               </Field>
             </div>
-            {!compatible.length && (
-              <a href="#/settings/engines">Install an engine in Settings</a>
-            )}
-            {runtime && !matchingBuild(shared.runtime, runtime) && (
-              <p className="text-sm">
-                This is a different local build. Check compatibility before
-                loading.
-              </p>
-            )}
             <details className="text-sm">
               <summary>Settings in this link</summary>
               <dl className="mt-2 grid gap-y-2 sm:grid-cols-[1fr_1fr]">
@@ -589,6 +603,7 @@ function ImportDeployment({
                 copy if you need to reproduce their setup exactly.
               </p>
             )}
+            {progress && <p role="status">{progress}</p>}
             {error && (
               <p role="alert" className="text-sm">
                 {error}
@@ -596,9 +611,9 @@ function ImportDeployment({
             )}
             <Button
               type="submit"
-              disabled={!artifact || !runtime || !ready || !name.trim() || busy}
+              disabled={!importable || !name.trim() || busy}
             >
-              {busy ? 'Saving…' : 'Save as disabled'}
+              {busy ? 'Importing…' : 'Import deployment'}
             </Button>
           </form>
         </CardContent>

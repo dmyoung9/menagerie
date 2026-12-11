@@ -20,6 +20,14 @@ unless you want to share it: anyone with the link can read what you include.
 Menagerie leaves out local paths, credentials, network settings, raw flags,
 and custom templates.
 
-The recipient reviews the settings and can save a disabled copy. They may need
-to install the engine, model files, or a companion file first. Opening the link
-does not download files or start a model.
+The recipient reviews the settings and clicks **Import deployment**. Menagerie
+reuses or fetches the exact pinned model files, including the shared projector
+when present. It can install the matching managed llama.cpp build when the
+recipient's platform has a trusted package for it, then saves a disabled copy.
+If a required file or build can't be verified, it does not save a deployment.
+
+Opening a link alone never installs, downloads, or starts a model. Keep the
+review page open during import. If you leave, completed downloads and installs
+remain available when you reopen the link and click **Import deployment** again.
+Older links can reuse the original build but may need a new link to identify a
+matching build on another platform. Detached draft files are not yet portable.
