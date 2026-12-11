@@ -32,6 +32,15 @@ export function activityEntries(
 ): ActivityEntry[] {
   const groups = new Map<string, ActivityEntry>();
   const byId = new Map(deployments.map((d) => [d.id, d]));
+  const liveUnits = new Set(deployments.map((d) => d.unit_id).filter(Boolean));
+  const deploymentUnit = (target: string) => {
+    const deployment = byId.get(target);
+    return deployment
+      ? deployment.unit_id || target
+      : liveUnits.has(target)
+        ? target
+        : undefined;
+  };
   const jobsById = new Map(jobs.map((job) => [job.id, job]));
   const legacySequences = new Map<string, string>();
   const serverStops = new Map<string, ActivityEntry>();
@@ -95,15 +104,13 @@ export function activityEntries(
     const d = byId.get(e.deployment_id || '');
     const links: ActivityEntry['links'] = [];
     const target = e.deployment_id || text(data.deployment_id);
+    const unit = deploymentUnit(target);
+    const operation = text(data.operation) || job?.operation;
     if (
-      target &&
+      unit &&
       !['deployment_removed', 'pool_deleted'].includes(e.kind) &&
-      !(
-        data.operation === 'shared_deployment_import' &&
-        data.state !== 'SUCCEEDED'
-      )
+      !(operation === 'shared_deployment_import' && data.state !== 'SUCCEEDED')
     ) {
-      const unit = byId.get(target)?.unit_id || target;
       links.push({ label: 'Deployment', href: `#/deployments/${unit}` });
       links.push({
         label: 'Logs',
@@ -114,7 +121,8 @@ export function activityEntries(
     if (model)
       links.push({ label: 'Model', href: `#/models/installed/${model}` });
     const repo = text(data.repo) || job?.repo;
-    if (repo) links.push({ label: 'Downloads', href: '#/models/downloads' });
+    if (repo && operation !== 'shared_deployment_import')
+      links.push({ label: 'Downloads', href: '#/models/downloads' });
     let title: string;
     let state = text(data.to) || text(data.state) || 'Recorded';
     let detail = text(data.reason) || text(data.error);
@@ -244,14 +252,15 @@ export function activityEntries(
         ? `Download ${job.repo || text(resultRecord.repo) || '—'} · ${job.filename || text(resultRecord.name) || '—'}`
         : job.name;
     const links: ActivityEntry['links'] = [];
+    const unit = job.deployment_id && deploymentUnit(job.deployment_id);
     if (
-      job.deployment_id &&
+      unit &&
       (job.operation !== 'shared_deployment_import' ||
         job.state === 'SUCCEEDED')
     )
       links.push(
-        { label: 'Deployment', href: `#/deployments/${job.deployment_id}` },
-        { label: 'Logs', href: `#/deployments/${job.deployment_id}/logs` },
+        { label: 'Deployment', href: `#/deployments/${unit}` },
+        { label: 'Logs', href: `#/deployments/${unit}/logs` },
       );
     if (
       job.model_id ||

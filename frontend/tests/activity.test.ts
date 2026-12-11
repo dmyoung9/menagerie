@@ -377,3 +377,40 @@ test('named removal records describe the action and distinguish a pool from its 
     assert.equal(row.links.length, 0);
   }
 });
+
+test('historical imports keep the event but only link to existing deployments, not generic Downloads', () => {
+  const imported: Job = {
+    id: 'import',
+    revision: 1,
+    created_at: 1,
+    state: 'SUCCEEDED',
+    name: 'Import deployment: Example',
+    operation: 'shared_deployment_import',
+    deployment_id: 'imported',
+    repo: 'fixture/example',
+  };
+  const completed: OperationEvent = {
+    seq: 1,
+    ts: 1,
+    kind: 'job',
+    deployment_id: 'imported',
+    data: {
+      id: 'import',
+      name: imported.name,
+      state: 'SUCCEEDED',
+      operation: imported.operation,
+      repo: imported.repo,
+    },
+  };
+  const live = [{ id: 'imported', name: 'Example', unit_id: 'pool' }];
+  const [existing] = activityEntries([completed], live, [imported]);
+  assert.deepEqual(
+    existing.links.map((link) => link.label),
+    ['Deployment', 'Logs'],
+  );
+  assert.equal(existing.links[0].href, '#/deployments/pool');
+  const [removed] = activityEntries([completed], [], [imported]);
+  assert.equal(removed.title, imported.name);
+  assert.deepEqual(removed.links, []);
+  assert.deepEqual(activityEntries([completed], [])[0].links, []);
+});
