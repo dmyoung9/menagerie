@@ -319,11 +319,9 @@ test('Overview and Events share request rows, and filters hide runs of events wi
     timeline.getByRole('heading', { name: 'Request · fixture/example' }),
   ).toBeVisible();
   await expect(today.getByText('Filtered events omitted')).toHaveCount(1);
-  const row = timeline
-    .getByRole('listitem')
-    .filter({
-      has: page.getByRole('heading', { name: 'Request · fixture/example' }),
-    });
+  const row = timeline.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: 'Request · fixture/example' }),
+  });
   await expect(row.getByRole('heading')).toContainText('Inference request');
   await expect(row.locator('[data-event-subject]')).toHaveText(
     'fixture/example',
