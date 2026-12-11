@@ -530,6 +530,7 @@ export function ConfigurationFields({
         {installing && (
           <EngineCatalog
             runtimes={data.runtimes || []}
+            jobs={data.jobs}
             recommended={engineHint.source ?? engineHint.engine ?? undefined}
           />
         )}

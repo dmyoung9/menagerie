@@ -237,6 +237,7 @@ const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING', 'STOPPING'];
 const completedJobSlices = (job: Job): SliceKey[] => {
   if (job.operation === 'shared_deployment_import')
     return ['status', 'runtimes', 'models'];
+  if (job.engine_recipe_id) return ['runtimes'];
   if (
     job.operation === 'download' ||
     job.operation === 'local-model' ||
@@ -1530,11 +1531,16 @@ export default function App() {
                   )}
                   {page === 'settings' && (
                     <SettingsPage
-                      engineQueued={(recipeId) =>
+                      engineQueued={(recipeId, receipt) => {
+                        // A fast install can finish before the first job poll.
+                        // Remember the admitted state so completion refreshes
+                        // the engine inventory and resumes the suspended wizard.
+                        finishedJobs.current[receipt.id] = receipt.state;
                         setEngineDetour((current) =>
                           current ? { ...current, recipeId } : null,
-                        )
-                      }
+                        );
+                        void refreshSlices(['jobs']);
+                      }}
                       tab={settingsTab}
                       data={data}
                       status={status}

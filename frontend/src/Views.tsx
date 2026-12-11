@@ -1460,7 +1460,7 @@ export function SettingsPage({
   backup: () => void;
   install: () => void;
   pull: () => void;
-  engineQueued?: (recipeId: string) => void;
+  engineQueued?: (recipeId: string, receipt: Job) => void;
 }) {
   const { confirm, confirmation } = useConfirmation();
   const [notice, setNotice] = useState(''),
@@ -1514,6 +1514,7 @@ export function SettingsPage({
         <>
           <EngineCatalog
             runtimes={data.runtimes || []}
+            jobs={data.jobs}
             installQueued={engineQueued}
             actions={
               <>

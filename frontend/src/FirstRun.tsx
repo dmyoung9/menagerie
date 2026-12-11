@@ -76,6 +76,7 @@ export function FirstRun({
           ) : (
             <EngineCatalog
               runtimes={data.runtimes || []}
+              jobs={data.jobs}
               recommended="llama.cpp"
             />
           )}

@@ -2,31 +2,42 @@ import { Button } from '@/components/ui/button';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { api, readApi, message } from './ui';
-import { engineCatalog } from './contracts';
-import type { EngineCatalogEntry, EngineRelease, Runtime } from './types';
+import { engineCatalog, job as decodeJob } from './contracts';
+import type { EngineCatalogEntry, EngineRelease, Job, Runtime } from './types';
 
 export function EngineCatalog({
   runtimes,
+  jobs,
   recommended,
   actions,
   installQueued,
 }: {
   runtimes: Runtime[];
+  jobs: Job[];
   recommended?: string;
   actions?: ReactNode;
-  installQueued?: (recipeId: string) => void;
+  installQueued?: (recipeId: string, receipt: Job) => void;
 }) {
   const [engines, setEngines] = useState<EngineCatalogEntry[]>([]),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
-  const [queued, setQueued] = useState<string[]>([]);
+  const [submitted, setSubmitted] = useState<Record<string, Job>>({});
+  // Keep the acknowledged job visible until the normal job feed catches
+  // up. Subsequent updates and reopened pages use the durable job record.
+  const latest = new Map(Object.entries(submitted));
+  for (const job of jobs) {
+    const id = job.engine_recipe_id;
+    if (!id) continue;
+    const before = latest.get(id);
+    if (!before || before.id === job.id || before.created_at < job.created_at)
+      latest.set(id, job);
+  }
   async function refresh() {
     setBusy(true);
     setNotice('');
     try {
       const result = await readApi('/api/engines/releases', engineCatalog);
       setEngines(result.engines);
-      setQueued([]);
       setNotice(result.note || '');
     } catch (e) {
       setNotice(message(e));
@@ -39,13 +50,13 @@ export function EngineCatalog({
   }, []);
   async function install(recipe: EngineRelease) {
     setBusy(true);
+    setNotice('');
     try {
-      await api('/api/engines/install', { recipe_id: recipe.id });
-      setQueued((old) => [...old, recipe.id]);
-      installQueued?.(recipe.id);
-      setNotice(
-        'Installation queued. See Activity for progress; the engine appears here when ready.',
+      const receipt = decodeJob(
+        await api('/api/engines/install', { recipe_id: recipe.id }),
       );
+      setSubmitted((old) => ({ ...old, [recipe.id]: receipt }));
+      installQueued?.(recipe.id, receipt);
     } catch (e) {
       setNotice(message(e));
     } finally {
@@ -89,6 +100,11 @@ export function EngineCatalog({
                 const installed = runtimes.some(
                   (r) => r.managed?.recipe_id === recipe.id,
                 );
+                const attempt = latest.get(recipe.id);
+                const active =
+                  attempt &&
+                  ['QUEUED', 'RUNNING', 'STOPPING'].includes(attempt.state);
+                const failed = !installed && attempt?.state === 'FAILED';
                 return (
                   <div className="engine-build" key={recipe.id}>
                     <div>
@@ -96,18 +112,28 @@ export function EngineCatalog({
                         {recipe.version} · {recipe.backend.toUpperCase()}
                       </p>
                       <p className="muted">{recipe.requirements}</p>
+                      {failed && (
+                        <p role="status" className="break-words text-sm">
+                          Installation failed.{' '}
+                          {attempt.error || 'See Activity for details.'}
+                        </p>
+                      )}
                     </div>
                     <Button
                       variant="outline"
                       type="button"
-                      disabled={busy || installed || queued.includes(recipe.id)}
+                      disabled={busy || installed || active}
                       onClick={() => install(recipe)}
                     >
                       {installed
                         ? 'Installed'
-                        : queued.includes(recipe.id)
-                          ? 'Queued — see Activity'
-                          : 'Install'}
+                        : active
+                          ? attempt.state === 'QUEUED'
+                            ? 'Queued — see Activity'
+                            : 'Installing — see Activity'
+                          : failed
+                            ? 'Retry install'
+                            : 'Install'}
                     </Button>
                   </div>
                 );

@@ -10,6 +10,7 @@ import pytest
 
 from controlplane import adapters, host
 from controlplane import managed_engines as engines
+from controlplane.api import create_app
 from controlplane.jobs import Jobs
 from controlplane.store import Store
 
@@ -264,3 +265,64 @@ def test_cuda_host_probes_parse_toolkit_and_compute_capability_output():
     assert host.cuda_release("command not found") is None
     assert host.compute_capabilities("12.0\n8.6\n") == [(8, 6), (12, 0)]
     assert host.compute_capabilities("") == []
+
+
+@pytest.mark.asyncio
+async def test_install_job_keeps_recipe_identity_and_allows_retry_after_failure(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path)
+    store = app.state.store
+    for recipe in ("first-cuda", "first-cpu"):
+        store.put(
+            "engine_recipe", {"id": recipe, "engine": "llama.cpp", "version": "test"}
+        )
+    releases = {key: asyncio.Event() for key in ("first-cuda", "first-cpu")}
+    attempts = []
+
+    async def install(_jobs, job_id, recipe_id):
+        attempts.append((job_id, recipe_id))
+        await releases[recipe_id].wait()
+        raise ValueError("Driver unavailable")
+
+    monkeypatch.setattr(engines, "install", install)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        client.headers["X-Menagerie-Token"] = (await client.get("/api/status")).json()[
+            "csrf_token"
+        ]
+
+        async def submit(recipe):
+            response = await client.post(
+                "/api/engines/install", json={"recipe_id": recipe}
+            )
+            assert response.status_code == 200
+            return response.json()
+
+        try:
+            first = await submit("first-cuda")
+            assert first["engine_recipe_id"] == "first-cuda"
+            assert (await submit("first-cuda"))["id"] == first["id"]
+            unrelated = await submit("first-cpu")
+            assert unrelated["id"] != first["id"]
+            releases["first-cuda"].set()
+            async with asyncio.timeout(2):
+                while store.get("job", first["id"])["state"] != "FAILED":
+                    await asyncio.sleep(0)
+            failed = store.get("job", first["id"])
+            assert failed["engine_recipe_id"] == "first-cuda"
+            assert failed["error"] == "Driver unavailable"
+            assert store.get("job", unrelated["id"])["state"] == "RUNNING"
+            retry = await submit("first-cuda")
+            assert retry["id"] != first["id"]
+            assert retry["engine_recipe_id"] == "first-cuda"
+        finally:
+            for event in releases.values():
+                event.set()
+            await asyncio.gather(*app.state.manager.tasks)
+            await app.state.manager.client.aclose()
+
+    assert [recipe_id for _, recipe_id in attempts].count("first-cuda") == 2
+    assert not store.list("runtime")
+    assert not store.list("artifact")

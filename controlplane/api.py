@@ -1009,10 +1009,24 @@ def create_app(
 
         body = await request.json()
         recipe = store.get("engine_recipe", body["recipe_id"])
+        # The receipt identifies the exact build, even after navigation or a
+        # lost response. A retry must not start a second active install.
+        active = next(
+            (
+                row
+                for row in store.list("job")
+                if row.get("engine_recipe_id") == recipe["id"]
+                and row["state"] in {"QUEUED", "RUNNING", "STOPPING"}
+            ),
+            None,
+        )
+        if active:
+            return active
         return jobs.submit(
             f"Install {recipe.get('source_name') or recipe['engine']} {recipe['version']}",
             lambda ident: install(jobs, ident, recipe["id"]),
             operation="engine-install",
+            engine_recipe_id=recipe["id"],
         )
 
     @app.get("/api/models/{ident}/engine-recommendation")

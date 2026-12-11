@@ -494,6 +494,7 @@ export type SourceBuildPlan = {
 };
 export type Job = {
   operation?: string;
+  engine_recipe_id?: string;
   deployment_id?: string;
   model_id?: string;
   repo?: string;

@@ -643,6 +643,7 @@ export const operationEvent: d.Decoder<T.OperationEvent> = (value, path) => {
 };
 export const job = d.object<T.Job>({
   operation: opt(d.string),
+  engine_recipe_id: opt(d.string),
   deployment_id: opt(d.string),
   model_id: opt(d.string),
   repo: opt(d.string),
