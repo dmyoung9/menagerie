@@ -20,6 +20,7 @@ from .app_update_install import (
     _lock,
     _owner_only,
     _pointer,
+    _safe_update_path,
     _stage_root,
     _swap,
     managed_prefix,
@@ -31,6 +32,10 @@ BOOT_CHECK = "MENAGERIE_UPDATE_BOOT_CHECK"
 
 
 def identity(state):
+    if os.name == "nt":
+        from .windows_update import identity as windows_identity
+
+        return windows_identity(state)
     if not _owner_only(state, directory=True) or not _owner_only(state / REGISTRY):
         raise UpdateError("The registry does not belong to this managed installation.")
     return [
@@ -45,21 +50,26 @@ def status_path(state):
 
 def record(state, status, version, message=None):
     directory = _stage_root(state)
-    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=directory, delete=False, encoding="utf-8"
+        ) as stream:
+            temporary = Path(stream.name)
             json.dump(dict(state=status, version=version, message=message), stream)
             stream.flush()
             os.fsync(stream.fileno())
-            temporary.replace(status_path(state))
-        finally:
+        # Windows does not allow replacement while this handle is open.
+        temporary.replace(status_path(state))
+    finally:
+        if temporary is not None:
             temporary.unlink(missing_ok=True)
 
 
 def result(state):
     path = status_path(state)
     try:
-        if _owner_only(path) and path.stat().st_size < 4096:
+        if _safe_update_path(path) and path.stat().st_size < 4096:
             return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass

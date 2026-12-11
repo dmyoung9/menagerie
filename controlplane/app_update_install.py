@@ -30,6 +30,7 @@ DOWNLOAD_HOSTS = {
     "objects.githubusercontent.com",
 }
 BUNDLE_LIMIT = 128 * 1024 * 1024
+WINDOWS_SETUP_LIMIT = 256 * 1024 * 1024
 INSTALL_RESERVE = 512 * 1024 * 1024
 MANIFEST = "SHA256SUMS"
 ATTESTATION = "SHA256SUMS.sigstore.json"
@@ -125,10 +126,16 @@ def managed_prefix():
     return prefix
 
 
+def _safe_update_path(path, *, directory=False):
+    if sys.platform == "win32":
+        return _windows_plain_path(path, directory=directory)
+    return _owner_only(path, directory=directory)
+
+
 def _stage_root(state):
     directory = state / "app-updates"
     directory.mkdir(mode=0o700, exist_ok=True)
-    if directory.is_symlink() or not _owner_only(directory, directory=True):
+    if not _safe_update_path(directory, directory=True):
         raise UpdateError("App update storage is not in a user-owned directory.")
     return directory
 
@@ -139,7 +146,7 @@ def _lock(path):
             path.touch(mode=0o600, exist_ok=False)
         except FileExistsError:
             pass
-    if not _owner_only(path):
+    if not _safe_update_path(path):
         raise UpdateError("The update lock is not owned by this installation.")
     return host.lock_file(path)
 
@@ -193,8 +200,31 @@ async def _download(client, url, target, max_bytes, progress=None, *, reserve=0)
     raise UpdateError("Release download exceeded its redirect limit.")
 
 
-def _verification_command(directory, version):
-    gh = shutil.which("gh")
+def _windows_verifier():
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        raise UpdateError("Windows updates require the installed Menagerie app.")
+    verifier = Path(sys.executable).parent / "gh.exe"
+    if not _windows_plain_path(verifier, directory=False):
+        raise UpdateError(
+            "Menagerie's installed release verifier is missing or invalid."
+        )
+    return str(verifier)
+
+
+def _windows_plain_path(path, *, directory):
+    """Reject junctions/reparse points, not just POSIX-style symlinks."""
+    try:
+        metadata = path.lstat()
+    except OSError:
+        return False
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    return kind(metadata.st_mode) and not (
+        getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _verification_command(directory, version, *, executable=None):
+    gh = executable if executable is not None else shutil.which("gh")
     if not gh:
         raise UpdateError("Install a current GitHub CLI to verify release provenance.")
     ref = "refs/tags/v" + version
@@ -221,6 +251,21 @@ def _verification_command(directory, version):
 
 def _verification_env(config):
     # Never forward repository credentials or GitHub/attestation CLI overrides.
+    if sys.platform == "win32":
+        root = os.environ.get("SystemRoot", r"C:\Windows")
+        return {
+            "SystemRoot": root,
+            "PATH": str(Path(root) / "System32"),
+            "USERPROFILE": str(config),
+            "HOME": str(config),
+            "APPDATA": str(config),
+            "LOCALAPPDATA": str(config),
+            "TEMP": str(config),
+            "TMP": str(config),
+            "GH_CONFIG_DIR": str(config),
+            "GH_PROMPT_DISABLED": "1",
+            "GH_NO_UPDATE_NOTIFIER": "1",
+        }
     return {
         "PATH": os.defpath + ":/usr/local/bin",
         "HOME": str(config),
@@ -232,11 +277,11 @@ def _verification_env(config):
     }
 
 
-def _verify_provenance(directory, version):
+def _verify_provenance(directory, version, *, executable=None):
     with tempfile.TemporaryDirectory(prefix=".verify-", dir=directory.parent) as config:
         try:
             result = subprocess.run(
-                _verification_command(directory, version),
+                _verification_command(directory, version, executable=executable),
                 env=_verification_env(config),
                 cwd=config,
                 stdin=subprocess.DEVNULL,
@@ -245,6 +290,11 @@ def _verify_provenance(directory, version):
                 text=True,
                 timeout=45,
                 check=False,
+                **(
+                    {"creationflags": subprocess.CREATE_NO_WINDOW}
+                    if sys.platform == "win32"
+                    else {}
+                ),
             )
         except (OSError, subprocess.SubprocessError):
             raise UpdateError(
@@ -294,8 +344,17 @@ async def _verify_provenance_async(directory, version):
         )
 
 
-def _manifest_digests(directory, version):
-    required = {_bundle(version), "install.sh"}
+def _asset_limits(version, install_method):
+    release_order(version)
+    if install_method == "managed-linux":
+        return {"install.sh": 1024 * 1024, _bundle(version): BUNDLE_LIMIT}
+    if install_method == "native-windows":
+        return {f"menagerie-{version}-windows-x64-setup.exe": WINDOWS_SETUP_LIMIT}
+    raise UpdateError("This installation has no supported update artifact.")
+
+
+def _manifest_digests(directory, version, *, install_method="managed-linux"):
+    required = _asset_limits(version, install_method).keys()
     accepted = {}
     for line in (directory / MANIFEST).read_text(encoding="ascii").splitlines():
         checksum, _, name = line.partition("  ")
@@ -306,7 +365,7 @@ def _manifest_digests(directory, version):
         accepted[name] = checksum
     if required != accepted.keys():
         raise UpdateError(
-            "The signed release checksum list lacks the Linux installer or bundle."
+            "The signed release checksum list lacks a required update file."
         )
     return accepted
 
@@ -335,6 +394,68 @@ def _staged(root, version):
                 "The staged release provenance files are missing or invalid."
             )
     return candidate
+
+
+async def _download_release(
+    directory, version, install_method, verifier=None, progress=None
+):
+    limits = _asset_limits(version, install_method)
+    if install_method == "native-windows" and verifier is None:
+        raise UpdateError("The installed Windows release verifier is unavailable.")
+    base = f"{DOWNLOAD_BASE}/v{version}"
+    async with httpx.AsyncClient(
+        timeout=20,
+        follow_redirects=False,
+        trust_env=False,
+        headers={"Accept-Encoding": "identity"},
+    ) as client:
+        for name, limit in ((MANIFEST, 64 * 1024), (ATTESTATION, 1024 * 1024)):
+            await _download(client, f"{base}/{name}", directory / name, limit)
+        if progress:
+            progress("verifying", None, None)
+        if verifier is None:
+            await _verify_provenance_async(directory, version)
+        else:
+            # The native Windows application can use a Selector event loop,
+            # which has no asyncio subprocess support.
+            await _finish_thread(
+                lambda: _verify_provenance(directory, version, executable=verifier)
+            )
+        checksums = _manifest_digests(directory, version, install_method=install_method)
+        if progress:
+            progress("downloading", None, None)
+        for name, limit in limits.items():
+            primary = name != "install.sh"
+            await _download(
+                client,
+                f"{base}/{name}",
+                directory / name,
+                limit,
+                (lambda count, total: progress("downloading", count, total))
+                if primary and progress
+                else None,
+                reserve=INSTALL_RESERVE if primary else 0,
+            )
+    if progress:
+        progress("verifying", None, None)
+    if install_method == "native-windows":
+        await _finish_thread(_verify_windows_files, directory, checksums, limits)
+    else:
+        await _finish_thread(_verify_files, directory, checksums)
+
+
+def _verify_windows_files(directory, checksums, limits):
+    for name, digest in checksums.items():
+        file = directory / name
+        if not _windows_plain_path(file, directory=False) or not (
+            0 < file.stat().st_size <= limits[name]
+        ):
+            raise UpdateError("The staged Windows installer is missing or invalid.")
+        with file.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise UpdateError(
+                    "A download does not match the signed release checksum."
+                )
 
 
 class UpdateInstaller:
@@ -370,17 +491,25 @@ class UpdateInstaller:
         return dict(self.data)
 
     async def start(self, version, *, approved_release, install_method):
-        if install_method != "managed-linux":
+        windows = install_method == "native-windows"
+        if not windows and install_method != "managed-linux":
             raise UpdateError(
                 "Use your platform's official installer or package manager."
             )
         if version != approved_release:
             raise UpdateError("Check for updates and review this version first.")
         require_upgrade(version)
-        managed_prefix()
+        verifier = None
+        if windows:
+            from .windows_update import installed_root, validate_state
+
+            validate_state(installed_root(), self.root)
+            verifier = _windows_verifier()
+        else:
+            managed_prefix()
         if self.task is not None and not self.task.done():
             raise UpdateError("An update is already being staged.")
-        if not shutil.which("gh"):
+        if not windows and not shutil.which("gh"):
             raise UpdateError(
                 "Install a current GitHub CLI to verify release provenance."
             )
@@ -396,7 +525,9 @@ class UpdateInstaller:
             bytes_total=None,
             message=None,
         )
-        self.task = asyncio.create_task(self._stage(root, version))
+        self.task = asyncio.create_task(
+            self._stage(root, version, install_method, verifier)
+        )
         self.task.add_done_callback(lambda _: lock.close())
         return self.snapshot()
 
@@ -414,58 +545,33 @@ class UpdateInstaller:
     async def close(self):
         await self.cancel()
 
-    def _progress(self, count, total):
-        self.data.update(bytes_received=count, bytes_total=total)
+    def _progress(self, state, count, total):
+        self.data["state"] = state
+        if count is not None:
+            self.data.update(bytes_received=count, bytes_total=total)
 
-    async def _stage(self, root, version):
+    async def _stage(self, root, version, install_method, verifier):
         try:
             async with asyncio.timeout(420):
                 with tempfile.TemporaryDirectory(prefix=".staging-", dir=root) as work:
                     directory = Path(work)
-                    base = f"{DOWNLOAD_BASE}/v{version}"
-                    async with httpx.AsyncClient(
-                        timeout=20,
-                        follow_redirects=False,
-                        trust_env=False,
-                        headers={"Accept-Encoding": "identity"},
-                    ) as client:
-                        for name, limit in (
-                            (MANIFEST, 64 * 1024),
-                            (ATTESTATION, 1024 * 1024),
-                        ):
-                            await _download(
-                                client, f"{base}/{name}", directory / name, limit
-                            )
-                        self.data["state"] = "verifying"
-                        await _verify_provenance_async(directory, version)
-                        checksums = _manifest_digests(directory, version)
-                        self.data["state"] = "downloading"
-                        await _download(
-                            client,
-                            f"{base}/install.sh",
-                            directory / "install.sh",
-                            1024 * 1024,
-                        )
-                        bundle = _bundle(version)
-                        await _download(
-                            client,
-                            f"{base}/{bundle}",
-                            directory / bundle,
-                            BUNDLE_LIMIT,
-                            self._progress,
-                            reserve=INSTALL_RESERVE,
-                        )
-                    self.data["state"] = "verifying"
-                    await _finish_thread(_verify_files, directory, checksums)
+                    await _download_release(
+                        directory,
+                        version,
+                        install_method,
+                        verifier=verifier,
+                        progress=self._progress,
+                    )
                     staged = root / version
                     if staged.exists() or staged.is_symlink():
-                        if not _owner_only(staged, directory=True):
+                        if not _safe_update_path(staged, directory=True):
                             raise UpdateError(
                                 "Existing staged update storage is invalid."
                             )
                         shutil.rmtree(staged)
                     directory.rename(staged)
-                    _write_ready(root, version)
+                    if install_method == "managed-linux":
+                        _write_ready(root, version)
             self.data.update(state="ready", message=None)
         except asyncio.CancelledError:
             self.data.update(
