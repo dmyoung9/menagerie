@@ -27,7 +27,7 @@ LicenseFile=..\..\LICENSE
 SetupLogging=yes
 
 [Tasks]
-Name: "protocol"; Description: "Open Menagerie links from your browser and other apps"; Flags: unchecked
+Name: "protocol"; Description: "Open Menagerie links from your browser and other apps"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\menagerie"; ValueType: string; ValueData: "URL:Menagerie Protocol"; Tasks: protocol; Check: RegisterProtocol
@@ -186,6 +186,12 @@ begin
     if not WizardSilent() then
       MsgBox('Another app already handles Menagerie links. The existing handler was not changed. You can still paste a link in Menagerie.', mbInformation, MB_OK);
   end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and not WizardIsTaskSelected('protocol') and OwnsProtocol() then
+    RegDeleteKeyIncludingSubkeys(HKCU, ProtocolKey);
 end;
 
 function InitializeUninstall(): Boolean;

@@ -52,11 +52,11 @@ def open_link(uri, dashboard):
     return {"opened": True}
 
 
-def install(dashboard, command):
-    """Register only when explicitly requested on the receiving Linux desktop."""
+def install(dashboard, command, *, keep_existing=False):
+    """Register this desktop; an explicit remote dashboard remains user-selected."""
     if not sys.platform.startswith("linux"):
         raise ValueError("Automatic link registration is only supported on Linux.")
-    origin = dashboard_origin(dashboard)
+    origin = dashboard_origin(dashboard) if dashboard is not None else None
     executable = Path(os.path.abspath(command))
     if not executable.is_file() or not re.fullmatch(
         r"[A-Za-z0-9_./+ -]+", str(executable)
@@ -68,6 +68,8 @@ def install(dashboard, command):
         stdout=subprocess.PIPE,
         text=True,
     ).stdout.strip()
+    if current and keep_existing:
+        return {"registered": current == _ENTRY, "existing": True}
     if current and current != _ENTRY:
         raise RuntimeError(
             "Another app already handles Menagerie links in this desktop."
@@ -78,10 +80,11 @@ def install(dashboard, command):
     applications = data_home / "applications"
     applications.mkdir(parents=True, exist_ok=True)
     entry = applications / _ENTRY
+    args = f' --dashboard "{origin}"' if origin else ""
     contents = (
         "[Desktop Entry]\n"
         "Type=Application\nName=Open in Menagerie\n"
-        f'Exec="{executable}" open-link --dashboard "{origin}" -- %u\n'
+        f'Exec="{executable}" open-link{args} -- %u\n'
         f"MimeType={_SCHEME};\nNoDisplay=true\nTerminal=false\n"
     )
     # Atomic replacement also avoids following any pre-existing entry symlink.

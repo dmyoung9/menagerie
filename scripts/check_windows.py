@@ -130,7 +130,7 @@ def check(installer, worker, baseline=None):
                     )
             return result
 
-        def install(path, *, register_protocol=False):
+        def install(path, *, register_protocol=None):
             execute(
                 [
                     path,
@@ -139,7 +139,15 @@ def check(installer, worker, baseline=None):
                     "/NORESTART",
                     "/SP-",
                     f"/DIR={app}",
-                    *(["/TASKS=protocol"] if register_protocol else []),
+                    *(
+                        [
+                            "/MERGETASKS=protocol"
+                            if register_protocol
+                            else "/MERGETASKS=!protocol"
+                        ]
+                        if register_protocol is not None
+                        else []
+                    ),
                 ]
             )
             assert (app / "Menagerie.exe").is_file()
@@ -183,7 +191,9 @@ def check(installer, worker, baseline=None):
         installed = False
         try:
             install(baseline or installer)
-            assert protocol_registration() is None, "Link registration must be opt-in"
+            registered_command = f'"{app / "Menagerie.exe"}" open-link -- "%1"'
+            if baseline is None:
+                assert protocol_registration() == registered_command
             old_build = (app / "build.json").read_bytes()
             installed = True
             assert (
@@ -349,7 +359,6 @@ def check(installer, worker, baseline=None):
             assert any(d["id"] == ident for d in request("/api/status")["deployments"])
             # Upgrade while running, then reopen with the same saved registry.
             install(installer, register_protocol=True)
-            registered_command = f'"{app / "Menagerie.exe"}" open-link -- "%1"'
             assert protocol_registration() == registered_command
             if baseline:
                 assert (app / "build.json").read_bytes() != old_build, (
@@ -363,8 +372,12 @@ def check(installer, worker, baseline=None):
             ):
                 execute([app / "Menagerie.exe", "--no-browser", "open-link", "--", uri])
                 assert request("/api/status")["instance_id"] == linked_instance
-            # Installer-managed upgrades preserve the user’s selected task.
+            # Turning off the task removes our association; upgrades remember it.
+            install(installer, register_protocol=False)
+            assert protocol_registration() is None
             install(installer)
+            assert protocol_registration() is None
+            install(installer, register_protocol=True)
             assert protocol_registration() == registered_command
             execute(launch())
             assert any(d["id"] == ident for d in request("/api/status")["deployments"])
