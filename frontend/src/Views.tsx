@@ -1,3 +1,4 @@
+import { CodeBlock } from '@/components/ui/code-block';
 import { AppUpdates } from './AppUpdates';
 import { AppUpdateInstall } from './AppUpdateInstall';
 import type { RepositoryWeightFitOptions } from './variant-fit';
@@ -573,9 +574,12 @@ export function DeploymentDetail({
                 {error}
               </p>
             )}
-            <pre className="logs" tabIndex={0}>
-              {logs || 'Loading logs…'}
-            </pre>
+            <CodeBlock
+              title="Deployment logs"
+              text={logs}
+              copyLabel="Copy deployment logs"
+              placeholder="Loading logs…"
+            />
           </CardContent>
         </Card>
       )}

@@ -504,19 +504,6 @@ meter::-moz-meter-bar {
   overflow-wrap: anywhere;
   flex: 1;
 }
-.code-block {
-  position: relative;
-}
-.code-block > [data-slot='button'] {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-}
-.code-block pre {
-  padding-top: 54px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .comparison-section + .comparison-section {
   border-top: 1px solid var(--border);
   padding-top: 16px;

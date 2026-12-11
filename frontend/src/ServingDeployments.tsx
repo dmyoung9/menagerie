@@ -1,3 +1,4 @@
+import { CodeBlock } from '@/components/ui/code-block';
 import {
   clientModelId,
   deploymentPresentation,
@@ -1244,7 +1245,13 @@ export function MultiDeploymentDetail({
                 ))}
               </NativeSelect>
             </Field>
-            <pre tabIndex={0}>{logs || 'Loading logs…'}</pre>
+            <CodeBlock
+              className="mt-3"
+              title="Deployment logs"
+              text={logs}
+              copyLabel="Copy deployment logs"
+              placeholder="Loading logs…"
+            />
           </CardContent>
         </Card>
       )}
