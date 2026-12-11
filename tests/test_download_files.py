@@ -833,6 +833,15 @@ async def test_batch_records_manifest_paths_in_live_jobs_and_completed_events(
     async def register(self, *args, **kwargs):
         return []
 
+    # These tiny transfer fixtures exercise progress, not the real disk
+    # reserve; the checkout running CI can itself be low on disk.
+    monkeypatch.setattr(
+        Jobs,
+        "_download_destination",
+        lambda self, destination, required: destination.mkdir(
+            parents=True, exist_ok=True
+        ),
+    )
     monkeypatch.setattr(Jobs, "transfer", transfer)
     monkeypatch.setattr(Jobs, "_register_downloaded_models", register)
 
