@@ -392,7 +392,7 @@ function TimelineRow({
               </Badge>
             )}
             <time
-              className="whitespace-nowrap"
+              className="w-[4.5rem] shrink-0 whitespace-nowrap text-end"
               dateTime={new Date(entry.ts * 1000).toISOString()}
             >
               {shortTime.format(entry.ts * 1000)}

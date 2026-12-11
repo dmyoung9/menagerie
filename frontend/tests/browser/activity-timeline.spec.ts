@@ -35,7 +35,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
       repo: 'fixture/model',
       state: 'FAILED',
       error: 'Transfer interrupted',
-      created_at: ts - 100,
+      created_at: ts - 3 * 60 * 60,
     },
   ];
   await page.route('**/api/events/stream', async (route) => {
@@ -150,6 +150,13 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
     return x + width;
   };
   expect(await right(chip)).toBeLessThan((await headerTime.boundingBox())!.x);
+  const failedChip = failed.getByText('Needs attention', { exact: true });
+  expect(
+    Math.abs((await right(chip)) - (await right(failedChip))),
+  ).toBeLessThan(1);
+  expect((await failedTime.boundingBox())!.width).toBe(
+    (await headerTime.boundingBox())!.width,
+  );
   expect(
     Math.abs(
       (await right(headerTime)) - (await right(failed.locator('time').first())),
