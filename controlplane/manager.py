@@ -77,6 +77,7 @@ class Manager:
         self.decode_trends = throughput.DecodeTrends()
         self.live_feed = LiveFeed()
         self.draining = {}
+        self.member_unloading: set[str] = set()
         self.apply_holds = set()
         self.waiting = 0
         self.last_use = {}
@@ -802,8 +803,13 @@ class Manager:
         """Explicit residency request; router readiness alone is not completion."""
         if not self.store.get("deployment", ident)["enabled"]:
             raise Conflict("Make this model available before loading")
+        async with self.lock:
+            if ident in self.member_unloading:
+                raise Conflict("Model is unloading; retry after it finishes")
         await self.activate([ident], token=token)
         async with self.lock:
+            if ident in self.member_unloading:
+                raise Conflict("Model is unloading; retry after it finishes")
             unit = self.unit(ident)
             if unit["id"] in self.apply_holds or self.draining.get(unit["id"]):
                 raise Conflict("Runtime is changing; review again")
@@ -832,6 +838,98 @@ class Manager:
                 self.inflight[ident] = max(0, self.inflight.get(ident, 1) - 1)
                 self.live_feed.notify(ident, "activity")
                 self.request_changed.set()
+
+    async def unload_model(self, ident, progress=None):
+        """Evict one model through the router; keep the runtime and catalog."""
+        async with self.lock:
+            unit = self.unit(ident)
+            if not unit.get("engine_pool"):
+                raise Conflict(
+                    "This engine cannot unload models separately from its runtime"
+                )
+            key = unit["id"]
+            if (
+                ident in self.member_unloading
+                or key in self.apply_holds
+                or self.draining.get(key)
+                or self.stopping
+            ):
+                raise Conflict("The model or its runtime is already changing")
+            d = self.store.get("deployment", ident)
+            if d["state"] != "READY":
+                raise Conflict("Start the runtime before unloading a model")
+            self.member_unloading.add(ident)
+            self.live_feed.notify(ident, "activity")
+        try:
+            async with asyncio.timeout(unit["queue_timeout"]):
+                while True:
+                    async with self.lock:
+                        current = self.store.get("deployment", ident)
+                        if (
+                            current["state"] != "READY"
+                            or current.get("session_id") != d.get("session_id")
+                            or self.unit(ident)["id"] != key
+                            or self.stopping
+                            or key in self.apply_holds
+                            or self.draining.get(key)
+                        ):
+                            raise Conflict(
+                                "The runtime changed before unloading the model"
+                            )
+                        if not self.inflight.get(ident):
+                            # Reserve an operation slot so an idle-only runtime
+                            # stop or configuration change cannot race eviction.
+                            self.inflight[ident] = 1
+                            break
+                        self.request_changed.clear()
+                    if progress:
+                        progress("Waiting for this model's active requests")
+                    await self.wait_for_requests()
+                try:
+                    if progress:
+                        progress("Unloading model weights")
+                    member = current | {
+                        "alias": self._applied_alias(current) or current["alias"]
+                    }
+                    if await self._model_unloaded(member):
+                        return {"model_id": ident, "residency": "unloaded"}
+                    try:
+                        response = await self.client.post(
+                            f"http://127.0.0.1:{unit['port']}/models/unload",
+                            json={"model": member["alias"]},
+                            timeout=unit["queue_timeout"],
+                        )
+                        response.raise_for_status()
+                    except httpx.HTTPError as exc:
+                        raise Conflict(
+                            "The engine could not unload this model. The runtime was not stopped."
+                        ) from exc
+                    while not await self._model_unloaded(member):
+                        observed = self.store.get("deployment", ident)
+                        if observed["state"] != "READY" or observed.get(
+                            "session_id"
+                        ) != d.get("session_id"):
+                            raise Conflict(
+                                "The runtime changed while unloading the model"
+                            )
+                        await asyncio.sleep(0.25)
+                    return {"model_id": ident, "residency": "unloaded"}
+                finally:
+                    async with self.lock:
+                        self.inflight[ident] = max(0, self.inflight.get(ident, 1) - 1)
+        except TimeoutError as exc:
+            raise Conflict("Timed out waiting for this model to unload") from exc
+        finally:
+            async with self.lock:
+                self.member_unloading.discard(ident)
+                self.live_feed.notify(ident, "activity")
+                self.request_changed.set()
+
+    async def _model_unloaded(self, member):
+        if not await self.ready(member):
+            return False
+        facts = adapters.runtime_protocol.observation(self.store, member) or {}
+        return facts.get("residency") == "unloaded"
 
     async def _activate_locked(
         self, ids, override=False, authorized_stops=None, token=None
@@ -1605,6 +1703,10 @@ class Manager:
                         d = self.store.get("deployment", d["id"])
                         if not d["enabled"] or d["alias"] != alias:
                             raise KeyError("Unknown or disabled model alias")
+                        if d["id"] in self.member_unloading:
+                            raise Conflict(
+                                "Model is unloading; retry after it finishes"
+                            )
                         held = unit["id"] in self.apply_holds
                         if held:
                             self.request_changed.clear()

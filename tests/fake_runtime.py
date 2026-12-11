@@ -105,6 +105,9 @@ class Handler(BaseHTTPRequestHandler):
         if args.models_preset:
             if body.get("model") not in models:
                 return self.send({"error": "unknown model"}, 404)
+            if self.path == "/models/unload":
+                loaded.discard(body["model"])
+                return self.send({"success": True})
             loaded.add(body["model"])
         if self.path == "/models/load":
             return self.send({"success": True})

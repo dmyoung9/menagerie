@@ -95,6 +95,51 @@ async def test_process_pool_addition_review_apply_and_selected_load(tmp_path):
             assert {
                 r["id"] for r in (await client.get("/v1/models")).json()["data"]
             } == {"alpha", "beta"}
+            pool_rows = [store.get("deployment", row["id"]) for row in (first, second)]
+            plan = manager.plan([first["id"]])
+            await manager.load_model(first["id"], plan["plan_token"])
+            assert (await manager.ready(pool_rows[1])) is True
+            assert manager.unit(key)["engine_pool"]
+            async with manager.lock:
+                active = manager.reserve_request(pool_rows[0])
+            unload = await client.post(
+                f"/api/deployments/{first['id']}/unload-model", json={}
+            )
+            assert unload.status_code == 200, unload.text
+            async with asyncio.timeout(10):
+                while first["id"] not in manager.member_unloading:
+                    await asyncio.sleep(0.02)
+            with pytest.raises(Conflict, match="Model is unloading"):
+                await manager.acquire("alpha")
+            neighbor = await manager.acquire("beta")
+            assert neighbor["id"] == second["id"]
+            manager.release(active)
+            async with asyncio.timeout(10):
+                while (unload_job := store.get("job", unload.json()["id"]))[
+                    "state"
+                ] in {"QUEUED", "RUNNING"}:
+                    await asyncio.sleep(0.02)
+            assert unload_job["state"] == "SUCCEEDED", unload_job.get("error")
+            assert unload_job["result"]["residency"] == "unloaded"
+            assert manager.inflight[second["id"]] == 1
+            manager.release(neighbor)
+            assert await manager.ready(pool_rows[1])
+            facts = [
+                store.get("runtime_observation", row["id"])["facts"]
+                for row in pool_rows
+            ]
+            assert [f["residency"] for f in facts] == ["unloaded", "resident"]
+            for prior in pool_rows:
+                now = store.get("deployment", prior["id"])
+                assert (
+                    now["state"],
+                    now["pid"],
+                    now["session_id"],
+                    now["enabled"],
+                ) == ("READY", prior["pid"], prior["session_id"], True)
+            assert {
+                r["id"] for r in (await client.get("/v1/models")).json()["data"]
+            } == {"alpha", "beta"}
             assert store.list("request") == []
             for row in (first, second):
                 live = store.get("deployment", row["id"])

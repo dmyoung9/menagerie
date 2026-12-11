@@ -691,6 +691,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             stops: [],
             plan_token: 'review-token',
           });
+        if (path.endsWith('/unload-model')) return send({ state: 'QUEUED' });
         if (path.endsWith('/load-model')) {
           const job = {
             id: `job-${++fixture.jobCounter}`,

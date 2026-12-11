@@ -770,6 +770,14 @@ export default function App() {
             : kind,
         row,
       }),
+    unloadModel: (row: import('./types').Deployment) =>
+      void api(`/api/deployments/${row.id}/unload-model`, {}).then(
+        () => {
+          setNotice('Model unload queued');
+          void refreshSlices(['status', 'jobs']);
+        },
+        (error: unknown) => setNotice(message(error)),
+      ),
     enable: (row: import('./types').LaunchTarget, enabled: boolean) =>
       open({ type: 'enable', row, enabled }),
   };

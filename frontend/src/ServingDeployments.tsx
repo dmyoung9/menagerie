@@ -415,6 +415,13 @@ export function ConfiguredModels({
                       </Button>
                     ) : null}
                     <Menu label={'Actions for ' + model.name}>
+                      {display.canUnloadModel && (
+                        <DropdownMenuItem
+                          onClick={() => actions.unloadModel(model)}
+                        >
+                          Unload model
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem
                         render={
                           <a href={`#/deployments/${model.id}/configuration`} />
