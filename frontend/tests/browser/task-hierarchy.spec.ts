@@ -129,6 +129,12 @@ test('a loaded runtime is not interrupted or silently duplicated', async ({
     false,
   );
   await dialog.getByRole('button', { name: 'Use a separate runtime' }).click();
+  await expect(dialog.getByLabel('Engine', { exact: true })).toHaveValue(
+    'engine',
+  );
+  await expect(
+    dialog.getByRole('button', { name: 'Install another engine' }),
+  ).toBeEnabled();
   await dialog
     .getByRole('button', {
       name: 'Deploy model',
@@ -144,6 +150,56 @@ test('a loaded runtime is not interrupted or silently duplicated', async ({
     fixture.writes.some(
       (w) => w.path.includes('/stop') || w.path.includes('/start'),
     ),
+  ).toBe(false);
+});
+
+test('engine install and selection stay in the model deployment flow', async ({
+  page,
+  fixture,
+}) => {
+  fixture.sets[0].state = 'READY';
+  const alternate = {
+    ...fixture.registry.runtimes[0],
+    id: 'alternate',
+    name: 'Alternate llama.cpp build',
+  };
+  await page.goto('/#/deployments');
+  await page
+    .locator('.page-head')
+    .getByRole('button', { name: 'Deploy model' })
+    .click();
+  const dialog = page.getByRole('dialog', {
+    name: 'Deploy model',
+    exact: true,
+  });
+  await dialog.getByLabel('Deployment name').fill('Separate engine deployment');
+  await dialog.getByRole('button', { name: 'Use a separate runtime' }).click();
+  await dialog.getByRole('button', { name: 'Install another engine' }).click();
+  await expect(page).toHaveURL(/#\/settings\/engines$/);
+  // Emulate a compatible engine appearing, without installing anything.
+  fixture.registry.runtimes.push(alternate);
+  await page.getByRole('button', { name: 'Return to deployment' }).click();
+  await expect(dialog.getByLabel('Deployment name')).toHaveValue(
+    'Separate engine deployment',
+  );
+  const engine = dialog.getByLabel('Engine', { exact: true });
+  await expect(engine).toHaveValue('');
+  const deploy = dialog.getByRole('button', {
+    name: 'Deploy model',
+    exact: true,
+  });
+  await expect(deploy).toBeDisabled();
+  await engine.selectOption('alternate');
+  await expect(deploy).toBeEnabled();
+  await deploy.click();
+  expect(
+    fixture.writes.find((w) => w.path === '/api/model-setups')?.body,
+  ).toMatchObject({
+    runtime_id: 'alternate',
+    pool: { runtime_id: 'alternate' },
+  });
+  expect(
+    fixture.writes.some((w) => /\/(start|stop|unload)$/.test(w.path)),
   ).toBe(false);
 });
 
