@@ -115,7 +115,7 @@ export function EngineCatalog({
                       {failed && (
                         <p role="status" className="break-words text-sm">
                           Installation failed.{' '}
-                          {attempt.error || 'See Activity for details.'}
+                          {attempt.error || 'See Events for details.'}
                         </p>
                       )}
                     </div>
@@ -129,8 +129,8 @@ export function EngineCatalog({
                         ? 'Installed'
                         : active
                           ? attempt.state === 'QUEUED'
-                            ? 'Queued — see Activity'
-                            : 'Installing — see Activity'
+                            ? 'Queued — see Events'
+                            : 'Installing — see Events'
                           : failed
                             ? 'Retry install'
                             : 'Install'}
