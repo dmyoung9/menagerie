@@ -11,6 +11,7 @@ import pytest
 from controlplane import launcher
 from controlplane.api import create_app
 from controlplane.host import lock_file
+from controlplane.update_supervisor import record, result
 
 
 def free_port():
@@ -109,3 +110,15 @@ async def test_shutdown_requires_token_origin_and_loopback(tmp_path):
             await client.post("/api/daemon/shutdown", headers=headers, json={})
         ).status_code == 403
     await app.state.manager.client.aclose()
+
+
+def test_update_status_is_persisted_and_replaced(tmp_path):
+    # This runs against the real filesystem on the Windows CI runner.
+    record(tmp_path, "restarting", "4.0.0")
+    assert result(tmp_path)["state"] == "restarting"
+    record(tmp_path, "complete", "4.0.0")
+    assert result(tmp_path) == {
+        "state": "complete",
+        "version": "4.0.0",
+        "message": None,
+    }
