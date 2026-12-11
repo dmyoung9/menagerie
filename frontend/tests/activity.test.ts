@@ -367,6 +367,8 @@ test('named removal records describe the action and distinguish a pool from its 
     [],
   );
   assert.equal(pool.title, 'Removed runtime pool · Example runtime pool');
+  assert.equal(pool.action, 'Removed runtime pool');
+  assert.equal(pool.subject, 'Example runtime pool');
   assert.equal(pool.detail, 'The installed engine and model files were kept.');
   assert.equal(deployment.title, 'Removed deployment · Example deployment');
   assert.equal(deployment.detail, 'From Example shared pool');

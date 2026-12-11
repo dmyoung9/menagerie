@@ -11,6 +11,8 @@ export type ActivityEntry = {
   id: string;
   ts: number;
   title: string;
+  action?: string;
+  subject?: string;
   state: string;
   steps: OperationEvent[];
   links: { label: string; href: string }[];
@@ -116,8 +118,11 @@ export function activityEntries(
     let title: string;
     let state = text(data.to) || text(data.state) || 'Recorded';
     let detail = text(data.reason) || text(data.error);
-    const named = (action: string, name: string) =>
-      name ? `${action} · ${name}` : action;
+    let presentation: Pick<ActivityEntry, 'action' | 'subject'> = {};
+    const named = (action: string, subject: string) => {
+      if (subject) presentation = { action, subject };
+      return subject ? `${action} · ${subject}` : action;
+    };
     if (e.kind === 'state') {
       const action =
         data.to === 'STOPPING' || data.to === 'STOPPED' ? 'Unload' : 'Load';
@@ -157,11 +162,14 @@ export function activityEntries(
       title = `Restore ${d?.name || text(data.name) || '—'}`;
       state = 'Errored';
     } else if (e.kind === 'deployment_configuration')
-      title = `Save configuration · ${d?.name || text(data.name) || '—'}`;
+      title = named('Save configuration', d?.name || text(data.name));
     else if (e.kind === 'deployment_separated')
-      title = `Separate models · ${text(data.name) || '—'}`;
+      title = named('Separate models', text(data.name));
     else if (e.kind === 'deployment')
-      title = `${data.enabled ? 'Enable' : 'Disable'} ${d?.name || text(data.name) || text(data.alias) || '—'}`;
+      title = named(
+        data.enabled ? 'Enable deployment' : 'Disable deployment',
+        d?.name || text(data.name) || text(data.alias),
+      );
     else if (e.kind === 'deployment_removed') {
       title = named('Removed deployment', text(data.name) || d?.name || '');
       const pool = text(data.pool);
@@ -197,7 +205,11 @@ export function activityEntries(
       prior.steps.push(e);
       prior.ts = e.ts;
       prior.state = state;
-      if (e.kind === 'job') prior.title = title;
+      if (e.kind === 'job') {
+        prior.title = title;
+        prior.action = undefined;
+        prior.subject = undefined;
+      }
       if (detail) prior.detail = detail;
       for (const link of links)
         if (!prior.links.some((l) => l.href === link.href))
@@ -207,6 +219,7 @@ export function activityEntries(
         id,
         ts: e.ts,
         title,
+        ...presentation,
         state,
         detail,
         steps: [e],

@@ -390,8 +390,19 @@ function TimelineRow({
         }
       >
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 sm:gap-x-3">
-          <h3 className="min-w-0 font-heading text-sm font-semibold [overflow-wrap:anywhere] sm:text-base">
-            {entry.title}
+          <h3
+            aria-label={entry.subject ? entry.title : undefined}
+            className="min-w-0 font-heading text-sm font-semibold [overflow-wrap:anywhere] sm:text-base"
+          >
+            {entry.action ?? entry.title}
+            {entry.subject && (
+              <span
+                data-event-subject
+                className="mt-0.5 block font-sans text-xs font-normal text-muted-foreground sm:text-sm"
+              >
+                {entry.subject}
+              </span>
+            )}
           </h3>
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
             {summary && (
@@ -430,13 +441,9 @@ function TimelineRow({
         )}
         {observed.length > 0 && (
           <div className="mt-2 border-t pt-2">
-            <p className="font-medium text-muted-foreground">
-              Operation history · {observed.length}{' '}
-              {observed.length === 1 ? 'step' : 'steps'}
-            </p>
             <ol
               aria-label="Observed steps"
-              className="mt-2 space-y-1.5 text-muted-foreground"
+              className="space-y-1.5 text-muted-foreground"
             >
               {observed.map((step, index) => {
                 const state = step.data?.to;

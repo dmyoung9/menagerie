@@ -113,6 +113,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   const steps = timeline.getByRole('list', { name: 'Observed steps' });
   await expect(steps).toBeVisible();
   await expect(steps.locator('xpath=ancestor::details')).toHaveCount(0);
+  await expect(timeline.getByText(/Operation history/)).toHaveCount(0);
   await expect(steps.getByRole('listitem')).toHaveCount(2);
   await expect(steps.getByText('Ready', { exact: true })).toBeVisible();
   const [starting, ready] = await steps.getByRole('listitem').all();
