@@ -152,6 +152,7 @@ export type Artifact = {
   format: string;
   repo?: string | null;
   source_revision?: string | null;
+  upstream_ref?: string | null;
   source?: string;
   architecture?: string | null;
   size_bytes?: number;

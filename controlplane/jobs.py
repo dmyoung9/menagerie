@@ -844,7 +844,15 @@ class Jobs:
         return None
 
     async def download(
-        self, ident, repo, revision, filename, projector=None, *, draft=None
+        self,
+        ident,
+        repo,
+        revision,
+        filename,
+        projector=None,
+        *,
+        draft=None,
+        upstream_ref=None,
     ):
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError("Select a resolved 40-character model revision")
@@ -894,6 +902,8 @@ class Jobs:
                 )
 
         async def attach_companions(artifact):
+            if upstream_ref:
+                artifact["upstream_ref"] = upstream_ref
             if companion:
                 path = await fetch_gguf(companion, "Downloading multimodal projector")
                 self.progress(ident, "Verifying multimodal projector")
@@ -984,6 +994,9 @@ class Jobs:
                 source_revision=revision,
             )
             artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
+            artifact["metadata"]["repository_files"] = [file["name"] for file in files]
+            if upstream_ref:
+                artifact["upstream_ref"] = upstream_ref
             await self._persist_template_assets(
                 artifact, repo, revision, metadata, ident=ident
             )
@@ -1076,15 +1089,30 @@ class Jobs:
             repo=repo,
             source_revision=revision,
         )
+        artifact["metadata"]["repository_filename"] = file["name"]
         artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
         return await attach_companions(artifact)
 
     async def download_files(
-        self, ident, repo, revision, selected, bundle_map=None, *, verify_local=False
+        self,
+        ident,
+        repo,
+        revision,
+        selected,
+        bundle_map=None,
+        *,
+        verify_local=False,
+        upstream_ref=None,
     ):
         async with self.acquisition_lock:
             return await self._download_files(
-                ident, repo, revision, selected, bundle_map, verify_local=verify_local
+                ident,
+                repo,
+                revision,
+                selected,
+                bundle_map,
+                verify_local=verify_local,
+                upstream_ref=upstream_ref,
             )
 
     @staticmethod
@@ -1110,7 +1138,15 @@ class Jobs:
             raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
 
     async def _download_files(
-        self, ident, repo, revision, selected, bundle_map=None, *, verify_local=False
+        self,
+        ident,
+        repo,
+        revision,
+        selected,
+        bundle_map=None,
+        *,
+        verify_local=False,
+        upstream_ref=None,
     ):
         """Download selected files and register complete model groups.
         Partial success: one file failing never
@@ -1236,6 +1272,8 @@ class Jobs:
                 results["files"].append(
                     {"name": name, "status": "failed", "error": error}
                 )
+        if upstream_ref:
+            metadata = metadata | {"upstream_ref": upstream_ref}
         selected_manifest = {
             "groups": [g for g in manifest["groups"] if g["id"] in selected]
         }
@@ -1364,6 +1402,8 @@ class Jobs:
             (a for a in self.store.list("artifact") if a["id"] == artifact["id"]), None
         )
         if existing is None:
+            if ref := (metadata or {}).get("upstream_ref"):
+                artifact["upstream_ref"] = ref
             artifact["metadata"]["discovery"] = (metadata or {}).get("capabilities", {})
             # Cached/embedded templates only; registration adds no transfers.
             templates.ensure_defaults(artifact)

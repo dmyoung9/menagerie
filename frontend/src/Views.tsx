@@ -3,6 +3,11 @@ import { AppUpdates } from './AppUpdates';
 import { AppUpdateInstall } from './AppUpdateInstall';
 import type { RepositoryWeightFitOptions } from './variant-fit';
 import { InstalledFileInventory } from '@/components/installed-file-inventory';
+import {
+  InstalledModelUpdateResults,
+  InstalledModelUpdateReview,
+} from './InstalledModelUpdates';
+import { useInstalledModelUpdates } from '@/hooks/use-installed-model-updates';
 import { ModelRemoval } from './ModelRemoval';
 import { ModelStorageActions } from './ModelStorageActions';
 import { StoragePage } from './StoragePage';
@@ -621,6 +626,10 @@ export function ModelLibrary({
   const [format, setFormat] = useState(''),
     [capability, setCapability] = useState('');
   const selected = selectedId || '';
+  const modelUpdates = useInstalledModelUpdates();
+  const upstreamModels = (data.models || []).filter(
+    (model) => model.source === 'huggingface',
+  );
   const selectVariant = (id: string) => go('models/installed/' + id);
   const [modelSection, setModelSection] = useState('Overview');
   const { confirm, confirmation } = useConfirmation();
@@ -806,6 +815,7 @@ export function ModelLibrary({
   return (
     <>
       {confirmation}
+      <InstalledModelUpdateReview updates={modelUpdates} />
       {!current && !selected && (
         <>
           <div className="toolbar">
@@ -839,7 +849,24 @@ export function ModelLibrary({
                 <NativeSelectOption key={c}>{c}</NativeSelectOption>
               ))}
             </NativeSelect>
+            {upstreamModels.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={modelUpdates.busy}
+                onClick={() => void modelUpdates.check(upstreamModels)}
+              >
+                {modelUpdates.busy
+                  ? 'Checking for updates…'
+                  : 'Check for updates'}
+              </Button>
+            )}
           </div>
+          <InstalledModelUpdateResults
+            models={upstreamModels}
+            updates={modelUpdates}
+            showName
+          />
           <div className="catalog-grid">
             {[...groups].map(([key, models]) => {
               const m = models[0];
@@ -1013,6 +1040,18 @@ export function ModelLibrary({
                     Explore repository
                   </Button>
                 )}
+                {current.source === 'huggingface' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={modelUpdates.busy}
+                    onClick={() => void modelUpdates.check([current])}
+                  >
+                    {modelUpdates.busy
+                      ? 'Checking for updates…'
+                      : 'Check for updates'}
+                  </Button>
+                )}
                 {current.storage_missing?.length ? (
                   <Badge variant="secondary">Download required</Badge>
                 ) : (
@@ -1022,6 +1061,10 @@ export function ModelLibrary({
                 )}
               </>
             }
+          />
+          <InstalledModelUpdateResults
+            models={[current]}
+            updates={modelUpdates}
           />
           {!!current.storage_missing?.length && (
             <div className="mb-4">

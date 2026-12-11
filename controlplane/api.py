@@ -41,6 +41,7 @@ from . import (
     model_removal,
     model_setup,
     model_storage,
+    model_updates,
     native_picker,
     pool_edit,
     runtime_protocol,
@@ -3014,6 +3015,24 @@ def create_app(
             q, sort=sort, file_format=format, offset=offset, limit=limit
         )
 
+    @app.get("/api/models/{ident}/upstream-update")
+    async def check_model_update(
+        ident: str, response: Response, compare_main: bool = False
+    ):
+        response.headers["Cache-Control"] = "no-store"
+
+        def compare():
+            artifact = store.get("artifact", ident)
+            acquired = store.list("downloaded_file")
+            return model_updates.check(
+                artifact,
+                acquired,
+                compare_main=compare_main,
+                deployments=store.list("deployment"),
+            )
+
+        return await asyncio.to_thread(compare)
+
     @app.post("/api/models/{ident}/inspect")
     async def inspect_model(ident: str):
         artifact = store.get("artifact", ident)
@@ -3093,7 +3112,11 @@ def create_app(
                 selection["source_revision"],
                 filename,
                 selection.get("projector"),
-                **({"draft": selection["draft"]} if selection.get("draft") else {}),
+                **{
+                    key: selection[key]
+                    for key in ("draft", "upstream_ref")
+                    if selection.get(key)
+                },
             ),
             operation="download",
             repo=repo,
@@ -3105,6 +3128,8 @@ def create_app(
     @app.post("/api/downloads")
     async def download(body: ModelDownload):
         selection = {"source_revision": body.revision}
+        if ref := model_updates.branch(body.upstream_ref):
+            selection["upstream_ref"] = ref
         if body.projector:
             selection["projector"] = body.projector
         if body.draft:
@@ -3171,6 +3196,7 @@ def create_app(
                 400,
                 "revision must be the resolved 40-character sha from /api/downloads/manifest",
             )
+        upstream_ref = model_updates.branch(body.get("upstream_ref"))
         return await jobs.submit_download(
             "Download files from " + body["repo"],
             lambda job: jobs.download_files(
@@ -3180,6 +3206,7 @@ def create_app(
                 selected,
                 bundle_map=body.get("bundle_map"),
                 verify_local=body.get("verify_local") is True,
+                **({"upstream_ref": upstream_ref} if upstream_ref else {}),
             ),
             operation="download_files",
             repo=body["repo"],

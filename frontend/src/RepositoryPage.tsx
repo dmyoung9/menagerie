@@ -524,6 +524,9 @@ export function RepositoryPage({
       repo,
       revision: resolvedRevision,
       selected: ids,
+      ...(!requestedRevision || requestedRevision === 'main'
+        ? { upstream_ref: 'main' }
+        : {}),
     })
       .then(() => {
         onJobFinished?.(repo);
@@ -539,6 +542,9 @@ export function RepositoryPage({
       repo,
       revision: resolvedRevision,
       selected: retryIds,
+      ...(!requestedRevision || requestedRevision === 'main'
+        ? { upstream_ref: 'main' }
+        : {}),
     })
       .then(() => {
         onJobFinished?.(repo);

@@ -221,6 +221,7 @@ export const artifact = d.object<T.Artifact>({
   format: d.string,
   repo: maybeString,
   source_revision: maybeString,
+  upstream_ref: maybeString,
   source: opt(d.string),
   architecture: maybeString,
   size_bytes: opt(d.number),

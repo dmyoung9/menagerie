@@ -209,6 +209,11 @@ export function VariantDialog({
         repo: name,
         revision: data.revision,
         filename: selected.id,
+        ...(revision === 'main' ||
+        (refs.some((ref) => ref.name === revision && ref.kind === 'branch') &&
+          !refs.some((ref) => ref.name === revision && ref.kind === 'tag'))
+          ? { upstream_ref: revision }
+          : {}),
         ...(selectedProjector ? { projector: selectedProjector.name } : {}),
         ...(selectedDraft ? { draft: selectedDraft.name } : {}),
       });
