@@ -7,6 +7,9 @@ import {
   Cpu,
   Download,
   FileText,
+  FileBox,
+  FileImage,
+  File,
   Info,
   Ellipsis,
   MessageSquare,
@@ -785,30 +788,57 @@ function DownloadFiles({ entry }: { entry: ActivityEntry }) {
     );
   }
 
-  function fileList(selection: typeof files) {
+  function fileList(selection: typeof files, label: string) {
     return (
-      <ul
-        aria-label="Files in this download"
-        className="space-y-0.5 text-muted-foreground"
-      >
-        {selection.map(({ name, label }) => (
-          <li key={name} className="min-w-0 [overflow-wrap:anywhere]">
-            {label ? `${label}: ` : ''}
-            {name}
-          </li>
-        ))}
+      <ul aria-label={label} className="divide-y divide-border/60">
+        {selection.map(({ name, label }) => {
+          const FileIcon =
+            label === 'Multimodal projector'
+              ? FileImage
+              : label === 'Model weights'
+                ? FileBox
+                : File;
+          return (
+            <li
+              key={name}
+              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 px-2.5 py-1.5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center"
+            >
+              <FileIcon
+                aria-hidden="true"
+                className="mt-0.5 size-3.5 text-muted-foreground sm:mt-0"
+              />
+              <span className="min-w-0 font-mono text-xs font-medium text-card-foreground [overflow-wrap:anywhere]">
+                {name}
+              </span>
+              {label && (
+                <Badge
+                  variant="outline"
+                  className="col-start-2 mt-1 w-fit text-[0.625rem] text-muted-foreground sm:col-start-3 sm:mt-0"
+                >
+                  {label}
+                </Badge>
+              )}
+            </li>
+          );
+        })}
       </ul>
     );
   }
   return (
-    <div className="mt-1">
-      {fileList(files.slice(0, 3))}
+    <div className="my-2 max-w-2xl overflow-hidden rounded-md border border-border/60 bg-muted/15">
+      <div className="flex justify-between gap-2 border-b border-border/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+        <span className="font-medium">Files</span>
+        <span className="tabular-nums">{files.length}</span>
+      </div>
+      {fileList(files.slice(0, 3), 'Files in this download')}
       {files.length > 3 && (
-        <details className="mt-1 text-muted-foreground">
-          <summary className="cursor-pointer">
+        <details className="border-t border-border/60 text-muted-foreground">
+          <summary className="cursor-pointer rounded-sm px-2.5 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
             Show {files.length - 3} more {files.length === 4 ? 'file' : 'files'}
           </summary>
-          {fileList(files.slice(3))}
+          <div className="border-t border-border/60">
+            {fileList(files.slice(3), 'Additional files in this download')}
+          </div>
         </details>
       )}
     </div>

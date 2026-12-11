@@ -209,8 +209,18 @@ test('first download failure offers exact retry and returns to the installed mod
   ).toBeVisible({ timeout: 3500 });
   await home.getByRole('link', { name: 'Resume setup' }).click();
   await expect(page.getByText(failed.error)).toBeVisible();
+  const files = page.getByRole('list', { name: 'Files in this download' });
+  const weights = files
+    .getByRole('listitem')
+    .filter({ hasText: 'weights-Q4.gguf' });
+  const projector = files
+    .getByRole('listitem')
+    .filter({ hasText: 'mmproj-Q8.gguf' });
   await expect(
-    page.getByText('Multimodal projector: mmproj-Q8.gguf'),
+    weights.getByText('Model weights', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    projector.getByText('Multimodal projector', { exact: true }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Retry download' }).click();
   await expect(

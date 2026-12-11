@@ -69,7 +69,10 @@ export function recordedDownloadFiles(job?: Job, steps: OperationEvent[] = []) {
   addNames(job?.file_names);
   for (const step of steps) {
     addNames(step.data?.file_names);
-    add(step.data?.filename);
+    add(
+      step.data?.filename,
+      step.data?.operation === 'download' ? 'Model weights' : undefined,
+    );
     const recordedSelection = step.data?.download_selection;
     if (recordedSelection && typeof recordedSelection === 'object') {
       if ('projector' in recordedSelection)
@@ -85,7 +88,10 @@ export function recordedDownloadFiles(job?: Job, steps: OperationEvent[] = []) {
     if ('shards' in metadata) addRecords(metadata.shards);
     if ('repository_filename' in metadata) add(metadata.repository_filename);
   }
-  add(job?.filename);
+  add(
+    job?.filename,
+    job?.operation === 'download' ? 'Model weights' : undefined,
+  );
   add(selection?.projector, 'Multimodal projector');
   add(selection?.draft, 'MTP draft head');
   // In older completed file jobs a standalone selection ID is its path.
