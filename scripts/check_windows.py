@@ -36,6 +36,22 @@ def require_disposable_account():
                 )
 
 
+def protocol_registration():
+    import winreg
+
+    key = r"Software\Classes\menagerie"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as protocol:
+            marker, marker_type = winreg.QueryValueEx(protocol, "URL Protocol")
+            with winreg.OpenKey(protocol, r"shell\open\command") as cmd:
+                command, command_type = winreg.QueryValueEx(cmd, "")
+    except FileNotFoundError:
+        return None
+    assert marker == "" and marker_type == winreg.REG_SZ
+    assert command_type == winreg.REG_SZ
+    return command
+
+
 def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -114,7 +130,7 @@ def check(installer, worker, baseline=None):
                     )
             return result
 
-        def install(path):
+        def install(path, *, register_protocol=None):
             execute(
                 [
                     path,
@@ -123,6 +139,15 @@ def check(installer, worker, baseline=None):
                     "/NORESTART",
                     "/SP-",
                     f"/DIR={app}",
+                    *(
+                        [
+                            "/MERGETASKS=protocol"
+                            if register_protocol
+                            else "/MERGETASKS=!protocol"
+                        ]
+                        if register_protocol is not None
+                        else []
+                    ),
                 ]
             )
             assert (app / "Menagerie.exe").is_file()
@@ -166,6 +191,9 @@ def check(installer, worker, baseline=None):
         installed = False
         try:
             install(baseline or installer)
+            registered_command = f'"{app / "Menagerie.exe"}" open-link -- "%1"'
+            if baseline is None:
+                assert protocol_registration() == registered_command
             old_build = (app / "build.json").read_bytes()
             assert b"gh version " in execute([app / "gh.exe", "--version"]).stdout
             installed = True
@@ -338,7 +366,8 @@ def check(installer, worker, baseline=None):
             registry_identity = registry.stat().st_ino
             # Upgrade while running, then reopen with the same saved registry.
             # This exercises the installer directly, not the dashboard updater.
-            install(installer)
+            install(installer, register_protocol=True)
+            assert protocol_registration() == registered_command
             if baseline:
                 assert (app / "build.json").read_bytes() != old_build, (
                     "Upgrade did not replace the baseline payload"
@@ -356,6 +385,22 @@ def check(installer, worker, baseline=None):
             assert registry.stat().st_ino == registry_identity
             assert after_upgrade["settings"]["retention_days"] == 13
             assert any(d["id"] == ident for d in after_upgrade["deployments"])
+            linked_instance = after_upgrade["instance_id"]
+            for uri in (
+                "menagerie://open/models/repo/Example/Model?view=about",
+                "menagerie://open/share?deployment=eyJ2IjoxfQ",
+            ):
+                execute([app / "Menagerie.exe", "--no-browser", "open-link", "--", uri])
+                assert request("/api/status")["instance_id"] == linked_instance
+            # Turning off the task removes our association; upgrades remember it.
+            install(installer, register_protocol=False)
+            assert protocol_registration() is None
+            install(installer)
+            assert protocol_registration() is None
+            install(installer, register_protocol=True)
+            assert protocol_registration() == registered_command
+            execute(launch())
+            assert any(d["id"] == ident for d in request("/api/status")["deployments"])
             assert any(
                 m["id"] == artifact["id"] and m["local_path"] == artifact["local_path"]
                 for m in request("/api/models")
@@ -397,6 +442,7 @@ def check(installer, worker, baseline=None):
                 [app / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
             )
             installed = False
+            assert protocol_registration() is None
             assert (state / "registry.sqlite3").is_file()
             assert retained_engine.read_bytes() == b"synthetic retained engine data"
             assert hashlib.sha256(model.read_bytes()).hexdigest() == before

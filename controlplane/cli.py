@@ -184,12 +184,14 @@ def parser():
     plugin.add_argument("--gateway-port", type=int, default=8001)
     for action, help_text in (
         ("open-link", "Open a Menagerie share in this device's chosen dashboard"),
-        ("register-links", "Opt in to Menagerie links on this Linux desktop"),
+        ("register-links", "Register Menagerie links on this Linux desktop"),
     ):
         links = commands.add_parser(action, parents=[common], help=help_text)
         links.add_argument("--dashboard", help="Recipient dashboard HTTP(S) origin")
         if action == "open-link":
             links.add_argument("uri", help="The menagerie:// link to open")
+        else:
+            links.add_argument("--keep-existing", action="store_true")
     updater = commands.add_parser(
         "app-update",
         parents=[common],
@@ -271,12 +273,23 @@ def main(argv=None):
         if args.action in ("open-link", "register-links"):
             from .share_handler import install, open_link
 
-            dashboard = args.dashboard or Client(args.port).base
             if args.action == "open-link":
-                result = open_link(args.uri, dashboard)
+                if args.dashboard:
+                    result = open_link(args.uri, args.dashboard)
+                else:
+                    from .launcher import open_shared_link
+
+                    open_shared_link(args.uri, state=args.state, port=args.port)
+                    result = {"opened": True}
             else:
                 try:
-                    result = install(dashboard, sys.argv[0])
+                    # A non-default --port refers to an already running instance.
+                    dashboard = args.dashboard or (
+                        Client(args.port).base if args.port != 8017 else None
+                    )
+                    result = install(
+                        dashboard, sys.argv[0], keep_existing=args.keep_existing
+                    )
                 except subprocess.CalledProcessError as exc:
                     raise RuntimeError("Desktop link registration failed.") from exc
         elif args.action == "plugin":

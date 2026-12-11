@@ -60,6 +60,76 @@ def test_launcher_restart_duplicate_and_state_preservation(tmp_path, bootstrap):
         launcher.run("stop", state=state, browser=False)
 
 
+def test_open_link_routes_to_verified_instance_at_its_actual_port(
+    tmp_path, bootstrap, monkeypatch
+):
+    state = tmp_path / "link recipient"
+    port, gateway = free_port(), free_port()
+    while gateway == port:
+        gateway = free_port()
+    opened = []
+    monkeypatch.setattr(
+        launcher.webbrowser, "open", lambda url, new: opened.append(url) or True
+    )
+    model = "menagerie://open/models/repo/Example/Model?view=about"
+    deployment = "menagerie://open/share?deployment=eyJ2IjoxfQ"
+    try:
+        # Cold click starts the recipient's daemon; warm click reuses even a nondefault port.
+        assert launcher.open_shared_link(model, state, port, gateway).endswith(
+            "/#/models/repo/Example/Model?view=about"
+        )
+        original = (state / "instance.json").read_bytes()
+        launcher.open_shared_link(deployment, state)
+        assert (state / "instance.json").read_bytes() == original
+        assert opened == [
+            f"http://127.0.0.1:{port}/#/models/repo/Example/Model?view=about",
+            f"http://127.0.0.1:{port}/#/share?deployment=eyJ2IjoxfQ",
+        ]
+    finally:
+        launcher.run("stop", state=state, browser=False)
+
+
+def test_open_link_rejects_wrong_origin_and_host_selection_before_start(tmp_path):
+    state = tmp_path / "must not create state"
+    for uri in [
+        "menagerie://untrusted.example/models/repo/Example/Model?view=about",
+        "menagerie://open/share?deployment=eyJ2IjoxfQ&dashboard=http://wrong.example",
+    ]:
+        with pytest.raises(ValueError, match="supported Menagerie share link"):
+            launcher.open_shared_link(uri, state)
+    assert not state.exists()
+
+
+def test_native_handler_parses_single_quoted_argument(monkeypatch):
+    uri = "menagerie://open/models/repo/Example/Model?view=about"
+    calls = []
+    monkeypatch.setattr(launcher, "open_shared_link", lambda *args: calls.append(args))
+    monkeypatch.setattr(sys, "argv", ["Menagerie.exe", "open-link", "--", uri])
+    launcher.main()
+    assert calls == [(uri, None, 8017, 8001, True)]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["open-link", "--", "URI", "--no-browser"],
+        ["open-link", "--", "URI", "--port", "8912"],
+        ["open-link", "--state", "other", "--", "URI"],
+        ["open-link", "--", "URI", "extra"],
+        ["open-link", "URI"],
+        ["open-link", "--"],
+    ],
+)
+def test_native_handler_rejects_extra_or_missing_tokens(monkeypatch, extra):
+    calls = []
+    monkeypatch.setattr(launcher, "open_shared_link", lambda *args: calls.append(args))
+    monkeypatch.setattr(sys, "argv", ["Menagerie.exe", *extra])
+    with pytest.raises(SystemExit) as exc:
+        launcher.main()
+    assert exc.value.code == 2
+    assert calls == []
+
+
 def test_port_conflict_is_actionable(tmp_path, bootstrap):
     state = tmp_path / "state"
     with socket.socket() as occupied:

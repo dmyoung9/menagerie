@@ -71,3 +71,51 @@ def test_opt_in_registers_argument_vector_without_shell(monkeypatch, tmp_path):
         f'Exec="{launcher}" open-link --dashboard "http://127.0.0.1:18107" -- %u'
         in entry
     )
+
+
+def test_desktop_default_uses_local_launcher_and_keeps_existing(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr("controlplane.share_handler.sys.platform", "linux")
+    launcher = tmp_path / "menagerie"
+    launcher.touch()
+    with patch("controlplane.share_handler.subprocess.run") as run:
+        run.return_value.stdout = "another.desktop\n"
+        assert install(None, launcher, keep_existing=True) == {
+            "registered": False,
+            "existing": True,
+        }
+        assert run.call_count == 1
+        assert not (tmp_path / "applications").exists()
+        run.side_effect = [
+            type("Query", (), {"stdout": ""})(),
+            None,
+            type("Query", (), {"stdout": "menagerie-share.desktop\n"})(),
+        ]
+        assert install(None, launcher, keep_existing=True)["registered"]
+    entry = (tmp_path / "applications/menagerie-share.desktop").read_text()
+    assert f'Exec="{launcher}" open-link -- %u' in entry
+
+
+def test_cli_local_link_starts_verified_local_instance(monkeypatch):
+    from controlplane import cli
+
+    monkeypatch.setattr("sys.argv", ["menagerie", "open-link", "--", MODEL])
+    with patch("controlplane.launcher.open_shared_link") as launch:
+        assert cli.main() == 0
+    launch.assert_called_once_with(MODEL, state=None, port=8017)
+
+
+def test_cli_configured_dashboard_never_starts_local_instance(monkeypatch):
+    from controlplane import cli
+
+    origin = "http://127.0.0.1:18107"
+    monkeypatch.setattr(
+        "sys.argv", ["menagerie", "open-link", "--dashboard", origin, "--", MODEL]
+    )
+    with (
+        patch("controlplane.share_handler.open_link", return_value={}) as open_link,
+        patch("controlplane.launcher.open_shared_link") as launch,
+    ):
+        assert cli.main() == 0
+    open_link.assert_called_once_with(MODEL, origin)
+    launch.assert_not_called()
