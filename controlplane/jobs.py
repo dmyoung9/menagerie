@@ -251,7 +251,11 @@ class Jobs:
 
     def _launch_job(self, job, action, context):
         name = job["name"]
-        is_download = context.get("operation") in {"download", "download_files"}
+        is_download = context.get("operation") in {
+            "download",
+            "download_files",
+            "shared_deployment_import",
+        }
 
         async def run():
             from .activity import operation_id
@@ -1130,6 +1134,15 @@ class Jobs:
         statuses = await asyncio.to_thread(
             self._file_statuses, repo, resolved, verify_local=verify_local
         )
+
+        if verify_local:
+            # This worker owns acquisition_lock. A surviving "downloading"
+            # marker cannot belong to another files worker; recover it on
+            # explicit retry if a daemon exit prevented normal finalization.
+            statuses = {
+                name: "failed" if status == "downloading" else status
+                for name, status in statuses.items()
+            }
 
         destination = self.store.root / "models" / "hf"
         # Reserve space only for the bytes we actually intend to transfer (skip

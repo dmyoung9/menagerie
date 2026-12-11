@@ -26,9 +26,12 @@ when present. It can install the matching managed llama.cpp build when the
 recipient's platform has a trusted package for it, then saves a disabled copy.
 If a required file or build can't be verified, it does not save a deployment.
 
-Opening a link alone never installs, downloads, or starts a model. Keep the
-review page open during import. If you leave, completed downloads and installs
-remain available when you reopen the link and click **Import deployment** again.
+Opening a link alone never installs, downloads, or starts a model. After you
+click **Import deployment**, the server continues even if you close the page.
+Follow progress in **Activity**. If Menagerie restarts mid-import, reopen the
+link and retry; completed downloads and installs are reused. Importing the
+same settings and name again does not create another deployment.
+
 Older links can reuse the original build but may need a new link to identify a
 matching build on another platform. A detached MTP head installed with the
 model can travel with the link if its pinned repository identity is known.

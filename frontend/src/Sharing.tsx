@@ -11,9 +11,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { go, repoPath } from './navigation';
 import { Dialog, Field, message, readApi } from './ui';
-import { deployment, runtimeCapabilities } from './contracts';
+import { job } from './contracts';
 import { useResourcePreview } from './hooks/use-resource-preview';
-import { fetchSuggestedAlias } from './alias-suggestion';
 import {
   decodeShare,
   encodeShare,
@@ -25,14 +24,11 @@ import {
   portableLink,
   type DeploymentShare,
 } from './share-links';
-import {
-  acquireSharedDeployment,
-  canResolveSharedBuild,
-} from './shared-acquisition';
 import type {
   Artifact,
   Deployment,
   HostSnapshot,
+  Job,
   Registry,
   ResourcePreview,
 } from './types';
@@ -294,12 +290,12 @@ export function SharedDeploymentPage({
   payload,
   data,
   host,
-  onCreated,
+  onQueued,
 }: {
   payload: string;
   data: Registry;
   host: HostSnapshot;
-  onCreated: (row: Deployment) => void;
+  onQueued: (row: Job) => void;
 }) {
   const shared = decodeShare(payload);
   return shared ? (
@@ -308,7 +304,7 @@ export function SharedDeploymentPage({
       shared={shared}
       data={data}
       host={host}
-      onCreated={onCreated}
+      onQueued={onQueued}
     />
   ) : (
     <Card>
@@ -330,17 +326,16 @@ function ImportDeployment({
   shared,
   data,
   host,
-  onCreated,
+  onQueued,
 }: {
   shared: DeploymentShare;
   data: Registry;
   host: HostSnapshot;
-  onCreated: (row: Deployment) => void;
+  onQueued: (row: Job) => void;
 }) {
   const [name, setName] = useState(shared.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [progress, setProgress] = useState('');
   const active = useRef(false);
   const pending = useRef(false);
   useEffect(() => {
@@ -358,7 +353,13 @@ function ImportDeployment({
   const runtime = exact.length === 1 ? exact[0] : undefined;
   const importable =
     exact.length <= 1 &&
-    Boolean(runtime || canResolveSharedBuild(shared.runtime));
+    Boolean(
+      runtime ||
+      (shared.runtime.source &&
+        shared.runtime.version &&
+        shared.runtime.backend) ||
+      (shared.runtime.recipe && /^[0-9a-f]{64}$/.test(shared.runtime.recipe)),
+    );
   const artifact = data.models.find((a) => matchingArtifact(shared.model, a));
   const projector = localProjector(shared.model, artifact);
   const ready =
@@ -410,82 +411,17 @@ function ImportDeployment({
     pending.current = true;
     setBusy(true);
     setError('');
-    const assertCurrent = () => {
-      if (!active.current)
-        throw new Error('Open the shared link again to continue.');
-    };
     try {
-      const acquired = await acquireSharedDeployment(
-        shared,
-        readApi,
-        setProgress,
-        assertCurrent,
-      );
-      const { artifact, runtime, projector, draft } = acquired;
-      const config = {
-        ...shared.config,
-        ...(projector ? { mmproj: projector } : {}),
-        ...(draft && shared.model.draft
-          ? { [shared.model.draft.flag]: draft }
-          : {}),
-      };
-      setProgress('Saving the disabled deployment…');
-      const caps = await readApi(
-        '/api/runtimes/' + encodeURIComponent(runtime.id) + '/capabilities',
-        runtimeCapabilities,
-      );
-      if (draft && !caps.schema?.['spec-type']?.choices?.includes('draft-mtp'))
-        throw new Error(
-          'The selected engine does not advertise detached MTP support.',
-        );
-      const unsupported = Object.keys(config).filter(
-        (key) => !caps.schema?.[key],
-      );
-      if (unsupported.length)
-        throw new Error(
-          'The selected engine does not advertise: ' +
-            unsupported.join(', ') +
-            '. Choose another build.',
-        );
-      const label = name.trim();
-      const { alias } = await fetchSuggestedAlias(label);
-      const occupied = new Set(data.serving?.map((d) => d.port));
-      let port = 8120;
-      while (occupied.has(port) && port <= 65535) port++;
-      if (port > 65535) throw new Error('There are no free pool ports.');
-      const policy = { ...shared.policy, residency: 'on-demand' };
-      assertCurrent();
-      const entry = await readApi('/api/model-setups', deployment, {
-        name: label,
-        alias,
-        artifact_id: artifact.id,
-        runtime_id: runtime.id,
-        identifier_mode: 'generated',
-        runtime_assignment: 'automatic',
-        gpu: null,
-        port: null,
-        config,
-        raw_args: [],
-        catalog: {},
-        enabled: false,
-        ...policy,
-        pool: {
-          name: label + ' runtime',
-          runtime_id: runtime.id,
-          gpu: null,
-          port,
-          ...policy,
-        },
+      const entry = await readApi('/api/shared-deployments/import', job, {
+        name: name.trim(),
+        share: shared,
       });
-      if (active.current) onCreated(entry);
+      if (active.current) onQueued(entry);
     } catch (cause) {
       if (active.current) setError(message(cause));
     } finally {
       pending.current = false;
-      if (active.current) {
-        setBusy(false);
-        setProgress('');
-      }
+      if (active.current) setBusy(false);
     }
   }
   const sender = shared.sender && systemSummary(shared.sender);
@@ -554,8 +490,8 @@ function ImportDeployment({
           <CardDescription>
             Import reuses or downloads the exact pinned model files and matching
             managed engine. It saves a disabled deployment without starting it
-            or replacing an existing setup. Keep this page open until it
-            finishes.
+            or replacing an existing setup. You can leave this page once the
+            import is queued. Follow progress in Activity.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -612,7 +548,6 @@ function ImportDeployment({
                 copy if you need to reproduce their setup exactly.
               </p>
             )}
-            {progress && <p role="status">{progress}</p>}
             {error && (
               <p role="alert" className="text-sm">
                 {error}

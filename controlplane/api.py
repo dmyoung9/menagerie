@@ -808,53 +808,6 @@ def create_app(
     async def models():
         return _model_rows()
 
-    @app.post("/api/models/{ident}/verify-shared-draft")
-    async def verify_shared_draft(ident: str, request: Request):
-        """Resolve a shared repository file to verified local MTP bytes."""
-        from .speculation import head_matches_target
-
-        body = await request.json()
-        if not isinstance(body, dict) or set(body) != {"name", "sha256"}:
-            raise HTTPException(400, "Expected a draft filename and checksum")
-        name, digest = body["name"], body["sha256"]
-        if (
-            not isinstance(name, str)
-            or len(name) > 400
-            or not name.lower().endswith(".gguf")
-            or not all(
-                re.fullmatch(r"[\w.() -]+", part) and part not in {".", ".."}
-                for part in name.split("/")
-            )
-            or not re.fullmatch(r"[a-f0-9]{64}", str(digest))
-        ):
-            raise HTTPException(400, "Invalid shared MTP file identity")
-        model = store.get("artifact", ident)
-        file = jobs._get_file(model.get("repo"), model.get("source_revision"), name)
-        if (
-            model.get("format") != "gguf"
-            or not model.get("source_revision")
-            or not file
-            or file.get("status") != "downloaded"
-            or file.get("role") != "draft-head"
-            or file.get("sha256") != digest
-            or not file.get("local_path")
-        ):
-            raise HTTPException(409, "The exact MTP head is not installed")
-
-        def verify():
-            path = Path(file["local_path"])
-            return (
-                path.is_file()
-                and adapters.file_hash(path) == digest
-                and head_matches_target(
-                    adapters.gguf_metadata(path), model.get("metadata", {})
-                )
-            )
-
-        if not await asyncio.to_thread(verify):
-            raise HTTPException(409, "The MTP head does not match the target model")
-        return {"path": file["local_path"]}
-
     @app.post("/api/capabilities/preview")
     async def capability_preview(body: CapabilityPreview):
         from .capabilities import effective
@@ -1050,32 +1003,6 @@ def create_app(
             f"Install {recipe.get('source_name') or recipe['engine']} {recipe['version']}",
             lambda ident: install(jobs, ident, recipe["id"]),
         )
-
-    @app.post("/api/engines/install-shared")
-    async def engine_install_shared(request: Request):
-        from .managed_engines import exact_share_recipe, install
-
-        body = await request.json()
-        if not isinstance(body, dict) or not set(body) <= {
-            "source",
-            "version",
-            "backend",
-            "recipe",
-        }:
-            raise HTTPException(400, "Only managed engine identity fields are accepted")
-
-        async def action(ident):
-            recipe = await exact_share_recipe(
-                manager.client,
-                store,
-                body.get("source"),
-                body.get("version"),
-                body.get("backend"),
-                body.get("recipe"),
-            )
-            return await install(jobs, ident, recipe["id"])
-
-        return jobs.submit("Install shared engine build", action)
 
     @app.get("/api/models/{ident}/engine-recommendation")
     async def engine_recommendation(ident: str):
@@ -1843,8 +1770,36 @@ def create_app(
 
     @app.post("/api/model-setups")
     async def model_setup_save(body: Deployment, expected: int | None = None):
+        return await save_model_setup(body, expected)
+
+    async def save_model_setup(body: Deployment, expected=None, *, imported_id=None):
         async with manager.lock:
             data = body.model_dump(exclude_none=True)
+            if imported_id:
+                existing = next(
+                    (d for d in store.list("deployment") if d["id"] == imported_id),
+                    None,
+                )
+                if existing:
+                    return model_setup.projection(store, existing)
+                names = store.list("deployment") + [
+                    row["data"]
+                    for snapshot in store.list("desired")
+                    for row in snapshot["rows"]
+                    if row["kind"] == "deployment"
+                ]
+                data["alias"] = resolve_alias(
+                    data["name"], {row["alias"] for row in names}
+                )
+                occupied = {
+                    row.get("port")
+                    for kind in ("deployment", "deployment_set")
+                    for row in store.list(kind)
+                }
+                port = next((p for p in range(8120, 65536) if p not in occupied), None)
+                if port is None:
+                    raise Conflict("There are no free pool ports")
+                data["pool"]["port"] = port
             if "template_override" in body.model_fields_set:
                 data["template_override"] = body.template_override
             pool_id = data.pop("pool_id", None)
@@ -1908,6 +1863,8 @@ def create_app(
                     data["runtime_id"] = pool["runtime_id"]
                     data["gpu"] = pool["gpu"]
                     data["port"] = None
+                if imported_id:
+                    data["id"] = imported_id
                 prepared = save_member(
                     data, c=c, owner_id=pool_id_for_member, prepare=True
                 )
@@ -1978,6 +1935,81 @@ def create_app(
                             pool["member_ids"].append(saved["id"])
                         store.put("deployment_set", pool, c=c)
             return model_setup.projection(store, saved)
+
+    @app.post("/api/shared-deployments/import", status_code=202)
+    async def shared_deployment_import(request: Request):
+        from . import shared_deployment
+
+        raw = await request.body()
+        if len(raw) > 8192:
+            raise HTTPException(413, "Shared deployment is too large")
+        try:
+            share = shared_deployment.validate(json.loads(raw))
+        except (UnicodeError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        ident = "shared-" + identity(share)[:32]
+        existing = next((d for d in store.list("deployment") if d["id"] == ident), None)
+        for previous in store.list("job"):
+            if (
+                previous.get("operation") == "shared_deployment_import"
+                and previous.get("deployment_id") == ident
+                and (
+                    previous["state"] in {"QUEUED", "RUNNING"}
+                    or previous["state"] == "SUCCEEDED"
+                    and existing is not None
+                )
+            ):
+                return previous
+
+        async def work(job_id):
+            # If the daemon was interrupted after the atomic save but before
+            # marking success, retry returns the existing deployment unchanged.
+            saved = next(
+                (d for d in store.list("deployment") if d["id"] == ident), None
+            )
+            if saved is not None:
+                return {"deployment_id": ident}
+            artifact, runtime, config = await shared_deployment.acquire(
+                jobs, job_id, share
+            )
+            jobs.progress(job_id, "Saving the disabled deployment")
+            policy = {**share["policy"], "residency": "on-demand"}
+            body = Deployment.model_validate(
+                {
+                    "name": share["name"],
+                    "alias": "shared-import",
+                    "artifact_id": artifact["id"],
+                    "runtime_id": runtime["id"],
+                    "identifier_mode": "generated",
+                    "runtime_assignment": "automatic",
+                    "gpu": None,
+                    "port": None,
+                    "config": config,
+                    "raw_args": [],
+                    "catalog": {},
+                    "enabled": False,
+                    **policy,
+                    "pool": {
+                        "name": share["name"] + " runtime",
+                        "runtime_id": runtime["id"],
+                        "gpu": None,
+                        "port": 8120,
+                        **policy,
+                    },
+                }
+            )
+            await save_model_setup(body, imported_id=ident)
+            return {"deployment_id": ident}
+
+        # These admission checks and the persisted queued insert do not yield,
+        # so identical submissions can't enqueue two active imports.
+        return jobs.submit(
+            "Import deployment: " + share["name"],
+            work,
+            operation="shared_deployment_import",
+            repo=share["model"]["repo"],
+            deployment_id=ident,
+        )
 
     @app.post("/api/deployments/{ident}/validate")
     async def validate(ident: str):
