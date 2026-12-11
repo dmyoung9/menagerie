@@ -227,7 +227,6 @@ test('deployment activity has flat rows and keeps its operation history and log 
   await expect(
     timeline.locator('xpath=ancestor::*[@data-slot="card"]'),
   ).toHaveCount(0);
-  await timeline.getByText('Operation history · 2 steps').click();
   await expect(
     timeline.getByRole('list', { name: 'Observed steps' }),
   ).toContainText('Starting');

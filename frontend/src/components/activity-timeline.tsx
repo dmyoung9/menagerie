@@ -83,6 +83,11 @@ const shortTime = new Intl.DateTimeFormat(undefined, {
   hour: 'numeric',
   minute: '2-digit',
 });
+const stepTime = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+});
 const resultLabels = {
   active: 'In progress',
   success: 'Done',
@@ -117,9 +122,6 @@ type ActivityProps = {
 };
 
 const noJobs: Job[] = [];
-// Keep expansion when switching views or linkable filters. This is local
-// presentation state only: no activity data is written to browser storage.
-const expandedSteps = new Set<string>();
 function changeFilters(type: string, outcome: string) {
   go(eventsPath({ type, outcome }));
 }
@@ -411,24 +413,14 @@ function TimelineRow({
           </p>
         )}
         {observed.length > 0 && (
-          <details
-            className="mt-2 border-t pt-2"
-            open={expandedSteps.has(entry.id)}
-            onToggle={(event) => {
-              if (event.currentTarget.open) {
-                expandedSteps.add(entry.id);
-                if (expandedSteps.size > 100)
-                  expandedSteps.delete(expandedSteps.values().next().value!);
-              } else expandedSteps.delete(entry.id);
-            }}
-          >
-            <summary className="cursor-pointer font-medium text-muted-foreground">
+          <div className="mt-2 border-t pt-2">
+            <p className="font-medium text-muted-foreground">
               Operation history · {observed.length}{' '}
               {observed.length === 1 ? 'step' : 'steps'}
-            </summary>
+            </p>
             <ol
               aria-label="Observed steps"
-              className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground"
+              className="mt-2 space-y-1.5 text-muted-foreground"
             >
               {observed.map((step, index) => {
                 const state = step.data?.to;
@@ -449,24 +441,24 @@ function TimelineRow({
                   <li
                     key={step.seq}
                     aria-current={current ? 'step' : undefined}
-                    className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'font-medium text-card-foreground' : ''}`}
+                    className={`grid min-w-0 grid-cols-[0.375rem_minmax(0,1fr)_auto] items-baseline gap-x-2 ${current ? 'font-medium text-card-foreground' : ''}`}
                   >
                     <span
-                      className={`size-1.5 shrink-0 self-center rounded-full ${dot}`}
+                      className={`mt-1.5 size-1.5 self-start rounded-full ${dot}`}
                       aria-hidden="true"
                     />
                     <span className="[overflow-wrap:anywhere]">{label}</span>
                     <time
-                      className="sr-only"
+                      className="whitespace-nowrap text-muted-foreground tabular-nums"
                       dateTime={new Date(step.ts * 1000).toISOString()}
                     >
-                      {shortTime.format(step.ts * 1000)}
+                      {stepTime.format(step.ts * 1000)}
                     </time>
                   </li>
                 );
               })}
             </ol>
-          </details>
+          </div>
         )}
         {(problem || entry.job || links.size > 0) && (
           <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 empty:hidden">

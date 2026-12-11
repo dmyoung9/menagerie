@@ -109,10 +109,28 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
     .filter({ has: page.getByRole('heading', { name: 'Menagerie started' }) });
   await expect(startup.getByRole('button')).toHaveCount(0);
   const steps = timeline.getByRole('list', { name: 'Observed steps' });
-  await expect(steps).toBeHidden();
-  await timeline.getByText('Operation history · 2 steps').click();
+  await expect(steps).toBeVisible();
+  await expect(steps.locator('xpath=ancestor::details')).toHaveCount(0);
   await expect(steps.getByRole('listitem')).toHaveCount(2);
   await expect(steps.getByText('Ready', { exact: true })).toBeVisible();
+  const [starting, ready] = await steps.getByRole('listitem').all();
+  const times = steps.locator('time');
+  await expect(times.nth(0)).toBeVisible();
+  await expect(times.nth(1)).toBeVisible();
+  await expect(times.nth(0)).toHaveAttribute(
+    'datetime',
+    new Date((ts - 25) * 1000).toISOString(),
+  );
+  await expect(times.nth(1)).toHaveAttribute(
+    'datetime',
+    new Date((ts - 20) * 1000).toISOString(),
+  );
+  expect(await times.nth(0).textContent()).not.toBe(
+    await times.nth(1).textContent(),
+  );
+  expect((await ready.boundingBox())!.y).toBeGreaterThan(
+    (await starting.boundingBox())!.y,
+  );
   for (const label of ['Deployment', 'Logs']) {
     const action = timeline.getByRole('link', { name: label, exact: true });
     await expect(action).toHaveAttribute('title', label);
