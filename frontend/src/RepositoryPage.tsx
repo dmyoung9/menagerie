@@ -238,31 +238,6 @@ export function RepositoryPage({
 
   const resolvedRevision = manifest?.revision ?? null;
 
-  // The manifest is a POST; block it until the dashboard token is established
-  // so an initial-load POST never races the /api/status that carries it.
-  const loadManifest = useCallback(async (repoName: string, rev: string) => {
-    const seq = ++manifestSeq.current;
-    setManifestLoading(true);
-    setManifestError('');
-    await waitForToken();
-    readApi<RepositoryManifest>('/api/downloads/manifest', repositoryManifest, {
-      repo: repoName,
-      revision: rev || 'main',
-    })
-      .then((value) => {
-        if (seq === manifestSeq.current) {
-          setManifest(value);
-          setManifestLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (seq === manifestSeq.current) {
-          setManifestError(message(err));
-          setManifestLoading(false);
-        }
-      });
-  }, []);
-
   const loadReadme = useCallback((repoName: string, rev: string) => {
     const seq = ++readmeSeq.current;
     setReadmeLoading(true);
@@ -277,7 +252,13 @@ export function RepositoryPage({
     )
       .then((value) => {
         if (seq === readmeSeq.current) {
-          setReadme(value);
+          if (value.repo !== repoName || value.revision !== rev) {
+            setReadmeError(
+              'The model card did not match this repository revision.',
+            );
+          } else {
+            setReadme(value);
+          }
           setReadmeLoading(false);
         }
       })
@@ -289,6 +270,46 @@ export function RepositoryPage({
       });
   }, []);
 
+  // The manifest is a POST; block it until the dashboard token is established
+  // so an initial-load POST never races the /api/status that carries it.
+  const loadManifest = useCallback(
+    async (repoName: string, rev: string) => {
+      const seq = ++manifestSeq.current;
+      setManifestLoading(true);
+      setManifest(null);
+      ++readmeSeq.current;
+      setReadme(null);
+      setReadmeLoading(true);
+      setReadmeError('');
+      setManifestError('');
+      await waitForToken();
+      readApi<RepositoryManifest>(
+        '/api/downloads/manifest',
+        repositoryManifest,
+        {
+          repo: repoName,
+          revision: rev || 'main',
+        },
+      )
+        .then((value) => {
+          if (seq === manifestSeq.current) {
+            setManifest(value);
+            setManifestLoading(false);
+            loadReadme(repoName, value.revision);
+          }
+        })
+        .catch((err) => {
+          if (seq === manifestSeq.current) {
+            setManifestError(message(err));
+            setReadmeLoading(false);
+            setReadmeError('Could not identify the model card revision.');
+            setManifestLoading(false);
+          }
+        });
+    },
+    [loadReadme],
+  );
+
   const adopt = useCallback(
     (repoName: string, revName: string) => {
       setSelected([]);
@@ -297,14 +318,12 @@ export function RepositoryPage({
       setRequestedRepo(repoName);
       setRequestedRevision(revName);
       void loadManifest(repoName, revName);
-      loadReadme(repoName, revName);
     },
-    [loadManifest, loadReadme],
+    [loadManifest],
   );
 
   function reload() {
     void loadManifest(repo, requestedRevision || 'main');
-    loadReadme(repo, requestedRevision || 'main');
   }
 
   function acceptChangeRevision() {
@@ -316,7 +335,6 @@ export function RepositoryPage({
     setRequestedRepo(repo);
     setRequestedRevision(revisionPrompt);
     void loadManifest(repo, revisionPrompt);
-    loadReadme(repo, revisionPrompt);
   }
 
   function keepRevision() {
@@ -381,16 +399,8 @@ export function RepositoryPage({
       onJobFinished?.(repo);
       const rev = requestedRevision || 'main';
       void loadManifest(repo, rev);
-      loadReadme(repo, rev);
     }
-  }, [
-    currentJob,
-    repo,
-    requestedRevision,
-    onJobFinished,
-    loadManifest,
-    loadReadme,
-  ]);
+  }, [currentJob, repo, requestedRevision, onJobFinished, loadManifest]);
 
   const rows = useMemo(
     () => (manifest ? buildGroupRows(manifest) : []),

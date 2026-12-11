@@ -50,7 +50,10 @@ import { DeploymentShareButton, ModelShareButton } from './Sharing';
 import { ModelDetailHeader } from '@/components/model-detail-header';
 import { ModelCard } from './ModelCard';
 import { ResourceHistory } from '@/components/resource-history';
-import { InstalledModelCard } from '@/components/installed-model-card';
+import {
+  InstalledCapabilityEvidence,
+  InstalledModelCard,
+} from '@/components/installed-model-card';
 import { InstalledVariants } from '@/components/installed-variants';
 import { CapabilityBadges } from '@/components/capability-badges';
 import { EventFeed } from '@/components/event-feed';
@@ -1094,6 +1097,9 @@ export function ModelLibrary({
                     </CardHeader>
                     <CardContent>
                       <CapabilityBadges
+                        hints={current.discovered_capabilities}
+                      />
+                      <InstalledCapabilityEvidence
                         hints={current.discovered_capabilities}
                       />
                       {current.discovered_capabilities?.decision_model && (

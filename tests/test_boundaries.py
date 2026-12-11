@@ -85,10 +85,18 @@ async def test_hf_search_contract_and_offline_error(tmp_path, monkeypatch):
     assert API.exact == "org/model"
     assert API.last_call == ("a model", 30, "trending_score", {})
     assert await jobs.hf_search("https://huggingface.co/org/model", offset=1) == []
-    await jobs.hf_search(
-        "org/model", sort="last_modified", file_format="gguf", offset=3, limit=2
+    page = await jobs.hf_search(
+        "unsloth/Qwen3-VL-4B-Instruct-GGUF",
+        sort="trending_score",
+        file_format="safetensors",
     )
-    assert API.last_call == ("org/model", 5, "last_modified", {"filter": "gguf"})
+    assert len(page) == 1 and API.exact == "unsloth/Qwen3-VL-4B-Instruct-GGUF"
+    assert API.last_call == ("a model", 30, "trending_score", {})
+    assert await jobs.hf_search("org/model", offset=3, limit=2) == []
+    await jobs.hf_search(
+        "some model", sort="last_modified", file_format="gguf", offset=3, limit=2
+    )
+    assert API.last_call == ("some model", 5, "last_modified", {"filter": "gguf"})
     await jobs.hf_search("org/")
     assert API.last_call == (None, 30, "trending_score", {"author": "org"})
     with pytest.raises(ValueError, match="Hugging Face model URL"):

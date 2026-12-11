@@ -25,6 +25,14 @@ import { catalogModel } from './contracts';
 import { go, repoPath } from '@/navigation';
 const HF_MODEL_URL =
   /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/i;
+const HF_MODEL_ID =
+  /^[A-Za-z0-9_][A-Za-z0-9_.-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+function exactModelRepo(query: string) {
+  return (
+    query.match(HF_MODEL_URL)?.[1] ??
+    (HF_MODEL_ID.test(query) ? query : undefined)
+  );
+}
 const HF_PINNED_MODEL_URL =
   /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)\/(?:tree|blob|resolve|commit)\/([a-f0-9]{40})(?=[/?#]|$)/i;
 const PAGE_SIZE = 24;
@@ -34,10 +42,18 @@ type Props = {
   api: typeof request;
   host: HostSnapshot;
   settings?: HostSettings;
+  partialOffloadSupported?: boolean;
   queued: () => void;
   catalog: ReturnType<typeof useCatalogSearch>;
 };
-export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
+export function ModelCatalog({
+  api,
+  host,
+  settings,
+  partialOffloadSupported,
+  queued,
+  catalog,
+}: Props) {
   const {
     query,
     setQuery,
@@ -69,10 +85,10 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
   };
   let hf = new URL('https://huggingface.co/models');
   const resultQuery = results?.query ?? query.trim();
-  const repoLink = resultQuery.match(HF_MODEL_URL);
+  const repoLink = exactModelRepo(resultQuery);
   const pinnedLink = results?.query.match(HF_PINNED_MODEL_URL);
-  const label = repoLink?.[1] ?? resultQuery;
-  if (repoLink) hf = new URL(repoLink[1], 'https://huggingface.co');
+  const label = repoLink ?? resultQuery;
+  if (repoLink) hf = new URL(repoLink, 'https://huggingface.co');
   if (resultQuery && !repoLink) hf.searchParams.set('search', resultQuery);
   if (results?.format && !repoLink)
     hf.searchParams.set('library', results.format);
@@ -95,7 +111,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
       offset: String(offset),
       limit: String(PAGE_SIZE + 1),
     });
-    const exactLink = HF_MODEL_URL.test(selection.query);
+    const exactLink = exactModelRepo(selection.query);
     if (selection.format && !exactLink) params.set('format', selection.format);
     try {
       const path = '/api/catalog/hf?' + params;
@@ -145,6 +161,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
         api={api}
         host={host}
         settings={settings}
+        partialOffloadSupported={partialOffloadSupported}
         open={openModel}
       />
       <form

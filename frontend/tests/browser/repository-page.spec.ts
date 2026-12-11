@@ -666,3 +666,36 @@ test('model weight quant cells show actionable memory estimates without rating p
     }),
   ).toBeEnabled();
 });
+
+test('loads the model card from the same immutable revision as the files', async ({
+  page,
+}) => {
+  // The public card/manifest are separate requests, so a moving branch would
+  // otherwise permit viewing a different model card than the downloaded files.
+  const repo = 'unsloth/Qwen3-VL-4B-Instruct-GGUF';
+  const revision = '00c00da0690c4b14b5539b02c4ea5d7c9102b35e';
+  const readmeRevisions: Array<string | null> = [];
+  await page.route('**/api/downloads/manifest', (route) =>
+    route.fulfill({ json: { repo, revision, files: [], groups: [] } }),
+  );
+  await page.route('**/api/catalog/hf/readme?*', (route) => {
+    const requested = new URL(route.request().url()).searchParams.get(
+      'revision',
+    );
+    readmeRevisions.push(requested);
+    return route.fulfill({
+      json: {
+        repo,
+        revision: requested,
+        content:
+          requested === revision ? '# Pinned model card' : '# Moved branch',
+      },
+    });
+  });
+  await page.goto('/#/models/repo/' + repo);
+  await page.getByRole('button', { name: 'About', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Pinned model card' }),
+  ).toBeVisible();
+  expect(readmeRevisions).toEqual([revision]);
+});

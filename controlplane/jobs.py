@@ -14,6 +14,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
 from huggingface_hub.errors import RepositoryNotFoundError
+from huggingface_hub.utils import validate_repo_id
 from tqdm.auto import tqdm
 
 from . import adapters, host, manifests, templates
@@ -390,6 +391,10 @@ class Jobs:
                     "Paste a Hugging Face model URL or search by model name"
                 )
             exact_repo = "/".join(parts[:2])
+        elif re.fullmatch(
+            r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*", query
+        ):
+            exact_repo = query
         author = (
             query[:-1] if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/", query) else None
         )
@@ -811,15 +816,11 @@ class Jobs:
             ) from exc
 
     async def hf_readme(self, repo, revision="main"):
-        """Fetch the repository's README at a resolved revision.
-
-        The revision is resolved via the same pinned-file metadata path used by
-        ``hf_files`` so the article always describes the bytes the all-files
-        table is showing. Returns the UTF-8 decoded text, or ``None`` when no
-        README file is present at that revision.
-        """
-        metadata = await self.hf_files(repo, revision)
-        resolved = metadata["revision"]
+        """Fetch only the README for a pinned revision; resolve mutable refs first."""
+        validate_repo_id(repo)
+        resolved = revision
+        if not re.fullmatch(r"[a-f0-9]{40}", revision):
+            resolved = (await self.hf_files(repo, revision))["revision"]
         base = f"https://huggingface.co/{quote(repo, safe='/')}/resolve/{resolved}"
 
         async def fetch(filename):

@@ -285,7 +285,7 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
     name: /custom-artifact.*Quant not identified/,
   });
   await unknown.check();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveCount(0);
   await dialog
     .getByRole('textbox', { name: 'Filter builds' })
     .fill('silver IQ4-XS');
@@ -388,4 +388,55 @@ test('does not preselect a build from stale hardware readings', async ({
   await expect(
     dialog.getByRole('button', { name: 'Download', exact: true }),
   ).toBeEnabled();
+});
+
+test('a projector explicitly matched to other weights is not offered for this build', async ({
+  page,
+}) => {
+  const variant = 'fixture-Q4_K_M.gguf';
+  const other = 'fixture-Q8_0.gguf';
+  const correct = 'mmproj-this-model.gguf';
+  const wrong = 'mmproj-other-model.gguf';
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'a'.repeat(40),
+        files: [
+          { name: variant, size: 1024 },
+          { name: other, size: 1200 },
+        ],
+        capabilities: {
+          input: ['text', 'image'],
+          evidence: [],
+          dependencies: [
+            {
+              name: correct,
+              size: 128,
+              kind: 'projector',
+              matched_weights: [variant],
+            },
+            {
+              name: wrong,
+              size: 128,
+              kind: 'projector',
+              matched_weights: [other],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/#/models/discover');
+  await page.getByRole('button', { name: 'Choose variant' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: /fixture-Q4_K_M/ }).check();
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(correct);
+  await expect(
+    dialog.getByRole('option', { name: /mmproj-other-model/ }),
+  ).toHaveCount(0);
+  await dialog.getByRole('radio', { name: /fixture-Q8_0/ }).check();
+  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(wrong);
+  await expect(
+    dialog.getByRole('option', { name: /mmproj-this-model/ }),
+  ).toHaveCount(0);
 });

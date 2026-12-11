@@ -195,3 +195,51 @@ test('an older task cannot reappear after the user switches tasks', async ({
   ).toHaveCount(0);
   await expect(guide.getByText('Qwen2.5 3B', { exact: true })).toBeVisible();
 });
+
+test('intended context uses matching repeated runs and falls back to file sizing', async ({
+  page,
+}) => {
+  const sha256 = 'f'.repeat(64);
+  const contexts: Array<string | null> = [];
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision,
+        files: [{ name: 'example-Q4_K_M.gguf', size: 2 * gib, sha256 }],
+      },
+    }),
+  );
+  await page.route('**/api/catalog/observed-fit?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('sha256')).toBe(sha256);
+    expect(params.get('revision')).toBe(revision);
+    const context = params.get('context');
+    contexts.push(context);
+    return route.fulfill({
+      json:
+        context === '8192' && params.get('repo')?.startsWith('bartowski/')
+          ? {
+              context_tokens: 8192,
+              sample_count: 2,
+              gpu_mib: 3584,
+              deployment: 'Existing chat',
+              engine: 'llama.cpp',
+            }
+          : null,
+    });
+  });
+  await page.goto('/#/models/discover');
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await guide.getByRole('button', { name: 'Write and summarize' }).click();
+  await expect(guide.getByText('Observed GPU use within budget')).toBeVisible();
+  await expect(
+    guide.getByText(/GPU buffers across 2 runs.*Existing chat/),
+  ).toBeVisible();
+  await expect(guide.getByText('Files within GPU budget')).toHaveCount(1);
+  await guide.getByLabel('Intended context').selectOption('32768');
+  await expect(guide.getByText('Observed GPU use within budget')).toHaveCount(
+    0,
+  );
+  await expect(guide.getByText('Files within GPU budget')).toHaveCount(2);
+  expect(contexts).toEqual(['8192', '8192', '32768', '32768']);
+});

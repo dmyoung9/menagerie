@@ -3026,6 +3026,26 @@ def create_app(
     async def hf_files(repo: str, revision: str = "main"):
         return await jobs.hf_files(repo, revision)
 
+    @app.get("/api/catalog/observed-fit")
+    async def catalog_observed_fit(
+        repo: str,
+        revision: str = Query(pattern=r"^[0-9a-f]{40}$"),
+        sha256: str = Query(pattern=r"^[0-9a-f]{64}$"),
+        context: int = Query(ge=1024, le=1048576),
+    ):
+        from .resource_history import discover_fit_evidence
+
+        return await asyncio.to_thread(
+            discover_fit_evidence,
+            store,
+            manager.settings(),
+            manager.host,
+            repo,
+            revision,
+            sha256,
+            context,
+        )
+
     @app.get("/api/catalog/hf/revisions")
     async def hf_revisions(repo: str):
         return await jobs.hf_revisions(repo)

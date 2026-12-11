@@ -196,3 +196,96 @@ async def test_only_measured_limits_abort_an_in_progress_launch(
         assert store.get("session", d["session_id"])["outcome"] == "failed"
     finally:
         await manager.close()
+
+
+async def test_discover_fit_requires_repeat_exact_hardware_profile_and_artifact(
+    tmp_path,
+):
+    from controlplane.resource_history import fit_hardware
+
+    app, manager, draft = fixture(tmp_path)
+    store = app.state.store
+    manager.host.update(ram_total_mib=32768, cpu_count=8)
+    repo = "unsloth/Qwen3-VL-4B-Instruct-GGUF"
+    revision = "00c00da0690c4b14b5539b02c4ea5d7c9102b35e"
+    sha256 = "d" * 64
+    artifact = store.put(
+        "artifact",
+        store.get("artifact", "weights")
+        | {
+            "source": "huggingface",
+            "repo": repo,
+            "source_revision": revision,
+            "sha256": sha256,
+        },
+    )
+    runtime = store.get("runtime", "runtime")
+    runtime = store.put(
+        "runtime",
+        runtime | {"capabilities": runtime["capabilities"] | {"sha256": "e" * 64}},
+    )
+    profile = draft["configuration"]
+    deployment = store.put(
+        "deployment",
+        {
+            "id": "existing",
+            "state": "STOPPED",
+            "name": "Existing setup",
+            "gpu": 0,
+            "profile_snapshot": profile,
+        },
+    )
+    now = time.time()
+    run = {
+        "profile_hash": profile_hash(profile, artifact, runtime, 0),
+        "deployment_snapshot": deployment,
+        "artifact_identity": artifact,
+        "runtime_identity": runtime,
+        "started_at": now - 5,
+        "ended_at": now - 1,
+        "outcome": "stopped",
+        "worker_fit_hardware": fit_hardware(manager.host),
+        "worker_fit_context": 8192,
+        "worker_buffers": {"gpu_mib": 1024},
+    }
+    params = {"repo": repo, "revision": revision, "sha256": sha256, "context": 8192}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+    ) as client:
+
+        async def fit(**overrides):
+            response = await client.get(
+                "/api/catalog/observed-fit", params=params | overrides
+            )
+            assert response.status_code == 200
+            return response.json()
+
+        store.put("session", run | {"id": "one"})
+        store.put(
+            "session",
+            run
+            | {
+                "id": "router-only",
+                "pool_aggregate": True,
+                "worker_buffers": {},
+                "peak_gpu_mib": 16000,
+            },
+        )
+        store.put(
+            "session", run | {"id": "wrong-hardware", "worker_fit_hardware": "old"}
+        )
+        assert await fit() is None
+        store.put("session", run | {"id": "two", "worker_buffers": {"gpu_mib": 2048}})
+        assert await fit() == {
+            "context_tokens": 8192,
+            "sample_count": 2,
+            "gpu_mib": 2048.0,
+            "deployment": "Existing setup",
+            "engine": "Engine",
+        }
+        assert await fit(context=16384) is None
+        assert await fit(revision="a" * 40) is None
+        assert await fit(sha256="a" * 64) is None
+        store.put("runtime", runtime | {"version": "changed"})
+        assert await fit() is None
+    await manager.close()

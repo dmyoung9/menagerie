@@ -1313,6 +1313,7 @@ export default function App() {
                         <ModelCatalog
                           host={host}
                           settings={status?.settings}
+                          partialOffloadSupported={partialOffloadSupported}
                           api={api}
                           catalog={catalog}
                           queued={() => {

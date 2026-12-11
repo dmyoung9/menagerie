@@ -121,14 +121,19 @@ export function VariantDialog({
   const selectedDraft = drafts.find((item) => item.name === draftChoice);
   const matchesVariant = (item: (typeof projectors)[number]) =>
     Boolean(selected && item.matched_weights?.includes(selected.id));
+  // A projector matched to a different set of weights is not a choice for
+  // this build. Unmatched files remain labeled manual choices.
+  const availableProjectors = projectors.filter(
+    (item) => !item.matched_weights?.length || matchesVariant(item),
+  );
   const { associated, recommended } = projectorForBuild(
-    projectors,
+    availableProjectors,
     selected?.id,
   );
   const projectorChoice = projector ?? recommended?.name ?? '';
   const selectedProjector =
     selected?.format === 'GGUF'
-      ? projectors.find((file) => file.name === projectorChoice)
+      ? availableProjectors.find((file) => file.name === projectorChoice)
       : undefined;
   const includedFiles = selected
     ? [
@@ -404,7 +409,7 @@ export function VariantDialog({
               )}
               {source === 'hf' &&
                 selected?.format === 'GGUF' &&
-                !!projectors.length && (
+                !!availableProjectors.length && (
                   <label className="variant-companion">
                     <span>
                       <FileTypeChip role="Projector candidate" /> Multimodal
@@ -418,7 +423,7 @@ export function VariantDialog({
                       <NativeSelectOption value="">
                         Do not download a projector
                       </NativeSelectOption>
-                      {[...projectors]
+                      {[...availableProjectors]
                         .sort(
                           (a, b) =>
                             Number(matchesVariant(b)) -

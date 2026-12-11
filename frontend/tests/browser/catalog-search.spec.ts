@@ -246,3 +246,31 @@ test('a pasted pinned Hub link keeps its revision in both model entry points', a
   await expect(page).toHaveURL(new RegExp(`revision=${pinned}`));
   await expect.poll(() => manifestRevisions[0]).toBe(pinned);
 });
+
+test('an exact Hub repository ID is not screened out by the browse format', async ({
+  page,
+}) => {
+  const repo = 'unsloth/Qwen3-VL-4B-Instruct-GGUF';
+  await page.route('**/api/catalog/hf?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    await route.fulfill({
+      json:
+        params.get('q') === repo && !params.has('format')
+          ? [{ id: repo, tags: ['gguf'] }]
+          : [],
+    });
+  });
+  await page.goto('/#/models/discover');
+  await page
+    .getByRole('combobox', { name: 'Format', exact: true })
+    .selectOption('safetensors');
+  const input = page.getByRole('textbox', { name: 'Catalog search' });
+  await input.fill(repo);
+  await input.press('Enter');
+  await expect(
+    page.getByLabel('Open ' + repo + ' supplier page'),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: /Open on Hugging Face/ }),
+  ).toHaveAttribute('href', 'https://huggingface.co/' + repo);
+});
