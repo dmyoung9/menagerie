@@ -137,16 +137,11 @@ for (const width of [1440, 576, 320]) {
         exact: true,
       }),
     ).toBeVisible();
-    const multimodal = model.getByRole('group', {
-      name: 'Multimodal',
-      exact: true,
-    });
+    const imageInput = model.getByRole('button', { name: /^Image input/ });
     const mtp = model.getByRole('group', { name: 'MTP', exact: true });
+    await expect(imageInput).toBeVisible();
     await expect(
-      multimodal.getByRole('combobox', { name: 'Projector', exact: true }),
-    ).toBeVisible();
-    await expect(
-      multimodal.getByLabel('Speculative decoding type (MTP)', { exact: true }),
+      model.getByRole('combobox', { name: 'Projector', exact: true }),
     ).toHaveCount(0);
     await expect(
       mtp.getByRole('combobox', { name: 'MTP head', exact: true }),
@@ -154,18 +149,22 @@ for (const width of [1440, 576, 320]) {
     await expect(
       mtp.getByLabel('Multimodal projector path', { exact: true }),
     ).toHaveCount(0);
-    await expect(
-      multimodal.getByRole('button', {
-        name: 'Choose another file',
-        exact: true,
-      }),
-    ).toBeVisible();
-    await multimodal
-      .getByRole('combobox', { name: 'Projector', exact: true })
-      .selectOption('/models/example-mmproj.gguf');
-    await expect(
-      multimodal.getByRole('combobox', { name: 'Projector', exact: true }),
-    ).toHaveValue('/models/example-mmproj.gguf');
+    await imageInput.click();
+    const imagePicker = page.getByRole('dialog', {
+      name: 'Image input',
+      exact: true,
+    });
+    await imagePicker
+      .getByRole('button', { name: /example-mmproj\.gguf/ })
+      .click();
+    await expect(imageInput).toContainText('example-mmproj.gguf');
+    await imageInput.click();
+    await imagePicker.getByRole('button', { name: 'Remove projector' }).click();
+    await expect(imageInput).toContainText('Choose a projector');
+    await imageInput.click();
+    await imagePicker
+      .getByRole('button', { name: /example-mmproj\.gguf/ })
+      .click();
     await expect(
       mtp.getByRole('combobox', { name: 'MTP head', exact: true }),
     ).toHaveValue('');

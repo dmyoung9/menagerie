@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { ChevronRight, FileBox } from 'lucide-react';
-import { Dialog, message, readApi } from '@/ui';
+import { ChevronRight, FileBox, Image as ImageIcon, Minus } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import type { CompanionOption } from '@/companion-options';
+import { Dialog, Field, message, readApi } from '@/ui';
 import { RepositoryPage } from '@/RepositoryPage';
 import { job } from '@/contracts';
 import * as d from '@/decode';
@@ -41,11 +43,13 @@ export function CompanionFiles({
   role,
   selected,
   label = 'Choose another file',
+  selection,
 }: {
   model?: Artifact;
   role: CompanionRole;
   selected: (path: string) => void;
   label?: string;
+  selection?: { path: string; linked: CompanionOption[]; allowPath?: boolean };
 }) {
   const [screen, setScreen] = useState<'files' | 'download' | null>(null);
   const [files, setFiles] = useState<ReturnType<typeof filesDecoder>>([]);
@@ -53,6 +57,7 @@ export function CompanionFiles({
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [showUnverified, setShowUnverified] = useState(false);
+  const [manualPath, setManualPath] = useState('');
   useEffect(() => {
     if (!screen) return;
     let alive = true;
@@ -125,58 +130,107 @@ export function CompanionFiles({
       ((file.role === role || filenameHint(file.name) === role) &&
         stems.has(modelStem(file.name))),
   );
-  const unverified = usable.filter((file) => !matches.includes(file));
+  const linked = selection?.linked ?? [];
+  const associated = linked.filter(
+    (option) => !matches.some((item) => item.local_path === option.path),
+  );
+  const unverified = usable.filter(
+    (file) =>
+      !matches.includes(file) &&
+      !linked.some((option) => option.path === file.local_path),
+  );
+  const apply = (path: string) => {
+    selected(path);
+    setScreen(null);
+  };
+  const currentLabel =
+    selection?.path &&
+    (linked.find((option) => option.path === selection.path)?.name ??
+      files.find((option) => option.local_path === selection.path)?.name ??
+      selection.path.split(/[/\\]/).pop() ??
+      'Projector selected');
+  const openFiles = () => {
+    setShowUnverified(false);
+    setManualPath(selection?.path ?? '');
+    setScreen('files');
+  };
+  const fileRow = (name: string, detail: string, path: string) => (
+    <Button
+      type="button"
+      variant="outline"
+      aria-pressed={selection ? selection.path === path : undefined}
+      className="h-auto min-w-0 w-full justify-start gap-3 whitespace-normal px-3 py-2.5 text-left [overflow-wrap:anywhere]"
+      onClick={() => apply(path)}
+    >
+      <FileBox
+        aria-hidden="true"
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{name}</span>
+        <span className="block text-xs text-muted-foreground">{detail}</span>
+      </span>
+      <ChevronRight
+        aria-hidden="true"
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+    </Button>
+  );
   const renderFiles = (rows: DownloadedFile[], uncertain = false) => (
     <ul className="min-w-0 space-y-2">
+      {!uncertain &&
+        associated.map((option) => (
+          <li key={option.path} className="min-w-0">
+            {fileRow(option.name, 'Linked to this model', option.path)}
+          </li>
+        ))}
       {rows.map((file) => (
         <li key={file.id} className="min-w-0">
-          <Button
-            type="button"
-            variant="outline"
-            className="h-auto min-w-0 w-full justify-start gap-3 whitespace-normal px-3 py-2.5 text-left [overflow-wrap:anywhere]"
-            onClick={() => {
-              selected(file.local_path!);
-              setScreen(null);
-            }}
-          >
-            <FileBox
-              aria-hidden="true"
-              className="size-4 shrink-0 text-muted-foreground"
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium">{file.name}</span>
-              <span className="block text-xs text-muted-foreground">
-                {uncertain
-                  ? 'Pairing not verified'
-                  : !file.role && declared?.path !== file.local_path
-                    ? 'Filename match · file type unverified'
-                    : declared?.path === file.local_path
-                      ? 'Linked to this model'
-                      : 'Matching model name'}
-              </span>
-            </span>
-            <ChevronRight
-              aria-hidden="true"
-              className="size-4 shrink-0 text-muted-foreground"
-            />
-          </Button>
+          {fileRow(
+            file.name,
+            uncertain
+              ? 'Pairing not verified'
+              : declared?.path === file.local_path
+                ? 'Linked to this model'
+                : !file.role
+                  ? 'Filename match · file type unverified'
+                  : 'Matching model name',
+            file.local_path!,
+          )}
         </li>
       ))}
     </ul>
   );
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() => {
-          setShowUnverified(false);
-          setScreen('files');
-        }}
-      >
-        {label}
-      </Button>
-      {model?.repo && (
+      {selection ? (
+        <Button
+          type="button"
+          variant="outline"
+          aria-haspopup="dialog"
+          className="h-auto min-w-0 w-full justify-start gap-3 whitespace-normal px-3 py-2.5 text-left [overflow-wrap:anywhere]"
+          onClick={openFiles}
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+            <ImageIcon aria-hidden="true" className="size-4" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">Image input</span>
+            <span className="block text-xs text-muted-foreground">
+              {currentLabel || 'Choose a projector'}
+            </span>
+          </span>
+          <ChevronRight
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        </Button>
+      ) : (
+        <Button type="button" variant="outline" onClick={openFiles}>
+          {label}
+        </Button>
+      )}
+      {!selection && model?.repo && (
         <Button
           type="button"
           variant="outline"
@@ -189,7 +243,9 @@ export function CompanionFiles({
         <Dialog
           title={
             screen === 'files'
-              ? `Choose downloaded ${labelForRole}`
+              ? selection
+                ? 'Image input'
+                : `Choose downloaded ${labelForRole}`
               : 'Download companion files'
           }
           wide={screen === 'download'}
@@ -213,7 +269,7 @@ export function CompanionFiles({
               {!loaded && !error && (
                 <p role="status">Looking for downloaded files…</p>
               )}
-              {matches.length > 0
+              {matches.length + associated.length > 0
                 ? renderFiles(matches)
                 : loaded &&
                   !error && (
@@ -233,6 +289,55 @@ export function CompanionFiles({
                     {showUnverified ? 'Hide' : 'Show'} unverified files
                   </Button>
                   {showUnverified && renderFiles(unverified, true)}
+                </div>
+              )}
+              {selection && (
+                <div className="grid gap-2">
+                  {selection.path && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-fit"
+                      onClick={() => apply('')}
+                    >
+                      <Minus aria-hidden="true" className="size-4" /> Remove
+                      projector
+                    </Button>
+                  )}
+                  {model?.repo && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-fit"
+                      onClick={() => setScreen('download')}
+                    >
+                      Download companion files
+                    </Button>
+                  )}
+                  {selection.allowPath && (
+                    <details>
+                      <summary>Use a projector file on this computer</summary>
+                      <div className="grid gap-2 pt-2">
+                        <Field label="Projector file path">
+                          <Input
+                            value={manualPath}
+                            placeholder="/path/to/mmproj.gguf"
+                            onChange={(event) =>
+                              setManualPath(event.target.value)
+                            }
+                          />
+                        </Field>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={!manualPath.trim()}
+                          onClick={() => apply(manualPath.trim())}
+                        >
+                          Use this file
+                        </Button>
+                      </div>
+                    </details>
+                  )}
                 </div>
               )}
             </div>

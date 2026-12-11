@@ -227,10 +227,10 @@ test('unclassified downloaded companions are selectable without losing the edito
   await page.goto('/#/deployments/idle/configuration');
   await openCard(page, 'model');
   await page
-    .getByRole('button', { name: 'Choose another file', exact: true })
+    .getByRole('button', { name: /^Image input/, exact: false })
     .click();
   const picker = page.getByRole('dialog', {
-    name: 'Choose downloaded projector',
+    name: 'Image input',
   });
   await expect(
     picker.getByRole('button', { name: /same-mmproj/ }),
@@ -255,9 +255,9 @@ test('unclassified downloaded companions are selectable without losing the edito
   ).toHaveCount(0);
   await picker.getByRole('button', { name: /unclassified.bin/ }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByLabel('Projector', { exact: true })).toHaveValue(
-    '/synthetic/unclassified.bin',
-  );
+  await expect(
+    page.getByRole('button', { name: 'Image input unclassified.bin' }),
+  ).toBeVisible();
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect
     .poll(

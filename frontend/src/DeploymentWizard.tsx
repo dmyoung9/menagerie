@@ -474,7 +474,11 @@ export function DeploymentWizard({
     artifact?.discovered_capabilities?.findings?.input_image?.status ===
       'supported' ||
     artifact?.discovered_capabilities?.input?.includes('image') ||
-    Boolean(artifact?.metadata?.projector || config.mmproj);
+    Boolean(
+      artifact?.metadata?.projector ||
+      artifact?.companion_files?.some((file) => file.role === 'projector') ||
+      config.mmproj,
+    );
   const projector = schema.mmproj ? (
     <ModelCompanions
       model={artifact}
@@ -483,7 +487,7 @@ export function DeploymentWizard({
         ...draft,
         config: {
           ...draft.config,
-          ...(projectorPath ? { mmproj: projectorPath } : {}),
+          mmproj: projectorPath || '',
         },
       }}
       schema={{ mmproj: schema.mmproj }}
@@ -796,30 +800,7 @@ export function DeploymentWizard({
               ) : (
                 <div className="space-y-4">{identityFields}</div>
               ))}
-            {!workspace && projector && imageEvidence && (
-              <Alert>
-                <AlertDescription>
-                  {projectorPath
-                    ? catalog.model?.capabilities?.input?.includes('image')
-                      ? selectedDownloadedProjector && downloadedProjector
-                        ? `Image input is on with ${downloadedProjector.name}. `
-                        : 'Image input is on. '
-                      : 'A projector is selected, but image input is off. '
-                    : 'This model has an image input option. '}
-                  <button
-                    type="button"
-                    className="underline underline-offset-2"
-                    onClick={() => {
-                      setSection('Compatibility');
-                      openWorkspace();
-                    }}
-                  >
-                    {projectorPath ? 'Change projector' : 'Choose a projector'}
-                  </button>
-                  {!projectorPath && ' to enable it.'}
-                </AlertDescription>
-              </Alert>
-            )}
+            {!workspace && projector && imageEvidence && projector}
             {workspace &&
               artifact &&
               runtime &&

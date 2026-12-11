@@ -65,18 +65,49 @@ for (const width of [1440, 390]) {
     await expect(quick.getByText('Chat template', { exact: true })).toHaveCount(
       0,
     );
-    await quick.getByRole('button', { name: 'Choose a projector' }).click();
+    await quick
+      .getByRole('button', { name: 'Image input Choose a projector' })
+      .click();
+    const picker = page.getByRole('dialog', {
+      name: 'Image input',
+      exact: true,
+    });
+    await expect(picker).toBeVisible();
+    await expect
+      .poll(() =>
+        picker.evaluate((el) => {
+          const bounds = el.getBoundingClientRect();
+          return (
+            Math.abs(bounds.right - innerWidth) < 2 &&
+            (innerWidth >= 768
+              ? bounds.width < innerWidth
+              : Math.abs(bounds.bottom - innerHeight) < 2)
+          );
+        }),
+      )
+      .toBe(true);
+    await picker
+      .getByText('Use a projector file on this computer', { exact: true })
+      .click();
+    await picker
+      .getByRole('textbox', { name: 'Projector file path' })
+      .fill('/models/projector.gguf');
+    await picker.getByRole('button', { name: 'Use this file' }).click();
+    await expect(
+      quick.getByRole('button', { name: 'Image input projector.gguf' }),
+    ).toBeVisible();
+    await quick.getByRole('button', { name: 'Customize deployment' }).click();
     const editor = page.getByRole('region', { name: 'Configure deployment' });
     await expect(quick).toBeHidden();
     await expect(
       editor.getByRole('heading', { name: 'Configure deployment' }),
     ).toBeFocused();
     await editor
-      .getByText('Use a projector file on this computer', { exact: true })
+      .getByRole('button', { name: 'Compatibility', exact: true })
       .click();
-    await editor
-      .getByRole('textbox', { name: 'Projector file path' })
-      .fill('/models/projector.gguf');
+    await expect(
+      editor.getByRole('button', { name: 'Image input projector.gguf' }),
+    ).toBeVisible();
     await editor.getByRole('button', { name: 'Hardware & context' }).click();
     await expect(editor.getByLabel('Context per request')).toHaveValue('8192');
     await editor.getByLabel('Concurrent requests').fill('2');

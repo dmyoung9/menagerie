@@ -4,7 +4,6 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Field } from './ui';
-import { Input } from '@/components/ui/input';
 import { CompanionFiles } from '@/components/companion-files';
 import { DraftTokenRange } from './DraftTokenRange';
 import { SpeculationControls } from './SpeculationControls';
@@ -53,61 +52,21 @@ export function ModelCompanions({
   return (
     <>
       {schema.mmproj && (
-        <FieldSet className="model-settings-group">
-          <FieldLegend className={allowProjectorPath ? 'sr-only' : undefined}>
-            Multimodal
-          </FieldLegend>
-          <Field label="Projector">
-            <NativeSelect
-              value={projector}
-              onChange={(e) => {
-                const next = { ...config };
-                if (e.target.value) next.mmproj = e.target.value;
-                else delete next.mmproj;
-                change({ ...value, config: next });
-              }}
-            >
-              <NativeSelectOption value="">None</NativeSelectOption>
-              {projector && !projectors.some((p) => p.path === projector) && (
-                <NativeSelectOption value={projector}>
-                  Configured projector (not in matching inventory)
-                </NativeSelectOption>
-              )}
-              {projectors.map((p) => (
-                <NativeSelectOption key={p.path} value={p.path}>
-                  {p.name}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </Field>
-          {allowProjectorPath && (
-            <details>
-              <summary>Use a projector file on this computer</summary>
-              <Field label="Projector file path">
-                <Input
-                  value={projector}
-                  placeholder="/path/to/mmproj.gguf"
-                  onChange={(event) => {
-                    const next = { ...config };
-                    if (event.target.value) next.mmproj = event.target.value;
-                    else delete next.mmproj;
-                    change({ ...value, config: next });
-                  }}
-                />
-              </Field>
-            </details>
-          )}
-          <CompanionFiles
-            role="projector"
-            label={
-              allowProjectorPath ? 'Choose downloaded projector' : undefined
-            }
-            model={model}
-            selected={(path) =>
-              change({ ...value, config: { ...config, mmproj: path } })
-            }
-          />
-        </FieldSet>
+        <CompanionFiles
+          role="projector"
+          model={model}
+          selection={{
+            path: projector,
+            linked: projectors,
+            allowPath: allowProjectorPath,
+          }}
+          selected={(path) => {
+            const next = { ...config };
+            if (path) next.mmproj = path;
+            else delete next.mmproj;
+            change({ ...value, config: next });
+          }}
+        />
       )}
       {!!schema['spec-type']?.choices?.length && (
         <SpeculationControls
