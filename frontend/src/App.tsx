@@ -1526,6 +1526,7 @@ export default function App() {
                       filterType={eventsType}
                       filterOutcome={hashQuery.outcome}
                       request={hashQuery.request}
+                      event={hashQuery.event}
                       jobs={jobs}
                       events={events}
                       deployments={deployments}

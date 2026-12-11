@@ -1,6 +1,7 @@
 import {
   Activity,
   TriangleAlert,
+  History,
   Box,
   Cpu,
   Download,
@@ -11,7 +12,7 @@ import {
   Settings2,
   Server,
 } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import {
@@ -64,6 +65,7 @@ const resultColors = {
 };
 const actionIcons: Record<string, typeof Info> = {
   Deployment: Server,
+  'View creation event': History,
   Logs: FileText,
   Model: Box,
   Downloads: Download,
@@ -119,6 +121,7 @@ type ActivityProps = {
   filterType?: string;
   filterOutcome?: string;
   request?: string;
+  event?: string;
   flat?: boolean;
 };
 
@@ -174,6 +177,7 @@ function Timeline({
   filters = false,
   filterType,
   filterOutcome,
+  event,
   flat,
   requests,
   requestError,
@@ -181,9 +185,14 @@ function Timeline({
   requests?: ReturnType<typeof useRequestHistory>['rows'];
   requestError?: string;
 }) {
-  const type = typeFilters.some(([id]) => id === filterType) ? filterType! : '';
+  const eventSeq = event && /^[1-9]\d*$/.test(event) ? Number(event) : null;
+  const focusSeq = eventSeq && Number.isSafeInteger(eventSeq) ? eventSeq : null;
+  const type =
+    !focusSeq && typeFilters.some(([id]) => id === filterType)
+      ? filterType!
+      : '';
   const outcome =
-    filterOutcome && Object.hasOwn(activityOutcomes, filterOutcome)
+    !focusSeq && filterOutcome && Object.hasOwn(activityOutcomes, filterOutcome)
       ? filterOutcome
       : '';
   const entries = useMemo(
@@ -203,7 +212,14 @@ function Timeline({
           (!outcome || activityOutcome(entry) === outcome),
       )
     : entries;
-  const displayed = visible.slice(0, rowLimit);
+  const focusIndex =
+    focusSeq !== null
+      ? visible.findIndex((entry) =>
+          entry.steps.some((step) => step.seq === focusSeq),
+        )
+      : -1;
+  const displayLimit = Math.max(rowLimit, focusIndex + 1);
+  const displayed = visible.slice(0, displayLimit);
   const hasMatch = visible.some((entry) => !entry.omitted);
 
   return (
@@ -267,6 +283,11 @@ function Timeline({
           Request history could not refresh. Other activity is still available.
         </p>
       )}
+      {focusSeq !== null && focusIndex < 0 && (
+        <p role="status" className="mb-2 text-sm text-muted-foreground">
+          The linked event is not in the recent timeline.
+        </p>
+      )}
       <div className="mb-5">
         <div className="space-y-5">
           {!hasMatch && (
@@ -293,6 +314,7 @@ function Timeline({
                       refresh={refresh}
                       flat={flat}
                       eventFilters={filters ? { type, outcome } : undefined}
+                      focusSeq={entry === visible[focusIndex] ? focusSeq : null}
                     />
                   ),
                 )}
@@ -300,13 +322,13 @@ function Timeline({
             </section>
           ))}
         </div>
-        {visible.length > rowLimit && (
+        {visible.length > displayLimit && (
           <Button
             type="button"
             variant="outline"
             size="sm"
             className="mt-4"
-            onClick={() => setRowLimit((count) => count + 50)}
+            onClick={() => setRowLimit(displayLimit + 50)}
           >
             Show more activity
           </Button>
@@ -333,14 +355,23 @@ function TimelineRow({
   refresh,
   flat,
   eventFilters,
+  focusSeq,
 }: {
   entry: ActivityEntry;
   deployments: Pick<Deployment, 'id' | 'name'>[];
   refresh: () => void;
   flat?: boolean;
   eventFilters?: { type: string; outcome: string };
+  focusSeq: number | null;
 }) {
   const problemId = useId();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focusSeq !== null) {
+      rowRef.current?.focus({ preventScroll: true });
+      rowRef.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [focusSeq]);
   const [showProblem, setShowProblem] = useState(false);
   const type = activityType(entry);
   const unexpectedRestart = entry.serverLifecycle === 'unexpected-restart';
@@ -372,7 +403,12 @@ function TimelineRow({
       links.set(link.label, link);
   }
   return (
-    <li className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3">
+    <li
+      ref={rowRef}
+      tabIndex={focusSeq !== null ? -1 : undefined}
+      data-focused-event={focusSeq !== null ? 'true' : undefined}
+      className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 outline-none sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3"
+    >
       <span
         title={activityTypes[type]}
         className={`relative isolate mt-2 grid size-7 place-items-center rounded-md bg-background before:absolute before:-inset-y-0.5 before:inset-x-0 before:-z-20 before:bg-background after:absolute after:inset-0 after:-z-10 after:rounded-md sm:size-8 ${unexpectedRestart ? 'after:bg-amber-500/15 text-amber-800 dark:text-amber-300' : typeColors[type]}`}
@@ -384,9 +420,10 @@ function TimelineRow({
       <div
         data-event-row={flat ? 'flat' : 'card'}
         className={
-          flat
+          (flat
             ? 'min-w-0 border-b border-border pb-2.5 pt-2.5 text-xs'
-            : 'min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4'
+            : 'min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4') +
+          (focusSeq !== null ? ' ring-2 ring-primary' : '')
         }
       >
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 sm:gap-x-3">

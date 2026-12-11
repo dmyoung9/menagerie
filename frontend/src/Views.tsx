@@ -1439,6 +1439,7 @@ export function EventsPage({
   filterType,
   filterOutcome,
   request,
+  event,
 }: {
   jobs: Job[];
   events: OperationEvent[];
@@ -1447,6 +1448,7 @@ export function EventsPage({
   filterType?: string;
   filterOutcome?: string;
   request?: string;
+  event?: string;
 }) {
   return (
     <ActivityTimeline
@@ -1456,6 +1458,7 @@ export function EventsPage({
       filterType={filterType}
       filterOutcome={filterOutcome}
       request={request}
+      event={event}
       deployments={deployments}
       jobs={jobs}
       refresh={refreshJobs}

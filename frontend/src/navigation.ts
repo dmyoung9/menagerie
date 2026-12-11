@@ -22,11 +22,13 @@ export function eventsPath({
   type,
   outcome,
   request,
-}: { type?: string; outcome?: string; request?: string } = {}) {
+  event,
+}: { type?: string; outcome?: string; request?: string; event?: number } = {}) {
   const query = new URLSearchParams();
   if (type) query.set('type', type);
   if (outcome) query.set('outcome', outcome);
   if (request) query.set('request', request);
+  if (event != null) query.set('event', String(event));
   return 'events' + (query.size ? '?' + query : '');
 }
 

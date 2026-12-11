@@ -44,6 +44,12 @@ export function activityEntries(
   const jobsById = new Map(jobs.map((job) => [job.id, job]));
   const legacySequences = new Map<string, string>();
   const serverStops = new Map<string, ActivityEntry>();
+  type OriginKind = 'deployment' | 'pool';
+  type Origin = { id: string; seq: number };
+  const origins: Record<OriginKind, Map<string, Origin>> = {
+    deployment: new Map(),
+    pool: new Map(),
+  };
   for (const e of [...events].sort((a, b) => a.seq - b.seq)) {
     const data = e.data || {},
       job = jobsById.get(text(data.id));
@@ -106,6 +112,51 @@ export function activityEntries(
     const target = e.deployment_id || text(data.deployment_id);
     const unit = deploymentUnit(target);
     const operation = text(data.operation) || job?.operation;
+    // The origin must be an earlier recorded creation or completed import
+    // of this exact entity. Re-imports may reuse an ID, so prefer the latest
+    // qualifying history row, never a matching display name or a routine save.
+    if (target) {
+      const resource = text(data.resource);
+      const knownKind =
+        resource === 'deployment' || resource === 'pool' ? resource : undefined;
+      if (e.kind === 'deployment_created' && knownKind)
+        origins[knownKind].set(target, { id, seq: e.seq });
+      else if (
+        e.kind === 'job' &&
+        operation === 'shared_deployment_import' &&
+        data.state === 'SUCCEEDED'
+      )
+        origins.deployment.set(target, { id, seq: e.seq });
+      else if (
+        [
+          'deployment_removed',
+          'pool_deleted',
+          'deployment_configuration',
+          'deployment',
+          'deployment_member_moved',
+        ].includes(e.kind)
+      ) {
+        const kind =
+          e.kind === 'deployment_removed' ||
+          e.kind === 'deployment_member_moved'
+            ? 'deployment'
+            : e.kind === 'pool_deleted'
+              ? 'pool'
+              : knownKind;
+        const deployment = origins.deployment.get(target);
+        const pool = origins.pool.get(target);
+        const origin = kind
+          ? origins[kind].get(target)
+          : deployment && pool
+            ? undefined
+            : deployment || pool;
+        if (origin && origin.id !== id)
+          links.push({
+            label: 'View creation event',
+            href: '#/' + eventsPath({ event: origin.seq }),
+          });
+      }
+    }
     if (
       unit &&
       !['deployment_removed', 'pool_deleted'].includes(e.kind) &&
@@ -169,6 +220,14 @@ export function activityEntries(
     } else if (e.kind === 'recovery_required') {
       title = `Restore ${d?.name || text(data.name) || '—'}`;
       state = 'Errored';
+    } else if (e.kind === 'deployment_created') {
+      title = named(
+        data.resource === 'pool'
+          ? 'Created runtime pool'
+          : 'Created deployment',
+        text(data.name) || d?.name || '',
+      );
+      state = 'Succeeded';
     } else if (e.kind === 'deployment_configuration')
       title = named('Save configuration', d?.name || text(data.name));
     else if (e.kind === 'deployment_separated')
@@ -390,6 +449,7 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
         'state',
         'deployment',
         'deployment_configuration',
+        'deployment_created',
         'deployment_separated',
         'deployment_removed',
         'deployment_member_moved',
