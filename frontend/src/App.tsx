@@ -234,6 +234,8 @@ const affectedSlices = (kind?: string): SliceKey[] => {
 const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING', 'STOPPING'];
 
 const completedJobSlices = (job: Job): SliceKey[] => {
+  if (job.operation === 'shared_deployment_import')
+    return ['status', 'runtimes', 'models'];
   if (
     job.operation === 'download' ||
     job.operation === 'local-model' ||
@@ -1091,12 +1093,18 @@ export default function App() {
                       payload={hashQuery.deployment || ''}
                       data={data}
                       host={host}
-                      onCreated={(row) => {
+                      onQueued={(row) => {
                         completed(
-                          'Shared deployment saved',
-                          affectedSlices('deployments'),
+                          row.state === 'SUCCEEDED'
+                            ? 'Deployment already imported'
+                            : 'Import queued',
+                          ['jobs', 'status'],
                         );
-                        go('deployments/' + row.id);
+                        go(
+                          row.state === 'SUCCEEDED' && row.deployment_id
+                            ? 'deployments/' + row.deployment_id
+                            : 'activity/events',
+                        );
                       }}
                     />
                   )}

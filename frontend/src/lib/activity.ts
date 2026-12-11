@@ -38,7 +38,13 @@ export function activityEntries(
     const d = byId.get(e.deployment_id || '');
     const links: ActivityEntry['links'] = [];
     const target = e.deployment_id || text(data.deployment_id);
-    if (target) {
+    if (
+      target &&
+      !(
+        data.operation === 'shared_deployment_import' &&
+        data.state !== 'SUCCEEDED'
+      )
+    ) {
       const unit = byId.get(target)?.unit_id || target;
       links.push({ label: 'Deployment', href: `#/deployments/${unit}` });
       links.push({
@@ -143,7 +149,11 @@ export function activityEntries(
         ? `Download ${job.repo || text(resultRecord.repo) || '—'} · ${job.filename || text(resultRecord.name) || '—'}`
         : job.name;
     const links: ActivityEntry['links'] = [];
-    if (job.deployment_id)
+    if (
+      job.deployment_id &&
+      (job.operation !== 'shared_deployment_import' ||
+        job.state === 'SUCCEEDED')
+    )
       links.push(
         { label: 'Deployment', href: `#/deployments/${job.deployment_id}` },
         { label: 'Logs', href: `#/deployments/${job.deployment_id}/logs` },
@@ -214,7 +224,8 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
   if (op === 'download' || op === 'download_files') return 'download';
   if (op === 'engine-install' || op === 'engine-pull') return 'engine';
   if (op === 'local-model') return 'local-model';
-  if (op === 'load' || op === 'unload') return 'deployment';
+  if (op === 'load' || op === 'unload' || op === 'shared_deployment_import')
+    return 'deployment';
   // Older records did not persist a kind for these specific job names.
   if (!op && (entry.job || entry.steps.some((step) => step.kind === 'job'))) {
     if (/^Download\b/.test(entry.title)) return 'download';

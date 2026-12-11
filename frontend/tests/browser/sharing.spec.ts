@@ -37,7 +37,7 @@ test('model detail offers a Hub link and a recipient-instance link', async ({
   await expect(page).toHaveURL(new RegExp('/#/models/repo/' + repo));
 });
 
-test('sharing writes nothing; save creates a disabled copy with recipient IDs', async ({
+test('sharing writes nothing until explicit import queues the server job and opens Activity', async ({
   page,
   fixture,
   context,
@@ -50,7 +50,9 @@ test('sharing writes nothing; save creates a disabled copy with recipient IDs', 
   });
   Object.assign(fixture.registry.runtimes[0].capabilities!, {
     sha256: 'c'.repeat(64),
+    formats: ['gguf'],
   });
+  fixture.registry.runtimes[0].trust = true;
   const source = fixture.registry.deployments.find((d) => d.id === 'idle')!;
   source.config = { 'ctx-size': 16384 };
   source.profile_snapshot = {
@@ -70,31 +72,37 @@ test('sharing writes nothing; save creates a disabled copy with recipient IDs', 
   expect(parsed?.omitted).toBe(true);
   fixture.registry.models[0].id = 'recipient-weights';
   fixture.registry.runtimes[0].id = 'recipient-engine';
+  const imported = {
+    id: 'queued-import',
+    name: 'Import deployment: Imported Sparrow',
+    created_at: Date.now() / 1000,
+    revision: 1,
+    state: 'QUEUED',
+    operation: 'shared_deployment_import',
+    deployment_id: 'imported-sparrow',
+  };
+  const submissions: unknown[] = [];
+  await page.route('**/api/shared-deployments/import', async (route) => {
+    submissions.push(route.request().postDataJSON());
+    fixture.registry.jobs = [imported];
+    await route.fulfill({ status: 202, json: imported });
+  });
   await page.goto('/#/deployments');
   await page.reload();
   await page.getByRole('button', { name: 'Open shared link' }).click();
   await page.getByRole('textbox', { name: 'Shared Menagerie link' }).fill(link);
   await page.getByRole('button', { name: 'Open here' }).click();
   await expect(page.getByText('Exact model files found')).toBeVisible();
-  await expect(
-    page.getByRole('combobox', { name: 'Local engine build' }),
-  ).toHaveValue('recipient-engine');
-  expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
-    false,
-  );
+  await expect(page.getByText('Matching engine installed')).toBeVisible();
+  expect(submissions).toEqual([]);
   await page
     .getByRole('textbox', { name: 'Deployment name' })
     .fill('Imported Sparrow');
-  await page.getByRole('button', { name: 'Save as disabled' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Imported Sparrow', exact: true }),
-  ).toBeVisible();
-  const body = fixture.writes.find((w) => w.path === '/api/model-setups')?.body;
-  expect(body).toMatchObject({
-    artifact_id: 'recipient-weights',
-    runtime_id: 'recipient-engine',
-    enabled: false,
-    raw_args: [],
-    config: { 'ctx-size': 16384 },
-  });
+  await page.getByRole('button', { name: 'Import deployment' }).click();
+  await expect(page).toHaveURL(/#\/activity\/events/);
+  await expect(page.getByText(imported.name, { exact: true })).toBeVisible();
+  expect(submissions).toEqual([{ name: 'Imported Sparrow', share: parsed }]);
+  expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
+    false,
+  );
 });

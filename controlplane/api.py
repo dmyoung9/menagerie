@@ -1780,8 +1780,36 @@ def create_app(
 
     @app.post("/api/model-setups")
     async def model_setup_save(body: Deployment, expected: int | None = None):
+        return await save_model_setup(body, expected)
+
+    async def save_model_setup(body: Deployment, expected=None, *, imported_id=None):
         async with manager.lock:
             data = body.model_dump(exclude_none=True)
+            if imported_id:
+                existing = next(
+                    (d for d in store.list("deployment") if d["id"] == imported_id),
+                    None,
+                )
+                if existing:
+                    return model_setup.projection(store, existing)
+                names = store.list("deployment") + [
+                    row["data"]
+                    for snapshot in store.list("desired")
+                    for row in snapshot["rows"]
+                    if row["kind"] == "deployment"
+                ]
+                data["alias"] = resolve_alias(
+                    data["name"], {row["alias"] for row in names}
+                )
+                occupied = {
+                    row.get("port")
+                    for kind in ("deployment", "deployment_set")
+                    for row in store.list(kind)
+                }
+                port = next((p for p in range(8120, 65536) if p not in occupied), None)
+                if port is None:
+                    raise Conflict("There are no free pool ports")
+                data["pool"]["port"] = port
             if "template_override" in body.model_fields_set:
                 data["template_override"] = body.template_override
             pool_id = data.pop("pool_id", None)
@@ -1845,6 +1873,8 @@ def create_app(
                     data["runtime_id"] = pool["runtime_id"]
                     data["gpu"] = pool["gpu"]
                     data["port"] = None
+                if imported_id:
+                    data["id"] = imported_id
                 prepared = save_member(
                     data, c=c, owner_id=pool_id_for_member, prepare=True
                 )
@@ -1915,6 +1945,81 @@ def create_app(
                             pool["member_ids"].append(saved["id"])
                         store.put("deployment_set", pool, c=c)
             return model_setup.projection(store, saved)
+
+    @app.post("/api/shared-deployments/import", status_code=202)
+    async def shared_deployment_import(request: Request):
+        from . import shared_deployment
+
+        raw = await request.body()
+        if len(raw) > 8192:
+            raise HTTPException(413, "Shared deployment is too large")
+        try:
+            share = shared_deployment.validate(json.loads(raw))
+        except (UnicodeError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        ident = "shared-" + identity(share)[:32]
+        existing = next((d for d in store.list("deployment") if d["id"] == ident), None)
+        for previous in store.list("job"):
+            if (
+                previous.get("operation") == "shared_deployment_import"
+                and previous.get("deployment_id") == ident
+                and (
+                    previous["state"] in {"QUEUED", "RUNNING"}
+                    or previous["state"] == "SUCCEEDED"
+                    and existing is not None
+                )
+            ):
+                return previous
+
+        async def work(job_id):
+            # If the daemon was interrupted after the atomic save but before
+            # marking success, retry returns the existing deployment unchanged.
+            saved = next(
+                (d for d in store.list("deployment") if d["id"] == ident), None
+            )
+            if saved is not None:
+                return {"deployment_id": ident}
+            artifact, runtime, config = await shared_deployment.acquire(
+                jobs, job_id, share
+            )
+            jobs.progress(job_id, "Saving the deployment")
+            policy = {**share["policy"], "residency": "on-demand"}
+            body = Deployment.model_validate(
+                {
+                    "name": share["name"],
+                    "alias": "shared-import",
+                    "artifact_id": artifact["id"],
+                    "runtime_id": runtime["id"],
+                    "identifier_mode": "generated",
+                    "runtime_assignment": "automatic",
+                    "gpu": None,
+                    "port": None,
+                    "config": config,
+                    "raw_args": [],
+                    "catalog": {},
+                    "enabled": True,
+                    **policy,
+                    "pool": {
+                        "name": share["name"] + " runtime",
+                        "runtime_id": runtime["id"],
+                        "gpu": None,
+                        "port": 8120,
+                        **policy,
+                    },
+                }
+            )
+            await save_model_setup(body, imported_id=ident)
+            return {"deployment_id": ident}
+
+        # These admission checks and the persisted queued insert do not yield,
+        # so identical submissions can't enqueue two active imports.
+        return jobs.submit(
+            "Import deployment: " + share["name"],
+            work,
+            operation="shared_deployment_import",
+            repo=share["model"]["repo"],
+            deployment_id=ident,
+        )
 
     @app.post("/api/deployments/{ident}/validate")
     async def validate(ident: str):
@@ -3009,6 +3114,7 @@ def create_app(
                 body.get("revision", "main"),
                 bundle_map=body.get("bundle_map"),
                 selected=body.get("selected"),
+                verify_local=body.get("verify_local") is True,
             )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -3036,6 +3142,7 @@ def create_app(
                 body["revision"],
                 selected,
                 bundle_map=body.get("bundle_map"),
+                verify_local=body.get("verify_local") is True,
             ),
             operation="download_files",
             repo=body["repo"],

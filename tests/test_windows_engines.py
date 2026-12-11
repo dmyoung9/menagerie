@@ -179,3 +179,41 @@ async def test_windows_catalog_does_not_advertise_linux_vllm(tmp_path, monkeypat
     ) as client:
         catalog = await engines.catalog(client, Store(tmp_path / "state"))
     assert [e["id"] for e in catalog["engines"]] == ["llama.cpp", "prism"]
+
+
+@pytest.mark.asyncio
+async def test_shared_prism_engine_resolves_exact_tag_for_recipient_platform(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(engines.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(engines.platform, "machine", lambda: "AMD64")
+    store = Store(tmp_path / "state")
+    tag = "prism-b124-abc123"
+    cuda = asset(f"llama-{tag}-bin-win-cuda-13.4-x64.zip")
+    companion = asset("cudart-llama-bin-win-cuda-13.4-x64.zip")
+    requests = []
+
+    def respond(request):
+        requests.append(str(request.url))
+        return httpx.Response(200, json={"tag_name": tag, "assets": [cuda, companion]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        recipe = await engines.exact_share_recipe(
+            client, store, "prism", tag, "cuda", "a" * 64
+        )
+        assert recipe["system"] == "Windows"
+        assert recipe["version"] == tag
+        assert recipe["source"] == "prism"
+        assert recipe["id"] != "a" * 64  # sender could be on Linux
+        assert len(recipe["assets"]) == 2
+        with pytest.raises(ValueError, match="checksummed build"):
+            await engines.exact_share_recipe(client, store, "prism", tag, "rocm", None)
+        with pytest.raises(ValueError, match="No matching"):
+            await engines.exact_share_recipe(
+                client, store, "https://untrusted.test", tag, "cuda", None
+            )
+    assert (
+        requests
+        == [f"https://api.github.com/repos/PrismML-Eng/llama.cpp/releases/tags/{tag}"]
+        * 2
+    )
