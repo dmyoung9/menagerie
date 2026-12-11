@@ -161,12 +161,51 @@ test('unclassified downloaded companions are selectable without losing the edito
   page,
   fixture,
 }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  fixture.registry.models[0].repo = 'example/weights';
+  fixture.registry.models[0].source_revision = 'a'.repeat(40);
   fixture.registry.runtimes[0].capabilities!.schema!.mmproj = {
     type: 'string',
   };
   await page.route('**/api/registry/downloaded_files', (route) =>
     route.fulfill({
       json: [
+        ...[
+          {
+            id: 'other-projector',
+            name: 'other-mmproj.gguf',
+            role: 'projector',
+            repo: 'elsewhere/weights',
+          },
+          {
+            id: 'matching-projector',
+            name: 'same-mmproj-' + 'x'.repeat(120) + '.gguf',
+            role: 'projector',
+            repo: 'example/weights',
+          },
+          {
+            id: 'possible-projector',
+            name: 'unmarked-mmproj.gguf',
+            repo: 'example/weights',
+          },
+          {
+            id: 'actual-weights',
+            name: 'model-weights.gguf',
+            repo: 'example/weights',
+            registered_artifact_id: 'model',
+          },
+          {
+            id: 'actual-draft',
+            name: 'mtp-draft.gguf',
+            role: 'draft-head',
+            repo: 'example/weights',
+          },
+        ].map((file) => ({
+          source_revision: 'a'.repeat(40),
+          status: 'downloaded',
+          local_path: '/synthetic/' + file.name,
+          ...file,
+        })),
         {
           id: 'other-file',
           name: 'unclassified.bin',
@@ -183,9 +222,34 @@ test('unclassified downloaded companions are selectable without losing the edito
   await page
     .getByRole('button', { name: 'Choose another file', exact: true })
     .click();
-  await page
-    .getByRole('button', { name: /example\/weights\/unclassified.bin/ })
-    .click();
+  const picker = page.getByRole('dialog', {
+    name: 'Choose downloaded projector',
+  });
+  await expect(
+    picker.getByRole('button', { name: /same-mmproj/ }),
+  ).toBeVisible();
+  await expect(
+    picker.getByRole('button', { name: /unmarked-mmproj/ }),
+  ).toBeVisible();
+  await expect(
+    picker.getByText('Possible projector files · filename only'),
+  ).toBeVisible();
+  await expect(
+    picker.getByRole('button', {
+      name: /model-weights|mtp-draft|unclassified.bin/,
+    }),
+  ).toHaveCount(0);
+  await expect(picker.getByRole('listitem').first()).toContainText(
+    'same-mmproj',
+  );
+  expect(
+    await picker.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBe(true);
+  await picker.getByRole('button', { name: 'Show unverified files' }).click();
+  await expect(
+    picker.getByRole('button', { name: /model-weights|mtp-draft/ }),
+  ).toHaveCount(0);
+  await picker.getByRole('button', { name: /unclassified.bin/ }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByLabel('Projector', { exact: true })).toHaveValue(
     '/synthetic/unclassified.bin',

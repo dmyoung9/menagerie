@@ -98,6 +98,7 @@ export function ModelCompanions({
             </details>
           )}
           <CompanionFiles
+            role="projector"
             label={
               allowProjectorPath ? 'Choose downloaded projector' : undefined
             }
@@ -160,6 +161,7 @@ export function ModelCompanions({
             </NativeSelect>
           </Field>
           <CompanionFiles
+            role="draft-head"
             model={model}
             selected={(path) =>
               change({ ...value, config: selectMtp(config, path, draftKey) })
