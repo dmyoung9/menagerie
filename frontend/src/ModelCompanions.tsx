@@ -14,6 +14,7 @@ import {
   Image,
   SlidersHorizontal,
   Type,
+  Video,
 } from 'lucide-react';
 import { CompanionFiles } from '@/components/companion-files';
 import { DraftTokenRange } from './DraftTokenRange';
@@ -38,6 +39,7 @@ const modalities = [
   { key: 'text', label: 'Text', Icon: Type },
   { key: 'image', label: 'Images', Icon: Image },
   { key: 'audio', label: 'Audio', Icon: AudioLines },
+  { key: 'video', label: 'Video', Icon: Video },
 ] as const;
 
 function CapabilityStrip({
@@ -87,14 +89,26 @@ function CapabilityStrip({
   const outputNames = modalities
     .filter(
       ({ key }) =>
-        preview?.effective['output_' + key]?.status === 'supported' ||
+        (key !== 'video' &&
+          preview?.effective['output_' + key]?.status === 'supported') ||
         (key === 'text' &&
           (outputs.has(key) || evidence('output_text') === 'supported')),
     )
     .map(({ label }) => label);
   const inputTiles = modalities.flatMap((modality) => {
     const { key } = modality;
-    const reported = preview?.effective['input_' + key]?.status === 'supported';
+    const effective = preview?.effective['input_' + key];
+    const reported = effective?.status === 'supported';
+    if (
+      key === 'video' &&
+      (!reported ||
+        !effective.evidence.some(
+          ({ source, detail }) =>
+            source === 'runtime' &&
+            detail === 'Current session runtime reports input_video=true',
+        ))
+    )
+      return [];
     const status = evidence('input_' + key);
     const companion =
       key === 'image'
@@ -157,7 +171,9 @@ function CapabilityStrip({
                 ? 'grid-cols-1'
                 : inputTiles.length === 2
                   ? 'grid-cols-2'
-                  : 'grid-cols-3'
+                  : inputTiles.length === 3
+                    ? 'grid-cols-3'
+                    : 'grid-cols-2 sm:grid-cols-4'
             }`}
           >
             {inputTiles.map(({ key, label, Icon, editable }) => {

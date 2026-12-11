@@ -320,3 +320,6 @@ def test_native_decision_and_unloaded_omni_are_distinct():
     }
     assert "input_video" not in media_capabilities(architecture, resident=False)
     assert media_capabilities(architecture, resident=True)["input_video"] is False
+    architecture["input_modalities"].append("video")
+    assert "input_video" not in media_capabilities(architecture, resident=False)
+    assert media_capabilities(architecture, resident=True)["input_video"] is True

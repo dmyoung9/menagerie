@@ -155,14 +155,13 @@ def media_capabilities(architecture, *, resident=True):
         values = architecture.get(direction + "_modalities")
         if isinstance(values, list):
             for modality in ("image", "audio", "video"):
-                # The native router cannot infer absent video when unloaded.
-                if not (
-                    direction == "input"
-                    and modality == "video"
-                    and not resident
-                    and modality not in values
-                ):
-                    discovered[direction + "_" + modality] = modality in values
+                # Only the live model can report video. Do not treat an
+                # unloaded/loading router row as either proof or denial.
+                if direction == "input" and modality == "video" and not resident:
+                    continue
+                discovered[direction + "_" + modality] = modality in values
+            if direction == "input":
+                discovered["input_text"] = "text" in values
             if direction == "output":
                 discovered["decisions"] = "decisions" in values
                 discovered["output_text"] = "text" in values

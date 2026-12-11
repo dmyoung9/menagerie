@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect } from './fixtures';
+import { test, expect, openCard } from './fixtures';
 
 test('discovery keeps the search around and links to the installed artifact', async ({
   page,
@@ -197,3 +197,46 @@ for (const width of [1440, 390]) {
     });
   });
 }
+
+test('a video hint is hidden until the loaded engine reports video input', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.models[0].discovered_capabilities = {
+    input: ['text', 'video'],
+  };
+  let report = false;
+  await page.route('**/api/capabilities/preview', (route) =>
+    route.fulfill({
+      json: {
+        model: { input_video: { status: 'supported', evidence: [] } },
+        effective: {
+          input_video: {
+            status: report ? 'supported' : 'unknown',
+            evidence: report
+              ? [
+                  {
+                    source: 'runtime',
+                    confidence: 'high',
+                    detail: 'Current session runtime reports input_video=true',
+                  },
+                ]
+              : [],
+          },
+        },
+        warnings: [],
+        recommendations: [],
+      },
+    }),
+  );
+  await page.goto('/#/deployments/idle/configuration');
+  await openCard(page, 'model');
+  const strip = page.getByRole('region', { name: 'Model capabilities' });
+  await expect(strip.getByText('Text', { exact: true }).first()).toBeVisible();
+  await expect(strip.getByText('Video', { exact: true })).toHaveCount(0);
+  report = true;
+  await page.reload();
+  await openCard(page, 'model');
+  await expect(strip.getByText('Video', { exact: true })).toBeVisible();
+  await expect(strip.getByRole('button', { name: /^Video/ })).toHaveCount(0);
+});
