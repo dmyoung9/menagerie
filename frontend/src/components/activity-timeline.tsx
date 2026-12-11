@@ -33,10 +33,11 @@ import {
 } from '@/lib/activity';
 import { eventText } from '@/ui';
 import { eventsPath, go } from '@/navigation';
-import { RequestInspection } from '@/components/request-history';
+import { RequestEventFacts } from '@/components/request-history';
 import { useRequestHistory } from '@/hooks/use-request-history';
 import { useEventOrigins } from '@/hooks/use-event-origins';
-import type { Deployment, Job, OperationEvent } from '@/types';
+import type { Deployment, HistoryRequest, Job, OperationEvent } from '@/types';
+import { requestOutcome, requestOutcomes } from '@/lib/request-timeline';
 
 const icons = {
   request: MessageSquare,
@@ -72,7 +73,6 @@ const actionIcons: Record<string, typeof Info> = {
   Downloads: Download,
   'Host policy': Settings2,
   Samples: Activity,
-  'Request details': MessageSquare,
 };
 const typeFilters = [
   ['', 'All activity'],
@@ -124,7 +124,6 @@ type ActivityProps = {
   request?: string;
   event?: string;
   origin?: string;
-  flat?: boolean;
 };
 
 const noJobs: Job[] = [];
@@ -145,28 +144,13 @@ function ActivityWithRequests(props: ActivityProps) {
     undefined,
     Boolean(props.limit),
   );
-  const inspected = rows.find((row) => row.id === props.request);
-  const deployment = props.deployments.find(
-    (d) => d.id === inspected?.deployment_id,
-  );
   return (
-    <>
-      <Timeline {...props} requests={rows} requestError={error} />
-      <RequestInspection
-        open={Boolean(props.request)}
-        row={inspected}
-        deploymentName={deployment?.name}
-        state={error ? 'error' : loaded ? 'loaded' : 'loading'}
-        close={() =>
-          go(
-            eventsPath({
-              type: props.filterType,
-              outcome: props.filterOutcome,
-            }),
-          )
-        }
-      />
-    </>
+    <Timeline
+      {...props}
+      requests={rows}
+      requestError={error}
+      requestsLoaded={loaded}
+    />
   );
 }
 
@@ -181,12 +165,14 @@ function Timeline({
   filterOutcome,
   event,
   origin,
-  flat,
   requests,
   requestError,
+  requestsLoaded,
+  request,
 }: ActivityProps & {
   requests?: ReturnType<typeof useRequestHistory>['rows'];
   requestError?: string;
+  requestsLoaded?: boolean;
 }) {
   const positiveSeq = (value?: string) => {
     const n = value && /^[1-9]\d*$/.test(value) ? Number(value) : null;
@@ -216,15 +202,28 @@ function Timeline({
   const recovered =
     originResult && originResult !== 'unavailable' ? originResult : null;
   const focusSeq = recovered?.seq ?? eventSeq;
+  const requestById = useMemo(
+    () => new Map(requests?.map((row) => [row.id, row])),
+    [requests],
+  );
+  const focusedRequest = request ? requestById.get(request) : undefined;
   const focusMode = originSeq !== null || focusSeq !== null;
   const type =
     !focusMode && typeFilters.some(([id]) => id === filterType)
-      ? filterType!
+      ? focusedRequest && filterType && filterType !== 'request'
+        ? 'request'
+        : filterType!
       : '';
+  const requestedOutcome = focusedRequest
+    ? { complete: 'success', failed: 'failed', cancelled: 'cancelled' }[
+        requestOutcome(focusedRequest)
+      ]
+    : undefined;
   const outcome =
     !focusMode &&
     filterOutcome &&
-    Object.hasOwn(activityOutcomes, filterOutcome)
+    Object.hasOwn(activityOutcomes, filterOutcome) &&
+    (!requestedOutcome || requestedOutcome === filterOutcome)
       ? filterOutcome
       : '';
   const entries =
@@ -262,7 +261,15 @@ function Timeline({
       ? visible.findIndex((entry) =>
           entry.steps.some((step) => step.seq === focusSeq),
         )
-      : -1;
+      : request
+        ? visible.findIndex((entry) => entry.requestId === request)
+        : -1;
+  const focusKey =
+    focusSeq !== null
+      ? `event:${focusSeq}`
+      : request
+        ? `request:${request}`
+        : null;
   const displayLimit = Math.max(rowLimit, focusIndex + 1);
   const displayed = visible.slice(0, displayLimit);
   const hasMatch = visible.some((entry) => !entry.omitted);
@@ -333,6 +340,13 @@ function Timeline({
           {originStatus}
         </p>
       )}
+      {request && focusIndex < 0 && !requestError && (
+        <p role="status" className="mb-2 text-sm text-muted-foreground">
+          {requestsLoaded
+            ? 'This request is no longer in recent history.'
+            : 'Loading request details…'}
+        </p>
+      )}
       {focusSeq !== null && focusIndex < 0 && (
         <p role="status" className="mb-2 text-sm text-muted-foreground">
           The linked event is not in the recent timeline.
@@ -362,9 +376,13 @@ function Timeline({
                       entry={entry}
                       deployments={deployments}
                       refresh={refresh}
-                      flat={flat}
                       eventFilters={filters ? { type, outcome } : undefined}
-                      focusSeq={entry === visible[focusIndex] ? focusSeq : null}
+                      focusKey={entry === visible[focusIndex] ? focusKey : null}
+                      requestRow={
+                        entry.requestId
+                          ? requestById.get(entry.requestId)
+                          : undefined
+                      }
                       focusIndex={
                         entry === visible[focusIndex] ? focusIndex : -1
                       }
@@ -420,36 +438,35 @@ function TimelineRow({
   entry,
   deployments,
   refresh,
-  flat,
   eventFilters,
-  focusSeq,
+  focusKey,
   focusIndex,
+  requestRow,
   originHref,
 }: {
   entry: ActivityEntry;
   deployments: Pick<Deployment, 'id' | 'name'>[];
   refresh: () => void;
-  flat?: boolean;
   eventFilters?: { type: string; outcome: string };
-  focusSeq: number | null;
+  focusKey: string | null;
+  requestRow?: HistoryRequest;
   focusIndex: number;
   originHref?: string;
 }) {
   const problemId = useId();
   const rowRef = useRef<HTMLLIElement>(null);
-  const lastFocusedSeq = useRef<number | null>(null);
+  const lastFocusKey = useRef<string | null>(null);
   useEffect(() => {
     const row = rowRef.current;
-    if (row && focusSeq !== null) {
-      if (focusSeq !== lastFocusedSeq.current)
-        row.focus({ preventScroll: true });
+    if (row && focusKey !== null) {
+      if (focusKey !== lastFocusKey.current) row.focus({ preventScroll: true });
       // The stream can append newer rows after the permalink lookup resolves.
       // Reposition while this card still has focus without stealing it later.
       if (document.activeElement === row)
         row.scrollIntoView({ block: 'center' });
     }
-    lastFocusedSeq.current = focusSeq;
-  }, [focusSeq, focusIndex]);
+    lastFocusKey.current = focusKey;
+  }, [focusKey, focusIndex]);
   const [showProblem, setShowProblem] = useState(false);
   const type = activityType(entry);
   const unexpectedRestart = entry.serverLifecycle === 'unexpected-restart';
@@ -467,7 +484,15 @@ function TimelineRow({
   const problem =
     entry.job?.error || (outcome === 'failed' ? entry.detail : undefined);
   const note = !problem && !entry.job ? entry.detail : undefined;
-  const summary = resultLabels[outcome];
+  const terminal = entry.state.toUpperCase();
+  const stopped = terminal === 'STOPPED';
+  const summary = requestRow
+    ? requestOutcomes[requestOutcome(requestRow)]
+    : stopped
+      ? 'Stopped'
+      : terminal === 'READY'
+        ? 'Ready'
+        : resultLabels[outcome];
   const active = outcome === 'active';
   // Prefer the recorded run link over the generic destination, without
   // swallowing separately named actions.
@@ -488,8 +513,8 @@ function TimelineRow({
   return (
     <li
       ref={rowRef}
-      tabIndex={focusSeq !== null ? -1 : undefined}
-      data-focused-event={focusSeq !== null ? 'true' : undefined}
+      tabIndex={focusKey !== null ? -1 : undefined}
+      data-focused-event={focusKey !== null ? 'true' : undefined}
       className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 outline-none sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3"
     >
       <span
@@ -501,13 +526,8 @@ function TimelineRow({
         <span className="sr-only">{activityTypes[type]}</span>
       </span>
       <div
-        data-event-row={flat ? 'flat' : 'card'}
-        className={
-          (flat
-            ? 'min-w-0 border-b border-border pb-2.5 pt-2.5 text-xs'
-            : 'min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4') +
-          (focusSeq !== null ? ' ring-2 ring-primary' : '')
-        }
+        data-event-row="card"
+        className={`min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4${focusKey !== null ? ' ring-2 ring-primary' : ''}`}
       >
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 sm:gap-x-3">
           <h3
@@ -526,7 +546,11 @@ function TimelineRow({
           </h3>
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
             {summary && (
-              <Badge variant="ghost" className={resultColors[outcome]}>
+              <Badge
+                variant={stopped ? 'secondary' : 'ghost'}
+                className={stopped ? undefined : resultColors[outcome]}
+                data-event-status={stopped ? 'stopped' : outcome}
+              >
                 {summary}
               </Badge>
             )}
@@ -534,10 +558,27 @@ function TimelineRow({
               className="w-[4.5rem] shrink-0 whitespace-nowrap text-end"
               dateTime={new Date(entry.ts * 1000).toISOString()}
             >
-              {shortTime.format(entry.ts * 1000)}
+              {entry.requestId ? (
+                <a
+                  className="rounded-sm underline decoration-muted-foreground/50 underline-offset-2 hover:text-foreground"
+                  href={
+                    '#/' +
+                    eventsPath({
+                      ...(eventFilters ?? { type: 'request' }),
+                      request: entry.requestId,
+                    })
+                  }
+                  aria-label={`Link to request event at ${shortTime.format(entry.ts * 1000)}`}
+                >
+                  {shortTime.format(entry.ts * 1000)}
+                </a>
+              ) : (
+                shortTime.format(entry.ts * 1000)
+              )}
             </time>
           </span>
         </div>
+        {requestRow && <RequestEventFacts row={requestRow} />}
         {active && entry.job ? (
           <OperationProgress job={entry.job} compact showTransferRate />
         ) : null}
@@ -566,7 +607,11 @@ function TimelineRow({
               className="space-y-1.5 text-muted-foreground"
             >
               {observed.map((step, index) => {
-                const state = step.data?.to;
+                const state = serverRestart
+                  ? step.data?.state === 'stopped'
+                    ? 'STOPPED'
+                    : 'READY'
+                  : step.data?.to;
                 const label = serverRestart
                   ? step.data?.state === 'stopped'
                     ? 'Stopped'
@@ -575,14 +620,24 @@ function TimelineRow({
                     ? stateSteps[state] || eventText(step, deployments)
                     : eventText(step, deployments);
                 const current = active && index === observed.length - 1;
-                const dot =
+                const tone =
                   state === 'FAILED' || state === 'DEGRADED'
-                    ? 'bg-red-500'
-                    : state === 'READY' || state === 'STOPPED'
-                      ? 'bg-emerald-500'
-                      : current
-                        ? 'bg-sky-500'
-                        : 'bg-current';
+                    ? 'failure'
+                    : state === 'READY'
+                      ? 'ready'
+                      : state === 'STOPPED'
+                        ? 'stopped'
+                        : current
+                          ? 'active'
+                          : 'intermediate';
+                const dot = {
+                  failure: 'bg-red-500',
+                  ready: 'bg-emerald-500',
+                  stopped: 'bg-muted-foreground',
+                  active: 'bg-sky-500',
+                  intermediate:
+                    'border border-muted-foreground/65 bg-transparent',
+                }[tone];
                 return (
                   <li
                     key={step.seq}
@@ -591,6 +646,7 @@ function TimelineRow({
                   >
                     <span
                       className={`mt-1.5 size-1.5 self-start rounded-full ${dot}`}
+                      data-step-tone={tone}
                       aria-hidden="true"
                     />
                     <span className="[overflow-wrap:anywhere]">{label}</span>
@@ -616,13 +672,6 @@ function TimelineRow({
                   ? 'Review download'
                   : link.label;
               const ActionIcon = actionIcons[link.label] || Info;
-              const href =
-                eventFilters &&
-                entry.requestId &&
-                link.label === 'Request details'
-                  ? '#/' +
-                    eventsPath({ ...eventFilters, request: entry.requestId })
-                  : link.href;
               return (
                 <a
                   key={link.label}
@@ -630,7 +679,7 @@ function TimelineRow({
                     variant: 'outline',
                     size: 'icon-lg',
                   })}
-                  href={href}
+                  href={link.href}
                   aria-label={label}
                   title={label}
                 >

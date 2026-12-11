@@ -147,7 +147,9 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   await expect(completed.getByRole('heading')).toContainText('Load deployment');
   await expect(completed.locator('[data-event-subject]')).toBeVisible();
   const headerTime = completed.locator('time').first();
-  const chip = completed.getByText('Done', { exact: true });
+  const chip = completed
+    .locator('[data-event-status=success]')
+    .getByText('Ready', { exact: true });
   const right = async (locator: typeof headerTime) => {
     const { x, width } = (await locator.boundingBox())!;
     return x + width;
@@ -326,12 +328,12 @@ test('Overview and Events share request rows, and filters hide runs of events wi
   await expect(row.locator('[data-event-subject]')).toHaveText(
     'fixture/example',
   );
-  await row.getByRole('link', { name: 'Request details' }).click();
+  await row.getByRole('link', { name: /Link to request event/ }).click();
   await expect(page).toHaveURL(/events\?type=request&request=target-request$/);
-  const details = page.getByRole('dialog', { name: 'Request details' });
-  await expect(details).toBeVisible();
-  await expect(details.getByText('fixture/example')).toBeVisible();
-  await expect(details.getByText('fixture/failure')).toHaveCount(0);
+  const focused = timeline.locator('[data-focused-event=true]');
+  await expect(focused.getByText('fixture/example')).toBeVisible();
+  await expect(focused.getByText('fixture/failure')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('filtered timeline keeps empty days and the leading gap before a match', async ({

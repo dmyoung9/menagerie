@@ -67,27 +67,26 @@ for (const width of [1440, 360]) {
       timeline.getByRole('heading', { name: 'Request · fixture/main' }),
     ).toHaveCount(2);
 
-    const first = timeline
-      .getByRole('link', { name: 'Request details' })
-      .first();
-    await first.click();
-    await expect(page).toHaveURL(/#\/events\?type=request&request=r-complete$/);
-    const inspection = page.getByRole('dialog', { name: 'Request details' });
-    await expect(inspection.getByText('fixture/main')).toBeVisible();
-    await expect(inspection.getByText('842')).toBeVisible();
-    await expect(inspection.getByText('(600 cached)')).toBeVisible();
-    await expect(inspection.getByText('42', { exact: true })).toBeVisible();
+    const complete = timeline.locator('[data-event-row]').filter({
+      has: page.getByText('Complete', { exact: true }),
+    });
+    await expect(
+      complete.getByText('fixture/main', { exact: true }),
+    ).toHaveCount(1);
+    await expect(complete.getByText('842')).toBeVisible();
+    await expect(complete.getByText('(600 cached)')).toBeVisible();
+    await expect(complete.getByText('42', { exact: true })).toBeVisible();
     for (const duration of ['470 ms', '336 ms', '806 ms'])
       await expect(
-        inspection.getByText(duration, { exact: false }),
+        complete.getByText(duration, { exact: false }),
       ).toBeVisible();
-    await expect(inspection).toHaveAttribute(
-      'data-side',
-      width < 768 ? 'bottom' : 'right',
-    );
-    await page.keyboard.press('Escape');
-    await expect(inspection).toHaveCount(0);
-    await expect(page).toHaveURL(/#\/events\?type=request$/);
+    await expect(complete.locator('time')).toHaveCount(1);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await complete.getByRole('link', { name: /Link to request event/ }).click();
+    await expect(page).toHaveURL(/#\/events\?type=request&request=r-complete$/);
+    const focused = timeline.locator('[data-focused-event=true]');
+    await expect(focused).toBeInViewport();
+    await expect(focused).toBeFocused();
 
     await timeline
       .getByRole('combobox', { name: 'Outcome' })
@@ -95,23 +94,23 @@ for (const width of [1440, 360]) {
     await expect(
       timeline.getByRole('heading', { name: 'Request · fixture/main' }),
     ).toHaveCount(0);
-    await timeline.getByRole('link', { name: 'Request details' }).click();
-    await expect(page).toHaveURL(
-      /type=request&outcome=cancelled&request=r-cancelled$/,
-    );
     await expect(
-      inspection.getByText(
+      timeline.getByText(
         'The client cancelled this request before it finished.',
       ),
     ).toBeVisible();
-    await inspection
-      .getByRole('button', { name: 'Close', exact: true })
-      .click();
-    await expect(page).toHaveURL(/type=request&outcome=cancelled$/);
+    await timeline.getByRole('link', { name: /Link to request event/ }).click();
+    await expect(page).toHaveURL(
+      /type=request&outcome=cancelled&request=r-cancelled$/,
+    );
+    await expect(focused.getByText('Cancelled', { exact: true })).toBeVisible();
 
     await page.goto('/#/activity/requests?request=r-old');
-    await expect(inspection.getByText('Engine stopped')).toBeVisible();
-    await expect(inspection.getByText('1m 40s')).toBeVisible();
+    await expect(focused.getByText('Engine stopped')).toBeVisible();
+    await expect(focused.getByText('1m 40s')).toBeVisible();
+    await page.reload();
+    await expect(focused).toBeInViewport();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.goto('/#/activity/events?type=request&outcome=failed');
     await expect(
       filters.getByRole('button', { name: 'Requests', exact: true }),
@@ -176,7 +175,7 @@ test('deployment requests omit the redundant model field', async ({
   expect(scoped).toBeGreaterThan(0);
 });
 
-test('deployment activity has flat rows and keeps its operation history and log link', async ({
+test('deployment activity shares event cards and distinguishes ready and stopped', async ({
   page,
   fixture,
 }) => {
@@ -209,6 +208,13 @@ test('deployment activity has flat rows and keeps its operation history and log 
           },
         },
         {
+          seq: 4,
+          ts: ts + 1,
+          kind: 'state',
+          deployment_id: 'idle',
+          data: { operation_id: 'scoped-stop', to: 'STOPPED' },
+        },
+        {
           seq: 3,
           ts,
           kind: 'state',
@@ -222,21 +228,38 @@ test('deployment activity has flat rows and keeps its operation history and log 
   );
   await page.goto('/#/deployments/idle/activity');
   const timeline = page.getByRole('region', { name: 'Activity timeline' });
-  await expect(timeline.locator('[data-event-row=flat]')).toHaveCount(1);
-  await expect(timeline.locator('[data-event-row=card]')).toHaveCount(0);
+  await expect(timeline.locator('[data-event-row=card]')).toHaveCount(2);
   await expect(
     timeline.locator('xpath=ancestor::*[@data-slot="card"]'),
   ).toHaveCount(0);
-  await expect(
-    timeline.getByRole('list', { name: 'Observed steps' }),
-  ).toContainText('Starting');
-  await expect(
-    timeline.getByRole('list', { name: 'Observed steps' }),
-  ).toContainText('Ready');
-  await expect(
-    timeline.getByRole('link', { name: 'Logs', exact: true }),
-  ).toHaveAttribute(
-    'href',
-    '#/deployments/idle/logs?member=idle&run=scoped-run',
+  const readyStep = timeline
+    .getByRole('listitem')
+    .filter({ has: page.getByText('Ready', { exact: true }) })
+    .locator('[data-step-tone=ready]');
+  const stoppedStep = timeline.locator('[data-step-tone=stopped]');
+  await expect(readyStep).toHaveCount(1);
+  await expect(stoppedStep).toHaveCount(1);
+  await expect(timeline.locator('[data-step-tone=intermediate]')).toHaveCount(
+    1,
   );
+  const backgrounds = await timeline
+    .locator('[data-step-tone]')
+    .evaluateAll((dots) =>
+      dots.map((dot) => getComputedStyle(dot).backgroundColor),
+    );
+  expect(new Set(backgrounds).size).toBe(3);
+  await expect(timeline.locator('[data-event-status=stopped]')).toHaveText(
+    'Stopped',
+  );
+  await expect(
+    timeline
+      .getByRole('link', { name: 'Logs', exact: true })
+      .filter({ has: page.locator('svg') })
+      .first(),
+  ).toBeVisible();
+  await expect(
+    timeline.locator(
+      'a[href="#/deployments/idle/logs?member=idle&run=scoped-run"]',
+    ),
+  ).toHaveCount(1);
 });

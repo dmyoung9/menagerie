@@ -129,7 +129,6 @@ export function ActivityFeed({
   jobs,
   limit,
   includeRequests,
-  flat,
   refresh,
 }: {
   events: OperationEvent[];
@@ -137,13 +136,11 @@ export function ActivityFeed({
   jobs?: Job[];
   limit?: number;
   includeRequests?: boolean;
-  flat?: boolean;
   refresh?: () => void;
 }) {
   return (
     <ActivityTimeline
       includeRequests={includeRequests}
-      flat={flat}
       refresh={refresh}
       events={events}
       deployments={deployments}
@@ -574,7 +571,6 @@ export function DeploymentDetail({
       )}
       {tab === 'Activity' && (
         <ActivityFeed
-          flat
           events={events.filter((e) => e.deployment_id === d.id)}
           deployments={data.deployments || []}
         />

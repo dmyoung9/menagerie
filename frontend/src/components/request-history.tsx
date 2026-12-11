@@ -16,14 +16,6 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import { useIsMobile } from '@/hooks/use-mobile';
 import { Empty, number } from '@/ui';
 import { timestamp } from '@/lib/formatters';
 import {
@@ -405,84 +397,41 @@ export function RequestHistory({
   );
 }
 
-/** Inspection for a request in the global Events timeline. The underlying
- * row is already fetched by the timeline: opening this never starts a request. */
-export function RequestInspection({
-  open,
-  row,
-  state,
-  deploymentName,
-  close,
-}: {
-  open: boolean;
-  row?: HistoryRequest;
-  state: 'loading' | 'loaded' | 'error';
-  deploymentName?: string;
-  close: () => void;
-}) {
-  const mobile = useIsMobile();
-  const name = row?.data.model_alias || deploymentName;
+/** The event header already shows the request identity, time and outcome. */
+export function RequestEventFacts({ row }: { row: HistoryRequest }) {
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && close()}>
-      <SheetContent
-        side={mobile ? 'bottom' : 'right'}
-        className="max-h-dvh overflow-y-auto text-sm sm:!max-w-lg"
-      >
-        <SheetHeader className="pr-12">
-          <SheetTitle>Request details</SheetTitle>
-          <SheetDescription className="[overflow-wrap:anywhere]">
-            {name || 'Inference request'}
-          </SheetDescription>
-        </SheetHeader>
-        <div className="space-y-4 px-6 pb-6">
-          {row ? (
-            <>
-              <dl className="grid grid-cols-[minmax(6rem,auto)_minmax(0,1fr)] items-start gap-3">
-                <dt className="text-muted-foreground">Time</dt>
-                <dd>{timestamp(row.ts)}</dd>
-                <dt className="text-muted-foreground">Outcome</dt>
-                <dd>
-                  <RequestOutcome row={row} />
-                </dd>
-                <dt className="text-muted-foreground">Prompt tokens</dt>
-                <dd>
-                  <TokenCount
-                    value={row.data.prompt_tokens}
-                    cached={row.data.cached_prompt_tokens}
-                  />
-                </dd>
-                <dt className="text-muted-foreground">Output tokens</dt>
-                <dd>
-                  <TokenCount value={row.data.output_tokens} />
-                </dd>
-                <dt className="text-muted-foreground">Timing</dt>
-                <dd>
-                  <RequestTiming
-                    row={row}
-                    scale={requestPhases(row)?.total ?? 0}
-                  />
-                </dd>
-              </dl>
-              {row.data.error && (
-                <p className="text-muted-foreground [overflow-wrap:anywhere]">
-                  {requestOutcome(row) === 'cancelled'
-                    ? 'The client cancelled this request before it finished.'
-                    : row.data.error}
-                </p>
-              )}
-            </>
-          ) : (
-            <p role="status" className="text-muted-foreground">
-              {state === 'loading'
-                ? 'Loading request details…'
-                : state === 'error'
-                  ? 'Request history could not refresh.'
-                  : 'This request is no longer in recent history.'}
-            </p>
-          )}
+    <div className="mt-2 space-y-2 border-t pt-2">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0">
+          <dt className="text-muted-foreground">Prompt tokens</dt>
+          <dd className="font-medium tabular-nums">
+            <TokenCount
+              value={row.data.prompt_tokens}
+              cached={row.data.cached_prompt_tokens}
+            />
+          </dd>
         </div>
-      </SheetContent>
-    </Sheet>
+        <div className="min-w-0">
+          <dt className="text-muted-foreground">Output tokens</dt>
+          <dd className="font-medium tabular-nums">
+            <TokenCount value={row.data.output_tokens} />
+          </dd>
+        </div>
+        <div className="col-span-2 min-w-0 sm:col-span-1">
+          <dt className="text-muted-foreground">Timing</dt>
+          <dd>
+            <RequestTiming row={row} scale={requestPhases(row)?.total ?? 0} />
+          </dd>
+        </div>
+      </dl>
+      {row.data.error && (
+        <p className="text-muted-foreground [overflow-wrap:anywhere]">
+          {requestOutcome(row) === 'cancelled'
+            ? 'The client cancelled this request before it finished.'
+            : row.data.error}
+        </p>
+      )}
+    </div>
   );
 }
 

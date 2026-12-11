@@ -4,7 +4,7 @@ import type {
   Job,
   OperationEvent,
 } from '../types/index.ts';
-import { requestDuration, requestOutcome } from './request-timeline.ts';
+import { requestOutcome } from './request-timeline.ts';
 import { eventsPath } from '../navigation.ts';
 
 export type ActivityEntry = {
@@ -453,19 +453,8 @@ export function activityEntries(
         failed: 'FAILED',
         cancelled: 'CANCELLED',
       }[outcome],
-      detail:
-        outcome === 'failed'
-          ? request.data.error || undefined
-          : typeof request.data.latency === 'number'
-            ? `Total time: ${requestDuration(request.data.latency)}`
-            : undefined,
       steps: [],
-      links: [
-        {
-          label: 'Request details',
-          href: '#/' + eventsPath({ type: 'request', request: request.id }),
-        },
-      ],
+      links: [],
       request: true,
       requestId: request.id,
     });

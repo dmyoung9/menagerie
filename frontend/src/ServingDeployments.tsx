@@ -1214,7 +1214,6 @@ export function MultiDeploymentDetail({
       )}
       {tab === 'Activity' && (
         <ActivityFeed
-          flat
           events={events.filter(
             (e) =>
               e.deployment_id === d.id ||
