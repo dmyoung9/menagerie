@@ -23,12 +23,20 @@ export function eventsPath({
   outcome,
   request,
   event,
-}: { type?: string; outcome?: string; request?: string; event?: number } = {}) {
+  origin,
+}: {
+  type?: string;
+  outcome?: string;
+  request?: string;
+  event?: number;
+  origin?: number;
+} = {}) {
   const query = new URLSearchParams();
   if (type) query.set('type', type);
   if (outcome) query.set('outcome', outcome);
   if (request) query.set('request', request);
   if (event != null) query.set('event', String(event));
+  if (origin != null) query.set('origin', String(origin));
   return 'events' + (query.size ? '?' + query : '');
 }
 

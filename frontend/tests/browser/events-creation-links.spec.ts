@@ -63,7 +63,7 @@ for (const width of [360, 1440]) {
         'pool-id',
       ),
       row(64, 'deployment_removed', { name }, 'share-target'),
-      row(65, 'pool_deleted', { name: 'Example pool' }, 'pool-id'),
+      row(72, 'pool_deleted', { name: 'Example pool' }, 'pool-id'),
       row(
         66,
         'deployment_configuration',

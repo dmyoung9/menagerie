@@ -21,6 +21,7 @@ export type ActivityEntry = {
   request?: true;
   requestId?: string;
   omitted?: true;
+  originLookupSeq?: number;
   serverLifecycle?: 'started' | 'stopped' | 'restart' | 'unexpected-restart';
 };
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -113,6 +114,7 @@ export function activityEntries(
     const unit = deploymentUnit(target);
     const destructive = ['deployment_removed', 'pool_deleted'].includes(e.kind);
     const operation = text(data.operation) || job?.operation;
+    let originLookupSeq: number | undefined;
     // The origin must be an earlier recorded creation or completed import
     // of this exact entity. Re-imports may reuse an ID, so prefer the latest
     // qualifying history row, never a matching display name or a routine save.
@@ -157,6 +159,19 @@ export function activityEntries(
             label: 'View creation event',
             href: '#/' + eventsPath({ event: origin.seq }),
           });
+        if (!origin && e.seq > 0 && Number.isSafeInteger(e.seq))
+          originLookupSeq = e.seq;
+      }
+    }
+    // A later event with the same reusable ID must not inherit an already
+    // removed resource's lifecycle when its re-creation was not recorded.
+    if (e.kind === 'deployment_removed' && target)
+      origins.deployment.delete(target);
+    if (e.kind === 'pool_deleted') {
+      if (target) origins.pool.delete(target);
+      if (Array.isArray(data.member_ids)) {
+        for (const member of data.member_ids)
+          if (typeof member === 'string') origins.deployment.delete(member);
       }
     }
     if (
@@ -280,6 +295,8 @@ export function activityEntries(
         prior.subject = undefined;
       }
       if (detail) prior.detail = detail;
+      if (originLookupSeq !== undefined)
+        prior.originLookupSeq = originLookupSeq;
       for (const link of links)
         if (!prior.links.some((l) => l.href === link.href))
           prior.links.push(link);
@@ -289,6 +306,7 @@ export function activityEntries(
         ts: e.ts,
         title,
         ...presentation,
+        originLookupSeq,
         state,
         detail,
         steps: [e],

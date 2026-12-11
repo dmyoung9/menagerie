@@ -641,7 +641,8 @@ export default function App() {
     events:
       route[1] === 'requests' ||
       hashQuery.type === 'request' ||
-      hashQuery.request
+      hashQuery.request ||
+      hashQuery.origin
         ? []
         : ['jobs'],
     settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
@@ -1527,6 +1528,7 @@ export default function App() {
                       filterOutcome={hashQuery.outcome}
                       request={hashQuery.request}
                       event={hashQuery.event}
+                      origin={hashQuery.origin}
                       jobs={jobs}
                       events={events}
                       deployments={deployments}

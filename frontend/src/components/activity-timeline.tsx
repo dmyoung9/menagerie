@@ -35,6 +35,7 @@ import { eventText } from '@/ui';
 import { eventsPath, go } from '@/navigation';
 import { RequestInspection } from '@/components/request-history';
 import { useRequestHistory } from '@/hooks/use-request-history';
+import { useEventOrigins } from '@/hooks/use-event-origins';
 import type { Deployment, Job, OperationEvent } from '@/types';
 
 const icons = {
@@ -122,6 +123,7 @@ type ActivityProps = {
   filterOutcome?: string;
   request?: string;
   event?: string;
+  origin?: string;
   flat?: boolean;
 };
 
@@ -178,6 +180,7 @@ function Timeline({
   filterType,
   filterOutcome,
   event,
+  origin,
   flat,
   requests,
   requestError,
@@ -185,20 +188,62 @@ function Timeline({
   requests?: ReturnType<typeof useRequestHistory>['rows'];
   requestError?: string;
 }) {
-  const eventSeq = event && /^[1-9]\d*$/.test(event) ? Number(event) : null;
-  const focusSeq = eventSeq && Number.isSafeInteger(eventSeq) ? eventSeq : null;
-  const type =
-    !focusSeq && typeFilters.some(([id]) => id === filterType)
-      ? filterType!
-      : '';
-  const outcome =
-    !focusSeq && filterOutcome && Object.hasOwn(activityOutcomes, filterOutcome)
-      ? filterOutcome
-      : '';
-  const entries = useMemo(
+  const positiveSeq = (value?: string) => {
+    const n = value && /^[1-9]\d*$/.test(value) ? Number(value) : null;
+    return n && Number.isSafeInteger(n) ? n : null;
+  };
+  const eventSeq = positiveSeq(event);
+  const originSeq = positiveSeq(origin);
+  const allEntries = useMemo(
     () => activityEntries(events, deployments, jobs, requests).slice(0, limit),
     [events, deployments, jobs, requests, limit],
   );
+  const lookup = (entry: ActivityEntry) =>
+    entry.links.some((link) =>
+      ['Deployment', 'View creation event'].includes(link.label),
+    )
+      ? undefined
+      : entry.originLookupSeq;
+  const origins = useEventOrigins(
+    filters,
+    allEntries.flatMap((entry) => {
+      const seq = lookup(entry);
+      return seq === undefined ? [] : [seq];
+    }),
+    originSeq,
+  );
+  const originResult = originSeq === null ? undefined : origins.get(originSeq);
+  const recovered =
+    originResult && originResult !== 'unavailable' ? originResult : null;
+  const focusSeq = recovered?.seq ?? eventSeq;
+  const focusMode = originSeq !== null || focusSeq !== null;
+  const type =
+    !focusMode && typeFilters.some(([id]) => id === filterType)
+      ? filterType!
+      : '';
+  const outcome =
+    !focusMode &&
+    filterOutcome &&
+    Object.hasOwn(activityOutcomes, filterOutcome)
+      ? filterOutcome
+      : '';
+  const entries =
+    recovered &&
+    !allEntries.some((entry) =>
+      entry.steps.some((step) => step.seq === recovered.seq),
+    )
+      ? [...allEntries, ...activityEntries([recovered], deployments)].sort(
+          (a, b) => b.ts - a.ts,
+        )
+      : allEntries;
+  const originStatus =
+    originSeq === null || recovered
+      ? null
+      : originResult === undefined
+        ? 'Looking for the creation event…'
+        : originResult === 'unavailable'
+          ? 'Creation history is unavailable.'
+          : 'No recorded creation event was found.';
   const [rowLimit, setRowLimit] = useState(50);
   const filtersOn = Boolean(type || outcome);
   const visible = filtersOn
@@ -283,6 +328,11 @@ function Timeline({
           Request history could not refresh. Other activity is still available.
         </p>
       )}
+      {originStatus && (
+        <p role="status" className="mb-2 text-sm text-muted-foreground">
+          {originStatus}
+        </p>
+      )}
       {focusSeq !== null && focusIndex < 0 && (
         <p role="status" className="mb-2 text-sm text-muted-foreground">
           The linked event is not in the recent timeline.
@@ -315,6 +365,23 @@ function Timeline({
                       flat={flat}
                       eventFilters={filters ? { type, outcome } : undefined}
                       focusSeq={entry === visible[focusIndex] ? focusSeq : null}
+                      focusIndex={
+                        entry === visible[focusIndex] ? focusIndex : -1
+                      }
+                      originHref={
+                        filters
+                          ? (() => {
+                              const seq = lookup(entry);
+                              const result =
+                                seq === undefined
+                                  ? undefined
+                                  : origins.get(seq);
+                              return result && result !== 'unavailable'
+                                ? '#/' + eventsPath({ origin: seq })
+                                : undefined;
+                            })()
+                          : undefined
+                      }
                     />
                   ),
                 )}
@@ -356,6 +423,8 @@ function TimelineRow({
   flat,
   eventFilters,
   focusSeq,
+  focusIndex,
+  originHref,
 }: {
   entry: ActivityEntry;
   deployments: Pick<Deployment, 'id' | 'name'>[];
@@ -363,15 +432,24 @@ function TimelineRow({
   flat?: boolean;
   eventFilters?: { type: string; outcome: string };
   focusSeq: number | null;
+  focusIndex: number;
+  originHref?: string;
 }) {
   const problemId = useId();
   const rowRef = useRef<HTMLLIElement>(null);
+  const lastFocusedSeq = useRef<number | null>(null);
   useEffect(() => {
-    if (focusSeq !== null) {
-      rowRef.current?.focus({ preventScroll: true });
-      rowRef.current?.scrollIntoView({ block: 'center' });
+    const row = rowRef.current;
+    if (row && focusSeq !== null) {
+      if (focusSeq !== lastFocusedSeq.current)
+        row.focus({ preventScroll: true });
+      // The stream can append newer rows after the permalink lookup resolves.
+      // Reposition while this card still has focus without stealing it later.
+      if (document.activeElement === row)
+        row.scrollIntoView({ block: 'center' });
     }
-  }, [focusSeq]);
+    lastFocusedSeq.current = focusSeq;
+  }, [focusSeq, focusIndex]);
   const [showProblem, setShowProblem] = useState(false);
   const type = activityType(entry);
   const unexpectedRestart = entry.serverLifecycle === 'unexpected-restart';
@@ -402,6 +480,11 @@ function TimelineRow({
     )
       links.set(link.label, link);
   }
+  if (originHref)
+    links.set('View creation event', {
+      label: 'View creation event',
+      href: originHref,
+    });
   return (
     <li
       ref={rowRef}
