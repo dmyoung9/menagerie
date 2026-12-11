@@ -325,6 +325,7 @@ test('events consolidate jobs and show lifecycle steps with resource links', asy
   await expect(
     page.getByText('Load Example idle', { exact: true }),
   ).toHaveCount(1);
+  await page.getByText('Operation history · 2 steps').click();
   await expect(
     page
       .getByRole('list', { name: 'Observed steps' })

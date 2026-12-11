@@ -350,6 +350,83 @@ test('operation toasts and Activity share real or indeterminate progress', async
   await expect(finished.getByText('Done', { exact: true })).toBeVisible();
 });
 
+test('engine progress stays current after toast dismissal and Activity navigation', async ({
+  page,
+  fixture,
+}) => {
+  const job = {
+    id: 'managed-install',
+    revision: 1,
+    name: 'Install managed engine fixture',
+    operation: 'engine-install',
+    state: 'QUEUED',
+    created_at: Date.now() / 1000,
+    progress: 'Queued',
+    transfer: null as { done_bytes: number; total_bytes: number } | null,
+    error: undefined as string | undefined,
+  };
+  fixture.registry.jobs = [job];
+  const change = (
+    state: string,
+    progress: string,
+    transfer: typeof job.transfer = null,
+  ) => {
+    Object.assign(job, {
+      state,
+      progress,
+      transfer,
+      revision: job.revision + 1,
+    });
+  };
+  await page.goto('/#/settings');
+  const toast = page.getByLabel('Operations running');
+  await expect(toast.getByText('Queued', { exact: true })).toBeVisible();
+  change('RUNNING', 'Downloading archive', {
+    done_bytes: 1024 ** 2,
+    total_bytes: 4 * 1024 ** 2,
+  });
+  await expect(toast.getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '25',
+  );
+  await toast
+    .getByRole('button', { name: /Dismiss progress notification/ })
+    .click();
+  await expect(toast).toHaveCount(0);
+  await page
+    .locator('nav')
+    .getByRole('link', { name: 'Activity', exact: true })
+    .first()
+    .click();
+  const timeline = page.getByRole('region', { name: 'Activity timeline' });
+  await expect(timeline.getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '25',
+  );
+  change('RUNNING', 'Verified SHA-256; extracting engine');
+  await expect(
+    timeline.getByText('Verified SHA-256; extracting engine', { exact: true }),
+  ).toBeVisible();
+  await expect(timeline.getByRole('progressbar')).not.toHaveAttribute(
+    'aria-valuenow',
+  );
+  job.error = 'Engine probe failed';
+  change('FAILED', 'Failed');
+  await expect(
+    timeline.getByText('Needs attention', { exact: true }),
+  ).toBeVisible();
+  await expect(timeline.getByRole('progressbar')).toHaveCount(0);
+  await timeline.getByRole('button', { name: 'View error' }).click();
+  await expect(
+    timeline.getByText('Engine probe failed', { exact: true }),
+  ).toBeVisible();
+  await page.goto('/#/settings');
+  await page.goto('/#/activity/events');
+  await expect(
+    timeline.getByText('Needs attention', { exact: true }),
+  ).toBeVisible();
+});
+
 test('managed engine downloads show readable transfer bars in Activity and toasts', async ({
   page,
   fixture,

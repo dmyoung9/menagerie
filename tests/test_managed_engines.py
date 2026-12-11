@@ -1,6 +1,8 @@
+import asyncio
 import hashlib
 import io
 import tarfile
+import threading
 from types import SimpleNamespace
 
 import httpx
@@ -119,7 +121,9 @@ async def test_vllm_probe_reads_full_serve_help(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_install_verifies_probes_and_preserves_existing_install(tmp_path):
+async def test_install_verifies_probes_and_preserves_existing_install(
+    tmp_path, monkeypatch
+):
     store = Store(tmp_path)
     content = archive()
     recipe = {
@@ -148,7 +152,25 @@ async def test_install_verifies_probes_and_preserves_existing_install(tmp_path):
             manager=SimpleNamespace(client=client),
             progress=lambda *args: progress.append(args),
         )
-        runtime = await engines.install(jobs, "job", recipe["id"])
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+        unpack = engines.unpack
+
+        def paused_unpack(archive_path, root):
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(3), "Extraction blocked the progress reader"
+            return unpack(archive_path, root)
+
+        monkeypatch.setattr(engines, "unpack", paused_unpack)
+        install = asyncio.create_task(engines.install(jobs, "job", recipe["id"]))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            assert progress[-1] == ("job", "Verified SHA-256; extracting engine")
+            assert not install.done()
+        finally:
+            release.set()
+        runtime = await install
         assert progress[0] == (
             "job",
             "Downloading",

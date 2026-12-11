@@ -5,6 +5,8 @@ import {
   Download,
   FileText,
   Info,
+  Ellipsis,
+  MessageSquare,
   Settings2,
   Server,
 } from 'lucide-react';
@@ -24,24 +26,32 @@ import {
   activitySections,
   activityType,
   activityTypes,
+  activityWithGaps,
   type ActivityEntry,
 } from '@/lib/activity';
 import { eventText } from '@/ui';
+import { go } from '@/navigation';
+import { useRequestHistory } from '@/hooks/use-request-history';
 import type { Deployment, Job, OperationEvent } from '@/types';
 
 const icons = {
+  request: MessageSquare,
   download: Download,
   engine: Cpu,
   'local-model': Box,
+  model: Box,
   deployment: Server,
   system: Activity,
 } as const;
 const typeColors = {
-  download: 'bg-sky-500/15 text-sky-800 dark:text-sky-300',
-  engine: 'bg-violet-500/15 text-violet-800 dark:text-violet-300',
-  'local-model': 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
-  deployment: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-300',
-  system: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300',
+  request: 'after:bg-fuchsia-500/15 text-fuchsia-800 dark:text-fuchsia-300',
+  download: 'after:bg-sky-500/15 text-sky-800 dark:text-sky-300',
+  engine: 'after:bg-violet-500/15 text-violet-800 dark:text-violet-300',
+  'local-model':
+    'after:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
+  model: 'after:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
+  deployment: 'after:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300',
+  system: 'after:bg-cyan-500/15 text-cyan-800 dark:text-cyan-300',
 };
 const resultColors = {
   active: 'bg-sky-800 text-white',
@@ -57,9 +67,12 @@ const actionIcons: Record<string, typeof Info> = {
   Downloads: Download,
   'Host policy': Settings2,
   Samples: Activity,
+  'Request details': MessageSquare,
 };
 const typeFilters = [
   ['', 'All activity'],
+  ['request', 'Requests'],
+  ['download', 'Downloads'],
   ['models', 'Models'],
   ['engine', 'Engines'],
   ['deployment', 'Deployments'],
@@ -88,85 +101,143 @@ const stateSteps: Record<string, string> = {
   DEGRADED: 'Degraded',
 };
 
-export function ActivityTimeline({
+type ActivityProps = {
+  events: OperationEvent[];
+  deployments: Pick<Deployment, 'id' | 'name' | 'unit_id'>[];
+  jobs?: Job[];
+  refresh?: () => void;
+  limit?: number;
+  includeRequests?: boolean;
+  filters?: boolean;
+  filterType?: string;
+  filterOutcome?: string;
+};
+
+const noJobs: Job[] = [];
+// Keep expansion when switching views or linkable filters. This is local
+// presentation state only: no activity data is written to browser storage.
+const expandedSteps = new Set<string>();
+function changeFilters(type: string, outcome: string) {
+  const query = new URLSearchParams();
+  if (type) query.set('type', type);
+  if (outcome) query.set('outcome', outcome);
+  go('activity/events' + (query.size ? '?' + query : ''));
+}
+
+export function ActivityTimeline(props: ActivityProps) {
+  return props.includeRequests ? (
+    <ActivityWithRequests {...props} />
+  ) : (
+    <Timeline {...props} />
+  );
+}
+
+function ActivityWithRequests(props: ActivityProps) {
+  const { rows, error } = useRequestHistory(undefined, Boolean(props.limit));
+  return <Timeline {...props} requests={rows} requestError={error} />;
+}
+
+function Timeline({
   events,
   deployments,
-  jobs,
-  refresh,
-}: {
-  events: OperationEvent[];
-  deployments: Deployment[];
-  jobs: Job[];
-  refresh: () => void;
+  jobs = noJobs,
+  refresh = () => {},
+  limit,
+  filters = false,
+  filterType,
+  filterOutcome,
+  requests,
+  requestError,
+}: ActivityProps & {
+  requests?: ReturnType<typeof useRequestHistory>['rows'];
+  requestError?: string;
 }) {
-  const [type, setType] = useState('');
-  const [outcome, setOutcome] = useState('');
+  const type = typeFilters.some(([id]) => id === filterType) ? filterType! : '';
+  const outcome =
+    filterOutcome && Object.hasOwn(activityOutcomes, filterOutcome)
+      ? filterOutcome
+      : '';
   const entries = useMemo(
-    () => activityEntries(events, deployments, jobs),
-    [events, deployments, jobs],
+    () => activityEntries(events, deployments, jobs, requests).slice(0, limit),
+    [events, deployments, jobs, requests, limit],
   );
-  const visible = entries.filter(
-    (entry) =>
-      (!type ||
-        activityType(entry) === type ||
-        (type === 'models' &&
-          ['download', 'local-model'].includes(activityType(entry)))) &&
-      (!outcome || activityOutcome(entry) === outcome),
-  );
-  const filtersOn = !!(type || outcome);
+  const [rowLimit, setRowLimit] = useState(50);
+  const filtersOn = Boolean(type || outcome);
+  const visible = filtersOn
+    ? activityWithGaps(
+        entries,
+        (entry) =>
+          (!type ||
+            activityType(entry) === type ||
+            (type === 'models' &&
+              ['model', 'local-model'].includes(activityType(entry)))) &&
+          (!outcome || activityOutcome(entry) === outcome),
+      )
+    : entries;
+  const displayed = visible.slice(0, rowLimit);
+  if (displayed.at(-1)?.omitted) displayed.pop();
 
   return (
-    <section aria-label="Activity timeline" className="min-w-0">
-      <p className="mb-4 text-sm text-muted-foreground">
-        What’s running, what finished, and what needs attention.
-      </p>
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <div
-          role="group"
-          aria-label="Activity type"
-          className="flex flex-wrap items-center gap-2"
-        >
-          {typeFilters.map(([id, label]) => (
-            <Button
-              key={id}
-              type="button"
-              size="sm"
-              variant={type === id ? 'default' : 'outline'}
-              aria-pressed={type === id}
-              onClick={() => setType(id)}
+    <section
+      aria-label={limit ? 'Recent activity' : 'Activity timeline'}
+      className="min-w-0"
+    >
+      {filters && (
+        <>
+          <p className="mb-4 text-sm text-muted-foreground">
+            What’s running, what finished, and what needs attention.
+          </p>
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Activity type"
+              className="flex flex-wrap items-center gap-2"
             >
-              {label}
-            </Button>
-          ))}
-        </div>
-        <label className="min-w-32 grow sm:ms-auto sm:grow-0">
-          <span className="sr-only">Outcome</span>
-          <NativeSelect
-            value={outcome}
-            onChange={(e) => setOutcome(e.target.value)}
-          >
-            <NativeSelectOption value="">All outcomes</NativeSelectOption>
-            {Object.entries(activityOutcomes).map(([key, label]) => (
-              <NativeSelectOption key={key} value={key}>
-                {label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </label>
-        {filtersOn && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setType('');
-              setOutcome('');
-            }}
-          >
-            Clear filters
-          </Button>
-        )}
-      </div>
+              {typeFilters.map(([id, label]) => (
+                <Button
+                  key={id}
+                  type="button"
+                  size="sm"
+                  variant={type === id ? 'default' : 'outline'}
+                  aria-pressed={type === id}
+                  onClick={() => changeFilters(id, outcome)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <label className="min-w-32 grow sm:ms-auto sm:grow-0">
+              <span className="sr-only">Outcome</span>
+              <NativeSelect
+                value={outcome}
+                onChange={(e) => changeFilters(type, e.target.value)}
+              >
+                <NativeSelectOption value="">All outcomes</NativeSelectOption>
+                {Object.entries(activityOutcomes).map(([key, label]) => (
+                  <NativeSelectOption key={key} value={key}>
+                    {label}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </label>
+            {filtersOn && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => changeFilters('', '')}
+              >
+                Clear filters
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+      {requestError && !limit && (
+        <p role="status" className="mb-2 text-sm text-muted-foreground">
+          Request history could not refresh. Other activity is still available.
+        </p>
+      )}
       <div className="mb-5">
         <div className="space-y-5">
           {!visible.length && (
@@ -176,24 +247,52 @@ export function ActivityTimeline({
                 : 'No recent activity yet.'}
             </p>
           )}
-          {activitySections(visible).map(({ id, title, entries: rows }) => (
+          {activitySections(displayed).map(({ id, title, entries: rows }) => (
             <section key={id} aria-label={title} className="space-y-2">
-              <h2 className="font-heading text-lg font-semibold">{title}</h2>
+              {!limit && (
+                <h2 className="font-heading text-lg font-semibold">{title}</h2>
+              )}
               <ol className="relative space-y-2 before:absolute before:inset-y-4 before:start-[0.875rem] before:w-px before:bg-border sm:before:start-4">
-                {rows.map((entry) => (
-                  <TimelineRow
-                    key={entry.id}
-                    entry={entry}
-                    deployments={deployments}
-                    refresh={refresh}
-                  />
-                ))}
+                {rows.map((entry) =>
+                  entry.omitted ? (
+                    <OmittedRow key={entry.id} />
+                  ) : (
+                    <TimelineRow
+                      key={entry.id}
+                      entry={entry}
+                      deployments={deployments}
+                      refresh={refresh}
+                    />
+                  ),
+                )}
               </ol>
             </section>
           ))}
         </div>
+        {visible.length > rowLimit && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-4"
+            onClick={() => setRowLimit((count) => count + 50)}
+          >
+            Show more activity
+          </Button>
+        )}
       </div>
     </section>
+  );
+}
+
+function OmittedRow() {
+  return (
+    <li className="relative flex min-h-6 items-center">
+      <span className="relative grid h-6 w-7 place-items-center bg-background text-muted-foreground sm:w-8">
+        <Ellipsis className="size-4" aria-hidden="true" />
+        <span className="sr-only">Filtered events omitted</span>
+      </span>
+    </li>
   );
 }
 
@@ -203,7 +302,7 @@ function TimelineRow({
   refresh,
 }: {
   entry: ActivityEntry;
-  deployments: Deployment[];
+  deployments: Pick<Deployment, 'id' | 'name'>[];
   refresh: () => void;
 }) {
   const problemId = useId();
@@ -235,7 +334,7 @@ function TimelineRow({
     <li className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3">
       <span
         title={activityTypes[type]}
-        className={`relative mt-2 grid size-7 place-items-center rounded-md sm:size-8 ${typeColors[type]}`}
+        className={`relative isolate mt-2 grid size-7 place-items-center rounded-md bg-background before:absolute before:-inset-y-0.5 before:inset-x-0 before:-z-20 before:bg-background after:absolute after:inset-0 after:-z-10 after:rounded-md sm:size-8 ${typeColors[type]}`}
       >
         <Icon className="size-4" aria-hidden="true" />
         <span className="sr-only">{activityTypes[type]}</span>
@@ -273,46 +372,62 @@ function TimelineRow({
           </p>
         )}
         {observed.length > 0 && (
-          <ol
-            aria-label="Observed steps"
-            className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-muted-foreground"
+          <details
+            className="mt-2 border-t pt-2"
+            open={expandedSteps.has(entry.id)}
+            onToggle={(event) => {
+              if (event.currentTarget.open) {
+                expandedSteps.add(entry.id);
+                if (expandedSteps.size > 100)
+                  expandedSteps.delete(expandedSteps.values().next().value!);
+              } else expandedSteps.delete(entry.id);
+            }}
           >
-            {observed.map((step, index) => {
-              const state = step.data?.to;
-              const label =
-                step.kind === 'state' && typeof state === 'string'
-                  ? stateSteps[state] || eventText(step, deployments)
-                  : eventText(step, deployments);
-              const current = active && index === observed.length - 1;
-              const dot =
-                state === 'FAILED' || state === 'DEGRADED'
-                  ? 'bg-red-500'
-                  : state === 'READY' || state === 'STOPPED'
-                    ? 'bg-emerald-500'
-                    : current
-                      ? 'bg-sky-500'
-                      : 'bg-current';
-              return (
-                <li
-                  key={step.seq}
-                  aria-current={current ? 'step' : undefined}
-                  className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'font-medium text-card-foreground' : ''}`}
-                >
-                  <span
-                    className={`size-1.5 shrink-0 self-center rounded-full ${dot}`}
-                    aria-hidden="true"
-                  />
-                  <span className="[overflow-wrap:anywhere]">{label}</span>
-                  <time
-                    className="sr-only"
-                    dateTime={new Date(step.ts * 1000).toISOString()}
+            <summary className="cursor-pointer font-medium text-muted-foreground">
+              Operation history · {observed.length}{' '}
+              {observed.length === 1 ? 'step' : 'steps'}
+            </summary>
+            <ol
+              aria-label="Observed steps"
+              className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground"
+            >
+              {observed.map((step, index) => {
+                const state = step.data?.to;
+                const label =
+                  step.kind === 'state' && typeof state === 'string'
+                    ? stateSteps[state] || eventText(step, deployments)
+                    : eventText(step, deployments);
+                const current = active && index === observed.length - 1;
+                const dot =
+                  state === 'FAILED' || state === 'DEGRADED'
+                    ? 'bg-red-500'
+                    : state === 'READY' || state === 'STOPPED'
+                      ? 'bg-emerald-500'
+                      : current
+                        ? 'bg-sky-500'
+                        : 'bg-current';
+                return (
+                  <li
+                    key={step.seq}
+                    aria-current={current ? 'step' : undefined}
+                    className={`flex min-w-0 items-baseline gap-1.5 ${current ? 'font-medium text-card-foreground' : ''}`}
                   >
-                    {shortTime.format(step.ts * 1000)}
-                  </time>
-                </li>
-              );
-            })}
-          </ol>
+                    <span
+                      className={`size-1.5 shrink-0 self-center rounded-full ${dot}`}
+                      aria-hidden="true"
+                    />
+                    <span className="[overflow-wrap:anywhere]">{label}</span>
+                    <time
+                      className="sr-only"
+                      dateTime={new Date(step.ts * 1000).toISOString()}
+                    >
+                      {shortTime.format(step.ts * 1000)}
+                    </time>
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
         )}
         {(problem || entry.job || links.size > 0) && (
           <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 empty:hidden">

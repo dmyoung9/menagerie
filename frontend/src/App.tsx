@@ -41,6 +41,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  X,
 } from 'lucide-react';
 import { ModelCatalog } from './ModelCatalog';
 import { ModelHome } from './ModelHome';
@@ -293,6 +294,7 @@ export default function App() {
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
+  const [dismissedJobs, setDismissedJobs] = useState<string[]>([]);
   // Per-slice sequence counters guard against stale responses: a refresh that
   // starts after one in-flight discards the older one's result.
   const seq = useRef<Record<SliceKey, number>>({
@@ -873,6 +875,7 @@ export default function App() {
     ? titleCase(route[1])
     : 'Engines';
   const busyJobs = jobs.filter((j) => BUSY_STATES.includes(j.state));
+  const toastJobs = busyJobs.filter((job) => !dismissedJobs.includes(job.id));
   useEffect(() => {
     if (page === 'activity' && ['operations', 'launches'].includes(route[1]))
       go('activity/events');
@@ -1147,16 +1150,14 @@ export default function App() {
                             View all <ArrowUpRight size={14} />
                           </a>
                         </div>
-                        <Card className="mb-5 min-w-0 gap-0 p-0">
-                          <CardContent className="p-0">
-                            <ActivityFeed
-                              events={events}
-                              jobs={jobs}
-                              limit={4}
-                              deployments={deployments}
-                            />
-                          </CardContent>
-                        </Card>
+                        <ActivityFeed
+                          events={events}
+                          jobs={jobs}
+                          limit={4}
+                          deployments={deployments}
+                          includeRequests
+                          refresh={() => void refreshSlices(['jobs'])}
+                        />
                       </div>
                     </>
                   )}
@@ -1518,6 +1519,9 @@ export default function App() {
                   {page === 'activity' && (
                     <ActivityPage
                       tab={activityTab}
+                      filterType={hashQuery.type}
+                      filterOutcome={hashQuery.outcome}
+                      request={hashQuery.request}
                       jobs={jobs}
                       events={events}
                       deployments={deployments}
@@ -1562,39 +1566,51 @@ export default function App() {
               )}
             </>
           )}
-          {busyJobs.length > 0 &&
+          {toastJobs.length > 0 &&
             !(page === 'activity' && activityTab === 'Events') && (
               <div
                 className="operation-notifications"
                 aria-label="Operations running"
               >
-                {busyJobs.slice(0, 3).map((job) => (
-                  <a
-                    key={job.id}
-                    className="operation-indicator"
-                    href={
-                      job.operation === 'download' ||
-                      job.operation === 'download_files'
-                        ? '#/models/downloads'
-                        : '#/activity/events'
-                    }
-                  >
+                {toastJobs.slice(0, 3).map((job) => (
+                  <div key={job.id} className="operation-indicator">
                     <div className="flex min-w-0 items-center justify-between gap-2">
-                      <strong className="min-w-0 truncate" title={job.name}>
-                        {job.name}
-                      </strong>
-                      <ArrowUpRight
-                        size={14}
-                        className="shrink-0"
-                        aria-hidden
-                      />
+                      <a
+                        className="flex min-w-0 items-center gap-2"
+                        href={
+                          job.operation === 'download' ||
+                          job.operation === 'download_files'
+                            ? '#/activity/events?type=download'
+                            : '#/activity/events'
+                        }
+                      >
+                        <strong className="min-w-0 truncate" title={job.name}>
+                          {job.name}
+                        </strong>
+                        <ArrowUpRight
+                          size={14}
+                          className="shrink-0"
+                          aria-hidden
+                        />
+                      </a>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Dismiss progress notification for ${job.name}`}
+                        onClick={() =>
+                          setDismissedJobs((ids) => [...ids.slice(-99), job.id])
+                        }
+                      >
+                        <X aria-hidden />
+                      </Button>
                     </div>
                     <OperationProgress job={job} compact />
-                  </a>
+                  </div>
                 ))}
-                {busyJobs.length > 3 && (
+                {toastJobs.length > 3 && (
                   <a href="#/activity/events" className="operation-indicator">
-                    {busyJobs.length - 3} more in Activity
+                    {toastJobs.length - 3} more in Activity
                   </a>
                 )}
               </div>

@@ -1,4 +1,10 @@
-import type { Deployment, Job, OperationEvent } from '../types/index.ts';
+import type {
+  Deployment,
+  HistoryRequest,
+  Job,
+  OperationEvent,
+} from '../types/index.ts';
+import { requestDuration, requestOutcome } from './request-timeline.ts';
 
 export type ActivityEntry = {
   id: string;
@@ -9,12 +15,15 @@ export type ActivityEntry = {
   links: { label: string; href: string }[];
   detail?: string;
   job?: Job;
+  request?: true;
+  omitted?: true;
 };
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 export function activityEntries(
   events: OperationEvent[],
   deployments: Pick<Deployment, 'id' | 'name' | 'unit_id'>[],
   jobs: Job[] = [],
+  requests: HistoryRequest[] = [],
 ): ActivityEntry[] {
   const groups = new Map<string, ActivityEntry>();
   const byId = new Map(deployments.map((d) => [d.id, d]));
@@ -191,6 +200,40 @@ export function activityEntries(
         job,
       });
   }
+  // The request history is already one record per request. Keep one stable
+  // timeline key even if the same record appears more than once in a snapshot.
+  for (const request of requests) {
+    if (typeof request.ts !== 'number' || !Number.isFinite(request.ts))
+      continue;
+    const id = 'request:' + request.id;
+    const deployment = byId.get(request.deployment_id || '');
+    const name = request.data.model_alias || deployment?.name;
+    const outcome = requestOutcome(request);
+    groups.set(id, {
+      id,
+      ts: request.ts,
+      title: name ? `Request · ${name}` : 'Inference request',
+      state: {
+        complete: 'SUCCEEDED',
+        failed: 'FAILED',
+        cancelled: 'CANCELLED',
+      }[outcome],
+      detail:
+        outcome === 'failed'
+          ? request.data.error || undefined
+          : typeof request.data.latency === 'number'
+            ? `Total time: ${requestDuration(request.data.latency)}`
+            : undefined,
+      steps: [],
+      links: [
+        {
+          label: 'Request details',
+          href: `#/activity/requests?request=${encodeURIComponent(request.id)}`,
+        },
+      ],
+      request: true,
+    });
+  }
   return [...groups.values()]
     .map((entry) => {
       const links = new Map<string, ActivityEntry['links'][number]>();
@@ -210,14 +253,17 @@ export function activityEntries(
 }
 
 export const activityTypes = {
+  request: 'Request',
   download: 'Model download',
   engine: 'Engine install',
   'local-model': 'Model import',
+  model: 'Model',
   deployment: 'Deployment',
   system: 'System',
 } as const;
 
 export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
+  if (entry.request) return 'request';
   const op =
     entry.job?.operation ||
     entry.steps.map((step) => text(step.data?.operation)).find(Boolean);
@@ -229,7 +275,7 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
   // Older records did not persist a kind for these specific job names.
   if (!op && (entry.job || entry.steps.some((step) => step.kind === 'job'))) {
     if (/^Download\b/.test(entry.title)) return 'download';
-    if (/^(Install|Pull)\b/.test(entry.title)) return 'engine';
+    if (/^(Install|Pull|Build runtime)\b/.test(entry.title)) return 'engine';
     if (entry.title === 'Add local model') return 'local-model';
   }
   if (
@@ -244,6 +290,19 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
     )
   )
     return 'deployment';
+  if (
+    entry.job?.model_id ||
+    entry.steps.some(
+      (step) =>
+        Boolean(step.data?.model_id) ||
+        (step.kind === 'delete' &&
+          ['model', 'artifact'].includes(text(step.data?.kind))),
+    ) ||
+    /^(Inspect model capabilities|Refresh (chat|model) templates)$/.test(
+      entry.title,
+    )
+  )
+    return 'model';
   return 'system';
 }
 
@@ -263,6 +322,7 @@ export function activityOutcome(
     case 'RUNNING':
     case 'STOPPING':
     case 'STARTING':
+    case 'LOADING':
     case 'VALIDATING':
       return 'active';
     case 'SUCCEEDED':
@@ -310,4 +370,33 @@ export function activitySections(entries: ActivityEntry[], today = new Date()) {
     past.set(id, section);
   }
   return [...past.values()];
+}
+
+/** Reveal only an omission, not which events (or how many) were hidden. */
+export function activityWithGaps(
+  entries: ActivityEntry[],
+  passes: (entry: ActivityEntry) => boolean,
+) {
+  const result: ActivityEntry[] = [];
+  let gap = false;
+  for (const entry of entries) {
+    if (!passes(entry)) {
+      gap = result.length > 0;
+      continue;
+    }
+    if (gap) {
+      result.push({
+        id: 'gap:' + entry.id,
+        ts: result.at(-1)!.ts,
+        title: '',
+        state: '',
+        steps: [],
+        links: [],
+        omitted: true,
+      });
+    }
+    result.push(entry);
+    gap = false;
+  }
+  return result;
 }

@@ -56,7 +56,6 @@ import {
 } from '@/components/installed-model-card';
 import { InstalledVariants } from '@/components/installed-variants';
 import { CapabilityBadges } from '@/components/capability-badges';
-import { EventFeed } from '@/components/event-feed';
 import { ActivityTimeline } from '@/components/activity-timeline';
 import { DeploymentConfiguration } from '@/components/deployment-configuration';
 import { DeploymentPerformance } from '@/components/deployment-performance';
@@ -124,14 +123,20 @@ export function ActivityFeed({
   deployments,
   jobs,
   limit,
+  includeRequests,
+  refresh,
 }: {
   events: OperationEvent[];
-  deployments: Pick<Deployment, 'id' | 'name'>[];
+  deployments: Pick<Deployment, 'id' | 'name' | 'unit_id'>[];
   jobs?: Job[];
   limit?: number;
+  includeRequests?: boolean;
+  refresh?: () => void;
 }) {
   return (
-    <EventFeed
+    <ActivityTimeline
+      includeRequests={includeRequests}
+      refresh={refresh}
       events={events}
       deployments={deployments}
       jobs={jobs}
@@ -1389,12 +1394,18 @@ export function ActivityPage({
   events,
   deployments,
   refreshJobs,
+  filterType,
+  filterOutcome,
+  request,
 }: {
   tab: string;
   jobs: Job[];
   events: OperationEvent[];
   deployments: Deployment[];
   refreshJobs: () => void;
+  filterType?: string;
+  filterOutcome?: string;
+  request?: string;
 }) {
   return (
     <>
@@ -1406,12 +1417,22 @@ export function ActivityPage({
       {tab === 'Events' && (
         <ActivityTimeline
           events={events}
+          filters
+          includeRequests
+          filterType={filterType}
+          filterOutcome={filterOutcome}
           deployments={deployments}
           jobs={jobs}
           refresh={refreshJobs}
         />
       )}
-      {tab === 'Requests' && <RequestHistory deployments={deployments} />}
+      {tab === 'Requests' && (
+        <RequestHistory
+          key={request}
+          initialSearch={request}
+          deployments={deployments}
+        />
+      )}
     </>
   );
 }

@@ -109,6 +109,8 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
     .filter({ has: page.getByRole('heading', { name: 'Menagerie started' }) });
   await expect(startup.getByRole('button')).toHaveCount(0);
   const steps = timeline.getByRole('list', { name: 'Observed steps' });
+  await expect(steps).toBeHidden();
+  await timeline.getByText('Operation history · 2 steps').click();
   await expect(steps.getByRole('listitem')).toHaveCount(2);
   await expect(steps.getByText('Ready', { exact: true })).toBeVisible();
   for (const label of ['Deployment', 'Logs']) {
@@ -166,4 +168,97 @@ test('download cancellation stays attached to its Activity row', async ({
   await expect(
     row.getByRole('link', { name: 'Review download' }),
   ).toHaveAttribute('href', '#/models/downloads');
+});
+
+test('Overview and Events share request rows, and filters hide runs of events without disclosure', async ({
+  page,
+  fixture,
+}) => {
+  const ts = new Date().setHours(12, 0, 0, 0) / 1000;
+  fixture.registry.jobs = [
+    {
+      id: 'latest',
+      name: 'Download latest',
+      operation: 'download',
+      state: 'RUNNING',
+      created_at: ts + 2,
+      revision: 1,
+    },
+    {
+      id: 'middle',
+      name: 'Download middle',
+      operation: 'download',
+      state: 'SUCCEEDED',
+      created_at: ts - 4,
+      revision: 1,
+    },
+    {
+      id: 'hidden-install',
+      name: 'Install hidden engine',
+      operation: 'engine-install',
+      state: 'SUCCEEDED',
+      created_at: ts - 6,
+      revision: 1,
+    },
+    {
+      id: 'older',
+      name: 'Download older',
+      operation: 'download',
+      state: 'CANCELLED',
+      created_at: ts - 8,
+      revision: 1,
+    },
+  ];
+  const request = {
+    id: 'target-request',
+    ts,
+    deployment_id: 'ready',
+    data: { model_alias: 'fixture/example', latency: 0.48 },
+  };
+  const request2 = {
+    ...request,
+    id: 'second-request',
+    ts: ts - 2,
+    data: { model_alias: 'fixture/failure', error: 'Runtime stopped' },
+  };
+  const limits: (string | null)[] = [];
+  await page.route(/\/api\/history\/requests(?:\?|$)/, (route) => {
+    limits.push(new URL(route.request().url()).searchParams.get('limit'));
+    return route.fulfill({ json: [request, request2] });
+  });
+  await page.goto('/#/overview');
+  const overview = page.getByRole('region', { name: 'Recent activity' });
+  await expect(
+    overview.getByRole('heading', { name: 'Request · fixture/example' }),
+  ).toBeVisible();
+  await expect(overview.getByText('Total time: 480 ms')).toBeVisible();
+  expect(limits).toContain('4');
+  await page.getByRole('link', { name: 'View all' }).click();
+  const timeline = page.getByRole('region', { name: 'Activity timeline' });
+  await expect(timeline.getByText('Total time: 480 ms')).toBeVisible();
+  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(0);
+  const type = timeline.getByRole('group', { name: 'Activity type' });
+  await type.getByRole('button', { name: 'Downloads' }).click();
+  await expect(page).toHaveURL(/activity\/events\?type=download$/);
+  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(2);
+  await expect(timeline.getByText('Install hidden engine')).toHaveCount(0);
+  await expect(timeline.getByText('Runtime stopped')).toHaveCount(0);
+  await expect(
+    timeline.getByRole('heading', { name: /Download (latest|middle|older)/ }),
+  ).toHaveText(['Download latest', 'Download middle', 'Download older']);
+  await page.reload();
+  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(2);
+  await type.getByRole('button', { name: 'Requests' }).click();
+  await expect(
+    timeline.getByRole('heading', { name: 'Request · fixture/example' }),
+  ).toBeVisible();
+  await expect(timeline.getByText('Filtered events omitted')).toHaveCount(0);
+  const row = timeline
+    .getByRole('listitem')
+    .filter({ hasText: 'Request · fixture/example' });
+  await row.getByRole('link', { name: 'Request details' }).click();
+  await expect(page).toHaveURL(/activity\/requests\?request=target-request$/);
+  const table = page.getByRole('table', { name: 'Requests' });
+  await expect(table.getByText('fixture/example')).toBeVisible();
+  await expect(table.getByText('fixture/failure')).toHaveCount(0);
 });

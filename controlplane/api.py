@@ -1012,6 +1012,7 @@ def create_app(
         return jobs.submit(
             f"Install {recipe.get('source_name') or recipe['engine']} {recipe['version']}",
             lambda ident: install(jobs, ident, recipe["id"]),
+            operation="engine-install",
         )
 
     @app.get("/api/models/{ident}/engine-recommendation")
@@ -2674,7 +2675,9 @@ def create_app(
         }
 
     @app.get("/api/history/requests")
-    async def requests(deployment_id: str | None = None):
+    async def requests(
+        deployment_id: str | None = None, limit: int = Query(300, ge=1, le=300)
+    ):
         ids = manager.unit(deployment_id)["member_ids"] if deployment_id else []
         with store.connect() as c:
             return [
@@ -2686,8 +2689,8 @@ def create_app(
                         if ids
                         else ""
                     )
-                    + "ORDER BY ts DESC LIMIT 300",
-                    ids,
+                    + "ORDER BY ts DESC LIMIT ?",
+                    [*ids, limit],
                 )
             ]
 
@@ -3180,7 +3183,9 @@ def create_app(
         if not body.get("trust"):
             raise ValueError("Explicit source trust required")
         return jobs.submit(
-            "Build runtime", lambda job: jobs.install(job, body, body["token"])
+            "Build runtime",
+            lambda job: jobs.install(job, body, body["token"]),
+            operation="engine-install",
         )
 
     @app.post("/api/runtimes/pull")
@@ -3202,7 +3207,7 @@ def create_app(
             body["capabilities"] = await adapters.probe(body)
             return store.put("runtime", body)
 
-        return jobs.submit("Pull runtime image", action)
+        return jobs.submit("Pull runtime image", action, operation="engine-pull")
 
     def catalog_rows():
         rows = []
