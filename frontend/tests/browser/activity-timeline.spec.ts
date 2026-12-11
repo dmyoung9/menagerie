@@ -61,7 +61,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
         .join(''),
     });
   });
-  await page.goto('/#/activity/events');
+  await page.goto('/#/events');
   const timeline = page.getByRole('region', { name: 'Activity timeline' });
   await expect(page.getByLabel('Operations running')).toHaveCount(0);
   const today = timeline.getByRole('region', { name: 'Today' });
@@ -122,7 +122,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
     timeline.getByRole('button', { name: /show steps|hide steps/i }),
   ).toHaveCount(0);
   await page.goto('/#/overview');
-  await page.goto('/#/activity/events');
+  await page.goto('/#/events');
   await expect(steps).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -152,7 +152,7 @@ test('download cancellation stays attached to its Activity row', async ({
     job.progress = 'Cancelling download…';
     return route.fulfill({ json: job });
   });
-  await page.goto('/#/activity/events');
+  await page.goto('/#/events');
   const timeline = page.getByRole('region', { name: 'Activity timeline' });
   const row = timeline.getByRole('listitem').filter({
     has: page.getByRole('heading', { name: 'Download fixture/active' }),
@@ -243,7 +243,7 @@ test('Overview and Events share request rows, and filters hide runs of events wi
   const today = timeline.getByRole('region', { name: 'Today', exact: true });
   const type = timeline.getByRole('group', { name: 'Activity type' });
   await type.getByRole('button', { name: 'Downloads' }).click();
-  await expect(page).toHaveURL(/activity\/events\?type=download$/);
+  await expect(page).toHaveURL(/events\?type=download$/);
   await expect(today.getByText('Filtered events omitted')).toHaveCount(2);
   await expect(timeline.getByText('Install hidden engine')).toHaveCount(0);
   await expect(timeline.getByText('Runtime stopped')).toHaveCount(0);
@@ -261,10 +261,11 @@ test('Overview and Events share request rows, and filters hide runs of events wi
     .getByRole('listitem')
     .filter({ hasText: 'Request · fixture/example' });
   await row.getByRole('link', { name: 'Request details' }).click();
-  await expect(page).toHaveURL(/activity\/requests\?request=target-request$/);
-  const table = page.getByRole('table', { name: 'Requests' });
-  await expect(table.getByText('fixture/example')).toBeVisible();
-  await expect(table.getByText('fixture/failure')).toHaveCount(0);
+  await expect(page).toHaveURL(/events\?type=request&request=target-request$/);
+  const details = page.getByRole('dialog', { name: 'Request details' });
+  await expect(details).toBeVisible();
+  await expect(details.getByText('fixture/example')).toBeVisible();
+  await expect(details.getByText('fixture/failure')).toHaveCount(0);
 });
 
 test('filtered timeline keeps empty days and the leading gap before a match', async ({
@@ -294,7 +295,7 @@ test('filtered timeline keeps empty days and the leading gap before a match', as
     job('Hidden after all matches', 'engine-install', dayAtNoon(3)),
   ];
 
-  await page.goto('/#/activity/events?type=download');
+  await page.goto('/#/events?type=download');
   const timeline = page.getByRole('region', { name: 'Activity timeline' });
   await expect(
     timeline.getByRole('heading', { name: 'Download match' }),
