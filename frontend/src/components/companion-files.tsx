@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ChevronRight, FileBox } from 'lucide-react';
 import { Dialog, message, readApi } from '@/ui';
 import { RepositoryPage } from '@/RepositoryPage';
 import { job } from '@/contracts';
@@ -27,12 +27,12 @@ function filenameHint(name: string): CompanionRole | undefined {
   const clean = name.toLowerCase();
   if (!clean.endsWith('.gguf')) return undefined;
   if (
-    /(?:^|[\/._-])(?:mmproj|(?:(?:mm|vision|audio|multimodal)[-_]?)?projector)(?:[\/._-]|$)/.test(
+    /(?:^|[/._-])(?:mmproj|(?:(?:mm|vision|audio|multimodal)[-_]?)?projector)(?:[/._-]|$)/.test(
       clean,
     )
   )
     return 'projector';
-  if (/(?:^|\/)mtp(?:[\/._-]|$)|(?:^|[._-])mtp[-_.]only(?:[._-]|$)/.test(clean))
+  if (/(?:^|\/)mtp(?:[/._-]|$)|(?:^|[._-])mtp[-_.]only(?:[._-]|$)/.test(clean))
     return 'draft-head';
   return undefined;
 }
@@ -50,8 +50,8 @@ export function CompanionFiles({
   const [screen, setScreen] = useState<'files' | 'download' | null>(null);
   const [files, setFiles] = useState<ReturnType<typeof filesDecoder>>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [query, setQuery] = useState('');
   const [error, setError] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const [showUnverified, setShowUnverified] = useState(false);
   useEffect(() => {
     if (!screen) return;
@@ -66,6 +66,7 @@ export function CompanionFiles({
             setFiles(nextFiles);
             setJobs(nextJobs);
             setError('');
+            setLoaded(true);
           }
         })
         .catch((e: unknown) => {
@@ -83,53 +84,81 @@ export function CompanionFiles({
     Boolean(model?.source_revision) &&
     model?.repo?.toLowerCase() === file.repo.toLowerCase() &&
     model?.source_revision === file.source_revision;
-  const visible = files
-    .filter((file) => {
-      if (file.status !== 'downloaded' || !file.local_path) return false;
-      if (file.role && file.role !== role) return false;
-      if (!file.role && file.registered_artifact_id) return false;
-      const hint = filenameHint(file.name);
-      return (
-        (file.role === role || !hint || hint === role) &&
-        `${file.repo}/${file.name}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase())
-      );
-    })
-    .sort(
-      (a, b) =>
-        Number(pinned(b)) - Number(pinned(a)) ||
-        Number(filenameHint(b.name) === role) -
-          Number(filenameHint(a.name) === role) ||
-        a.name.localeCompare(b.name),
-    );
-  const confirmed = visible.filter((file) => file.role === role);
-  const candidates = visible.filter(
-    (file) => !file.role && filenameHint(file.name) === role,
+  const declared =
+    role === 'projector'
+      ? model?.metadata?.projector
+      : model?.metadata?.draft_head;
+  const modelStem = (name: string) =>
+    (name.split('/').pop() ?? name)
+      .toLowerCase()
+      .replace(/\.(gguf|mmproj)$/, '')
+      .replace(/-\d{5}-of-\d{5}$/, '')
+      .replace(
+        /(?:[-_.](?:ud|qad))?[-_.](?:i?q\d+(?:[_-](?:k|\d|nl))?|pq\d+_[01]|tq\d+_[01]|mxfp4|nvfp4|bf16|f16|f32)(?:[_-](?:xxs|xs|xl|s|m|l))?$/,
+        '',
+      )
+      .replace(
+        /(?:^|[-_.])(?:mmproj|mtp|(?:vision[-_.]?)?projector)(?=[-_.]|$)/g,
+        '',
+      )
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+  const stems = new Set(
+    [model?.name ?? '', ...(model?.weight_files ?? [])]
+      .map(modelStem)
+      .filter(Boolean),
   );
-  const unverified = visible.filter(
-    (file) => !file.role && !filenameHint(file.name),
+  const usable = files.filter(
+    (file) =>
+      file.status === 'downloaded' &&
+      file.local_path &&
+      (declared?.path === file.local_path || pinned(file)) &&
+      (!file.role || file.role === role) &&
+      (file.role || !file.registered_artifact_id) &&
+      (file.role ||
+        !filenameHint(file.name) ||
+        filenameHint(file.name) === role),
   );
-  const renderFiles = (rows: DownloadedFile[]) => (
-    <ul className="min-w-0 space-y-1">
+  const matches = usable.filter(
+    (file) =>
+      declared?.path === file.local_path ||
+      ((file.role === role || filenameHint(file.name) === role) &&
+        stems.has(modelStem(file.name))),
+  );
+  const unverified = usable.filter((file) => !matches.includes(file));
+  const renderFiles = (rows: DownloadedFile[], uncertain = false) => (
+    <ul className="min-w-0 space-y-2">
       {rows.map((file) => (
         <li key={file.id} className="min-w-0">
           <Button
             type="button"
             variant="outline"
-            className="h-auto min-w-0 w-full justify-start whitespace-normal text-left [overflow-wrap:anywhere]"
+            className="h-auto min-w-0 w-full justify-start gap-3 whitespace-normal px-3 py-2.5 text-left [overflow-wrap:anywhere]"
             onClick={() => {
               selected(file.local_path!);
               setScreen(null);
             }}
           >
-            <span className="min-w-0">
-              <span className="block">{file.name}</span>
+            <FileBox
+              aria-hidden="true"
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{file.name}</span>
               <span className="block text-xs text-muted-foreground">
-                {file.repo} · {file.source_revision.slice(0, 8)}
-                {pinned(file) ? ' · Same model revision' : ''}
+                {uncertain
+                  ? 'Pairing not verified'
+                  : !file.role && declared?.path !== file.local_path
+                    ? 'Filename match · file type unverified'
+                    : declared?.path === file.local_path
+                      ? 'Linked to this model'
+                      : 'Matching model name'}
               </span>
             </span>
+            <ChevronRight
+              aria-hidden="true"
+              className="size-4 shrink-0 text-muted-foreground"
+            />
           </Button>
         </li>
       ))}
@@ -142,7 +171,6 @@ export function CompanionFiles({
         variant="outline"
         onClick={() => {
           setShowUnverified(false);
-          setQuery('');
           setScreen('files');
         }}
       >
@@ -164,21 +192,10 @@ export function CompanionFiles({
               ? `Choose downloaded ${labelForRole}`
               : 'Download companion files'
           }
-          wide
+          wide={screen === 'download'}
           guardChanges={false}
           close={() => setScreen(null)}
         >
-          <p>
-            File type and model compatibility are different. Files from the
-            selected model’s revision appear first.
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setScreen(null)}
-          >
-            Return to setup
-          </Button>
           {screen === 'download' && model?.repo ? (
             <>
               <RepositoryPage
@@ -191,46 +208,34 @@ export function CompanionFiles({
               </Button>
             </>
           ) : (
-            <>
-              <Input
-                type="search"
-                aria-label="Filter downloaded files"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
+            <div className="grid min-w-0 gap-3">
               {error && <p role="alert">{error}</p>}
-              {confirmed.length ? (
-                renderFiles(confirmed)
-              ) : (
-                <p>No identified {labelForRole} files match.</p>
+              {!loaded && !error && (
+                <p role="status">Looking for downloaded files…</p>
               )}
-              {candidates.length > 0 && (
-                <>
-                  <p>Possible {labelForRole} files · filename only</p>
-                  {renderFiles(candidates)}
-                </>
-              )}
+              {matches.length > 0
+                ? renderFiles(matches)
+                : loaded &&
+                  !error && (
+                    <p className="text-sm text-muted-foreground">
+                      No downloaded {labelForRole} found for this model.
+                    </p>
+                  )}
               {unverified.length > 0 && (
-                <>
+                <div className="grid gap-2">
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
+                    className="w-fit"
                     aria-expanded={showUnverified}
                     onClick={() => setShowUnverified(!showUnverified)}
                   >
                     {showUnverified ? 'Hide' : 'Show'} unverified files
                   </Button>
-                  {showUnverified && (
-                    <>
-                      <p>
-                        These files have no confirmed type or compatibility.
-                      </p>
-                      {renderFiles(unverified)}
-                    </>
-                  )}
-                </>
+                  {showUnverified && renderFiles(unverified, true)}
+                </div>
               )}
-            </>
+            </div>
           )}
         </Dialog>
       )}

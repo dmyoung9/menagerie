@@ -163,6 +163,13 @@ test('unclassified downloaded companions are selectable without losing the edito
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   fixture.registry.models[0].repo = 'example/weights';
+  fixture.registry.models[0].weight_files = ['same-Q4_0.gguf'];
+  fixture.registry.models[0].metadata = {
+    projector: {
+      name: 'same projector',
+      path: '/synthetic/same-mmproj-' + 'x'.repeat(120) + '.gguf',
+    },
+  };
   fixture.registry.models[0].source_revision = 'a'.repeat(40);
   fixture.registry.runtimes[0].capabilities!.schema!.mmproj = {
     type: 'string',
@@ -185,7 +192,7 @@ test('unclassified downloaded companions are selectable without losing the edito
           },
           {
             id: 'possible-projector',
-            name: 'unmarked-mmproj.gguf',
+            name: 'other-family-mmproj.gguf',
             repo: 'example/weights',
           },
           {
@@ -229,11 +236,8 @@ test('unclassified downloaded companions are selectable without losing the edito
     picker.getByRole('button', { name: /same-mmproj/ }),
   ).toBeVisible();
   await expect(
-    picker.getByRole('button', { name: /unmarked-mmproj/ }),
-  ).toBeVisible();
-  await expect(
-    picker.getByText('Possible projector files · filename only'),
-  ).toBeVisible();
+    picker.getByRole('button', { name: /other-mmproj|other-family-mmproj/ }),
+  ).toHaveCount(0);
   await expect(
     picker.getByRole('button', {
       name: /model-weights|mtp-draft|unclassified.bin/,
