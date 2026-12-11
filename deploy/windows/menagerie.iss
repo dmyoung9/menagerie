@@ -22,6 +22,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=no
 RestartApplications=no
+ChangesAssociations=yes
 LicenseFile=..\..\LICENSE
 SetupLogging=yes
 
