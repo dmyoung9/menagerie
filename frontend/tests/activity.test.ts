@@ -414,3 +414,41 @@ test('historical imports keep the event but only link to existing deployments, n
   assert.deepEqual(removed.links, []);
   assert.deepEqual(activityEntries([completed], [])[0].links, []);
 });
+
+test('changes open current details if available, but deletion always points to recorded creation', () => {
+  const creation = {
+    seq: 1,
+    ts: 1,
+    kind: 'deployment_created',
+    deployment_id: 'stable-id',
+    data: { name: 'Original', resource: 'deployment' },
+  };
+  const save = {
+    seq: 2,
+    ts: 2,
+    kind: 'deployment_configuration',
+    deployment_id: 'stable-id',
+    data: { name: 'Renamed', resource: 'deployment' },
+  };
+  const removal = {
+    seq: 3,
+    ts: 3,
+    kind: 'deployment_removed',
+    deployment_id: 'stable-id',
+    data: { name: 'Renamed' },
+  };
+  const active = [{ id: 'stable-id', name: 'Renamed' }];
+  const [current] = activityEntries([creation, save], active);
+  assert.deepEqual(
+    current.links.map((link) => link.label),
+    ['Deployment', 'Logs'],
+  );
+  const [removed] = activityEntries([creation, save, removal], active);
+  assert.deepEqual(removed.links, [
+    { label: 'View creation event', href: '#/events?event=1' },
+  ]);
+  const [, historicalSave] = activityEntries([creation, save, removal], []);
+  assert.deepEqual(historicalSave.links, [
+    { label: 'View creation event', href: '#/events?event=1' },
+  ]);
+});

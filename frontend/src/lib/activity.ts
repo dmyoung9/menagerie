@@ -111,6 +111,7 @@ export function activityEntries(
     const links: ActivityEntry['links'] = [];
     const target = e.deployment_id || text(data.deployment_id);
     const unit = deploymentUnit(target);
+    const destructive = ['deployment_removed', 'pool_deleted'].includes(e.kind);
     const operation = text(data.operation) || job?.operation;
     // The origin must be an earlier recorded creation or completed import
     // of this exact entity. Re-imports may reuse an ID, so prefer the latest
@@ -128,6 +129,7 @@ export function activityEntries(
       )
         origins.deployment.set(target, { id, seq: e.seq });
       else if (
+        (destructive || !unit) &&
         [
           'deployment_removed',
           'pool_deleted',
@@ -159,7 +161,7 @@ export function activityEntries(
     }
     if (
       unit &&
-      !['deployment_removed', 'pool_deleted'].includes(e.kind) &&
+      !destructive &&
       !(operation === 'shared_deployment_import' && data.state !== 'SUCCEEDED')
     ) {
       links.push({ label: 'Deployment', href: `#/deployments/${unit}` });
