@@ -316,10 +316,30 @@ test('Overview and Events share request rows, and filters hide runs of events wi
   ).toHaveText(['Download latest', 'Download middle', 'Download older']);
   await page.reload();
   await expect(today.getByText('Filtered events omitted')).toHaveCount(2);
-  await type.getByRole('button', { name: 'Requests' }).click();
+  const requests = type.getByRole('button', { name: 'Requests' });
+  const downloads = type.getByRole('button', { name: 'Downloads' });
+  await requests.click();
+  await expect(page).toHaveURL(/events\?type=request%2Cdownload$/);
+  await expect(requests).toHaveAttribute('aria-pressed', 'true');
+  await expect(downloads).toHaveAttribute('aria-pressed', 'true');
+  await expect(requests.locator('[data-filter-icon=request]')).toHaveClass(
+    /lucide-message-square/,
+  );
+  await expect(downloads.locator('[data-filter-icon=download]')).toHaveClass(
+    /lucide-download/,
+  );
+  await expect(
+    timeline.getByRole('heading', { name: 'Download latest' }),
+  ).toBeVisible();
   await expect(
     timeline.getByRole('heading', { name: 'Request · fixture/example' }),
   ).toBeVisible();
+  await page.reload();
+  await expect(requests).toHaveAttribute('aria-pressed', 'true');
+  await expect(downloads).toHaveAttribute('aria-pressed', 'true');
+  await downloads.click();
+  await expect(downloads).toHaveAttribute('aria-pressed', 'false');
+  await expect(requests).toHaveAttribute('aria-pressed', 'true');
   await expect(today.getByText('Filtered events omitted')).toHaveCount(1);
   const row = timeline.getByRole('listitem').filter({
     has: page.getByRole('heading', { name: 'Request · fixture/example' }),
@@ -391,6 +411,9 @@ test('filtered timeline keeps empty days and the leading gap before a match', as
   ).toHaveCount(0);
 
   await timeline.getByRole('button', { name: 'Requests', exact: true }).click();
+  await timeline
+    .getByRole('button', { name: 'Downloads', exact: true })
+    .click();
   await expect(
     timeline.getByText('No activity matches these filters.'),
   ).toBeVisible();

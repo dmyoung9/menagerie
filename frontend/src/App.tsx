@@ -1411,6 +1411,8 @@ export default function App() {
                             actions={actions}
                             events={events}
                             focusedRequest={hashQuery.request}
+                            eventFilterType={hashQuery.type}
+                            eventFilterOutcome={hashQuery.outcome}
                             saved={() =>
                               void refreshSlices(
                                 affectedSlices('deployment_set'),
@@ -1435,6 +1437,8 @@ export default function App() {
                             connect={connect}
                             events={events}
                             focusedRequest={hashQuery.request}
+                            eventFilterType={hashQuery.type}
+                            eventFilterOutcome={hashQuery.outcome}
                             saved={() =>
                               void refreshSlices(affectedSlices('deployments'))
                             }

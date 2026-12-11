@@ -252,6 +252,8 @@ export function DeploymentDetail({
   connect,
   events,
   focusedRequest,
+  eventFilterType,
+  eventFilterOutcome,
   saved,
 }: {
   d: Deployment;
@@ -263,6 +265,8 @@ export function DeploymentDetail({
   connect: (alias: string) => void;
   events: OperationEvent[];
   focusedRequest?: string;
+  eventFilterType?: string;
+  eventFilterOutcome?: string;
   saved: () => void;
 }) {
   const profile = d.profile_snapshot;
@@ -571,6 +575,8 @@ export function DeploymentDetail({
           data={data}
           events={events}
           request={focusedRequest}
+          filterType={eventFilterType}
+          filterOutcome={eventFilterOutcome}
           refresh={saved}
         />
       )}

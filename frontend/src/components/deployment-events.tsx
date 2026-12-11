@@ -15,6 +15,8 @@ export function DeploymentEvents({
   data,
   events,
   request,
+  filterType,
+  filterOutcome,
   refresh,
 }: {
   scopeId: string;
@@ -23,6 +25,8 @@ export function DeploymentEvents({
   data: Registry;
   events: OperationEvent[];
   request?: string;
+  filterType?: string;
+  filterOutcome?: string;
   refresh: () => void;
 }) {
   const memberIds = members.map((member) => member.id);
@@ -54,6 +58,14 @@ export function DeploymentEvents({
       requestTimelinePath={`deployments/${encodeURIComponent(scopeId)}/events`}
       omitRequestSubject={!pool}
       request={request}
+      filters
+      filterCategories={
+        memberIds.length
+          ? ['request', 'download', 'deployment']
+          : ['deployment']
+      }
+      filterType={filterType}
+      filterOutcome={filterOutcome}
       refresh={refresh}
     />
   );

@@ -92,6 +92,13 @@ const typeFilters = [
   ['deployment', 'Deployments'],
   ['system', 'System'],
 ] as const;
+type EventFilterType = Exclude<(typeof typeFilters)[number][0], ''>;
+
+function filterTypeOf(entry: ActivityEntry): EventFilterType {
+  const type = activityType(entry);
+  return type === 'model' || type === 'local-model' ? 'models' : type;
+}
+
 const shortTime = new Intl.DateTimeFormat(undefined, {
   hour: 'numeric',
   minute: '2-digit',
@@ -132,6 +139,7 @@ type ActivityProps = {
   requestTimelinePath?: string;
   omitRequestSubject?: boolean;
   filters?: boolean;
+  filterCategories?: readonly EventFilterType[];
   filterType?: string;
   filterOutcome?: string;
   request?: string;
@@ -142,10 +150,6 @@ type ActivityProps = {
 };
 
 const noJobs: Job[] = [];
-function changeFilters(type: string, outcome: string) {
-  go(eventsPath({ type, outcome }));
-}
-
 export function ActivityTimeline(props: ActivityProps) {
   return props.includeRequests ? (
     <ActivityWithRequests {...props} />
@@ -183,6 +187,7 @@ function Timeline({
   refresh = () => {},
   limit,
   filters = false,
+  filterCategories,
   filterType,
   filterOutcome,
   event,
@@ -217,7 +222,7 @@ function Timeline({
       ? undefined
       : entry.originLookupSeq;
   const origins = useEventOrigins(
-    filters,
+    filters && !requestTimelinePath,
     allEntries.flatMap((entry) => {
       const seq = lookup(entry);
       return seq === undefined ? [] : [seq];
@@ -234,12 +239,34 @@ function Timeline({
   );
   const focusedRequest = request ? requestById.get(request) : undefined;
   const focusMode = originSeq !== null || focusSeq !== null;
-  const type =
-    !focusMode && typeFilters.some(([id]) => id === filterType)
-      ? focusedRequest && filterType && filterType !== 'request'
-        ? 'request'
-        : filterType!
-      : '';
+  const available = filterCategories
+    ? typeFilters.filter(
+        ([id]) =>
+          !id ||
+          filterCategories.includes(id) ||
+          allEntries.some((entry) => filterTypeOf(entry) === id),
+      )
+    : typeFilters;
+  const requested = new Set(filterType?.split(',').filter(Boolean));
+  const types = focusMode
+    ? []
+    : available.flatMap(([id]) => (id && requested.has(id) ? [id] : []));
+  if (focusedRequest && types.length && !types.includes('request'))
+    types.push('request');
+  function changeFilters(
+    selected: readonly EventFilterType[],
+    outcome: string,
+  ) {
+    const type = available
+      .flatMap(([id]) => (id && selected.includes(id) ? [id] : []))
+      .join(',');
+    const path = eventsPath({ type, outcome });
+    go(
+      requestTimelinePath
+        ? requestTimelinePath + path.slice('events'.length)
+        : path,
+    );
+  }
   const requestedOutcome = focusedRequest
     ? { complete: 'success', failed: 'failed', cancelled: 'cancelled' }[
         requestOutcome(focusedRequest)
@@ -270,15 +297,12 @@ function Timeline({
           ? 'Creation history is unavailable.'
           : 'No recorded creation event was found.';
   const [rowLimit, setRowLimit] = useState(50);
-  const filtersOn = Boolean(type || outcome);
+  const filtersOn = Boolean(types.length || outcome);
   const visible = filtersOn
     ? activityWithGaps(
         entries,
         (entry) =>
-          (!type ||
-            activityType(entry) === type ||
-            (type === 'models' &&
-              ['model', 'local-model'].includes(activityType(entry)))) &&
+          (!types.length || types.includes(filterTypeOf(entry))) &&
           (!outcome || activityOutcome(entry) === outcome),
       )
     : entries;
@@ -309,33 +333,53 @@ function Timeline({
     >
       {filters && (
         <>
-          <p className="mb-4 text-sm text-muted-foreground">
-            What’s running, what finished, and what needs attention.
-          </p>
+          {!requestTimelinePath && (
+            <p className="mb-4 text-sm text-muted-foreground">
+              What’s running, what finished, and what needs attention.
+            </p>
+          )}
           <div className="mb-5 flex flex-wrap items-center gap-2">
             <div
               role="group"
               aria-label="Activity type"
               className="flex flex-wrap items-center gap-2"
             >
-              {typeFilters.map(([id, label]) => (
-                <Button
-                  key={id}
-                  type="button"
-                  size="sm"
-                  variant={type === id ? 'default' : 'outline'}
-                  aria-pressed={type === id}
-                  onClick={() => changeFilters(id, outcome)}
-                >
-                  {label}
-                </Button>
-              ))}
+              {available.map(([id, label]) => {
+                const selected = id ? types.includes(id) : !types.length;
+                const FilterIcon = id
+                  ? icons[id === 'models' ? 'model' : id]
+                  : null;
+                return (
+                  <Button
+                    key={id}
+                    type="button"
+                    size="sm"
+                    variant={selected ? 'default' : 'outline'}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      changeFilters(
+                        !id
+                          ? []
+                          : selected
+                            ? types.filter((type) => type !== id)
+                            : [...types, id],
+                        outcome,
+                      )
+                    }
+                  >
+                    {FilterIcon && (
+                      <FilterIcon aria-hidden="true" data-filter-icon={id} />
+                    )}
+                    {label}
+                  </Button>
+                );
+              })}
             </div>
             <label className="min-w-32 grow sm:ms-auto sm:grow-0">
               <span className="sr-only">Outcome</span>
               <NativeSelect
                 value={outcome}
-                onChange={(e) => changeFilters(type, e.target.value)}
+                onChange={(e) => changeFilters(types, e.target.value)}
               >
                 <NativeSelectOption value="">All outcomes</NativeSelectOption>
                 {Object.entries(activityOutcomes).map(([key, label]) => (
@@ -350,7 +394,7 @@ function Timeline({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => changeFilters('', '')}
+                onClick={() => changeFilters([], '')}
               >
                 Clear filters
               </Button>
@@ -405,7 +449,9 @@ function Timeline({
                       deployments={deployments}
                       refresh={refresh}
                       renderDownloadActions={renderDownloadActions}
-                      eventFilters={filters ? { type, outcome } : undefined}
+                      eventFilters={
+                        filters ? { type: types.join(','), outcome } : undefined
+                      }
                       requestTimelinePath={requestTimelinePath}
                       omitRequestSubject={omitRequestSubject}
                       focusKey={entry === visible[focusIndex] ? focusKey : null}
@@ -418,7 +464,7 @@ function Timeline({
                         entry === visible[focusIndex] ? focusIndex : -1
                       }
                       originHref={
-                        filters
+                        filters && !requestTimelinePath
                           ? (() => {
                               const seq = lookup(entry);
                               const result =
@@ -628,8 +674,10 @@ function TimelineRow({
                     '#/' +
                     (requestTimelinePath
                       ? requestTimelinePath +
-                        '?' +
-                        new URLSearchParams({ request: entry.requestId })
+                        eventsPath({
+                          ...eventFilters,
+                          request: entry.requestId,
+                        }).slice('events'.length)
                       : eventsPath({
                           ...(eventFilters ?? { type: 'request' }),
                           request: entry.requestId,

@@ -184,10 +184,18 @@ test('deployment Events includes only the selected deployment’s requests and r
   await expect(page).toHaveURL(
     /#\/deployments\/idle\/events\?request=scoped-error$/,
   );
+  const timeline = page.getByRole('region', { name: 'Deployment events' });
+  const filters = timeline.getByRole('group', { name: 'Activity type' });
+  await expect(filters.getByRole('button')).toHaveText([
+    'All activity',
+    'Requests',
+    'Downloads',
+    'Deployments',
+  ]);
+  await expect(filters.getByRole('button', { name: 'Engines' })).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Requests', exact: true }),
-  ).toHaveCount(0);
-  const timeline = page.getByRole('region', { name: 'Deployment events' });
+  ).toHaveCount(1);
   const card = timeline.locator('[data-focused-event=true]');
   await expect(
     card.getByRole('heading', { name: 'Inference request', exact: true }),
@@ -207,6 +215,28 @@ test('deployment Events includes only the selected deployment’s requests and r
   await expect(
     timeline.getByText('unrelated.gguf', { exact: true }),
   ).toHaveCount(0);
+  const requests = filters.getByRole('button', { name: 'Requests' });
+  const downloads = filters.getByRole('button', { name: 'Downloads' });
+  await requests.click();
+  await downloads.click();
+  await expect(page).toHaveURL(
+    /deployments\/idle\/events\?type=request%2Cdownload$/,
+  );
+  await expect(requests).toHaveAttribute('aria-pressed', 'true');
+  await expect(downloads).toHaveAttribute('aria-pressed', 'true');
+  await expect(timeline.getByText('Engine stopped')).toBeVisible();
+  await expect(
+    timeline.getByText('weights-Q4.gguf', { exact: true }),
+  ).toBeVisible();
+  await requests.click();
+  await expect(timeline.getByText('Engine stopped')).toHaveCount(0);
+  await expect(
+    timeline.getByText('weights-Q4.gguf', { exact: true }),
+  ).toBeVisible();
+  await downloads.click();
+  await expect(
+    filters.getByRole('button', { name: 'All activity' }),
+  ).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('deployment activity shares event cards and distinguishes ready and stopped', async ({

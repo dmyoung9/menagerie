@@ -913,6 +913,8 @@ export function MultiDeploymentDetail({
   actions,
   events,
   focusedRequest,
+  eventFilterType,
+  eventFilterOutcome,
   saved,
 }: {
   d: DeploymentSet;
@@ -923,6 +925,8 @@ export function MultiDeploymentDetail({
   actions: DeploymentActions;
   events: OperationEvent[];
   focusedRequest?: string;
+  eventFilterType?: string;
+  eventFilterOutcome?: string;
   saved: () => void;
 }) {
   const logQuery = new URLSearchParams(window.location.hash.split('?')[1]);
@@ -1218,6 +1222,8 @@ export function MultiDeploymentDetail({
           data={data}
           events={events}
           request={focusedRequest}
+          filterType={eventFilterType}
+          filterOutcome={eventFilterOutcome}
           refresh={saved}
         />
       )}
