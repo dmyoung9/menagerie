@@ -3,11 +3,13 @@ import asyncio
 import os
 import secrets
 import socket
+import sys
 
 import psutil
 import uvicorn
 
 from .api import create_app
+from .host import state_path
 from .update_supervisor import BOOT_CHECK, child_handoff
 
 
@@ -16,6 +18,10 @@ async def serve(args):
         raise ValueError("Ports must be 1..65535")
     os.umask(0o077)
     handoff = child_handoff()
+    if handoff is None and sys.platform == "win32" and getattr(sys, "frozen", False):
+        from .windows_update_handoff import WindowsHandoff
+
+        handoff = WindowsHandoff(state_path(args.state), args.dashboard_address)
     app = create_app(
         args.state,
         dashboard_address=args.dashboard_address,
