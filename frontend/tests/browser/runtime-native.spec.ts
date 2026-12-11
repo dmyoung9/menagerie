@@ -59,8 +59,9 @@ test('a native pool remains a pool even with one model and round-trips its polic
     .getByRole('button', { name: 'Deploy model', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
-  const change = dialog.getByRole('button', { name: 'Change engine' });
-  if (await change.isVisible()) await change.click();
+  if (!(await dialog.getByLabel('Runtime', { exact: true }).isVisible())) {
+    await dialog.getByRole('button', { name: 'Customize deployment' }).click();
+  }
   const runtime = page.getByLabel('Runtime', { exact: true });
   const native = runtime.getByRole('option', {
     name: 'Native pool · Example engine',
