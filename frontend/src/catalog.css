@@ -150,3 +150,142 @@
 .variant-related > summary {
   margin-block: 10px 5px;
 }
+
+.model-tile {
+  min-width: 0;
+  gap: 12px;
+}
+
+.model-tile-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.model-tile [data-tone='vision'] {
+  --model-tone: #176f68;
+}
+
+.model-tile [data-tone='audio'] {
+  --model-tone: #235a9a;
+}
+
+.model-tile [data-tone='text'] {
+  --model-tone: #6743a5;
+}
+
+.dark .model-tile [data-tone='vision'] {
+  --model-tone: #77d3c8;
+}
+
+.dark .model-tile [data-tone='audio'] {
+  --model-tone: #8dbdf8;
+}
+
+.dark .model-tile [data-tone='text'] {
+  --model-tone: #bc9ef5;
+}
+
+.model-tile-icon,
+.model-tile-chip {
+  color: var(--model-tone, var(--muted-foreground));
+  background: color-mix(in srgb, currentColor 10%, var(--card));
+  border: 1px solid color-mix(in srgb, currentColor 22%, var(--card));
+}
+
+.model-tile-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: var(--radius-md);
+}
+
+.model-tile-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.model-tile-title {
+  overflow-wrap: anywhere;
+  font-size: 0.925rem;
+  line-height: 1.35;
+}
+
+.model-tile-source,
+.model-tile-facts dt,
+.model-tile-state {
+  color: var(--muted-foreground);
+}
+
+.model-tile-facts {
+  margin: 0;
+}
+
+.model-tile-spec {
+  display: grid;
+  grid-template-columns: minmax(70px, 0.7fr) minmax(0, 2fr);
+  align-items: baseline;
+  gap: 8px;
+  padding-block: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.model-tile-spec dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-tile-capabilities,
+.model-tile-actions,
+.model-tile-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.model-tile-capabilities {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-tile-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  border-radius: 9999px;
+  padding: 1px 6px;
+}
+
+.model-tile-chip svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.model-tile-state {
+  margin: 5px 0 0;
+}
+
+.model-tile-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.model-tile-actions {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.model-tile-shortcuts {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  margin-inline-start: auto;
+  gap: 2px;
+}

@@ -274,65 +274,64 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
               tags.some((tag) => tag.toLowerCase() === t.toLowerCase()) ||
               new RegExp(`(?:^|[-_/])${t}(?:$|[-_/])`, 'i').test(name),
           );
-          const media = ['image', 'audio', 'video'];
-          const capabilities = [
-            ...media
-              .filter((mode) => row.capabilities?.input?.includes(mode))
-              .map((mode) => mode[0].toUpperCase() + mode.slice(1) + ' input'),
-            ...media
-              .filter((mode) => row.capabilities?.output?.includes(mode))
-              .map((mode) => mode[0].toUpperCase() + mode.slice(1) + ' output'),
-            ...(row.capabilities?.decision_model ? ['Typed decisions'] : []),
-          ];
           const params = parameterSize(name);
+          const popularity = [
+            row.likes
+              ? `${row.likes.toLocaleString()} ${row.likes === 1 ? 'like' : 'likes'}`
+              : '',
+            row.downloads != null
+              ? `${row.downloads.toLocaleString()} ${row.downloads === 1 ? 'download' : 'downloads'}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
           return (
             <ModelCard
               key={name}
               name={name}
+              source="Hugging Face"
               url={`https://huggingface.co/${name}`}
-              chips={[
-                'Hugging Face',
-                ...capabilities,
-                ...formats,
-                ...(params !== 'Unspecified' ? [params] : []),
-                ...(row.gated ? ['Gated'] : []),
+              hints={row.capabilities ? [row.capabilities] : []}
+              facts={[
+                {
+                  label: 'Formats',
+                  value: formats.join(' · ') || 'Not listed',
+                },
+                ...(params !== 'Unspecified'
+                  ? [{ label: 'Parameters', value: params }]
+                  : []),
+                ...(popularity
+                  ? [{ label: 'Popularity', value: popularity }]
+                  : []),
               ]}
-              footer={[
-                row.likes
-                  ? `${row.likes.toLocaleString()} ${row.likes === 1 ? 'like' : 'likes'}`
-                  : '',
-                row.downloads != null
-                  ? `${row.downloads.toLocaleString()} ${row.downloads === 1 ? 'download' : 'downloads'}`
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            >
-              <div className="actions">
-                <Button
-                  variant="default"
-                  type="button"
-                  onClick={() =>
-                    go(
-                      repoPath(name, {
-                        revision,
-                        returnTo: 'models/discover',
-                        view: 'about',
-                      }),
-                    )
-                  }
-                >
-                  Explore model
-                </Button>
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => openModel(name, undefined, revision)}
-                >
-                  Choose variant
-                </Button>
-              </div>
-            </ModelCard>
+              status={row.gated ? 'Gated repository' : undefined}
+              actions={
+                <>
+                  <Button
+                    variant="default"
+                    type="button"
+                    onClick={() =>
+                      go(
+                        repoPath(name, {
+                          revision,
+                          returnTo: 'models/discover',
+                          view: 'about',
+                        }),
+                      )
+                    }
+                  >
+                    Explore model
+                  </Button>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => openModel(name, undefined, revision)}
+                  >
+                    Choose variant
+                  </Button>
+                </>
+              }
+            />
           );
         })}
       </div>

@@ -27,7 +27,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { ArrowLeft, BookOpen, FolderOpen, Info, Plus } from 'lucide-react';
 import {
   active,
   api,
@@ -625,19 +625,21 @@ export function ModelLibrary({
     [templateError, setTemplateError] = useState(''),
     [templateNotice, setTemplateNotice] = useState(''),
     [refreshingTemplates, setRefreshingTemplates] = useState(false);
+  function quantLabel(m: Artifact) {
+    const quant = quantization(m.name);
+    return quant.quant !== 'Other / default'
+      ? quant.quant + (quant.suffix !== 'None' ? '_' + quant.suffix : '')
+      : m.quantization;
+  }
   function chips(m: Artifact): string[] {
     const hints = m.discovered_capabilities || {};
     const params = parameterSize(m.repo || m.name);
-    const quant = quantization(m.name);
-    const quantLabel =
-      quant.quant !== 'Other / default'
-        ? quant.quant + (quant.suffix !== 'None' ? '_' + quant.suffix : '')
-        : m.quantization;
+    const quant = quantLabel(m);
     return [
       m.source === 'huggingface' ? 'Hugging Face' : 'Local file',
       m.format.toUpperCase(),
       params !== 'Unspecified' && params,
-      quantLabel && `Quantization: ${quantLabel}`,
+      quant && `Quantization: ${quant}`,
       m.architecture,
       byteSize(m.size_bytes ?? null),
       (typeof hints.reasoning === 'object'
@@ -832,34 +834,72 @@ export function ModelLibrary({
               const missing = models.filter(
                 (item) => item.storage_missing?.length,
               ).length;
+              const variants = models.map(quantLabel).filter(Boolean);
+              const unique = (values: (string | null | undefined)[]) =>
+                [...new Set(values.filter(Boolean))].join(' · ');
+              const details = () => {
+                setModelSection('Overview');
+                go('models/installed/' + m.id);
+              };
               return (
                 <ModelCard
                   key={key}
                   name={m.repo || m.name}
+                  source={
+                    m.source === 'huggingface' ? 'Hugging Face' : 'Local file'
+                  }
                   url={
                     m.source === 'huggingface' && m.repo
                       ? `https://huggingface.co/${m.repo}`
                       : undefined
                   }
-                  chips={
-                    models.length === 1
-                      ? chips(m)
-                      : [...new Set(models.flatMap(chips))]
-                  }
-                  footer={
+                  hints={models.flatMap((model) =>
+                    model.discovered_capabilities
+                      ? [model.discovered_capabilities]
+                      : [],
+                  )}
+                  facts={[
+                    {
+                      label: 'Variants',
+                      value: (
+                        <>
+                          {models.length} installed
+                          {variants.length > 0 && ` · ${unique(variants)}`}
+                        </>
+                      ),
+                    },
+                    {
+                      label: 'Formats',
+                      value: unique(
+                        models.map((model) => model.format.toUpperCase()),
+                      ),
+                    },
+                    ...(m.architecture
+                      ? [
+                          {
+                            label: 'Architecture',
+                            value: unique(
+                              models.map((model) => model.architecture),
+                            ),
+                          },
+                        ]
+                      : []),
+                    ...(models.length === 1 && m.size_bytes != null
+                      ? [{ label: 'File size', value: byteSize(m.size_bytes) }]
+                      : []),
+                  ]}
+                  status={
                     missing
                       ? `${missing} of ${models.length} need a download`
-                      : `${models.length} installed variant${models.length === 1 ? '' : 's'}`
+                      : undefined
                   }
-                >
-                  <div className="actions">
+                  actions={
                     <Button
-                      variant="outline"
                       type="button"
                       onClick={() =>
                         models.length === 1 && !m.storage_missing?.length
                           ? create(m.id)
-                          : go('models/installed/' + m.id)
+                          : details()
                       }
                     >
                       {models.length === 1
@@ -868,31 +908,58 @@ export function ModelLibrary({
                           : 'Deploy model'
                         : 'Choose variant'}
                     </Button>
-                    <Button
-                      variant="outline"
-                      type="button"
-                      onClick={() => go('models/installed/' + m.id)}
-                    >
-                      Details
-                    </Button>
-                    {m.repo ? (
+                  }
+                  shortcuts={
+                    <>
                       <Button
                         variant="ghost"
+                        size="icon-lg"
                         type="button"
-                        onClick={() =>
-                          go(
-                            repoPath(m.repo || m.name, {
-                              revision: m.source_revision || undefined,
-                              returnTo: 'models/installed',
-                            }),
-                          )
-                        }
+                        aria-label="Details"
+                        title="Details"
+                        onClick={details}
                       >
-                        Browse repository files
+                        <Info aria-hidden="true" />
                       </Button>
-                    ) : null}
-                  </div>
-                </ModelCard>
+                      {m.repo && (
+                        <Button
+                          variant="ghost"
+                          size="icon-lg"
+                          type="button"
+                          aria-label="Browse repository files"
+                          title="Browse repository files"
+                          onClick={() =>
+                            go(
+                              repoPath(m.repo || m.name, {
+                                revision: m.source_revision || undefined,
+                                returnTo: 'models/installed',
+                              }),
+                            )
+                          }
+                        >
+                          <FolderOpen aria-hidden="true" />
+                        </Button>
+                      )}
+                      {m.source === 'huggingface' &&
+                        m.repo &&
+                        /^[a-f0-9]{40}$/.test(m.source_revision ?? '') && (
+                          <Button
+                            variant="ghost"
+                            size="icon-lg"
+                            type="button"
+                            aria-label="Publisher model card"
+                            title="Publisher model card"
+                            onClick={() => {
+                              setModelSection('Model card');
+                              go('models/installed/' + m.id);
+                            }}
+                          >
+                            <BookOpen aria-hidden="true" />
+                          </Button>
+                        )}
+                    </>
+                  }
+                />
               );
             })}
           </div>
