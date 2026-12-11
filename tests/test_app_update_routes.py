@@ -135,3 +135,21 @@ async def test_only_configured_lan_can_update(staging, opt_in, peer, headers, ex
         )
     assert result.status_code == expected
     assert bool(stager.calls) == (expected == 200)
+
+
+@pytest.mark.parametrize("installed", [False, True])
+async def test_windows_requires_installer_owned_handoff(staging, installed):
+    from types import SimpleNamespace
+
+    app, stager, offer = staging
+    offer["installed"]["method"] = "native-windows"
+    stager.handoff = SimpleNamespace(supports_update=lambda: installed)
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1444))
+    async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as client:
+        result = await client.post(
+            PATH + "/start", headers={"Origin": ORIGIN}, json={"version": VERSION}
+        )
+    assert result.status_code == (200 if installed else 409)
+    assert bool(stager.calls) == installed
+    if installed:
+        assert stager.calls[0][1]["install_method"] == "native-windows"

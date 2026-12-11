@@ -1,14 +1,17 @@
 import asyncio
 import json
 import socket
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from controlplane import update_coordinator
 from controlplane.app_update_install import UpdateError
 from controlplane.store import Store
 from controlplane.update_coordinator import CoordinatedUpdate
-from controlplane.update_supervisor import identity, result
+from controlplane.update_supervisor import identity, record, result
 
 
 class Installer:
@@ -85,6 +88,50 @@ async def test_wrong_registry_is_never_handed_off(operation):
     await asyncio.wait_for(op.task, 1)
     assert not stop.is_set()
     assert result(store.root)["state"] == "failed"
+    pipe.setblocking(False)
+    with pytest.raises(BlockingIOError):
+        pipe.recv(1)
+
+
+def test_restart_status_file_is_closed_before_replace(tmp_path, monkeypatch):
+    files = []
+    original_open = tempfile.NamedTemporaryFile
+    original_replace = Path.replace
+
+    def tracked_open(*args, **kwargs):
+        file = original_open(*args, **kwargs)
+        files.append(file)
+        return file
+
+    def windows_replace(path, target):
+        assert files[-1].closed, "Windows cannot replace an open temp file"
+        return original_replace(path, target)
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", tracked_open)
+    monkeypatch.setattr(Path, "replace", windows_replace)
+    record(tmp_path, "restarting", "4.0.0")
+    record(tmp_path, "complete", "4.0.0")
+    assert result(tmp_path)["state"] == "complete"
+    assert sorted(p.name for p in (tmp_path / "app-updates").iterdir()) == [
+        "restart.json"
+    ]
+
+
+async def test_status_write_failure_is_visible_and_does_not_stop_app(
+    operation, monkeypatch
+):
+    op, _, stop, pipe = operation
+
+    def failed_record(*args, **kwargs):
+        raise PermissionError("restart status file could not be written")
+
+    monkeypatch.setattr(update_coordinator, "record", failed_record)
+    await op.begin("4.0.0", approved_release="4.0.0", install_method="managed-linux")
+    op.installer.ready.set()
+    await asyncio.wait_for(op.task, 1)
+    assert op.snapshot()["state"] == "failed"
+    assert "No update was installed" in op.snapshot()["message"]
+    assert not stop.is_set()
     pipe.setblocking(False)
     with pytest.raises(BlockingIOError):
         pipe.recv(1)

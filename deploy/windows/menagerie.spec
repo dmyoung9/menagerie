@@ -21,3 +21,12 @@ gui, launcher = application('launcher_entry.py', 'Menagerie', False)
 cli, command = application('cli_entry.py', 'menagerie-cli', True)
 coll = COLLECT(launcher, command, gui.binaries, gui.datas, cli.binaries, cli.datas,
                strip=False, upx=False, name='Menagerie')
+
+
+updater = Analysis([str(root / 'updater_entry.py')], pathex=[], binaries=[], datas=[],
+                   hiddenimports=[], hookspath=[], runtime_hooks=[], excludes=[],
+                   noarchive=False)
+updater_pyz = PYZ(updater.pure)
+updater_exe = EXE(updater_pyz, updater.scripts, updater.binaries, updater.datas, [],
+                  name='menagerie-update-helper', debug=False,
+                  bootloader_ignore_signals=False, strip=False, upx=False, console=True)
