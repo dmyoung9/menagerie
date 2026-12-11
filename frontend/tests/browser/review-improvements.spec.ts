@@ -370,7 +370,7 @@ test('engine rows expose all source actions in the toolbar and downloads identif
       },
     }),
   );
-  await page.goto('/#/settings');
+  await page.goto('/#/engines');
   await expect(page.locator('.engine-row')).toHaveCount(2);
   await expect(
     page.getByRole('button', { name: 'Register existing engine', exact: true }),

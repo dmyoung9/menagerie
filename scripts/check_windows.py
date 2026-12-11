@@ -225,9 +225,23 @@ def check(installer, worker, baseline=None):
             model.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0))
             job = request("/api/models/local", {"path": str(model)})
             for _ in range(100):
-                completed = next(
-                    j for j in request("/api/registry/jobs") if j["id"] == job["id"]
-                )
+                try:
+                    completed = next(
+                        j for j in request("/api/registry/jobs") if j["id"] == job["id"]
+                    )
+                except urllib.error.HTTPError as exc:
+                    # The first read can time out while SQLite is busy, before
+                    # there is a cached job snapshot. Retry this read within
+                    # the existing bounded acceptance loop, never the import.
+                    if exc.code != 503:
+                        raise
+                    with exc:
+                        if json.load(exc).get("detail") != (
+                            "Dashboard storage is busy; retry shortly"
+                        ):
+                            raise
+                    time.sleep(0.1)
+                    continue
                 if completed["state"] == "SUCCEEDED":
                     break
                 assert completed["state"] != "FAILED", "Synthetic model import failed"
