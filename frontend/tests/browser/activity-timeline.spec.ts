@@ -226,6 +226,9 @@ test('Overview and Events share request rows, and filters hide runs of events wi
     limits.push(new URL(route.request().url()).searchParams.get('limit'));
     return route.fulfill({ json: [request, request2] });
   });
+  await page.route('**/api/events/stream', (route) =>
+    route.fulfill({ contentType: 'text/event-stream', body: '' }),
+  );
   await page.goto('/#/overview');
   const overview = page.getByRole('region', { name: 'Recent activity' });
   await expect(
