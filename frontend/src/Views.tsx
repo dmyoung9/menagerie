@@ -345,6 +345,15 @@ export function DeploymentDetail({
               Review and load
             </Button>
           )}
+          {display.canUnloadModel && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => actions.unloadModel(d)}
+            >
+              Unload model
+            </Button>
+          )}
           {owner && ownerActive && (
             <Button
               variant="outline"
@@ -354,15 +363,18 @@ export function DeploymentDetail({
               Unload shared runtime
             </Button>
           )}
-          {!display.shared && active(d) && d.state !== 'STOPPING' && (
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => actions.stop('deployments', d)}
-            >
-              Unload
-            </Button>
-          )}
+          {!display.shared &&
+            !d.engine_pool &&
+            active(d) &&
+            d.state !== 'STOPPING' && (
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => actions.stop('deployments', d)}
+              >
+                Unload
+              </Button>
+            )}
           {display.canToggle && (
             <Button
               variant={d.enabled ? 'outline' : 'default'}

@@ -85,3 +85,30 @@ test('unload from a model names the shared scope before any write', async ({
     false,
   );
 });
+
+test('model unload uses the member endpoint and leaves the shared action separate', async ({
+  page,
+  fixture,
+}) => {
+  fixture.sets[0].state = 'READY';
+  fixture.sets[0].engine_pool = true;
+  const ready = fixture.registry.deployments[0];
+  ready.engine_pool = true;
+  ready.runtime_observation = { residency: 'resident', source: 'fixture' };
+  await page.goto('/#/deployments/ready');
+  await expect(
+    page.getByRole('button', { name: 'Unload shared runtime', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Unload model', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        fixture.writes.filter(({ path }) => path.includes('unload-model'))
+          .length,
+    )
+    .toBe(1);
+  expect(fixture.writes.at(-1)?.path).toBe(
+    '/api/deployments/ready/unload-model',
+  );
+  expect(fixture.writes.some(({ path }) => path.endsWith('/stop'))).toBe(false);
+});

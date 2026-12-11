@@ -332,7 +332,10 @@ def create_app(
                         "historical_requests": totals.get(d["id"], 0),
                         "member_availability": not unit["multi_model"]
                         or bool(unit.get("engine_pool")),
-                        "draining": bool(manager.draining.get(unit["id"])),
+                        "draining": bool(
+                            manager.draining.get(unit["id"])
+                            or d["id"] in manager.member_unloading
+                        ),
                         "lifecycle": lifecycle.describe(d, settings)
                         | {"serving": published},
                     }
@@ -2043,6 +2046,29 @@ def create_app(
             "Load model",
             lambda job: manager.load_model(ident, body["plan_token"]),
             deployment_id=ident,
+        )
+
+    @app.post("/api/deployments/{ident}/unload-model")
+    async def unload_model(ident: str):
+        member = store.get("deployment", ident)
+        if not manager.unit(ident).get("engine_pool"):
+            raise Conflict(
+                "This engine cannot unload models separately from its runtime"
+            )
+        for existing in reversed(store.list("job")):
+            if (
+                existing.get("deployment_id") == ident
+                and existing.get("operation") == "model-unload"
+                and existing["state"] in {"QUEUED", "RUNNING"}
+            ):
+                return existing
+        return jobs.submit(
+            "Unload model: " + member["name"],
+            lambda job: manager.unload_model(
+                ident, progress=lambda text: jobs.progress(job, text)
+            ),
+            deployment_id=ident,
+            operation="model-unload",
         )
 
     @app.post("/api/deployments/{ident}/stop")

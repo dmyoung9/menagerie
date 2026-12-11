@@ -760,6 +760,7 @@ export type DeploymentActions = {
   enable: (row: LaunchTarget, enabled: boolean) => void;
   stop: (kind: LaunchKind, row: LaunchTarget) => void;
   load: (kind: LaunchKind, row: LaunchTarget) => void;
+  unloadModel: (row: Deployment) => void;
   edit: EditAction;
 };
 export type LaunchPlan = {
