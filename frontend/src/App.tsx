@@ -557,6 +557,9 @@ export default function App() {
     },
     [fetchSlice],
   );
+  const refreshUpdateStatus = useCallback(() => {
+    void refreshSlices(['status']);
+  }, [refreshSlices]);
   const completed = (text = '', invalidates?: SliceKey[]) => {
     open(null);
     if (text) setNotice(text);
@@ -663,7 +666,9 @@ export default function App() {
           ? 'Reconnecting automatically'
           : hardwareStale
             ? 'Hardware readings are catching up'
-            : 'Up to date';
+            : status?.version
+              ? `Connected to server (${status.version})`
+              : 'Connecting to server…';
   const syncTone =
     reconnecting || hardwareStale
       ? 'caution'
@@ -1528,6 +1533,7 @@ export default function App() {
                       tab={settingsTab}
                       data={data}
                       status={status}
+                      refreshUpdateStatus={refreshUpdateStatus}
                       actions={actions}
                       savePolicy={async (value) => {
                         await api('/api/settings', value);

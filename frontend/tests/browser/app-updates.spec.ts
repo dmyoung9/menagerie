@@ -40,7 +40,7 @@ const available: AppUpdateSnapshot = {
   },
 };
 
-test('sidebar opens updates, automatic checks can be disabled, and manual checks do not install', async ({
+test('no update tile before a check, preferences persist, and manual checks do not install', async ({
   page,
 }) => {
   let result = initial;
@@ -68,7 +68,13 @@ test('sidebar opens updates, automatic checks can be disabled, and manual checks
     await route.fulfill({ json: result });
   });
   await page.goto('/#/overview');
-  await page.getByRole('link', { name: 'App updates · Not checked' }).click();
+  await expect(
+    page.getByRole('status', { name: 'Data freshness' }),
+  ).toContainText('Connected to server (2.0.0)');
+  await expect(page.getByRole('link', { name: /^App updates ·/ })).toHaveCount(
+    0,
+  );
+  await page.goto('/#/settings/updates');
   await expect(
     page.getByRole('heading', { name: 'App updates' }),
   ).toBeVisible();
@@ -153,6 +159,9 @@ test('compatible release is visible from the Overview and mobile sidebar', async
   ).toBeVisible();
   await expect(card.getByText('Preview', { exact: true })).toBeVisible();
   await expect(
+    page.getByRole('status', { name: 'Data freshness' }),
+  ).toContainText('Connected to server (2.0.0)');
+  await expect(
     page.getByRole('link', {
       name: 'App updates · Update available · 3.5.0-beta3',
     }),
@@ -183,10 +192,35 @@ test('Overview does not promote an incompatible release', async ({
   fixture.appUpdate = 'unsupported';
   fixture.appUpdateRelease = null;
   await page.goto('/#/overview');
-  await expect(
-    page.getByRole('link', { name: 'App updates · No compatible release' }),
-  ).toBeVisible();
+  await expect(page.getByRole('link', { name: /^App updates ·/ })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole('region', { name: 'App update available' }),
   ).toHaveCount(0);
+});
+
+test('a failed background check does not disable Check now', async ({
+  page,
+}) => {
+  let result: AppUpdateSnapshot = {
+    ...initial,
+    status: 'check_failed',
+    retry_at: Date.now() / 1000 + 3600,
+    error: 'Menagerie couldn’t reach the release service.',
+  };
+  await page.route('**/api/app-updates', (route) =>
+    route.fulfill({ json: result }),
+  );
+  await page.route('**/api/app-updates/check', (route) => {
+    result = available;
+    return route.fulfill({ json: result });
+  });
+  await page.goto('/#/settings/updates');
+  await expect(page.getByText(result.error!)).toBeVisible();
+  const check = page.getByRole('button', { name: 'Check now' });
+  await expect(check).toBeEnabled();
+  await expect(page.getByText(/You can check again after/)).toHaveCount(0);
+  await check.click();
+  await expect(page.getByText('Latest compatible version')).toBeVisible();
 });

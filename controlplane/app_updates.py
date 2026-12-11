@@ -242,6 +242,7 @@ class AppUpdates:
         self.last_attempt_at = None
         self.last_success_at = None
         self.retry_at = None
+        self.upstream_retry_at = None
         self.error = None
         self.failures = 0
         self.releases = []
@@ -266,7 +267,14 @@ class AppUpdates:
             retry = root.get("retry_at")
             if type(retry) in (int, float) and now < retry <= now + 86400:
                 self.retry_at = retry
-            if root.get("error") is True:
+            upstream_retry = root.get("upstream_retry_at")
+            if (
+                type(upstream_retry) in (int, float)
+                and now < upstream_retry <= now + 86400
+            ):
+                self.upstream_retry_at = upstream_retry
+                self.error = "The release service is temporarily limiting checks."
+            elif root.get("error") is True:
                 self.error = (
                     "Could not check for releases. Showing the last saved result."
                 )
@@ -294,6 +302,7 @@ class AppUpdates:
             "last_attempt_at": self.last_attempt_at,
             "last_success_at": self.last_success_at,
             "retry_at": self.retry_at,
+            "upstream_retry_at": self.upstream_retry_at,
             "error": bool(self.error),
         }
 
@@ -368,11 +377,15 @@ class AppUpdates:
         now = self.clock()
         if (
             (self.task is not None and not self.task.done())
-            or (self.retry_at or 0) > now
+            # A failed fetch backs off in the background, not on a user's retry.
+            # Still honor a rate-limit deadline explicitly sent by GitHub.
+            or (self.upstream_retry_at or 0) > now
+            or (automatic and (self.retry_at or 0) > now)
             or (
                 self.last_attempt_at is not None
+                and not self.error
                 and now - self.last_attempt_at
-                < (INTERVAL if automatic and not self.error else MIN_RECHECK)
+                < (INTERVAL if automatic else MIN_RECHECK)
             )
         ):
             return
@@ -387,9 +400,10 @@ class AppUpdates:
         except UpstreamError as exc:
             error, rate_limit = str(exc), exc.retry_at
         except (TimeoutError, OSError, ValueError, httpx.HTTPError):
-            error = "Could not check for releases. Check your connection and try again."
+            error = "Menagerie couldn’t reach the release service."
         async with self.write_lock:
             self.error = error
+            self.upstream_retry_at = rate_limit
             if error:
                 self.failures += 1
                 delay = min(3600, 60 * 2 ** min(self.failures - 1, 6))
