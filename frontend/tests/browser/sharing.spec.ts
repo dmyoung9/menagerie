@@ -99,7 +99,7 @@ test('sharing writes nothing until explicit import queues the server job and ope
     .getByRole('textbox', { name: 'Deployment name' })
     .fill('Imported Sparrow');
   await page.getByRole('button', { name: 'Import deployment' }).click();
-  await expect(page).toHaveURL(/#\/activity\/events/);
+  await expect(page).toHaveURL(/#\/events(?:\?|$)/);
   await expect(page.getByText(imported.name, { exact: true })).toBeVisible();
   expect(submissions).toEqual([{ name: 'Imported Sparrow', share: parsed }]);
   expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(

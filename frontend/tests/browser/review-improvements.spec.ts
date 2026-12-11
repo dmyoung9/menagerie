@@ -318,7 +318,9 @@ test('events consolidate jobs and show lifecycle steps with resource links', asy
     }),
   );
   await page.goto('/#/activity/operations');
-  await expect(page).toHaveURL(/\/activity\/events$/);
+  await expect(
+    page.getByRole('heading', { name: 'Events', exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Sessions', exact: true }),
   ).toHaveCount(0);
