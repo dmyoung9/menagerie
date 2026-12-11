@@ -108,6 +108,27 @@ def test_native_handler_parses_single_quoted_argument(monkeypatch):
     assert calls == [(uri, None, 8017, 8001, True)]
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["open-link", "--", "URI", "--no-browser"],
+        ["open-link", "--", "URI", "--port", "8912"],
+        ["open-link", "--state", "other", "--", "URI"],
+        ["open-link", "--", "URI", "extra"],
+        ["open-link", "URI"],
+        ["open-link", "--"],
+    ],
+)
+def test_native_handler_rejects_extra_or_missing_tokens(monkeypatch, extra):
+    calls = []
+    monkeypatch.setattr(launcher, "open_shared_link", lambda *args: calls.append(args))
+    monkeypatch.setattr(sys, "argv", ["Menagerie.exe", *extra])
+    with pytest.raises(SystemExit) as exc:
+        launcher.main()
+    assert exc.value.code == 2
+    assert calls == []
+
+
 def test_port_conflict_is_actionable(tmp_path, bootstrap):
     state = tmp_path / "state"
     with socket.socket() as occupied:

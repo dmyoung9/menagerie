@@ -160,22 +160,31 @@ def open_shared_link(uri, state=None, port=8017, gateway_port=8001, browser=True
 
 def main():
     parser = argparse.ArgumentParser(description="Open or stop Menagerie")
-    parser.add_argument(
-        "action",
-        nargs="?",
-        choices=("open", "stop", "serve", "open-link"),
-        default="open",
-    )
-    parser.add_argument("--state")
-    parser.add_argument("--port", type=int, default=8017)
-    parser.add_argument("--gateway-port", type=int, default=8001)
-    parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("uri", nargs="?")
-    args = parser.parse_intermixed_args()
-    if args.action == "open-link" and not args.uri:
-        parser.error("open-link requires a Menagerie share link")
-    if args.action != "open-link" and args.uri:
-        parser.error(f"{args.action} does not accept a share link")
+    argv = sys.argv[1:]
+    # The shell-dispatched URI is data, never launcher flags. Native smoke
+    # tests can suppress the browser before the protocol action only.
+    no_browser = argv[:1] == ["--no-browser"]
+    link_argv = argv[1:] if no_browser else argv
+    if link_argv[:1] == ["open-link"]:
+        if len(link_argv) != 3 or link_argv[1] != "--" or not link_argv[2]:
+            parser.error("expected open-link -- <Menagerie share link>")
+        args = argparse.Namespace(
+            action="open-link",
+            uri=link_argv[2],
+            state=None,
+            port=8017,
+            gateway_port=8001,
+            no_browser=no_browser,
+        )
+    else:
+        parser.add_argument(
+            "action", nargs="?", choices=("open", "stop", "serve"), default="open"
+        )
+        parser.add_argument("--state")
+        parser.add_argument("--port", type=int, default=8017)
+        parser.add_argument("--gateway-port", type=int, default=8001)
+        parser.add_argument("--no-browser", action="store_true")
+        args = parser.parse_args(argv)
     if args.action == "serve":
         from .cli import main as cli
 

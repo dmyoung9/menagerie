@@ -361,7 +361,7 @@ def check(installer, worker, baseline=None):
                 "menagerie://open/models/repo/Example/Model?view=about",
                 "menagerie://open/share?deployment=eyJ2IjoxfQ",
             ):
-                execute([app / "Menagerie.exe", "open-link", "--no-browser", "--", uri])
+                execute([app / "Menagerie.exe", "--no-browser", "open-link", "--", uri])
                 assert request("/api/status")["instance_id"] == linked_instance
             # Installer-managed upgrades preserve the user’s selected task.
             install(installer)
