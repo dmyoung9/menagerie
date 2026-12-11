@@ -19,7 +19,6 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
-import { Capabilities } from './Capabilities';
 import { Variants } from './ReasoningVariants';
 import { defaultReasoningOptions } from './capabilityOptions';
 import { useResourcePreview } from './hooks/use-resource-preview';
@@ -469,27 +468,32 @@ export function DeploymentWizard({
         !key.startsWith('spec-draft-n-'),
     ),
   );
-  const projector =
+  const modelCapabilities =
     artifact && runtime ? (
       <ModelCompanions
         model={artifact}
         models={data.models || []}
         value={{
           ...draft,
-          config: {
-            ...draft.config,
-            mmproj: projectorPath || '',
-          },
+          catalog,
+          config: { ...draft.config, mmproj: projectorPath || '' },
         }}
-        schema={schema.mmproj ? { mmproj: schema.mmproj } : {}}
-        change={(d) =>
-          setProjectorChoice(
-            typeof d.config.mmproj === 'string' ? d.config.mmproj : '',
-          )
-        }
+        schema={schema}
+        change={(next) => {
+          const { mmproj, ...settings } = next.config;
+          const path = typeof mmproj === 'string' ? mmproj : '';
+          if (path !== (projectorPath || '')) setProjectorChoice(path);
+          if (JSON.stringify(settings) !== JSON.stringify(draft.config))
+            setConfig(settings);
+        }}
         allowProjectorPath
         showCapabilities
         preview={findings}
+        declarations={{
+          catalog,
+          change: changeCatalog,
+          valid: (key, valid) => setInvalid((v) => ({ ...v, [key]: !valid })),
+        }}
       />
     ) : null;
   const blocked =
@@ -793,7 +797,7 @@ export function DeploymentWizard({
               ) : (
                 <div className="space-y-4">{identityFields}</div>
               ))}
-            {!workspace && projector}
+            {!workspace && modelCapabilities}
             {workspace &&
               artifact &&
               runtime &&
@@ -944,27 +948,6 @@ export function DeploymentWizard({
                   )}
                 </SettingsSection>
                 <Variants catalog={catalog} change={changeCatalog} />
-                {(schema['spec-type'] ||
-                  schema['spec-draft-model'] ||
-                  schema['model-draft']) && (
-                  <SettingsSection
-                    name="speculative"
-                    title="Speculative decoding"
-                    description="Use a draft model or built-in prediction for faster generation when supported."
-                  >
-                    <ModelCompanions
-                      model={artifact}
-                      models={data.models || []}
-                      value={draft}
-                      schema={Object.fromEntries(
-                        Object.entries(schema).filter(
-                          ([key]) => key !== 'mmproj',
-                        ),
-                      )}
-                      change={(d) => setConfig(d.config)}
-                    />
-                  </SettingsSection>
-                )}
               </>
             )}
             {workspace &&
@@ -977,37 +960,7 @@ export function DeploymentWizard({
                     title="Client capabilities"
                     description="What your clients can send to this deployment and what they can expect back."
                   >
-                    {projector}
-                    <p className="muted" role="status">
-                      {evidencePending
-                        ? 'Checking model and runtime evidence…'
-                        : selectedDownloadedProjector &&
-                            detected.input?.includes('image')
-                          ? 'Image input is suggested because you downloaded a projector with these weights. Not verified by a request.'
-                          : findings
-                            ? 'Suggested from the model and engine metadata. Not verified by a request.'
-                            : 'Engine capability check unavailable. Using model metadata.'}
-                    </p>
-                    {findings?.warnings.map((warning) => (
-                      <p key={warning} className="muted">
-                        {warning}
-                      </p>
-                    ))}
-                    <Capabilities
-                      catalog={catalog}
-                      change={changeCatalog}
-                      valid={(key, valid) =>
-                        setInvalid((v) => ({ ...v, [key]: !valid }))
-                      }
-                      showOutputLimit={false}
-                      imageInputUnavailable={
-                        !schema.mmproj
-                          ? 'The selected engine does not advertise projector support.'
-                          : !projectorPath
-                            ? 'Choose a projector to enable image input.'
-                            : undefined
-                      }
-                    />
+                    {modelCapabilities}
                   </SettingsSection>
                   <SettingsSection
                     name="prompt-format"

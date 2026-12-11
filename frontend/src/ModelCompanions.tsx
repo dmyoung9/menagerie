@@ -1,10 +1,21 @@
+import { useState, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { Capabilities } from './Capabilities';
+import { CapabilityIntelligence } from './CapabilityIntelligence';
 import { FieldSet, FieldLegend } from '@/components/ui/field';
 import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
-import { Field } from './ui';
-import { AudioLines, Image, Type, Video } from 'lucide-react';
+import { Dialog, Field } from './ui';
+import {
+  AudioLines,
+  GitBranch,
+  Image,
+  SlidersHorizontal,
+  Type,
+  Video,
+} from 'lucide-react';
 import { CompanionFiles } from '@/components/companion-files';
 import { DraftTokenRange } from './DraftTokenRange';
 import { SpeculationControls } from './SpeculationControls';
@@ -12,12 +23,15 @@ import {
   companionOptions,
   hasEmbeddedMtp,
   selectMtp,
+  speculationMode,
+  usesDraftTokenRange,
 } from './companion-options';
 import type {
   Artifact,
   CapabilityPreview,
   DeploymentDraft,
   JsonValue,
+  ModelCatalog,
   RuntimeField,
 } from './types';
 
@@ -36,6 +50,7 @@ function CapabilityStrip({
   projectors,
   allowProjectorPath,
   preview,
+  actions,
   change,
 }: {
   model?: Artifact;
@@ -45,6 +60,7 @@ function CapabilityStrip({
   projectors: ReturnType<typeof companionOptions>['projectors'];
   allowProjectorPath: boolean;
   preview?: CapabilityPreview;
+  actions?: ReactNode;
   change: (path: string) => void;
 }) {
   const discovered = model?.discovered_capabilities;
@@ -90,16 +106,29 @@ function CapabilityStrip({
           declared.reasoning.supported) ||
         evidence('reasoning') === 'supported',
     ],
-    [
-      'Decisions',
-      discovered?.decision_model || evidence('decisions') === 'supported',
-    ],
   ] as const;
   const knownCapabilities = capabilities.filter(([, available]) => available);
+  const nativeType = model?.architecture
+    ? model.metadata?.[`${model.architecture}.decision.type`]
+    : undefined;
+  const hasDecisionType =
+    typeof nativeType === 'string' &&
+    nativeType !== '' &&
+    nativeType !== 'none';
+  const decisionStatus =
+    preview?.effective.decisions?.status === 'supported'
+      ? 'System One'
+      : hasDecisionType ||
+          discovered?.decision_model ||
+          evidence('decisions') === 'supported'
+        ? 'Advertised'
+        : evidence('decisions') === 'unsupported'
+          ? 'Unsupported'
+          : 'Not verified';
   return (
     <section
       aria-label="Model capabilities"
-      className="grid min-w-0 gap-3 border-t pt-3"
+      className="grid min-w-0 gap-2.5 rounded-lg border bg-muted/10 p-3"
     >
       <div className="grid gap-2">
         <h3 className="text-xs font-semibold text-muted-foreground">Inputs</h3>
@@ -149,7 +178,7 @@ function CapabilityStrip({
             return (
               <div
                 key={key}
-                className="flex min-w-0 items-start gap-2 bg-card p-2.5"
+                className="flex min-w-0 items-start gap-2 bg-card p-2"
               >
                 <Icon
                   aria-hidden="true"
@@ -180,21 +209,26 @@ function CapabilityStrip({
             Capabilities
           </h3>
           <div className="mt-1 flex flex-wrap gap-1.5">
-            {knownCapabilities.length ? (
-              knownCapabilities.map(([label]) => (
-                <span
-                  key={label}
-                  className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-foreground"
-                >
-                  {label}
-                </span>
-              ))
-            ) : (
-              <span className="text-sm">Not verified</span>
-            )}
+            {knownCapabilities.map(([label]) => (
+              <span
+                key={label}
+                className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-foreground"
+              >
+                {label}
+              </span>
+            ))}
+            <span className="rounded-full border px-2 py-0.5 text-xs text-foreground">
+              Decisions{' '}
+              <span className="text-muted-foreground">· {decisionStatus}</span>
+            </span>
           </div>
         </div>
       </div>
+      {actions && (
+        <div className="flex flex-wrap items-center gap-2 border-t pt-2">
+          {actions}
+        </div>
+      )}
     </section>
   );
 }
@@ -208,6 +242,7 @@ export function ModelCompanions({
   allowProjectorPath = false,
   showCapabilities = false,
   preview,
+  declarations,
 }: {
   model?: Artifact;
   models: Artifact[];
@@ -217,10 +252,18 @@ export function ModelCompanions({
   allowProjectorPath?: boolean;
   showCapabilities?: boolean;
   preview?: CapabilityPreview;
+  declarations?: {
+    catalog: ModelCatalog;
+    change: (catalog: ModelCatalog) => void;
+    valid: (key: string, ok: boolean) => void;
+  };
 }) {
   const { projectors, heads } = companionOptions(model, models);
-  const config = value.config;
-  const projector = typeof config.mmproj === 'string' ? config.mmproj : '';
+  const saved = value.config;
+  const [draft, setDraft] = useState<DeploymentDraft['config']>({});
+  const config = draft;
+  const effectiveType = saved['spec-type'];
+  const projector = typeof saved.mmproj === 'string' ? saved.mmproj : '';
   const path = String(
     config['spec-draft-model'] || config['model-draft'] || '',
   );
@@ -233,32 +276,55 @@ export function ModelCompanions({
   const draftKey = schema['spec-draft-model']
     ? 'spec-draft-model'
     : 'model-draft';
-  return (
+  const [panel, setPanel] = useState<'draft' | 'declarations' | null>(null);
+  const draftAvailable = Boolean(
+    schema['spec-type'] || schema['spec-draft-model'] || schema['model-draft'],
+  );
+  const actions = (draftAvailable || declarations) && (
     <>
-      {showCapabilities && model && (
-        <CapabilityStrip
-          model={model}
-          value={value}
-          schema={schema}
-          projector={projector}
-          projectors={projectors}
-          allowProjectorPath={allowProjectorPath}
-          preview={preview}
-          change={(path) => {
-            const next = { ...config };
-            if (path) next.mmproj = path;
-            else delete next.mmproj;
-            change({ ...value, config: next });
+      {draftAvailable && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setDraft(saved);
+            setPanel('draft');
           }}
-        />
+          aria-haspopup="dialog"
+        >
+          <GitBranch aria-hidden="true" size={14} />
+          Draft settings
+          <span className="text-muted-foreground">
+            ·{' '}
+            {typeof effectiveType === 'string' && effectiveType
+              ? (speculationMode(effectiveType)?.label ?? effectiveType)
+              : 'Engine default'}
+          </span>
+        </Button>
       )}
+      {declarations && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setPanel('declarations')}
+          aria-haspopup="dialog"
+        >
+          <SlidersHorizontal aria-hidden="true" size={14} /> Client declarations
+        </Button>
+      )}
+    </>
+  );
+  const draftControls = (
+    <div className="grid gap-4">
       {!!schema['spec-type']?.choices?.length && (
         <SpeculationControls
           model={model}
           models={models}
           config={config}
           schema={schema}
-          change={(config) => change({ ...value, config })}
+          change={setDraft}
         />
       )}
       {schema['spec-type'] && !schema['spec-type'].choices?.length && (
@@ -268,10 +334,7 @@ export function ModelCompanions({
             <NativeSelect
               value={head}
               onChange={(e) =>
-                change({
-                  ...value,
-                  config: selectMtp(config, e.target.value, draftKey),
-                })
+                setDraft(selectMtp(config, e.target.value, draftKey))
               }
             >
               <NativeSelectOption value="">None</NativeSelectOption>
@@ -306,17 +369,132 @@ export function ModelCompanions({
           <CompanionFiles
             role="draft-head"
             model={model}
-            selected={(path) =>
-              change({ ...value, config: selectMtp(config, path, draftKey) })
-            }
+            selected={(path) => setDraft(selectMtp(config, path, draftKey))}
           />
         </FieldSet>
+      )}
+      {usesDraftTokenRange(config) && (
+        <MtpTuning schema={schema} value={config} change={setDraft} />
+      )}
+    </div>
+  );
+  return (
+    <>
+      {showCapabilities && model && (
+        <CapabilityStrip
+          model={model}
+          value={value}
+          schema={schema}
+          projector={projector}
+          projectors={projectors}
+          allowProjectorPath={allowProjectorPath}
+          preview={preview}
+          actions={actions}
+          change={(path) => {
+            const next = { ...saved };
+            if (path) next.mmproj = path;
+            else delete next.mmproj;
+            change({ ...value, config: next });
+          }}
+        />
+      )}
+      {panel === 'draft' && (
+        <Dialog
+          title="Draft settings"
+          close={() => setPanel(null)}
+          guardChanges={false}
+        >
+          {draftControls}
+          <div className="mt-4 flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setPanel(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={invalidDraftRange(schema, config)}
+              onClick={() => {
+                change({ ...value, config });
+                setPanel(null);
+              }}
+            >
+              Done
+            </Button>
+          </div>
+        </Dialog>
+      )}
+      {panel === 'declarations' && declarations && (
+        <Dialog
+          title="Client declarations"
+          close={() => setPanel(null)}
+          guardChanges={false}
+        >
+          <div className="grid gap-4">
+            <p className="text-sm text-muted-foreground">
+              These settings tell clients what to send. They do not attach files
+              or add support to a model.
+            </p>
+            <Capabilities
+              {...declarations}
+              showOutputLimit={false}
+              imageInputUnavailable={
+                schema.mmproj && !projector
+                  ? 'Select a projector from Images first.'
+                  : undefined
+              }
+            />
+            {preview && (
+              <details>
+                <summary>Model and engine evidence</summary>
+                <CapabilityIntelligence preview={preview} />
+              </details>
+            )}
+          </div>
+        </Dialog>
       )}
     </>
   );
 }
 
-/** Draft-token bounds. Rendered inside the card's single advanced disclosure. */
+function draftTokenKeys(
+  schema: Record<string, RuntimeField>,
+): [string, string] | undefined {
+  if (schema['spec-draft-n-min'] && schema['spec-draft-n-max'])
+    return ['spec-draft-n-min', 'spec-draft-n-max'];
+  if (schema['draft-min'] && schema['draft-max'])
+    return ['draft-min', 'draft-max'];
+}
+
+function invalidDraftRange(
+  schema: Record<string, RuntimeField>,
+  config: DeploymentDraft['config'],
+) {
+  const keys = draftTokenKeys(schema);
+  if (!keys || !usesDraftTokenRange(config)) return false;
+  const [min, max] = keys.map((key) =>
+    typeof config[key] === 'number'
+      ? Number(config[key])
+      : schema[key].engine_default,
+  );
+  return (
+    keys.some((key) => {
+      const value = config[key];
+      const field = schema[key];
+      return (
+        typeof value === 'number' &&
+        (!Number.isSafeInteger(value) ||
+          value < (field.min ?? 0) ||
+          value > (field.max ?? 1048576))
+      );
+    }) ||
+    (min !== undefined && max !== undefined && min > max)
+  );
+}
+
+/** Draft-token bounds are edited with the file and mode. */
 export function MtpTuning({
   schema,
   value,
@@ -328,12 +506,7 @@ export function MtpTuning({
   change: (value: Record<string, JsonValue>) => void;
   disabled?: boolean;
 }) {
-  const keys: [string, string] | undefined =
-    schema['spec-draft-n-min'] && schema['spec-draft-n-max']
-      ? ['spec-draft-n-min', 'spec-draft-n-max']
-      : schema['draft-min'] && schema['draft-max']
-        ? ['draft-min', 'draft-max']
-        : undefined;
+  const keys = draftTokenKeys(schema);
   if (!keys) return null;
   return (
     <DraftTokenRange

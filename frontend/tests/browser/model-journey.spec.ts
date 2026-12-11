@@ -40,6 +40,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     fixture.registry.models[0].discovered_capabilities = {
       input: ['text', 'image'],
+      decision_model: true,
     };
     Object.assign(fixture.registry.runtimes[0].capabilities!.schema!, {
       temp: { type: 'number', label: 'Temperature', min: 0, max: 2 },
@@ -72,6 +73,10 @@ for (const width of [1440, 390]) {
     ).toBeVisible();
     await expect(
       strip.getByText('Capabilities', { exact: true }),
+    ).toBeVisible();
+    await expect(strip.getByText('Decisions', { exact: false })).toBeVisible();
+    await expect(
+      strip.getByText('Decisions · Advertised', { exact: true }),
     ).toBeVisible();
     await expect(strip.getByText('Audio', { exact: true })).toBeVisible();
     await expect(

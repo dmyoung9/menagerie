@@ -220,7 +220,7 @@ export function CompanionFiles({
         <button
           type="button"
           aria-haspopup="dialog"
-          className="flex min-w-0 items-start gap-2 bg-muted/20 p-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex min-w-0 items-start gap-2 bg-card p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={openFiles}
         >
           <ModalityIcon

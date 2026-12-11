@@ -1,9 +1,7 @@
 import { FieldSet, FieldLegend } from '@/components/ui/field';
-import { AudioLines, Brain, Image, Type, Video, Wrench } from 'lucide-react';
 import { NumberControl, ExactNumber } from './NumberControl';
 import { Field } from './ui';
 import type { ModelCapabilities, ModelCatalog } from './types';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { reasoningLabel } from './capabilityOptions';
 import './capabilities.css';
 
@@ -85,60 +83,57 @@ export function Capabilities({
       model: { ...model, capabilities: { ...caps, ...value } },
     });
   const modalities = [
-    { id: 'text', label: 'Text', icon: Type },
-    { id: 'image', label: 'Images', icon: Image },
-    { id: 'audio', label: 'Audio', icon: AudioLines },
-    { id: 'video', label: 'Video', icon: Video },
+    { id: 'text', label: 'Text' },
+    { id: 'image', label: 'Images' },
+    { id: 'audio', label: 'Audio' },
+    { id: 'video', label: 'Video' },
   ];
+  const check = (
+    name: string,
+    checked: boolean,
+    set: (next: boolean) => void,
+    disabled = false,
+  ) => (
+    <label key={name} className="flex items-center gap-2 py-1.5 text-sm">
+      <input
+        type="checkbox"
+        className="size-4 accent-primary"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => set(event.target.checked)}
+      />
+      {name}
+    </label>
+  );
   return (
-    <section
-      className="capabilities-panel"
-      aria-label="Modalities and capabilities"
-    >
+    <section className="grid min-w-0 gap-4" aria-label="Modality declarations">
       {(['input', 'output'] as const).map((direction) => (
-        <FieldSet key={direction} className="output-capabilities">
+        <FieldSet key={direction}>
           <FieldLegend>
             {direction === 'input' ? 'Input modalities' : 'Output modalities'}
           </FieldLegend>
-          <ToggleGroup
-            multiple
-            variant="primary"
-            className="flex-wrap"
-            aria-label={
-              direction === 'input' ? 'Input modalities' : 'Output modalities'
-            }
-            value={caps[direction]}
-            onValueChange={(next) => {
-              if (!next.length) return;
-              valid(`${direction}-formats`, true);
-              update({
-                [direction]: [
-                  ...new Set([
-                    ...caps[direction].filter(
-                      (id) => !modalities.some((m) => m.id === id),
-                    ),
-                    ...next,
-                  ]),
-                ],
-              });
-            }}
-          >
-            {modalities.map(({ id, label, icon: Icon }) => (
-              <ToggleGroupItem
-                key={id}
-                value={id}
-                disabled={
-                  (direction === 'input' &&
-                    id === 'image' &&
-                    Boolean(imageInputUnavailable)) ||
-                  (caps[direction].length === 1 && caps[direction].includes(id))
-                }
-              >
-                <Icon />
-                {direction === 'input' ? label : reasoningLabel(id)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          <div className="grid grid-cols-2 gap-x-3">
+            {modalities.map(({ id, label }) =>
+              check(
+                direction === 'input' ? label : reasoningLabel(id),
+                caps[direction].includes(id),
+                (enabled) => {
+                  const next = enabled
+                    ? [...new Set([...caps[direction], id])]
+                    : caps[direction].filter((entry) => entry !== id);
+                  if (!next.length) return;
+                  valid(`${direction}-formats`, true);
+                  update({ [direction]: next });
+                },
+                (direction === 'input' &&
+                  id === 'image' &&
+                  Boolean(imageInputUnavailable) &&
+                  !caps.input.includes(id)) ||
+                  (caps[direction].length === 1 &&
+                    caps[direction].includes(id)),
+              ),
+            )}
+          </div>
           {direction === 'input' && imageInputUnavailable && (
             <p className="text-xs text-muted-foreground">
               {imageInputUnavailable}
@@ -146,38 +141,19 @@ export function Capabilities({
           )}
         </FieldSet>
       ))}
-      <div className="capability-heading reasoning-heading">
-        <h3>Capabilities</h3>
-      </div>
-      <ToggleGroup
-        multiple
-        variant="primary"
-        className="flex-wrap"
-        aria-label="Capabilities"
-        value={[
-          ...(caps.tools ? ['tools'] : []),
-          ...(reasoning ? ['reasoning'] : []),
-        ]}
-        onValueChange={(next) => {
-          if (!next.includes('reasoning')) valid('reasoning-options', true);
+      <FieldSet>
+        <FieldLegend>Capabilities</FieldLegend>
+        {check('Tools', caps.tools, (tools) => update({ tools }))}
+        {check('Reasoning', reasoning, (supported) => {
+          if (!supported) valid('reasoning-options', true);
           update({
-            tools: next.includes('tools'),
             reasoning: {
               ...(typeof caps.reasoning === 'object' ? caps.reasoning : {}),
-              supported: next.includes('reasoning'),
+              supported,
             },
           });
-        }}
-      >
-        <ToggleGroupItem value="tools">
-          <Wrench />
-          Tools
-        </ToggleGroupItem>
-        <ToggleGroupItem value="reasoning">
-          <Brain />
-          Reasoning
-        </ToggleGroupItem>
-      </ToggleGroup>
+        })}
+      </FieldSet>
       {showOutputLimit && <OutputLimit catalog={catalog} change={change} />}
     </section>
   );
