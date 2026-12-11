@@ -78,8 +78,22 @@ export const portableSettings = z
     'draft-max': int(1, 512),
   })
   .partial();
+const repositoryGguf = z
+  .string()
+  .max(400)
+  .regex(/\.gguf$/i)
+  .refine((value) =>
+    value
+      .split('/')
+      .every(
+        (segment) =>
+          /^[\w.() -]+$/.test(segment) &&
+          !['.', '..'].includes(segment) &&
+          segment.trim() === segment,
+      ),
+  );
 export const shareSchema = z.strictObject({
-  v: z.literal(1),
+  v: z.union([z.literal(1), z.literal(2)]),
   kind: z.literal('deployment'),
   name: cleanLabel,
   model: z.strictObject({
@@ -88,6 +102,13 @@ export const shareSchema = z.strictObject({
     sha256: digest,
     bytes: bytes.optional(),
     variant: cleanLabel.optional(),
+    draft: z
+      .strictObject({
+        path: repositoryGguf,
+        sha256: digest,
+        flag: z.enum(['spec-draft-model', 'model-draft']),
+      })
+      .optional(),
     projector: z
       .string()
       .min(1)
@@ -104,6 +125,7 @@ export const shareSchema = z.strictObject({
       .optional(),
     sha256: digest.optional(),
     recipe: buildVersion.optional(),
+    source: z.enum(['llama.cpp', 'prism']).optional(),
     backend: z
       .enum(['cpu', 'cuda', 'vulkan', 'metal', 'rocm', 'sycl'])
       .optional(),
@@ -120,6 +142,14 @@ export const shareSchema = z.strictObject({
     .optional(),
   omitted: z.boolean(),
 });
+const versionedShareSchema = shareSchema.refine(
+  (share) =>
+    (share.v === 1
+      ? !share.runtime.source && !share.model.draft
+      : Boolean(share.runtime.source || share.model.draft)) &&
+    (!share.model.draft || share.config['spec-type'] === 'draft-mtp'),
+  'Unsupported shared engine or draft format',
+);
 export type DeploymentShare = z.infer<typeof shareSchema>;
 
 export function modelLinks(repo: string, revision?: string | null) {
@@ -140,7 +170,7 @@ export function portableLink(path: string) {
 
 export function encodeShare(share: DeploymentShare) {
   const bytes = new TextEncoder().encode(
-    JSON.stringify(shareSchema.parse(share)),
+    JSON.stringify(versionedShareSchema.parse(share)),
   );
   return btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, '-')
@@ -160,7 +190,7 @@ export function decodeShare(payload: string): DeploymentShare | undefined {
     const json = new TextDecoder('utf-8', { fatal: true }).decode(
       Uint8Array.from(binary, (c) => c.charCodeAt(0)),
     );
-    return safeParse(shareSchema, JSON.parse(json));
+    return safeParse(versionedShareSchema, JSON.parse(json));
   } catch {
     return undefined;
   }
@@ -218,6 +248,10 @@ export function runtimeIdentity(
     commit: safeParse(shareSchema.shape.runtime.shape.commit, runtime.commit),
     sha256: safeParse(digest, runtime.capabilities.sha256),
     recipe: safeParse(buildVersion, runtime.managed?.recipe_id),
+    source: safeParse(
+      shareSchema.shape.runtime.shape.source,
+      runtime.managed?.source,
+    ),
     backend: safeParse(
       shareSchema.shape.runtime.shape.backend,
       runtime.managed?.backend,
@@ -232,6 +266,17 @@ export function matchingBuild(
   const local = runtimeIdentity(runtime);
   if (!local) return false;
   if (source.sha256 && local.sha256 === source.sha256) return true;
+  if (source.source)
+    return (
+      local.source === source.source &&
+      Boolean(
+        source.version &&
+        local.version === source.version &&
+        source.backend &&
+        local.backend === source.backend,
+      ) &&
+      (!source.commit || source.commit === local.commit)
+    );
   if (
     !source.recipe ||
     source.recipe !== local.recipe ||
@@ -275,6 +320,20 @@ export function makeDeploymentShare(
     shareSchema.shape.model.shape.projector,
     sharedProjector,
   );
+  const localDraft = artifact.metadata?.draft_head;
+  const keys = ['spec-draft-model', 'model-draft'] as const;
+  const flags = keys.filter((key) => Boolean(saved.config[key]));
+  const draft =
+    flags.length === 1 &&
+    localDraft?.path &&
+    localDraft.path === saved.config[flags[0]] &&
+    saved.config['spec-type'] === 'draft-mtp'
+      ? safeParse(shareSchema.shape.model.shape.draft, {
+          path: localDraft.name,
+          sha256: localDraft.sha256,
+          flag: flags[0],
+        })
+      : undefined;
   let omitted = Boolean(
     saved.raw_args?.length ||
     deployment.template_override ||
@@ -284,6 +343,7 @@ export function makeDeploymentShare(
   );
   for (const [key, input] of Object.entries(saved.config)) {
     if (key === 'mmproj' && projectorName) continue;
+    if (draft && key === draft.flag) continue;
     if (!Object.hasOwn(portableSettings.shape, key)) {
       omitted = true;
       continue;
@@ -295,9 +355,8 @@ export function makeDeploymentShare(
     if (value === undefined) omitted = true;
     else config[key] = value;
   }
-  // Detached draft weights cannot yet be safely reassociated. Do not carry over
-  // speculative tuning without its required input or a known self-contained mode.
-  if (saved.config['spec-draft-model'] || saved.config['model-draft']) {
+  // External or unverified draft paths remain non-portable.
+  if (flags.length && !draft) {
     omitted = true;
     delete config['spec-type'];
     delete config['draft-min'];
@@ -309,7 +368,7 @@ export function makeDeploymentShare(
       : undefined;
   const name = safeParse(cleanLabel, deployment.name) ?? 'Shared deployment';
   return safeParse(shareSchema, {
-    v: 1,
+    v: runtimeRef.source || draft ? 2 : 1,
     kind: 'deployment',
     name,
     model: {
@@ -319,6 +378,7 @@ export function makeDeploymentShare(
       bytes: safeParse(bytes, artifact.size_bytes),
       variant: safeParse(cleanLabel, artifact.name),
       projector: projectorName,
+      draft,
     },
     runtime: runtimeRef,
     config,
@@ -363,15 +423,32 @@ export function sharedFileGroups(
       ),
   );
   if (groupMatches.length !== 1) return null;
-  if (!ref.projector) return [groupMatches[0].id];
-  const projectors = manifest.groups.filter(
-    (group) =>
-      group.complete &&
-      group.kind === 'companion' &&
-      group.required.length === 1 &&
-      group.required[0].split('/').at(-1) === ref.projector,
-  );
-  return projectors.length === 1
-    ? [groupMatches[0].id, projectors[0].id]
-    : null;
+  const selected = [groupMatches[0].id];
+  if (ref.projector) {
+    const projectors = manifest.groups.filter(
+      (group) =>
+        group.complete &&
+        group.kind === 'companion' &&
+        group.required.length === 1 &&
+        group.required[0].split('/').at(-1) === ref.projector,
+    );
+    if (projectors.length !== 1) return null;
+    selected.push(projectors[0].id);
+  }
+  if (ref.draft) {
+    const drafts = manifest.groups.filter(
+      (group) =>
+        group.complete &&
+        group.kind === 'companion' &&
+        group.required.length === 1 &&
+        group.required[0] === ref.draft?.path &&
+        manifest.files.some(
+          (file) =>
+            file.name === ref.draft?.path && file.sha256 === ref.draft.sha256,
+        ),
+    );
+    if (drafts.length !== 1 || selected.includes(drafts[0].id)) return null;
+    selected.push(drafts[0].id);
+  }
+  return selected;
 }

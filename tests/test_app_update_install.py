@@ -29,6 +29,46 @@ def release_assets(version=NEW):
     }
 
 
+def test_windows_verifier_uses_bundled_binary_not_path(tmp_path, monkeypatch):
+    app = tmp_path / "installed"
+    app.mkdir()
+    monkeypatch.setattr(impl.sys, "platform", "win32")
+    monkeypatch.setattr(impl.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(impl.sys, "executable", str(app / "Menagerie.exe"))
+    monkeypatch.setattr(impl.shutil, "which", lambda _: pytest.fail("Used PATH"))
+    with pytest.raises(impl.UpdateError, match="missing or invalid"):
+        impl._windows_verifier()
+    verifier = app / "gh.exe"
+    verifier.write_bytes(b"synthetic packaged verifier")
+    assert impl._verification_command(
+        tmp_path, NEW, executable=impl._windows_verifier()
+    )[0] == str(verifier)
+    monkeypatch.setenv("GH_TOKEN", "not-for-the-verifier")
+    monkeypatch.setenv("HTTPS_PROXY", "not-for-the-verifier")
+    environment = impl._verification_env(tmp_path)
+    assert environment["GH_CONFIG_DIR"] == str(tmp_path)
+    assert not {"GH_TOKEN", "HTTPS_PROXY", "GH_HOST"}.intersection(environment)
+
+
+def test_windows_manifest_selects_exact_version_and_platform(tmp_path):
+    installer = f"menagerie-{NEW}-windows-x64-setup.exe"
+    manifest = tmp_path / impl.MANIFEST
+    unrelated = (
+        f"{'b' * 64}  {impl._bundle(NEW)}\n"
+        f"{'b' * 64}  menagerie-3.5.0-beta4-windows-x64-setup.exe\n"
+    )
+    exact = f"{'a' * 64}  {installer}\n"
+    manifest.write_text(unrelated + exact, encoding="ascii")
+    assert impl._manifest_digests(tmp_path, NEW, install_method="native-windows") == {
+        installer: "a" * 64
+    }
+
+    for invalid in (unrelated, exact + exact, f"invalid  {installer}\n"):
+        manifest.write_text(invalid, encoding="ascii")
+        with pytest.raises(impl.UpdateError):
+            impl._manifest_digests(tmp_path, NEW, install_method="native-windows")
+
+
 def release_mock(monkeypatch, assets, calls):
     monkeypatch.setattr(impl, "VERSION", INSTALLED_PREVIEW)
     client = httpx.AsyncClient
@@ -48,6 +88,46 @@ def release_mock(monkeypatch, assets, calls):
     )
     monkeypatch.setattr(impl, "managed_prefix", lambda: Path("/unused"))
     monkeypatch.setattr(impl.shutil, "which", lambda _: "/usr/bin/gh")
+
+
+@pytest.mark.parametrize("failure", ["none", "missing-verifier", "signature", "digest"])
+async def test_windows_verified_download_does_not_execute_setup(
+    tmp_path, monkeypatch, failure
+):
+    name = f"menagerie-{NEW}-windows-x64-setup.exe"
+    payload = b"synthetic setup"
+    assets = {
+        name: b"changed" if failure == "digest" else payload,
+        impl.MANIFEST: f"{hashlib.sha256(payload).hexdigest()}  {name}\n".encode(),
+        impl.ATTESTATION: b"synthetic attestation",
+    }
+    calls = []
+    release_mock(monkeypatch, assets, calls)
+    bundled_verifier = str(tmp_path / "bundled" / "gh.exe")
+
+    def verify(directory, version, *, executable):
+        assert directory == tmp_path
+        assert version == NEW
+        assert executable == bundled_verifier
+        assert calls == [impl.MANIFEST, impl.ATTESTATION]
+        if failure == "signature":
+            raise impl.UpdateError("No verified provenance.")
+
+    monkeypatch.setattr(impl, "_verify_provenance", verify)
+    args = (tmp_path, NEW, "native-windows")
+    kwargs = {"verifier": None if failure == "missing-verifier" else bundled_verifier}
+    if failure == "none":
+        await impl._download_release(*args, **kwargs)
+        assert (tmp_path / name).read_bytes() == payload
+    else:
+        with pytest.raises(impl.UpdateError):
+            await impl._download_release(*args, **kwargs)
+    if failure == "missing-verifier":
+        assert not calls
+    elif failure == "signature":
+        assert calls == [impl.MANIFEST, impl.ATTESTATION]
+    else:
+        assert calls == [impl.MANIFEST, impl.ATTESTATION, name]
 
 
 @pytest.mark.parametrize("failure", ["none", "signature", "digest"])
@@ -121,7 +201,7 @@ async def test_outbound_redirect_and_large_content_fail_closed(tmp_path):
     assert not target.exists()
 
 
-@pytest.mark.parametrize("installed", ["container", "native-windows", "unmanaged"])
+@pytest.mark.parametrize("installed", ["container", "unmanaged"])
 async def test_external_install_never_stages(tmp_path, installed):
     installer = impl.UpdateInstaller(tmp_path)
     with pytest.raises(impl.UpdateError, match="official installer"):

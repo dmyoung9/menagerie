@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   Check,
   Clock3,
@@ -37,29 +37,25 @@ const statusIcon = {
 
 export function AppUpdates({
   action,
+  serverVersion,
+  refreshServer,
 }: {
-  action?: (data: AppUpdateSnapshot) => ReactNode;
+  action?: (data: AppUpdateSnapshot, onInstalled: () => void) => ReactNode;
+  serverVersion?: string;
+  refreshServer: () => void;
 }) {
   const [data, setData] = useState<AppUpdateSnapshot | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
-  const [cooldown, setCooldown] = useState(false);
   const checking = data?.checking ?? false;
-  const retryAt = data?.retry_at;
   const StatusIcon = checking
     ? RotateCw
     : statusIcon[data?.status ?? 'not_checked'];
-  useEffect(() => {
-    if (!retryAt || retryAt <= Date.now() / 1000) return;
-    const id = window.setTimeout(
-      () => {
-        setCooldown(false);
-      },
-      Math.max(0, retryAt * 1000 - Date.now()),
-    );
-    return () => window.clearTimeout(id);
-  }, [retryAt]);
+  const onInstalled = useCallback(() => {
+    setReload((value) => value + 1);
+    refreshServer();
+  }, [refreshServer]);
 
   useEffect(() => {
     if (saving) return;
@@ -74,7 +70,6 @@ export function AppUpdates({
         if (controller.signal.aborted) return;
         setData(result);
         setError('');
-        setCooldown((result.retry_at ?? 0) > Date.now() / 1000);
         pending = result.checking;
       } catch (e) {
         if (controller.signal.aborted) return;
@@ -87,7 +82,7 @@ export function AppUpdates({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [reload, saving]);
+  }, [reload, saving, serverVersion]);
 
   async function change(path: string, body: unknown) {
     setSaving(true);
@@ -96,7 +91,6 @@ export function AppUpdates({
       await waitForToken();
       const result = appUpdates(await api('/api/app-updates/' + path, body));
       setData(result);
-      setCooldown((result.retry_at ?? 0) > Date.now() / 1000);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -171,7 +165,7 @@ export function AppUpdates({
                     type="button"
                     variant="outline"
                     onClick={() => void change('check', {})}
-                    disabled={checking || saving || cooldown}
+                    disabled={checking || saving}
                   >
                     <RotateCw data-icon="inline-start" />
                     Check now
@@ -188,11 +182,6 @@ export function AppUpdates({
                   )}
                 </div>
               </div>
-              {cooldown && data.retry_at !== null && (
-                <p className="text-sm text-muted-foreground">
-                  You can check again after {date(data.retry_at)}.
-                </p>
-              )}
             </CardContent>
           </Card>
           <dl className="grid gap-2 sm:grid-cols-3">
@@ -231,7 +220,7 @@ export function AppUpdates({
                 : ''}
             </p>
           )}
-          {action?.(data)}
+          {action?.(data, onInstalled)}
           <Card>
             <CardHeader>
               <CardTitle className="text-base font-semibold">

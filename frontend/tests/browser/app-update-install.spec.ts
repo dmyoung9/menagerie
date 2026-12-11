@@ -84,13 +84,14 @@ test('managed update uses one action and can be cancelled before restart', async
   expect(stages).toBe(2);
 });
 
-test('Windows opens the official release without offering in-app staging', async ({
+test('unmanaged Windows opens the official release without offering in-app staging', async ({
   page,
 }) => {
   await page.route('**/api/app-updates', (route) =>
     route.fulfill({
       json: {
         ...offer,
+        can_update: false,
         installed: {
           ...offer.installed,
           method: 'native-windows',
@@ -106,4 +107,120 @@ test('Windows opens the official release without offering in-app staging', async
   await expect(
     page.getByRole('button', { name: 'Update to 4.0.0' }),
   ).toHaveCount(0);
+});
+
+test('managed Windows exposes the same one-click updater', async ({ page }) => {
+  await page.route('**/api/app-updates', (route) =>
+    route.fulfill({
+      json: {
+        ...offer,
+        installed: {
+          ...offer.installed,
+          method: 'native-windows',
+          platform: 'win-x64',
+        },
+      },
+    }),
+  );
+  await page.route('**/api/app-updates/install', (route) =>
+    route.fulfill({
+      json: {
+        state: 'idle',
+        version: null,
+        bytes_received: 0,
+        bytes_total: null,
+        message: null,
+      },
+    }),
+  );
+  let attempts = 0;
+  await page.route('**/api/app-updates/install/start', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ version });
+    attempts++;
+    return route.fulfill({
+      json: {
+        state: 'restarting',
+        version,
+        bytes_received: 2048,
+        bytes_total: 2048,
+        message: null,
+      },
+    });
+  });
+  await page.goto('/#/settings/updates');
+  await page.getByRole('button', { name: 'Update to 4.0.0' }).click();
+  expect(attempts).toBe(1);
+  await expect(
+    page.getByRole('link', { name: 'Open official release' }),
+  ).toHaveCount(0);
+});
+
+test('the Updates page and sidebar clear the installed offer after reconnect without reload', async ({
+  page,
+  fixture,
+}) => {
+  const native = {
+    ...offer,
+    installed: {
+      ...offer.installed,
+      method: 'native-windows' as const,
+      platform: 'windows-x86_64',
+    },
+  };
+  fixture.appVersion = native.installed.version;
+  fixture.appUpdate = 'update_available';
+  fixture.appUpdateRelease = { version, prerelease: false };
+  let started = false;
+  let restartReads = 0;
+  let updated = false;
+  const snapshot = (state: string) => ({
+    state,
+    version: state === 'idle' ? null : version,
+    bytes_received: 0,
+    bytes_total: null,
+    message: null,
+  });
+  await page.route('**/api/app-updates', (route) =>
+    route.fulfill({
+      json: updated
+        ? {
+            ...native,
+            installed: { ...native.installed, version },
+            status: 'up_to_date',
+          }
+        : native,
+    }),
+  );
+  await page.route('**/api/app-updates/install/start', (route) => {
+    started = true;
+    return route.fulfill({ json: snapshot('restarting') });
+  });
+  await page.route('**/api/app-updates/install', (route) => {
+    if (!started) return route.fulfill({ json: snapshot('idle') });
+    if (++restartReads === 1) return route.abort('connectionreset');
+    updated = true;
+    fixture.appVersion = version;
+    fixture.appUpdate = 'up_to_date';
+    fixture.appUpdateRelease = null;
+    return route.fulfill({ json: snapshot('complete') });
+  });
+
+  await page.goto('/#/settings/updates');
+  const tile = page.getByRole('link', {
+    name: 'App updates · Update available · 4.0.0',
+  });
+  await expect(tile).toBeVisible();
+  await page.getByRole('button', { name: 'Update to 4.0.0' }).click();
+  await expect(page.getByText('Updated to 4.0.0')).toBeVisible();
+  await expect(
+    page
+      .locator('main')
+      .getByRole('status')
+      .filter({ hasText: /^Up to date$/ }),
+  ).toBeVisible();
+  await expect(tile).toHaveCount(0);
+  await expect(
+    page.getByRole('status', { name: 'Data freshness' }),
+  ).toContainText('Connected to server (4.0.0)');
+  expect(restartReads).toBeGreaterThanOrEqual(2);
 });
