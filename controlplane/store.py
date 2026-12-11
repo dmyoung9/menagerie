@@ -185,6 +185,37 @@ class Store:
         )
         return cur.lastrowid
 
+    def daemon_ready(self):
+        """Record an actual ready daemon while its caller owns the instance lock."""
+        with self.transaction() as c:
+            previous = c.execute(
+                "SELECT data FROM events WHERE kind='daemon' ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+            last = json.loads(previous["data"]) if previous else {}
+            data = {"state": "ready", "lifecycle_version": 1}
+            # An intervening legacy start breaks the tracked lifecycle chain:
+            # legacy daemons did not write a stop, so no outcome can be inferred.
+            if (
+                type(last.get("lifecycle_version")) is int
+                and last["lifecycle_version"] == 1
+            ):
+                operation = last.get("operation_id")
+                if (
+                    last.get("state") == "stopped"
+                    and isinstance(operation, str)
+                    and operation
+                ):
+                    data["operation_id"] = operation
+                elif last.get("state") == "ready":
+                    data.update(operation_id=uid(), unexpected_stop=True)
+            self.event("daemon", data, c=c)
+
+    def daemon_stopped(self):
+        self.event(
+            "daemon",
+            {"state": "stopped", "lifecycle_version": 1, "operation_id": uid()},
+        )
+
     def events(self, after=0, limit=500):
         with self.connect() as c:
             rows = c.execute(

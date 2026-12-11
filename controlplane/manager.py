@@ -465,7 +465,6 @@ class Manager:
                         pid=None,
                     )
                     self.finish_session(d, "interrupted")
-        self.store.event("daemon", {"state": "ready"})
         self.loop_task = asyncio.create_task(self.monitor())
         resume = [
             i
@@ -488,35 +487,44 @@ class Manager:
 
             self.spawn(restore_pinned())
 
-    async def close(self):
+    async def close(self, *, record_stop=False, before_release=None):
         self.stopping = True
-        if self.loop_task:
-            self.loop_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self.loop_task
-        for task in list(self.tasks):
-            task.cancel()
-        if self.tasks:
-            await asyncio.gather(*self.tasks, return_exceptions=True)
-        # Graceful daemon stop owns its children. Unclean restarts reconcile by PID identity.
-        async with self.lock:
-            for d in self.store.list("deployment"):
-                if d["state"] in ACTIVE:
-                    resume = d["residency"] == "pinned" and d["state"] in {
-                        "READY",
-                        "DEGRADED",
-                    }
-                    await self._stop(d["id"], "Daemon shutdown", force=True)
-                    if resume:
-                        saved = self.store.get("deployment", d["id"])
-                        self.store.put(
-                            "deployment",
-                            saved | {"resume_on_boot": True},
-                            historical=False,
-                        )
-        await self.client.aclose()
-        if self.file_lock:
-            self.file_lock.close()
+        try:
+            if self.loop_task:
+                self.loop_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await self.loop_task
+            for task in list(self.tasks):
+                task.cancel()
+            if self.tasks:
+                await asyncio.gather(*self.tasks, return_exceptions=True)
+            # Graceful daemon stop owns its children. Unclean restarts reconcile by PID identity.
+            async with self.lock:
+                for d in self.store.list("deployment"):
+                    if d["state"] in ACTIVE:
+                        resume = d["residency"] == "pinned" and d["state"] in {
+                            "READY",
+                            "DEGRADED",
+                        }
+                        await self._stop(d["id"], "Daemon shutdown", force=True)
+                        if resume:
+                            saved = self.store.get("deployment", d["id"])
+                            self.store.put(
+                                "deployment",
+                                saved | {"resume_on_boot": True},
+                                historical=False,
+                            )
+            await self.client.aclose()
+            if before_release:
+                before_release()
+            # Keep the instance lock until this durable
+            # record is committed, so the next ready row cannot overtake it.
+            if record_stop and self.file_lock:
+                self.store.daemon_stopped()
+        finally:
+            if self.file_lock:
+                self.file_lock.close()
+                self.file_lock = None
 
     def estimate(self, d):
         p = d["profile_snapshot"]

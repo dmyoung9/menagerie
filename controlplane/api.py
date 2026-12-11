@@ -272,6 +272,7 @@ def create_app(
                 )
         metadata = getattr(app.state, "instance_metadata", None)
         instance_file = store.root / "instance.json"
+        orderly_exit = False
         try:
             await jobs.recover_downloaded_models()
             try:
@@ -283,16 +284,31 @@ def create_app(
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
                 temporary.replace(instance_file)
             updates.start()
+            # Boot-check candidates are real server runs; record them only once
+            # their lifespan is ready, not when a process is merely launched.
+            store.daemon_ready()
             yield
+            orderly_exit = True
         finally:
-            await update_installer.close()
-            await updates.close()
-            for task in runtime_schema_tasks.values():
-                task.cancel()
-            await asyncio.gather(*runtime_schema_tasks.values(), return_exceptions=True)
-            await manager.close()
-            if metadata:
-                instance_file.unlink(missing_ok=True)
+            auxiliary_closed = False
+            try:
+                await update_installer.close()
+                await updates.close()
+                for task in runtime_schema_tasks.values():
+                    task.cancel()
+                await asyncio.gather(
+                    *runtime_schema_tasks.values(), return_exceptions=True
+                )
+                auxiliary_closed = True
+            finally:
+                await manager.close(
+                    record_stop=orderly_exit and auxiliary_closed,
+                    before_release=(
+                        (lambda: instance_file.unlink(missing_ok=True))
+                        if metadata
+                        else None
+                    ),
+                )
 
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
