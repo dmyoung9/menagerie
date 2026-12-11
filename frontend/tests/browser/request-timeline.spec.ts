@@ -127,23 +127,43 @@ for (const width of [1440, 360]) {
   });
 }
 
-test('deployment requests omit the redundant model field', async ({
+test('deployment Events includes only the selected deployment’s requests and recorded downloads', async ({
   page,
   fixture,
 }) => {
   fixture.sets = [];
-  let scoped = 0;
-  await page.route('**/api/history/requests?deployment_id=idle', (route) => {
-    scoped++;
-    return route.fulfill({
+  const now = Date.now() / 1000;
+  fixture.registry.jobs = [
+    {
+      id: 'download-of-model',
+      model_id: 'model',
+      operation: 'download',
+      filename: 'weights-Q4.gguf',
+      name: 'Download example/repo · weights-Q4.gguf',
+      state: 'SUCCEEDED',
+      created_at: now - 30,
+      revision: 1,
+    },
+    {
+      id: 'unrelated-download',
+      model_id: 'other',
+      operation: 'download',
+      filename: 'unrelated.gguf',
+      name: 'Download example/repo · unrelated.gguf',
+      state: 'SUCCEEDED',
+      created_at: now - 30,
+      revision: 1,
+    },
+  ];
+  await page.route('**/api/history/requests?deployment_id=idle', (route) =>
+    route.fulfill({
       json: [
         {
           id: 'scoped-error',
-          ts: Date.now() / 1000,
+          ts: now,
           deployment_id: 'idle',
           data: {
             model_alias: 'fixture/idle',
-            ttft: null,
             latency: 0.042,
             prompt_tokens: 120,
             cached_prompt_tokens: 0,
@@ -151,28 +171,42 @@ test('deployment requests omit the redundant model field', async ({
             error: 'Engine stopped',
           },
         },
+        {
+          id: 'other-request',
+          ts: now - 1,
+          deployment_id: 'ready',
+          data: { error: 'Do not show the sibling error' },
+        },
       ],
-    });
-  });
-  await page.goto('/#/deployments/idle');
-  await page.getByRole('button', { name: 'Requests', exact: true }).click();
-  const table = page.getByRole('table', { name: 'Requests' });
+    }),
+  );
+  await page.goto('/#/deployments/idle/requests?request=scoped-error');
+  await expect(page).toHaveURL(
+    /#\/deployments\/idle\/events\?request=scoped-error$/,
+  );
   await expect(
-    page.getByRole('combobox', { name: 'Deployment / model' }),
+    page.getByRole('button', { name: 'Requests', exact: true }),
   ).toHaveCount(0);
-  await expect(table.getByRole('columnheader', { name: 'Model' })).toHaveCount(
+  const timeline = page.getByRole('region', { name: 'Deployment events' });
+  const card = timeline.locator('[data-focused-event=true]');
+  await expect(
+    card.getByRole('heading', { name: 'Inference request', exact: true }),
+  ).toBeVisible();
+  await expect(card.getByText('fixture/idle')).toHaveCount(0);
+  await expect(card.getByText('120 (0 cached)', { exact: true })).toBeVisible();
+  await expect(card.getByText('Engine stopped')).toBeVisible();
+  await expect(
+    card.getByRole('link', { name: /Link to request event at/ }),
+  ).toHaveAttribute('href', '#/deployments/idle/events?request=scoped-error');
+  await expect(timeline.getByText('Do not show the sibling error')).toHaveCount(
     0,
   );
-  await expect(table.getByText('fixture/idle')).toHaveCount(0);
   await expect(
-    table.getByRole('cell', { name: '0', exact: true }),
+    timeline.getByText('weights-Q4.gguf', { exact: true }),
   ).toBeVisible();
   await expect(
-    table.getByRole('cell', { name: '120 (0 cached)', exact: true }),
-  ).toBeVisible();
-  await table.getByText('Details', { exact: true }).click();
-  await expect(table.getByText('Engine stopped')).toBeVisible();
-  expect(scoped).toBeGreaterThan(0);
+    timeline.getByText('unrelated.gguf', { exact: true }),
+  ).toHaveCount(0);
 });
 
 test('deployment activity shares event cards and distinguishes ready and stopped', async ({
@@ -227,7 +261,8 @@ test('deployment activity shares event cards and distinguishes ready and stopped
     }),
   );
   await page.goto('/#/deployments/idle/activity');
-  const timeline = page.getByRole('region', { name: 'Activity timeline' });
+  await expect(page).toHaveURL(/#\/deployments\/idle\/events$/);
+  const timeline = page.getByRole('region', { name: 'Deployment events' });
   await expect(timeline.locator('[data-event-row=card]')).toHaveCount(2);
   await expect(
     timeline.locator('xpath=ancestor::*[@data-slot="card"]'),

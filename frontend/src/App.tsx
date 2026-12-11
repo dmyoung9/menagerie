@@ -177,6 +177,21 @@ function useRoute() {
       );
       return ['engines'];
     }
+    // Both old deployment timelines now land on the same Events tab.
+    if (
+      parts[0] === 'deployments' &&
+      ['activity', 'requests'].includes(parts[2])
+    ) {
+      parts[2] = 'events';
+      window.history.replaceState(
+        null,
+        '',
+        window.location.hash.replace(
+          /^(#\/deployments\/[^/?]+)\/(?:activity|requests)(?=$|\?)/,
+          '$1/events',
+        ),
+      );
+    }
     // The retired Advanced tab now lives inside Configuration cards.
     if (parts[0] === 'deployments' && parts[2] === 'advanced') {
       parts[2] = 'configuration';
@@ -541,6 +556,10 @@ export default function App() {
       void fetchSlice('jobs', false);
     }
     if (page === 'events') void fetchSlice('jobs', false);
+    if (page === 'deployments' && route[2] === 'events') {
+      void fetchSlice('models', false);
+      void fetchSlice('jobs', false);
+    }
     if (page === 'deployments' && route[2] === 'configuration') {
       void fetchSlice('models', false);
       void fetchSlice('runtimes', false);
@@ -1379,9 +1398,8 @@ export default function App() {
                             tab={
                               [
                                 'configuration',
-                                'requests',
                                 'policy',
-                                'activity',
+                                'events',
                                 'logs',
                               ].includes(route[2])
                                 ? titleCase(route[2])
@@ -1392,6 +1410,7 @@ export default function App() {
                             metricsDelayed={Boolean(slices.status.error)}
                             actions={actions}
                             events={events}
+                            focusedRequest={hashQuery.request}
                             saved={() =>
                               void refreshSlices(
                                 affectedSlices('deployment_set'),
@@ -1403,12 +1422,9 @@ export default function App() {
                             key={selected.id}
                             d={selected}
                             tab={
-                              [
-                                'configuration',
-                                'requests',
-                                'activity',
-                                'logs',
-                              ].includes(route[2])
+                              ['configuration', 'events', 'logs'].includes(
+                                route[2],
+                              )
                                 ? titleCase(route[2])
                                 : 'Overview'
                             }
@@ -1418,6 +1434,7 @@ export default function App() {
                             actions={actions}
                             connect={connect}
                             events={events}
+                            focusedRequest={hashQuery.request}
                             saved={() =>
                               void refreshSlices(affectedSlices('deployments'))
                             }

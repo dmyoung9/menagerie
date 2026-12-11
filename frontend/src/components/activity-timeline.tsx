@@ -127,6 +127,10 @@ type ActivityProps = {
   refresh?: () => void;
   limit?: number;
   includeRequests?: boolean;
+  requestDeploymentId?: string;
+  requestMemberIds?: readonly string[];
+  requestTimelinePath?: string;
+  omitRequestSubject?: boolean;
   filters?: boolean;
   filterType?: string;
   filterOutcome?: string;
@@ -152,13 +156,20 @@ export function ActivityTimeline(props: ActivityProps) {
 
 function ActivityWithRequests(props: ActivityProps) {
   const { rows, error, loaded } = useRequestHistory(
-    undefined,
+    props.requestDeploymentId,
     Boolean(props.limit),
   );
+  const members = props.requestMemberIds;
   return (
     <Timeline
       {...props}
-      requests={rows}
+      requests={
+        members
+          ? rows.filter(
+              (row) => row.deployment_id && members.includes(row.deployment_id),
+            )
+          : rows
+      }
       requestError={error}
       requestsLoaded={loaded}
     />
@@ -178,6 +189,8 @@ function Timeline({
   origin,
   scopeLabel,
   renderDownloadActions,
+  requestTimelinePath,
+  omitRequestSubject,
   requests,
   requestError,
   requestsLoaded,
@@ -393,6 +406,8 @@ function Timeline({
                       refresh={refresh}
                       renderDownloadActions={renderDownloadActions}
                       eventFilters={filters ? { type, outcome } : undefined}
+                      requestTimelinePath={requestTimelinePath}
+                      omitRequestSubject={omitRequestSubject}
                       focusKey={entry === visible[focusIndex] ? focusKey : null}
                       requestRow={
                         entry.requestId
@@ -455,6 +470,8 @@ function TimelineRow({
   deployments,
   refresh,
   eventFilters,
+  requestTimelinePath,
+  omitRequestSubject,
   focusKey,
   focusIndex,
   requestRow,
@@ -465,6 +482,8 @@ function TimelineRow({
   deployments: Pick<Deployment, 'id' | 'name'>[];
   refresh: () => void;
   eventFilters?: { type: string; outcome: string };
+  requestTimelinePath?: string;
+  omitRequestSubject?: boolean;
   focusKey: string | null;
   requestRow?: HistoryRequest;
   focusIndex: number;
@@ -563,18 +582,24 @@ function TimelineRow({
       >
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 sm:gap-x-3">
           <h3
-            aria-label={entry.subject ? entry.title : undefined}
+            aria-label={
+              entry.subject && !(entry.request && omitRequestSubject)
+                ? entry.title
+                : undefined
+            }
             className="min-w-0 font-heading text-sm font-semibold [overflow-wrap:anywhere] sm:text-base"
           >
             {scopedTitle || (entry.action ?? entry.title)}
-            {!scopedTitle && entry.subject && (
-              <span
-                data-event-subject
-                className="mt-0.5 block font-sans text-xs font-normal text-muted-foreground sm:text-sm"
-              >
-                {entry.subject}
-              </span>
-            )}
+            {!scopedTitle &&
+              entry.subject &&
+              !(entry.request && omitRequestSubject) && (
+                <span
+                  data-event-subject
+                  className="mt-0.5 block font-sans text-xs font-normal text-muted-foreground sm:text-sm"
+                >
+                  {entry.subject}
+                </span>
+              )}
           </h3>
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
             {summary && (
@@ -601,10 +626,14 @@ function TimelineRow({
                   className="rounded-sm underline decoration-muted-foreground/50 underline-offset-2 hover:text-foreground"
                   href={
                     '#/' +
-                    eventsPath({
-                      ...(eventFilters ?? { type: 'request' }),
-                      request: entry.requestId,
-                    })
+                    (requestTimelinePath
+                      ? requestTimelinePath +
+                        '?' +
+                        new URLSearchParams({ request: entry.requestId })
+                      : eventsPath({
+                          ...(eventFilters ?? { type: 'request' }),
+                          request: entry.requestId,
+                        }))
                   }
                   aria-label={`Link to request event at ${shortTime.format(entry.ts * 1000)}`}
                 >

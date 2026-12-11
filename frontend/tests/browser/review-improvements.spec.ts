@@ -13,7 +13,7 @@ test('configuration is inline, guards navigation and saves with the expected rev
   const name = page.getByLabel('Display name', { exact: true });
   await openIdentity(page);
   await name.fill('Changed name');
-  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('Discard unsaved changes?');
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -34,7 +34,7 @@ test('configuration is inline, guards navigation and saves with the expected rev
   await expect(
     page.getByRole('heading', { name: 'Changed name', exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
   await expect(confirm).toBeHidden();
 });
 
@@ -67,15 +67,12 @@ test('requests are scoped to deployment; unloaded process usage is not reported'
   await expect(
     page.getByRole('heading', { name: 'Performance', exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Requests', exact: true }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  const timeline = page.getByRole('region', { name: 'Deployment events' });
+  await expect(timeline.getByText('20', { exact: true })).toBeVisible();
   await expect(
-    page.getByRole('cell', { name: '20', exact: true }),
+    timeline.getByRole('heading', { name: 'Inference request', exact: true }),
   ).toBeVisible();
-  await expect(
-    page
-      .getByRole('table', { name: 'Requests' })
-      .getByRole('columnheader', { name: 'Model' }),
-  ).toHaveCount(0);
 });
 
 test('installed variants show installed chips, file details and accessible capability icons', async ({

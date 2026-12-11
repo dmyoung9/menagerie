@@ -65,7 +65,7 @@ import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { DeploymentMemoryPlacement } from '@/components/deployment-memory-placement';
 import { DeploymentLiveCards } from '@/components/deployment-live-cards';
-import { RequestHistory } from '@/components/request-history';
+import { DeploymentEvents } from '@/components/deployment-events';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
 import { byteSize, parameterSize, quantization } from './variants';
@@ -251,6 +251,7 @@ export function DeploymentDetail({
   actions,
   connect,
   events,
+  focusedRequest,
   saved,
 }: {
   d: Deployment;
@@ -261,6 +262,7 @@ export function DeploymentDetail({
   actions: Actions;
   connect: (alias: string) => void;
   events: OperationEvent[];
+  focusedRequest?: string;
   saved: () => void;
 }) {
   const profile = d.profile_snapshot;
@@ -420,7 +422,7 @@ export function DeploymentDetail({
         </Alert>
       )}
       <Tabs
-        items={['Overview', 'Configuration', 'Activity', 'Requests', 'Logs']}
+        items={['Overview', 'Configuration', 'Events', 'Logs']}
         value={tab}
         onChange={(t) =>
           go(
@@ -562,13 +564,14 @@ export function DeploymentDetail({
       {tab === 'Configuration' && (
         <DeploymentConfiguration deployment={d} data={data} saved={saved} />
       )}
-      {tab === 'Requests' && (
-        <RequestHistory deploymentId={d.id} deployments={data.deployments} />
-      )}
-      {tab === 'Activity' && (
-        <ActivityFeed
-          events={events.filter((e) => e.deployment_id === d.id)}
-          deployments={data.deployments || []}
+      {tab === 'Events' && (
+        <DeploymentEvents
+          scopeId={d.id}
+          members={[d]}
+          data={data}
+          events={events}
+          request={focusedRequest}
+          refresh={saved}
         />
       )}
       {tab === 'Logs' && (

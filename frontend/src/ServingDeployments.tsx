@@ -54,10 +54,9 @@ import {
   telemetryStale,
   type Registry,
 } from './ui';
-import { ActivityFeed } from './Views';
 import { ResourceHistory } from '@/components/resource-history';
 import { EmbeddedEditor } from '@/components/embedded-editor';
-import { RequestHistory } from '@/components/request-history';
+import { DeploymentEvents } from '@/components/deployment-events';
 import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { go, repoPath } from './navigation';
@@ -913,6 +912,7 @@ export function MultiDeploymentDetail({
   metricsDelayed,
   actions,
   events,
+  focusedRequest,
   saved,
 }: {
   d: DeploymentSet;
@@ -922,6 +922,7 @@ export function MultiDeploymentDetail({
   metricsDelayed?: boolean;
   actions: DeploymentActions;
   events: OperationEvent[];
+  focusedRequest?: string;
   saved: () => void;
 }) {
   const logQuery = new URLSearchParams(window.location.hash.split('?')[1]);
@@ -1041,7 +1042,7 @@ export function MultiDeploymentDetail({
         </Alert>
       )}
       <Tabs
-        items={['Models', 'Configuration', 'Activity', 'Requests', 'Logs']}
+        items={['Models', 'Configuration', 'Events', 'Logs']}
         value={tab}
         onChange={(t) => go(`deployments/${d.id}/${t.toLowerCase()}`)}
       />
@@ -1056,9 +1057,6 @@ export function MultiDeploymentDetail({
             embedded
           />
         </>
-      )}
-      {tab === 'Requests' && (
-        <RequestHistory deploymentId={d.id} deployments={data.deployments} />
       )}
       {tab === 'Models' && (
         <>
@@ -1212,15 +1210,15 @@ export function MultiDeploymentDetail({
           </CardContent>
         </Card>
       )}
-      {tab === 'Activity' && (
-        <ActivityFeed
-          events={events.filter(
-            (e) =>
-              e.deployment_id === d.id ||
-              (typeof e.deployment_id === 'string' &&
-                d.member_ids.includes(e.deployment_id)),
-          )}
-          deployments={[...(data.deployments || []), d]}
+      {tab === 'Events' && (
+        <DeploymentEvents
+          scopeId={d.id}
+          members={d.members}
+          pool={d}
+          data={data}
+          events={events}
+          request={focusedRequest}
+          refresh={saved}
         />
       )}
       {tab === 'Logs' && (
