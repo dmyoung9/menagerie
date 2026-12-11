@@ -37,6 +37,9 @@ for (const width of [1440, 576, 320]) {
       route.fulfill({
         json: {
           revision: 'fixture-primary-commit',
+          bundle_map: {
+            'Model snapshot': ['config.json', 'model.safetensors'],
+          },
           files: [
             'model-7B-Q4_K_M.gguf',
             'model-7B-Q4_K_S.gguf',
