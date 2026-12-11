@@ -35,6 +35,7 @@ from starlette.requests import ClientDisconnect
 from . import (
     adapters,
     deployment_sets,
+    event_origins,
     host,
     lifecycle,
     model_library,
@@ -1473,6 +1474,7 @@ def create_app(
                     {
                         "name": unit["name"],
                         "members": [m["name"] for m in members],
+                        "member_ids": [m["id"] for m in members],
                     },
                     ident,
                     c,
@@ -2496,6 +2498,16 @@ def create_app(
     @app.get("/api/events")
     async def events(after: int = 0):
         return await asyncio.to_thread(store.events, after)
+
+    @app.get("/api/events/origins")
+    async def event_origin_lookup(
+        seq: list[int] = Query(default=[], max_length=event_origins.MAX_ORIGIN_LOOKUPS),
+    ):
+        if any(not 0 < value <= event_origins.MAX_EVENT_SEQ for value in seq):
+            raise HTTPException(
+                422, "Event sequences must be positive integers in range"
+            )
+        return {"origins": await asyncio.to_thread(event_origins.lookup, store, seq)}
 
     @app.get("/api/events/stream")
     async def stream_events(request: Request, after: int = 0):

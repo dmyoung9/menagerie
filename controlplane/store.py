@@ -71,6 +71,12 @@ class Store:
               data TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS requests_time ON requests(ts);
             CREATE INDEX IF NOT EXISTS events_time ON events(ts);
+            CREATE INDEX IF NOT EXISTS events_origin_identity ON events(deployment_id,seq)
+              WHERE kind IN ('deployment_created', 'deployment_removed', 'pool_deleted')
+                OR (kind = 'job' AND json_extract(data, '$.operation') = 'shared_deployment_import'
+                    AND json_extract(data, '$.state') = 'SUCCEEDED');
+            CREATE INDEX IF NOT EXISTS events_origin_cascade ON events(seq)
+              WHERE kind IN ('delete', 'pool_deleted');
             CREATE TABLE IF NOT EXISTS request_totals(
               deployment_id TEXT PRIMARY KEY, completed INTEGER NOT NULL);
             """)
