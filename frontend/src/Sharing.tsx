@@ -489,9 +489,9 @@ function ImportDeployment({
           <CardTitle>Add a local copy</CardTitle>
           <CardDescription>
             Import reuses or downloads the exact pinned model files and matching
-            managed engine. It saves a disabled deployment without starting it
-            or replacing an existing setup. You can leave this page once the
-            import is queued. Follow progress in Activity.
+            managed engine. It saves the deployment enabled without loading the
+            model or replacing an existing setup. You can leave this page once
+            the import is queued. Follow progress in Activity.
           </CardDescription>
         </CardHeader>
         <CardContent>

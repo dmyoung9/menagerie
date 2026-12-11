@@ -23,7 +23,8 @@ and custom templates.
 The recipient reviews the settings and clicks **Import deployment**. Menagerie
 reuses or fetches the exact pinned model files, including the shared projector
 when present. It can install the matching managed llama.cpp build when the
-recipient's platform has a trusted package for it, then saves a disabled copy.
+recipient's platform has a trusted package for it, then saves an enabled copy.
+The model stays unloaded until a request or manual load.
 If a required file or build can't be verified, it does not save a deployment.
 
 Opening a link alone never installs, downloads, or starts a model. After you

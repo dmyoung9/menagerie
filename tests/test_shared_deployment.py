@@ -176,7 +176,8 @@ async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
     completed = store.get("job", job_id)
     assert completed["state"] == "SUCCEEDED", completed
     saved = store.get("deployment", completed["result"]["deployment_id"])
-    assert saved["enabled"] is False
+    assert saved["enabled"] is True
+    assert saved["residency"] == "on-demand"
     assert saved["state"] == "STOPPED"
     assert saved["config"] == {"ctx-size": 8192}
     assert saved["runtime_id"] == runtime["id"]

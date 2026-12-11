@@ -1972,7 +1972,7 @@ def create_app(
             artifact, runtime, config = await shared_deployment.acquire(
                 jobs, job_id, share
             )
-            jobs.progress(job_id, "Saving the disabled deployment")
+            jobs.progress(job_id, "Saving the deployment")
             policy = {**share["policy"], "residency": "on-demand"}
             body = Deployment.model_validate(
                 {
@@ -1987,7 +1987,7 @@ def create_app(
                     "config": config,
                     "raw_args": [],
                     "catalog": {},
-                    "enabled": False,
+                    "enabled": True,
                     **policy,
                     "pool": {
                         "name": share["name"] + " runtime",
