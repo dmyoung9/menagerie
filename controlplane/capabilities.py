@@ -460,7 +460,25 @@ def effective(
                 )
     from .adapters import option_schema
 
+    # These flags identify video setup options, not proof that the decoder
+    # was compiled or that the selected projector works.
+    video = model["input_video"]
+    video_setup = (
+        runtime.get("engine") == "llama.cpp"
+        and {"mmproj", "video-fps"} <= flags
+        and (
+            (
+                video["status"] == "supported"
+                and any(
+                    item["confidence"] in {"medium", "high"}
+                    for item in video["evidence"]
+                )
+            )
+            or (observation or {}).get("capabilities", {}).get("input_video") is True
+        )
+    )
     return {
+        "video_setup": video_setup,
         "model": model,
         "effective": deployed,
         "warnings": warnings,

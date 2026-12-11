@@ -323,3 +323,34 @@ def test_native_decision_and_unloaded_omni_are_distinct():
     architecture["input_modalities"].append("video")
     assert "input_video" not in media_capabilities(architecture, resident=False)
     assert media_capabilities(architecture, resident=True)["input_video"] is True
+
+
+def test_video_setup_detects_structured_models_and_engine_options_before_load():
+    from controlplane.capabilities import effective
+
+    video = {
+        "metadata": {"video_preprocessor_config": {"video_processor_type": "Fixture"}}
+    }
+    text = {"metadata": {}}
+    marketing = {"metadata": {"pipeline_tag": "video-text-to-text"}}
+    modern = {"engine": "llama.cpp", "capabilities": {"flags": ["mmproj", "video-fps"]}}
+    old = {"engine": "llama.cpp", "capabilities": {"flags": ["mmproj"]}}
+    profile = {"config": {}}
+
+    report = effective(video, modern, profile)
+    assert report["video_setup"] is True
+    assert report["effective"]["input_video"]["status"] == "unsupported"
+    assert effective(video, old, profile)["video_setup"] is False
+    assert effective(text, modern, profile)["video_setup"] is False
+    assert effective(marketing, modern, profile)["video_setup"] is False
+    after = effective(video, modern, {"config": {"mmproj": "/fixture/projector.gguf"}})
+    assert after["video_setup"] is True
+    assert after["effective"]["input_video"]["status"] == "unknown"
+    observed = effective(
+        text,
+        modern,
+        {"config": {"mmproj": "/fixture/projector.gguf"}},
+        observation={"capabilities": {"input_video": True}},
+    )
+    assert observed["video_setup"] is True
+    assert observed["effective"]["input_video"]["status"] == "supported"

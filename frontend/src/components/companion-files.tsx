@@ -6,6 +6,7 @@ import {
   FileBox,
   Image as ImageIcon,
   Minus,
+  Video,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import type { CompanionOption } from '@/companion-options';
@@ -24,6 +25,7 @@ const filesDecoder = d.array(
     status: d.string,
     local_path: d.optional(d.nullable(d.string)),
     role: d.optional(d.nullable(d.string)),
+    modalities: d.optional(d.array(d.string)),
     registered_artifact_id: d.optional(d.nullable(d.string)),
   }),
 );
@@ -59,7 +61,7 @@ export function CompanionFiles({
     path: string;
     linked: CompanionOption[];
     allowPath?: boolean;
-    modality?: 'Images' | 'Audio';
+    modality?: 'Images' | 'Audio' | 'Video';
   };
 }) {
   const [screen, setScreen] = useState<'files' | 'download' | null>(null);
@@ -124,9 +126,16 @@ export function CompanionFiles({
       .map(modelStem)
       .filter(Boolean),
   );
+  const acceptsProjector = (modes?: string[]) =>
+    selection?.modality !== 'Video' ||
+    !modes?.length ||
+    modes.some((mode) =>
+      ['image', 'video', 'input_image', 'input_video'].includes(mode),
+    );
   const usable = files.filter(
     (file) =>
       file.status === 'downloaded' &&
+      acceptsProjector(file.modalities) &&
       file.local_path &&
       (declared?.path === file.local_path || pinned(file)) &&
       (!file.role || file.role === role) &&
@@ -141,7 +150,9 @@ export function CompanionFiles({
       ((file.role === role || filenameHint(file.name) === role) &&
         stems.has(modelStem(file.name))),
   );
-  const linked = selection?.linked ?? [];
+  const linked = (selection?.linked ?? []).filter((option) =>
+    acceptsProjector(option.modalities),
+  );
   const associated = linked.filter(
     (option) => !matches.some((item) => item.local_path === option.path),
   );
@@ -213,7 +224,12 @@ export function CompanionFiles({
     </ul>
   );
   const modality = selection?.modality || 'Images';
-  const ModalityIcon = modality === 'Audio' ? AudioLines : ImageIcon;
+  const ModalityIcon =
+    modality === 'Audio'
+      ? AudioLines
+      : modality === 'Video'
+        ? Video
+        : ImageIcon;
   return (
     <>
       {selection ? (
@@ -273,7 +289,9 @@ export function CompanionFiles({
               ? selection
                 ? modality === 'Audio'
                   ? 'Audio input'
-                  : 'Image input'
+                  : modality === 'Video'
+                    ? 'Video input'
+                    : 'Image input'
                 : `Choose downloaded ${labelForRole}`
               : 'Download companion files'
           }
@@ -295,6 +313,12 @@ export function CompanionFiles({
           ) : (
             <div className="grid min-w-0 gap-3">
               {error && <p role="alert">{error}</p>}
+              {modality === 'Video' && (
+                <p className="text-sm text-muted-foreground">
+                  Choose the projector made for this model. Images and video
+                  share this file.
+                </p>
+              )}
               {!loaded && !error && (
                 <p role="status">Looking for downloaded files…</p>
               )}

@@ -240,3 +240,87 @@ test('a video hint is hidden until the loaded engine reports video input', async
   await expect(strip.getByText('Video', { exact: true })).toBeVisible();
   await expect(strip.getByRole('button', { name: /^Video/ })).toHaveCount(0);
 });
+
+for (const width of [390, 1440]) {
+  test(`detected video uses the inline projector picker in Create and Configure at ${width}px`, async ({
+    page,
+    fixture,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const model = fixture.registry.models[0];
+    model.discovered_capabilities = { input: ['text', 'image', 'video'] };
+    model.metadata = {
+      ...model.metadata,
+      projector: {
+        name: 'fixture-vision-projector.gguf',
+        path: '/models/fixture-vision-projector.gguf',
+        modalities: ['input_image'],
+      },
+    };
+    fixture.registry.runtimes[0].capabilities!.schema!.mmproj = {
+      type: 'string',
+    };
+    await page.route('**/api/capabilities/preview', (route) =>
+      route.fulfill({
+        json: {
+          video_setup: true,
+          model: {},
+          effective: {},
+          warnings: [],
+          recommendations: [],
+        },
+      }),
+    );
+    await page.goto('/#/deployments/idle/configuration');
+    await openCard(page, 'model');
+    const configuration = page.getByRole('region', {
+      name: 'Model capabilities',
+    });
+    await configuration
+      .getByRole('button', { name: /^Video Needs projector/ })
+      .click();
+    const picker = page.getByRole('dialog', {
+      name: 'Video input',
+      exact: true,
+    });
+    await expect(picker).toBeVisible();
+    await picker
+      .getByRole('button', { name: /fixture-vision-projector.gguf/ })
+      .click();
+    await expect(
+      configuration.getByRole('button', { name: /^Video Projector attached/ }),
+    ).toBeVisible();
+    await expect(
+      configuration.getByRole('button', { name: /^Images Projector attached/ }),
+    ).toBeVisible();
+
+    await page.reload();
+    await page.goto('/#/deployments');
+    await page
+      .locator('.page-head')
+      .getByRole('button', { name: 'Deploy model', exact: true })
+      .click();
+    const create = page.getByRole('dialog', {
+      name: 'Deploy model',
+      exact: true,
+    });
+    const video = create.getByRole('button', { name: /^Video/ });
+    await video.click();
+    await expect(picker).toBeVisible();
+    await picker
+      .getByRole('button', { name: /fixture-vision-projector.gguf/ })
+      .click();
+    await expect(video).toHaveAccessibleName(/Video Projector attached/);
+    await create
+      .getByRole('button', { name: 'Deploy model', exact: true })
+      .click();
+    expect(
+      fixture.writes.find((w) => w.path === '/api/model-setups')?.body,
+    ).toMatchObject({
+      config: { mmproj: '/models/fixture-vision-projector.gguf' },
+    });
+    expect(
+      fixture.writes.some((w) => /completions|\/start$/.test(w.path)),
+    ).toBe(false);
+  });
+}

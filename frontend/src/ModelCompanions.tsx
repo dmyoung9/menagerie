@@ -68,16 +68,19 @@ function CapabilityStrip({
     preview?.model[key]?.status ?? discovered?.findings?.[key]?.status;
   const declared = value.catalog?.model?.capabilities;
   const mediaFile = model?.metadata?.projector;
+  const hasFileModality = (kind: string) =>
+    mediaFile?.modalities?.some(
+      (mode) => mode === kind || mode === 'input_' + kind,
+    );
   const visionFile =
-    mediaFile &&
-    (!mediaFile.modalities?.length || mediaFile.modalities.includes('image'));
+    mediaFile && (!mediaFile.modalities?.length || hasFileModality('image'));
   const hasImageFile = Boolean(
     visionFile ||
     model?.companion_files?.some(
       (file) => file.role === 'projector' && !mediaFile?.modalities?.length,
     ),
   );
-  const hasAudioFile = Boolean(mediaFile?.modalities?.includes('audio'));
+  const hasAudioFile = Boolean(hasFileModality('audio'));
   const inputs = new Set([
     ...(declared?.input ?? []),
     ...(discovered?.input ?? []),
@@ -95,20 +98,16 @@ function CapabilityStrip({
           (outputs.has(key) || evidence('output_text') === 'supported')),
     )
     .map(({ label }) => label);
-  const inputTiles = modalities.flatMap((modality) => {
+  const inputTiles = modalities.flatMap<
+    (typeof modalities)[number] & { editable: boolean }
+  >((modality) => {
     const { key } = modality;
     const effective = preview?.effective['input_' + key];
     const reported = effective?.status === 'supported';
-    if (
-      key === 'video' &&
-      (!reported ||
-        !effective.evidence.some(
-          ({ source, detail }) =>
-            source === 'runtime' &&
-            detail === 'Current session runtime reports input_video=true',
-        ))
-    )
-      return [];
+    if (key === 'video') {
+      const editable = Boolean(schema.mmproj && preview?.video_setup);
+      return editable || reported ? [{ ...modality, editable }] : [];
+    }
     const status = evidence('input_' + key);
     const companion =
       key === 'image'
@@ -188,7 +187,7 @@ function CapabilityStrip({
                       path: projector,
                       linked: projectors,
                       allowPath: allowProjectorPath,
-                      modality: key === 'audio' ? 'Audio' : 'Images',
+                      modality: label === 'Text' ? 'Images' : label,
                     }}
                     selected={change}
                   />
