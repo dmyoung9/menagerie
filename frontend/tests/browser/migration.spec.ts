@@ -9,7 +9,7 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
 }) => {
   await page.goto('/#/overview');
   await expect(
-    page.getByText('Unload Example idle', { exact: true }),
+    page.getByRole('heading', { name: 'Unload Example idle', exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('heading', { name: '2 models available to clients' }),
