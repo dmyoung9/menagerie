@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { decodeShare } from '../../src/share-links';
+import { decodeShare, encodeShare } from '../../src/share-links';
 
 const repo = 'example-labs/Sparrow-GGUF';
 const sha = 'b'.repeat(64);
@@ -105,4 +105,40 @@ test('sharing writes nothing until explicit import queues the server job and ope
   expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
     false,
   );
+});
+
+test('an oversized shared deployment can open the Discover guide without importing anything', async ({
+  page,
+  fixture,
+}) => {
+  const payload = encodeShare({
+    v: 2,
+    kind: 'deployment',
+    name: 'Oversized fixture',
+    model: { repo, revision, sha256: sha, bytes: 64 * 1024 ** 3 },
+    runtime: { engine: 'llama.cpp', source: 'llama.cpp' },
+    config: { 'ctx-size': 32768 },
+    policy: {
+      idle_timeout: 300,
+      queue_timeout: 10,
+      priority: 50,
+      allow_eviction: false,
+    },
+    omitted: false,
+  });
+  await page.goto('/#/share?deployment=' + payload);
+  await expect(page.getByText('Weights exceed one GPU')).toBeVisible();
+  await page
+    .getByRole('link', { name: 'Find a different model for this computer' })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'What can I run?' }),
+  ).toBeVisible();
+  await page.goBack();
+  await expect(
+    page.getByRole('heading', { name: 'Oversized fixture' }),
+  ).toBeVisible();
+  expect(
+    fixture.writes.some((w) => w.path === '/api/shared-deployments/import'),
+  ).toBe(false);
 });

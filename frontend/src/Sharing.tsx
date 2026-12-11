@@ -225,7 +225,7 @@ function fitSummary(
   host: HostSnapshot,
   bytes?: number,
   projector?: string,
-) {
+): [string, string, showAlternatives?: boolean] {
   const current = host.ts && !host.stale && Date.now() / 1000 - host.ts <= 10;
   const newest =
     preview?.sample_ts &&
@@ -245,6 +245,7 @@ function fitSummary(
       return [
         'Estimated over budget right now',
         'The saved settings exceed available memory after headroom. Free memory or adjust placement or context before loading.',
+        true,
       ];
     if (
       est?.basis === 'observed' &&
@@ -265,6 +266,7 @@ function fitSummary(
     return [
       'Weights exceed one GPU',
       'The files alone exceed the largest GPU’s capacity. CPU offload or a verified multi-GPU configuration may work.',
+      true,
     ];
   if (
     preview &&
@@ -386,7 +388,7 @@ function ImportDeployment({
       : [],
     host.ts,
   );
-  const [verdict, caveat] =
+  const [verdict, caveat, showAlternatives] =
     artifact && runtime && ready && !resources.data && !resources.error
       ? [
           'Checking this machine…',
@@ -475,6 +477,14 @@ function ImportDeployment({
           <CardContent className="space-y-3 text-sm">
             <p className="font-semibold">{verdict}</p>
             <p>{caveat}</p>
+            {showAlternatives && (
+              <a
+                href="#/models/discover"
+                className="underline underline-offset-4"
+              >
+                Find a different model for this computer
+              </a>
+            )}
             {resources.error && (
               <p role="status">Resource check unavailable: {resources.error}</p>
             )}
