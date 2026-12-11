@@ -36,6 +36,22 @@ def require_disposable_account():
                 )
 
 
+def protocol_registration():
+    import winreg
+
+    key = r"Software\Classes\menagerie"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as protocol:
+            marker, marker_type = winreg.QueryValueEx(protocol, "URL Protocol")
+            with winreg.OpenKey(protocol, r"shell\open\command") as cmd:
+                command, command_type = winreg.QueryValueEx(cmd, "")
+    except FileNotFoundError:
+        return None
+    assert marker == "" and marker_type == winreg.REG_SZ
+    assert command_type == winreg.REG_SZ
+    return command
+
+
 def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -114,7 +130,7 @@ def check(installer, worker, baseline=None):
                     )
             return result
 
-        def install(path):
+        def install(path, *, register_protocol=False):
             execute(
                 [
                     path,
@@ -123,6 +139,7 @@ def check(installer, worker, baseline=None):
                     "/NORESTART",
                     "/SP-",
                     f"/DIR={app}",
+                    *(["/TASKS=protocol"] if register_protocol else []),
                 ]
             )
             assert (app / "Menagerie.exe").is_file()
@@ -166,6 +183,7 @@ def check(installer, worker, baseline=None):
         installed = False
         try:
             install(baseline or installer)
+            assert protocol_registration() is None, "Link registration must be opt-in"
             old_build = (app / "build.json").read_bytes()
             installed = True
             assert (
@@ -330,11 +348,24 @@ def check(installer, worker, baseline=None):
             assert request("/api/status")["instance_id"] != first
             assert any(d["id"] == ident for d in request("/api/status")["deployments"])
             # Upgrade while running, then reopen with the same saved registry.
-            install(installer)
+            install(installer, register_protocol=True)
+            registered_command = f'"{app / "Menagerie.exe"}" open-link -- "%1"'
+            assert protocol_registration() == registered_command
             if baseline:
                 assert (app / "build.json").read_bytes() != old_build, (
                     "Upgrade did not replace the baseline payload"
                 )
+            execute(launch())
+            linked_instance = request("/api/status")["instance_id"]
+            for uri in (
+                "menagerie://open/models/repo/Example/Model?view=about",
+                "menagerie://open/share?deployment=eyJ2IjoxfQ",
+            ):
+                execute([app / "Menagerie.exe", "open-link", "--no-browser", "--", uri])
+                assert request("/api/status")["instance_id"] == linked_instance
+            # Installer-managed upgrades preserve the user’s selected task.
+            install(installer)
+            assert protocol_registration() == registered_command
             execute(launch())
             assert any(d["id"] == ident for d in request("/api/status")["deployments"])
             assert any(
@@ -345,6 +376,7 @@ def check(installer, worker, baseline=None):
                 [app / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
             )
             installed = False
+            assert protocol_registration() is None
             assert (state / "registry.sqlite3").is_file()
             assert retained_engine.read_bytes() == b"synthetic retained engine data"
             assert hashlib.sha256(model.read_bytes()).hexdigest() == before

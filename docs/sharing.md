@@ -8,8 +8,13 @@
 3. If a Menagerie link does not open directly, the recipient can paste it into
    **Deployments → Open shared link** in their own dashboard.
 
-A Menagerie link does not contain your dashboard address. On Linux, a recipient
-can run `menagerie register-links` once to open these links from other apps.
+A Menagerie link does not contain your dashboard address. On Windows, select
+**Open Menagerie links from your browser and other apps** in the native
+installer. If Menagerie is already installed, run the installer again and
+select that option. Your browser may ask before opening the installed app.
+On Linux, run `menagerie register-links` once to register the link handler.
+If the message app does not make the link clickable, use the paste-link
+fallback above.
 
 ## Share one deployment
 

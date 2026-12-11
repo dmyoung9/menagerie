@@ -25,6 +25,14 @@ RestartApplications=no
 LicenseFile=..\..\LICENSE
 SetupLogging=yes
 
+[Tasks]
+Name: "protocol"; Description: "Open Menagerie links from your browser and other apps"; Flags: unchecked
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\menagerie"; ValueType: string; ValueData: "URL:Menagerie Protocol"; Tasks: protocol; Check: RegisterProtocol
+Root: HKCU; Subkey: "Software\Classes\menagerie"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Tasks: protocol; Check: RegisterProtocol
+Root: HKCU; Subkey: "Software\Classes\menagerie\shell\open\command"; ValueType: string; ValueData: """{app}\Menagerie.exe"" open-link -- ""%1"""; Tasks: protocol; Check: RegisterProtocol
+
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -36,8 +44,25 @@ Name: "{group}\Stop Menagerie"; Filename: "{app}\Menagerie.exe"; Parameters: "st
 Filename: "{app}\Menagerie.exe"; Description: "Open Menagerie"; Flags: postinstall nowait skipifsilent
 
 [Code]
+const
+  ProtocolKey = 'Software\Classes\menagerie';
+
 var
   RemoveSettings, RemoveEngines, RemoveModels, RemoveCache, RemoveLogs: Boolean;
+  ProtocolAvailable: Boolean;
+
+function OwnsProtocol(): Boolean;
+var
+  Command: String;
+begin
+  Result := RegQueryStringValue(HKCU, ProtocolKey + '\shell\open\command', '', Command)
+    and (Command = AddQuotes(ExpandConstant('{app}\Menagerie.exe')) + ' open-link -- "%1"');
+end;
+
+function RegisterProtocol(): Boolean;
+begin
+  Result := ProtocolAvailable;
+end;
 
 function StateDirectory(): String;
 begin
@@ -153,6 +178,13 @@ begin
   Result := '';
   if not StopApplication() then
     Result := 'Close Menagerie before updating.';
+  ProtocolAvailable := OwnsProtocol() or
+    (not RegKeyExists(HKCU, ProtocolKey) and not RegKeyExists(HKLM, ProtocolKey));
+  if WizardIsTaskSelected('protocol') and not ProtocolAvailable then begin
+    Log('Menagerie link registration skipped: an existing handler was not changed.');
+    if not WizardSilent() then
+      MsgBox('Another app already handles Menagerie links. The existing handler was not changed. You can still paste a link in Menagerie.', mbInformation, MB_OK);
+  end;
 end;
 
 function InitializeUninstall(): Boolean;
@@ -168,6 +200,8 @@ var
 begin
   // This event runs only after the uninstaller's final confirmation, before
   // application executables are removed. Upgrade never executes this path.
+  if (CurUninstallStep = usUninstall) and OwnsProtocol() then
+    RegDeleteKeyIncludingSubkeys(HKCU, ProtocolKey);
   if (CurUninstallStep = usUninstall) and AnyDataSelected() then begin
     Report := ExpandConstant('{tmp}\menagerie-data-removal.txt');
     Parameters := 'remove-data --confirm --state ' + AddQuotes(StateDirectory()) + ' --report ' + AddQuotes(Report);

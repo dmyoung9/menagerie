@@ -147,16 +147,35 @@ def run(action="open", state=None, port=8017, gateway_port=8001, browser=True):
         lock.close()
 
 
+def open_shared_link(uri, state=None, port=8017, gateway_port=8001, browser=True):
+    from .share_handler import destination, open_link
+
+    # Reject malformed or unsupported input before touching the daemon or state.
+    destination(uri, "http://127.0.0.1")
+    local = run("open", state, port, gateway_port, browser=False)
+    if browser:
+        open_link(uri, local)
+    return destination(uri, local)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Open or stop Menagerie")
     parser.add_argument(
-        "action", nargs="?", choices=("open", "stop", "serve"), default="open"
+        "action",
+        nargs="?",
+        choices=("open", "stop", "serve", "open-link"),
+        default="open",
     )
     parser.add_argument("--state")
     parser.add_argument("--port", type=int, default=8017)
     parser.add_argument("--gateway-port", type=int, default=8001)
     parser.add_argument("--no-browser", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument("uri", nargs="?")
+    args = parser.parse_intermixed_args()
+    if args.action == "open-link" and not args.uri:
+        parser.error("open-link requires a Menagerie share link")
+    if args.action != "open-link" and args.uri:
+        parser.error(f"{args.action} does not accept a share link")
     if args.action == "serve":
         from .cli import main as cli
 
@@ -172,7 +191,18 @@ def main():
         ]
         raise SystemExit(cli())
     try:
-        run(args.action, args.state, args.port, args.gateway_port, not args.no_browser)
+        if args.action == "open-link":
+            open_shared_link(
+                args.uri, args.state, args.port, args.gateway_port, not args.no_browser
+            )
+        else:
+            run(
+                args.action,
+                args.state,
+                args.port,
+                args.gateway_port,
+                not args.no_browser,
+            )
     except Exception as exc:
         if os.name == "nt" and not args.no_browser:
             import ctypes
