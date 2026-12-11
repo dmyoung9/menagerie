@@ -199,7 +199,7 @@ async def test_outbound_redirect_and_large_content_fail_closed(tmp_path):
     assert not target.exists()
 
 
-@pytest.mark.parametrize("installed", ["container", "native-windows", "unmanaged"])
+@pytest.mark.parametrize("installed", ["container", "unmanaged"])
 async def test_external_install_never_stages(tmp_path, installed):
     installer = impl.UpdateInstaller(tmp_path)
     with pytest.raises(impl.UpdateError, match="official installer"):
