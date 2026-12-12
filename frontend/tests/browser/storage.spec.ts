@@ -355,7 +355,8 @@ test('installed file bulk review distinguishes retained companions from removed 
           {
             id: 'used',
             name: 'mmproj-Q8_0.gguf',
-            reason: 'A deployment still references this file.',
+            reason: 'This file is used by a deployment.',
+            deployments: [{ id: 'ready', name: 'Example vision deployment' }],
           },
         ],
       },
@@ -399,6 +400,9 @@ test('installed file bulk review distinguishes retained companions from removed 
   );
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(removes).toBe(0);
+  await expect(
+    page.getByRole('link', { name: 'Configure Example vision deployment' }),
+  ).toHaveAttribute('href', '#/deployments/ready/configuration');
   await page.getByRole('button', { name: 'Delete selected' }).click();
   await dialog.getByRole('button', { name: 'Delete 2 file entries' }).click();
   await expect.poll(() => removes).toBe(1);

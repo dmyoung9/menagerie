@@ -213,26 +213,27 @@ def partial_plan(root, blocked=()):
     }, candidates
 
 
-def lock_blob(stack, root, repo, name, prior):
+def open_storage_dir(stack, root, parts):
+    """Open an instance-owned directory without following component symlinks."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(root, flags)
+    stack.callback(os.close, descriptor)
+    device = os.fstat(descriptor).st_dev
+    for part in parts:
+        descriptor = os.open(part, flags, dir_fd=descriptor)
+        stack.callback(os.close, descriptor)
+        if os.fstat(descriptor).st_dev != device:
+            raise OSError("Storage crosses a filesystem boundary")
+    return descriptor, device
+
+
+def lock_blob(stack, root, repo, name, prior, *, link_target=None):
     """Return a managed blobs directory handle while holding the Hub file lock."""
     import fcntl
 
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-
-    def open_chain(parts):
-        descriptor = os.open(root, flags)
-        stack.callback(os.close, descriptor)
-        device = os.fstat(descriptor).st_dev
-        for part in parts:
-            descriptor = os.open(part, flags, dir_fd=descriptor)
-            stack.callback(os.close, descriptor)
-            if os.fstat(descriptor).st_dev != device:
-                raise OSError("Storage crosses a filesystem boundary")
-        return descriptor, device
-
     folders = ("models", "hf")
-    blobs, device = open_chain((*folders, repo, "blobs"))
-    locks, _ = open_chain((*folders, ".locks", repo))
+    blobs, device = open_storage_dir(stack, root, (*folders, repo, "blobs"))
+    locks, _ = open_storage_dir(stack, root, (*folders, ".locks", repo))
     lock_name = name.removesuffix(".incomplete") + ".lock"
     lock = os.open(
         lock_name,
@@ -250,10 +251,15 @@ def lock_blob(stack, root, repo, name, prior):
         raise OSError("Hub lock changed")
     info = os.stat(name, dir_fd=blobs, follow_symlinks=False)
     if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_dev != device
+        info.st_dev != device
         or info.st_nlink != 1
         or _identity(info) != prior
+        or (
+            not stat.S_ISREG(info.st_mode)
+            if link_target is None
+            else not stat.S_ISLNK(info.st_mode)
+            or os.readlink(name, dir_fd=blobs) != link_target
+        )
     ):
         raise OSError("Managed file changed")
     return blobs
