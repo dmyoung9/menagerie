@@ -112,7 +112,7 @@ for (const width of [1440, 576, 320]) {
     });
   });
 
-  test(`capability selections use primary color without checkmarks at ${width}px`, async ({
+  test(`declarations are editable only in their own checklist at ${width}px`, async ({
     page,
     fixture,
   }, testInfo) => {
@@ -140,54 +140,51 @@ for (const width of [1440, 576, 320]) {
     await page.goto('/#/deployments/idle/configuration');
     await openCard(page, 'model');
     await openCard(page, 'variants');
-    const panel = page.getByRole('region', {
-      name: 'Modalities and capabilities',
+    const strip = page.getByRole('region', {
+      name: 'Model capabilities',
       exact: true,
     });
-    const colors = await primaryColors(page);
-    const selected = panel.locator('button[aria-pressed="true"]');
-    await expect(selected).toHaveCount(4);
-    for (const button of await selected.all())
-      await expectPrimary(button, colors);
-    await expect(panel.locator('.lucide-check')).toHaveCount(0);
+    const panel = page.getByRole('region', {
+      name: 'Modality declarations',
+      exact: true,
+    });
+    await expect(strip).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    const open = page.getByRole('button', {
+      name: 'Client declarations',
+      exact: true,
+    });
+    await open.click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Client declarations',
+      exact: true,
+    });
     const inputs = panel.getByRole('group', {
       name: 'Input modalities',
       exact: true,
     });
-    const text = inputs.getByRole('button', { name: 'Text', exact: true });
+    const text = inputs.getByRole('checkbox', { name: 'Text', exact: true });
+    const image = inputs.getByRole('checkbox', { name: 'Images', exact: true });
+    await expect(text).toBeChecked();
     await expect(text).toBeDisabled();
-    await expect(text.locator('svg')).toHaveCount(1);
-    const image = inputs.getByRole('button', { name: 'Images', exact: true });
-    await expect(image).not.toHaveCSS('background-color', colors.background);
     await image.focus();
     await page.keyboard.press('Space');
-    await page.mouse.move(0, 0);
-    await expectPrimary(image, colors);
+    await expect(image).toBeChecked();
     await expect(text).toBeEnabled();
-    await text.click();
-    await expect(text).toHaveAttribute('aria-pressed', 'false');
-    await expect(text).not.toHaveCSS('background-color', colors.background);
+    await text.uncheck();
     await expect(image).toBeDisabled();
-    const options = page.getByRole('region', {
-      name: 'Variants',
-      exact: true,
+    await page.screenshot({
+      path: testInfo.outputPath(`client-declarations-${width}.png`),
     });
-    const instant = options.getByRole('switch', {
-      name: 'Enable Instant variant',
-      exact: true,
-    });
-    await expect(instant).toBeChecked();
-    await instant.uncheck();
-    await expect(instant).not.toBeChecked();
+    await dialog
+      .getByRole('button', { name: 'Close dialog', exact: true })
+      .click();
+    await expect(panel).toHaveCount(0);
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await openCard(page, 'model');
-    await openCard(page, 'variants');
-    await expectPrimary(text, colors);
-    await expect(instant).toBeChecked();
-    await panel.scrollIntoViewIfNeeded();
-    await page.screenshot({
-      path: testInfo.outputPath(`primary-capabilities-${width}.png`),
-    });
+    await open.click();
+    await expect(text).toBeChecked();
+    await expect(image).not.toBeChecked();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

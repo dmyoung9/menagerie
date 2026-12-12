@@ -42,6 +42,7 @@ export const parameterRecommendation = d.object<T.ParameterRecommendation>({
   detail: d.string,
 });
 export const capabilityPreview = d.object<T.CapabilityPreview>({
+  video_setup: opt(d.boolean),
   model: d.record(capability),
   effective: d.record(capability),
   warnings: stringArray,

@@ -309,9 +309,9 @@ test('new deployment members get common defaults and a nested Drawer without sub
   await openCard(page, 'variants');
   await expect(
     page
-      .getByRole('group', { name: 'Capabilities', exact: true })
-      .getByRole('button', { name: 'Reasoning', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
+      .getByRole('region', { name: 'Model capabilities' })
+      .getByText('Reasoning', { exact: true }),
+  ).toBeVisible();
   const section = page.getByRole('region', { name: 'Variants', exact: true });
   await expect(section.getByRole('switch', { checked: true })).toHaveCount(3);
   await expect(

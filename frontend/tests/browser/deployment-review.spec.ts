@@ -108,7 +108,7 @@ for (const width of [1440, 576, 320]) {
     }
     for (const title of [
       'Advanced placement & memory',
-      'Capabilities, tuning & model details',
+      'Model details',
       'Runtime options (JSON)',
       'Engine arguments',
       'Client capabilities (JSON)',
@@ -137,53 +137,47 @@ for (const width of [1440, 576, 320]) {
         exact: true,
       }),
     ).toBeVisible();
-    const multimodal = model.getByRole('group', {
-      name: 'Multimodal',
+    const imageInput = model
+      .getByRole('region', { name: 'Model capabilities' })
+      .getByRole('button', { name: /^Images/ });
+    const draftTrigger = model.getByRole('button', { name: /^Draft settings/ });
+    await expect(imageInput).toBeVisible();
+    await expect(
+      model.getByRole('combobox', { name: 'Projector', exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      model.getByRole('combobox', { name: 'MTP head', exact: true }),
+    ).toHaveCount(0);
+    await imageInput.click();
+    const imagePicker = page.getByRole('dialog', {
+      name: 'Image input',
       exact: true,
     });
-    const mtp = model.getByRole('group', { name: 'MTP', exact: true });
+    await imagePicker
+      .getByRole('button', { name: /example-mmproj\.gguf/ })
+      .click();
+    await expect(imageInput).toContainText('example-mmproj.gguf');
+    await imageInput.click();
+    await imagePicker.getByRole('button', { name: 'Remove projector' }).click();
+    await expect(imageInput).toContainText('Needs projector');
+    await imageInput.click();
+    await imagePicker
+      .getByRole('button', { name: /example-mmproj\.gguf/ })
+      .click();
+    await draftTrigger.click();
+    const draftPanel = page.getByRole('dialog', {
+      name: 'Draft settings',
+      exact: true,
+    });
     await expect(
-      multimodal.getByRole('combobox', { name: 'Projector', exact: true }),
-    ).toBeVisible();
-    await expect(
-      multimodal.getByLabel('Speculative decoding type (MTP)', { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      mtp.getByRole('combobox', { name: 'MTP head', exact: true }),
-    ).toBeVisible();
-    await expect(
-      mtp.getByLabel('Multimodal projector path', { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      multimodal.getByRole('button', {
-        name: 'Choose another file',
-        exact: true,
-      }),
-    ).toBeVisible();
-    await multimodal
-      .getByRole('combobox', { name: 'Projector', exact: true })
-      .selectOption('/models/example-mmproj.gguf');
-    await expect(
-      multimodal.getByRole('combobox', { name: 'Projector', exact: true }),
-    ).toHaveValue('/models/example-mmproj.gguf');
-    await expect(
-      mtp.getByRole('combobox', { name: 'MTP head', exact: true }),
+      draftPanel.getByRole('combobox', { name: 'MTP head', exact: true }),
     ).toHaveValue('');
     await expect(
-      model.getByLabel('Maximum draft tokens', { exact: true }),
-    ).toHaveValue('3');
-    await expect(
-      model.getByLabel('Minimum draft tokens', { exact: true }),
-    ).toHaveValue('0');
-    await expect(
-      model.getByLabel('Maximum draft tokens', { exact: true }),
-    ).toBeDisabled();
-    await expect(
-      model.getByRole('slider', {
-        name: 'Maximum draft tokens range',
-        exact: true,
-      }),
-    ).toBeDisabled();
+      draftPanel.getByLabel('Maximum draft tokens', { exact: true }),
+    ).toHaveCount(0);
+    await draftPanel
+      .getByRole('button', { name: 'Cancel', exact: true })
+      .click();
     expect(
       await model
         .getByRole('button', { name: 'Install an engine', exact: true })
@@ -201,43 +195,63 @@ for (const width of [1440, 576, 320]) {
     await expect(
       config.getByLabel('Default reasoning budget', { exact: true }),
     ).toHaveCount(0);
-    const inputs = config
+    const declarationsTrigger = model.getByRole('button', {
+      name: 'Client declarations',
+      exact: true,
+    });
+    const declarationsPanel = page.getByRole('dialog', {
+      name: 'Client declarations',
+      exact: true,
+    });
+    const closeDeclarations = () =>
+      declarationsPanel
+        .getByRole('button', { name: 'Close dialog', exact: true })
+        .click();
+    await expect(
+      config.getByRole('group', { name: 'Input modalities', exact: true }),
+    ).toHaveCount(0);
+    await declarationsTrigger.click();
+    const inputs = declarationsPanel
       .getByRole('group', {
         name: 'Input modalities',
         exact: true,
       })
       .first();
-    const capabilities = config.getByRole('group', {
+    const capabilities = declarationsPanel.getByRole('group', {
       name: 'Capabilities',
       exact: true,
     });
-    await expect(inputs.getByRole('button')).toHaveCount(4);
+    await expect(inputs.getByRole('checkbox')).toHaveCount(3);
     await expect(
-      inputs.getByRole('button', { name: 'Tools', exact: true }),
+      inputs.getByRole('checkbox', { name: 'Video', exact: true }),
     ).toHaveCount(0);
     await expect(
-      inputs.getByRole('button', { name: 'Reasoning', exact: true }),
+      inputs.getByRole('checkbox', { name: 'Tools', exact: true }),
     ).toHaveCount(0);
     await expect(
-      inputs.getByRole('button', { name: 'Text', exact: true }),
+      inputs.getByRole('checkbox', { name: 'Reasoning', exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      inputs.getByRole('checkbox', { name: 'Text', exact: true }),
     ).toBeDisabled();
     await expect(
-      inputs.getByRole('button', { name: 'Text', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'true');
-    await inputs.getByRole('button', { name: 'Images', exact: true }).click();
+      inputs.getByRole('checkbox', { name: 'Text', exact: true }),
+    ).toBeChecked();
+    await inputs.getByRole('checkbox', { name: 'Images', exact: true }).click();
     await expect(
-      inputs.getByRole('button', { name: 'Text', exact: true }),
+      inputs.getByRole('checkbox', { name: 'Text', exact: true }),
     ).toBeEnabled();
-    await inputs.getByRole('button', { name: 'Text', exact: true }).click();
+    await inputs.getByRole('checkbox', { name: 'Text', exact: true }).click();
     await expect(
-      inputs.getByRole('button', { name: 'Images', exact: true }),
+      inputs.getByRole('checkbox', { name: 'Images', exact: true }),
     ).toBeDisabled();
     await capabilities
-      .getByRole('button', { name: 'Tools', exact: true })
+      .getByRole('checkbox', { name: 'Tools', exact: true })
       .click();
     await capabilities
-      .getByRole('button', { name: 'Reasoning', exact: true })
+      .getByRole('checkbox', { name: 'Reasoning', exact: true })
       .click();
+    await closeDeclarations();
     await expect(
       config.getByLabel('Default reasoning budget', { exact: true }),
     ).toHaveCount(0);
@@ -264,20 +278,22 @@ for (const width of [1440, 576, 320]) {
     await expect(
       config.getByLabel('Default reasoning budget', { exact: true }),
     ).toBeVisible();
+    await declarationsTrigger.click();
     await expect(
-      inputs.getByRole('button', { name: 'Images', exact: true }),
+      inputs.getByRole('checkbox', { name: 'Images', exact: true }),
     ).toBeDisabled();
-    const outputs = config
+    const outputs = declarationsPanel
       .getByRole('group', {
         name: 'Output modalities',
         exact: true,
       })
       .first();
-    await outputs.getByRole('button', { name: 'Image', exact: true }).click();
-    await outputs.getByRole('button', { name: 'Text', exact: true }).click();
+    await outputs.getByRole('checkbox', { name: 'Image', exact: true }).click();
+    await outputs.getByRole('checkbox', { name: 'Text', exact: true }).click();
     await expect(
-      outputs.getByRole('button', { name: 'Image', exact: true }),
+      outputs.getByRole('checkbox', { name: 'Image', exact: true }),
     ).toBeDisabled();
+    await closeDeclarations();
     for (const [key, value] of Object.entries({
       temp: '0.8',
       'top-p': '0.9',
@@ -288,13 +304,17 @@ for (const width of [1440, 576, 320]) {
     })) {
       await config.getByLabel(key, { exact: true }).fill(value);
     }
-    await config
+    await draftTrigger.click();
+    await draftPanel
       .getByRole('combobox', { name: 'MTP head', exact: true })
       .selectOption('embedded');
     await expect(
       config.getByLabel('MTP / draft model path', { exact: true }),
     ).toHaveCount(0);
-    await config.getByLabel('Maximum draft tokens', { exact: true }).fill('4');
+    await draftPanel
+      .getByLabel('Maximum draft tokens', { exact: true })
+      .fill('4');
+    await draftPanel.getByRole('button', { name: 'Done', exact: true }).click();
     await config
       .getByLabel('MoE expert layers on CPU', { exact: true })
       .fill('4');
@@ -506,20 +526,32 @@ test('capability evidence arriving does not move the modality controls', async (
   });
   await page.goto('/#/deployments/idle/configuration');
   await openCard(page, 'model');
-  const input = page
+  await page
+    .getByRole('button', { name: 'Client declarations', exact: true })
+    .click();
+  const panel = page.getByRole('dialog', {
+    name: 'Client declarations',
+    exact: true,
+  });
+  const input = panel
     .getByRole('group', { name: 'Input modalities', exact: true })
-    .getByRole('button', { name: 'Images', exact: true });
+    .getByRole('checkbox', { name: 'Images', exact: true });
+  // Evidence resolves after the panel opens and must not reflow its controls.
   await expect(input).toBeVisible();
   const position = () =>
     input.evaluate(
       (button) =>
         button.getBoundingClientRect().top -
-        button.closest('[data-card-advanced]')!.getBoundingClientRect().top,
+        button.closest('[role=dialog]')!.getBoundingClientRect().top,
     );
   const before = await position();
   releaseEvidence();
-  await expect(page.getByText('New capability evidence arrived')).toBeVisible();
+  await expect(panel.getByText('Model and engine evidence')).toHaveCount(1);
   expect(Math.abs((await position()) - before)).toBeLessThan(1);
+  await panel.getByText('Model and engine evidence').click();
+  await expect(
+    panel.getByText('New capability evidence arrived'),
+  ).toBeVisible();
   await input.click();
-  await expect(input).toHaveAttribute('aria-pressed', 'true');
+  await expect(input).toBeChecked();
 });

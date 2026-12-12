@@ -38,14 +38,18 @@ for (const width of [1440, 576, 320]) {
     await openCard(page, 'variants');
     await openIdentity(page);
     const panel = page.getByRole('region', {
-      name: 'Modalities and capabilities',
+      name: 'Modality declarations',
       exact: true,
     });
-    await expect(
-      panel.locator(
-        ':scope > fieldset > legend, :scope > .capability-heading > h3',
-      ),
-    ).toHaveText(['Input modalities', 'Output modalities', 'Capabilities']);
+    const editDeclarations = page.getByRole('button', {
+      name: 'Client declarations',
+      exact: true,
+    });
+    const dialog = page.getByRole('dialog', {
+      name: 'Client declarations',
+      exact: true,
+    });
+    await expect(panel).toHaveCount(0);
     const variants = page.getByRole('region', {
       name: 'Variants',
       exact: true,
@@ -72,12 +76,21 @@ for (const width of [1440, 576, 320]) {
       drawer.getByLabel('Effort value', { exact: true }),
     ).toHaveValue('low');
     await drawer.getByRole('button', { name: 'Cancel', exact: true }).click();
-    const reasoning = panel
-      .getByRole('group', { name: 'Capabilities', exact: true })
-      .getByRole('button', { name: 'Reasoning', exact: true });
-    await reasoning.click();
-    await expect(variants).toBeVisible();
-    await reasoning.click();
+    await editDeclarations.click();
+    await expect(panel.locator(':scope > fieldset > legend')).toHaveText([
+      'Input modalities',
+      'Output modalities',
+      'Capabilities',
+    ]);
+    const reasoning = panel.getByRole('checkbox', {
+      name: 'Reasoning',
+      exact: true,
+    });
+    await reasoning.check();
+    await reasoning.uncheck();
+    await dialog
+      .getByRole('button', { name: 'Close dialog', exact: true })
+      .click();
     await expect(variants).toBeVisible();
     await page
       .getByLabel('Display name', { exact: true })

@@ -30,6 +30,7 @@ export type ParameterRecommendation = {
   detail: string;
 };
 export type CapabilityPreview = {
+  video_setup?: boolean;
   model: Record<string, Capability>;
   effective: Record<string, Capability>;
   warnings: string[];

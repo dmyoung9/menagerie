@@ -3206,23 +3206,31 @@ def create_app(
                 "lfm3-d1",
                 "lfm3-d1-omni",
             )
-            details = (runtime_protocol.observation(store, d) or {}).get(
-                "capabilities", {}
-            )
+            observation = runtime_protocol.observation(store, d) or {}
+            details = observation.get("capabilities", {})
+            # A configured catalog or model card is not a video handshake.
+            architecture = {}
+            if (
+                observation.get("residency") == "resident"
+                and details.get("input_video") is True
+            ):
+                architecture["input_modalities"] = [
+                    modality
+                    for modality in ("text", "image", "audio", "video")
+                    if details.get("input_" + modality) is True
+                ]
             decision_only = (
                 details.get("decisions") is True and details.get("output_text") is False
             ) or (native_d1 and details.get("output_text") is not True)
+            if decision_only:
+                architecture["output_modalities"] = ["decisions"]
             rows.append(
                 {
                     "id": served_alias,
                     "object": "model",
                     "created": 0,
                     "owned_by": "menagerie",
-                    **(
-                        {"architecture": {"output_modalities": ["decisions"]}}
-                        if decision_only
-                        else {}
-                    ),
+                    **({"architecture": architecture} if architecture else {}),
                     "menagerie": {
                         "catalog": catalog,
                         "deployment_id": d["id"],
