@@ -178,6 +178,15 @@ class DeploymentPolicy(Record):
     queue_timeout: int = Field(default=300, ge=1, le=1800)
 
 
+DeploymentIcon = Literal["code", "conversation", "vision", "audio", "research"]
+
+
+class DeploymentAppearance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    icon: DeploymentIcon | None
+    revision: int = Field(ge=0)
+
+
 class Deployment(DeploymentPolicy):
     name: str
     artifact_id: str

@@ -1,3 +1,4 @@
+import { DeploymentName } from '@/components/deployment-icon';
 import { CodeBlock } from '@/components/ui/code-block';
 import {
   clientModelId,
@@ -252,7 +253,9 @@ export function PoolSection({
                       <Status value={state(member)} />
                     </TableCell>
                     <TableCell>
-                      <a href={`#/deployments/${member.id}`}>{member.name}</a>
+                      <a href={`#/deployments/${member.id}`}>
+                        <DeploymentName deployment={member} />
+                      </a>
                       <small className="muted">
                         <code>{member.alias}</code>
                       </small>
@@ -376,7 +379,9 @@ export function ConfiguredModels({
             return (
               <TableRow key={model.id}>
                 <TableCell>
-                  <a href={`#/deployments/${model.id}`}>{model.name}</a>
+                  <a href={`#/deployments/${model.id}`}>
+                    <DeploymentName deployment={model} />
+                  </a>
                   <small className="muted">
                     <code>{alias}</code>
                   </small>
@@ -1103,7 +1108,9 @@ export function MultiDeploymentDetail({
                 >
                   <CardContent className="p-0">
                     <Status value={state(m)} />
-                    <h2>{m.name}</h2>
+                    <h2>
+                      <DeploymentName deployment={m} />
+                    </h2>
                     <dl className="properties">
                       <dt>API model</dt>
                       <dd>

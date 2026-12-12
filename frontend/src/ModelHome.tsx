@@ -1,3 +1,4 @@
+import { DeploymentName } from '@/components/deployment-icon';
 import { ArrowRight, ArrowUpRight, Compass, Link2, Server } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -183,7 +184,7 @@ export function ModelHome({
                       href={`#/deployments/${model.id}`}
                       className="max-w-full break-words font-heading text-lg font-medium underline-offset-4 hover:underline"
                     >
-                      {model.name}
+                      <DeploymentName deployment={model} />
                     </a>
                     <div className="flex flex-wrap gap-2 text-xs">
                       <span className="rounded-full bg-secondary px-2.5 py-1">

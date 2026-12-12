@@ -1,3 +1,7 @@
+import {
+  DeploymentIconSettings,
+  DeploymentName,
+} from '@/components/deployment-icon';
 import { CodeBlock } from '@/components/ui/code-block';
 import { AppUpdates } from './AppUpdates';
 import { AppUpdateInstall } from './AppUpdateInstall';
@@ -357,7 +361,9 @@ export function DeploymentDetail({
       </a>
       <div className="page-head">
         <div>
-          <h1>{d.name}</h1>
+          <h1>
+            <DeploymentName deployment={d} />
+          </h1>
           {filesMissing ? (
             <Badge variant="secondary">Files missing</Badge>
           ) : (
@@ -586,7 +592,10 @@ export function DeploymentDetail({
         </>
       )}
       {tab === 'Configuration' && (
-        <DeploymentConfiguration deployment={d} data={data} saved={saved} />
+        <>
+          <DeploymentIconSettings deployment={d} saved={saved} />
+          <DeploymentConfiguration deployment={d} data={data} saved={saved} />
+        </>
       )}
       {tab === 'Events' && (
         <DeploymentEvents
@@ -1146,7 +1155,7 @@ export function ModelLibrary({
                               className="underline underline-offset-4"
                               href={`#/deployments/${d.id}`}
                             >
-                              {d.name}
+                              <DeploymentName deployment={d} />
                             </a>
                             <Status value={state(d)} />
                           </div>
@@ -1218,7 +1227,7 @@ export function ModelLibrary({
                             className="underline underline-offset-4"
                             href={`#/deployments/${deployment.id}`}
                           >
-                            {deployment.name}
+                            <DeploymentName deployment={deployment} />
                           </a>
                         </li>
                       ))}

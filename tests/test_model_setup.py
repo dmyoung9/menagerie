@@ -699,6 +699,57 @@ async def test_apply_modes_respect_activity_and_restart_scope(setup, monkeypatch
     assert model_setup.desired(store, key) is None
 
 
+async def test_deployment_icons_are_scoped_to_the_deployment_and_do_not_reload(setup):
+    manager, store, client = setup
+    first = await save(
+        client, draft("Alpha", port()) | {"pool": pool_spec("Alpha pool", port())}
+    )
+    pool = manager.unit(first["id"])
+    second = await save(client, draft("Beta", port()) | {"pool_id": pool["id"]})
+    store.put("deployment", first | {"state": "READY"})
+    stored = store.get("deployment", first["id"])
+    await save(
+        client,
+        draft("Renamed", port()) | {"id": first["id"]},
+        stored["revision"],
+    )
+    before = manager.unit(first["id"])
+    pending = store.list("desired")
+    assert pending
+    path = f"/api/deployments/{first['id']}/appearance"
+    response = await client.post(path, json={"icon": "code", "revision": 0})
+    assert response.status_code == 200, response.text
+    assert response.json()["revision"] == 1
+    response = await client.post(
+        f"/api/deployments/{second['id']}/appearance",
+        json={"icon": "vision", "revision": 0},
+    )
+    assert response.status_code == 200, response.text
+    projected = {
+        row["id"]: row for row in (await client.get("/api/deployments")).json()
+    }
+    assert projected[first["id"]]["icon"] == "code"
+    assert projected[second["id"]]["icon"] == "vision"
+    status = (await client.get("/api/status")).json()
+    members = {
+        row["id"]: row
+        for unit in status["serving_deployments"]
+        for row in unit["members"]
+    }
+    assert members[first["id"]]["icon"] == "code"
+    assert members[second["id"]]["icon"] == "vision"
+    response = await client.post(path, json={"icon": "custom.svg", "revision": 1})
+    assert response.status_code == 422
+    response = await client.post(path, json={"icon": None, "revision": 0})
+    assert response.status_code == 400
+    response = await client.post(path, json={"icon": None, "revision": 1})
+    assert response.status_code == 200, response.text
+    assert response.json()["icon"] is None
+    assert manager.unit(first["id"]) == before
+    assert store.list("desired") == pending
+    assert store.list("job") == []
+
+
 async def test_create_history_keeps_exact_member_and_pool_origins(setup):
     _, store, client = setup
     pool_port = port()

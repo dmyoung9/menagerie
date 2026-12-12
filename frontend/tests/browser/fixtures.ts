@@ -1031,6 +1031,28 @@ export const test = base.extend<{ fixture: Fixture }>({
           fixture.registry.jobs.push(job);
           return send(job);
         }
+        const appearance = path.match(
+          /^\/api\/deployments\/([^/]+)\/appearance$/,
+        );
+        if (appearance) {
+          const deployment = fixture.registry.deployments.find(
+            (row) => row.id === appearance[1],
+          );
+          if (!deployment) return send({ error: 'Unknown deployment' }, 404);
+          const settings = body as { icon: string | null; revision: number };
+          if (settings.revision !== (deployment.appearance_revision ?? 0))
+            return send(
+              { error: 'Revision changed; refresh before saving' },
+              409,
+            );
+          deployment.icon = settings.icon;
+          deployment.appearance_revision = settings.revision + 1;
+          return send({
+            id: deployment.id,
+            icon: deployment.icon,
+            revision: deployment.appearance_revision,
+          });
+        }
         if (path === '/api/deployments/alias/suggest') {
           const params = new URLSearchParams(url.search);
           const name = params.get('name') || '';

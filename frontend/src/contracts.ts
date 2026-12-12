@@ -317,6 +317,8 @@ const lifecycle = d.object<T.DeploymentLifecycle>({
 export const deployment: d.Decoder<T.Deployment> = (value, path) =>
   d.object<T.Deployment>({
     draining: opt(d.boolean),
+    icon: maybeString,
+    appearance_revision: opt(d.number),
     engine_pool: opt(d.boolean),
     max_loaded: opt(d.number),
     id: d.string,
