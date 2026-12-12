@@ -296,6 +296,36 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
       expect(meta.chipX - meta.railRight).toBeGreaterThanOrEqual(4);
       expect(meta.chipRight).toBeLessThan(meta.quantX || meta.sizeX);
     }
+    const actionGeometry = await Promise.all(
+      [expanded.locator('xpath=ancestor::tr'), projectorRow, docRow].map(
+        (current) =>
+          current.evaluate((element) => {
+            const row = element.getBoundingClientRect();
+            const action = element
+              .querySelector('[data-table-stack="action"] button')!
+              .getBoundingClientRect();
+            const title = element
+              .querySelector('.repo-tree-label')!
+              .getBoundingClientRect();
+            const size = element
+              .querySelector('[data-table-stack="meta-end"]')!
+              .getBoundingClientRect();
+            return {
+              top: action.top - row.top,
+              right: row.right - action.right,
+              sizeGap: action.left - size.right,
+              titleGap: action.left - title.right,
+            };
+          }),
+      ),
+    );
+    for (const action of actionGeometry) {
+      expect(action.top).toBeCloseTo(12, 0);
+      expect(action.right).toBeCloseTo(actionGeometry[0].right, 0);
+      expect(action.sizeGap).toBeGreaterThanOrEqual(8);
+      expect(action.titleGap).toBeGreaterThanOrEqual(8);
+    }
+
     expect(await table.evaluate((e) => e.parentElement!.scrollWidth)).toBe(
       await table.evaluate((e) => e.parentElement!.clientWidth),
     );

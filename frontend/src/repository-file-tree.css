@@ -29,6 +29,17 @@ td:has(> .repo-tree-name) {
   height: 1.25rem;
 }
 
+@container stacked-table (width >= 38rem) {
+  .repo-file-tree tbody [data-table-stack='action'] {
+    padding-inline: 0.5rem;
+    vertical-align: top;
+  }
+
+  .repo-file-tree tbody [data-table-stack='action'] > div {
+    justify-content: end;
+  }
+}
+
 @container stacked-table (width < 38rem) {
   [data-tree-root] .repo-tree-decoration {
     display: none;
@@ -68,7 +79,7 @@ td:has(> .repo-tree-name) {
       minmax(0, 1.45fr)
       minmax(0, 1fr)
       minmax(0, 0.95fr)
-      var(--table-stack-trailing);
+      calc(var(--table-stack-trailing) + 0.5rem);
   }
 
   .repo-file-tree tbody [data-table-stack='primary'] {
@@ -110,5 +121,12 @@ td:has(> .repo-tree-name) {
   .repo-file-tree tbody [data-table-stack='status'],
   .repo-file-tree tbody [data-table-stack='action'] {
     grid-column: 6;
+  }
+
+  /* Keep the control at the first line when the filename grows downward. */
+  .repo-file-tree tbody [data-table-stack='action'] {
+    align-self: start;
+    justify-self: end;
+    margin-inline-end: 0.125rem;
   }
 }
