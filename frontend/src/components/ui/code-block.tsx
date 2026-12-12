@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Copy, WrapText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { CodeLanguage, CodeToken } from './code-block-highlight';
@@ -77,6 +77,7 @@ export function CodeBlock({
   language,
   copyLabel = 'Copy code',
   defaultWrap = false,
+  followTail = false,
   lineNumbers = false,
   placeholder,
   className = '',
@@ -86,11 +87,14 @@ export function CodeBlock({
   language?: string;
   copyLabel?: string;
   defaultWrap?: boolean;
+  followTail?: boolean;
   lineNumbers?: boolean;
   placeholder?: string;
   className?: string;
 }) {
   const contentId = useId();
+  const content = useRef<HTMLPreElement>(null);
+  const atTail = useRef(true);
   const [wrap, setWrap] = useState(defaultWrap);
   const [copyStatus, setCopyStatus] = useState<'copied' | 'failed'>();
   const [highlight, setHighlight] = useState<{
@@ -99,6 +103,13 @@ export function CodeBlock({
     tokens: CodeToken[];
   }>();
   const lang = language && aliases.get(language.toLowerCase());
+  // Follow within the viewer only, and only until the reader scrolls away.
+  useLayoutEffect(() => {
+    if (followTail && atTail.current && content.current) {
+      content.current.scrollTop = content.current.scrollHeight;
+    }
+  }, [followTail, text, wrap]);
+
   useEffect(() => {
     if (!lang || !text || text.length > MAX_HIGHLIGHT_LENGTH) return;
     let current = true;
@@ -184,6 +195,15 @@ export function CodeBlock({
         </div>
       </div>
       <pre
+        ref={followTail ? content : undefined}
+        onScroll={
+          followTail
+            ? ({ currentTarget }) => {
+                const { scrollHeight, scrollTop, clientHeight } = currentTarget;
+                atTail.current = scrollHeight - scrollTop - clientHeight <= 4;
+              }
+            : undefined
+        }
         id={contentId}
         className="shared-code-content"
         role="region"

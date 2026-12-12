@@ -1245,6 +1245,8 @@ export function MultiDeploymentDetail({
             </NativeSelect>
           </Field>
           <CodeBlock
+            key={JSON.stringify([requestedMember || logMember, logRun])}
+            followTail
             title="Deployment logs"
             text={logs}
             copyLabel="Copy deployment logs"

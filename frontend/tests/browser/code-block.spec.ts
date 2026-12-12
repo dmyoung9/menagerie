@@ -123,7 +123,7 @@ test('both theme palettes retain syntax styling and visible controls', async ({
   ).toBe(true);
 });
 
-test('long deployment logs append in one plain text node without grammar loading or scroll jumps', async ({
+test('deployment logs follow the tail, pause when scrolled up, and resume at the bottom', async ({
   page,
   context,
 }) => {
@@ -153,6 +153,13 @@ test('long deployment logs append in one plain text node without grammar loading
   expect(
     await code.evaluate((el) => Array.from(el.childNodes, (n) => n.nodeType)),
   ).toEqual([3]);
+  const distanceFromBottom = () =>
+    content.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
+  log += '\nfirst update [redacted]\n';
+  await expect(code).toContainText('first update [redacted]');
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
+
   await content.evaluate((el) => (el.scrollTop = 150));
   log += '\n\nfinal [redacted]\n';
   await expect
@@ -161,6 +168,11 @@ test('long deployment logs append in one plain text node without grammar loading
     )
     .toBe(true);
   expect(await content.evaluate((el) => el.scrollTop)).toBe(150);
+  await content.press('End');
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
+  log += '\nfollow resumed [redacted]\n';
+  await expect(code).toContainText('follow resumed [redacted]');
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
   expect(highlightRequests).toEqual([]);
   await page.getByRole('button', { name: 'Copy deployment logs' }).click();
   await expect(
@@ -176,13 +188,19 @@ test('pool logs use the same unframed viewer and retain model switching', async 
   await page.route('**/api/deployments/*/logs', (route) =>
     route.fulfill({
       json: {
-        text: new URL(route.request().url()).pathname.split('/')[3] + ' log',
+        text: (
+          new URL(route.request().url()).pathname.split('/')[3] + ' log\n'
+        ).repeat(80),
       },
     }),
   );
   await page.goto('/#/deployments/pool/logs');
   const content = page.getByRole('region', { name: 'Deployment logs' });
   await expect(content).toContainText('ready log');
+  const distanceFromBottom = () =>
+    content.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
+  await content.evaluate((el) => (el.scrollTop = 0));
   await expect(
     content.locator('xpath=ancestor::*[@data-slot="card"]'),
   ).toHaveCount(0);
@@ -190,6 +208,7 @@ test('pool logs use the same unframed viewer and retain model switching', async 
     .getByRole('combobox', { name: 'Model', exact: true })
     .selectOption('idle');
   await expect(content).toContainText('idle log');
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
   await expect(
     page.getByRole('button', { name: 'Copy deployment logs' }),
   ).toBeVisible();

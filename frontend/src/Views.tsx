@@ -592,6 +592,8 @@ export function DeploymentDetail({
             </p>
           )}
           <CodeBlock
+            key={logRun ?? 'latest'}
+            followTail
             title="Deployment logs"
             text={logs}
             copyLabel="Copy deployment logs"
