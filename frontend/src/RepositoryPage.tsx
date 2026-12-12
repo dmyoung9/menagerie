@@ -27,6 +27,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
 import {
@@ -113,6 +114,8 @@ function repositoryRepoPath(repo: string) {
   return 'models/repo/' + repo;
 }
 
+const MAX_TREE_INDENT = 5;
+
 /** Connect sibling rows continuously, without moving the checkbox column. */
 function FileTreeName({
   guides,
@@ -123,8 +126,7 @@ function FileTreeName({
   open?: boolean;
   children: ReactNode;
 }) {
-  const maxIndent = 5;
-  const lanes = guides.slice(0, maxIndent);
+  const lanes = guides.slice(0, MAX_TREE_INDENT);
   const step = 'var(--repo-tree-indent)';
   const guideInset = (lane: number) =>
     `calc(var(--repo-tree-start) + 0.4375rem + ${lane} * ${step})`;
@@ -167,7 +169,7 @@ function FileTreeName({
             </span>
           );
         })}
-        {open && guides.length < maxIndent && (
+        {open && guides.length < MAX_TREE_INDENT && (
           <span
             data-tree-guide="stem"
             className="absolute -bottom-px top-[calc(var(--repo-tree-axis)+0.625rem)] border-s border-muted-foreground/65"
@@ -469,6 +471,22 @@ export function RepositoryPage({
   const visibleNodes = useMemo(
     () => flattenRepositoryFileTree(tree, expandedPaths),
     [tree, expandedPaths],
+  );
+  const visibleTreeDepth = Math.min(
+    MAX_TREE_INDENT,
+    visibleNodes.reduce(
+      (deepest, { node, depth }) =>
+        Math.max(
+          deepest,
+          depth +
+            (node.kind === 'file' &&
+            isBundle(node.row) &&
+            expanded === node.row.id
+              ? 1
+              : 0),
+        ),
+      0,
+    ),
   );
   const visibleIds = useMemo(
     () =>
@@ -830,6 +848,12 @@ export function RepositoryPage({
               )}
               <FileEntriesTable
                 label="Repository files"
+                containerProps={{
+                  className: 'repo-file-tree',
+                  style: {
+                    '--repo-visible-depth': visibleTreeDepth,
+                  } as CSSProperties,
+                }}
                 columns={[
                   ['file', 'File'],
                   ['type', 'Type'],

@@ -179,6 +179,8 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
 }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const prefix = 'UD-Q5_K_XL/';
+  const docs = 'README.md';
+  const projector = 'mmproj-BF16.gguf';
   const label = 'Qwen-Coder-Huge-Model-Name-Long-Enough-to-Wrap-UD-Q5_K_XL';
   const name = prefix + label;
   const parts = ['00001', '00002'].map(
@@ -189,12 +191,23 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
       json: {
         repo: 'fixture/folders',
         revision: 'main',
-        files: parts.map((part) => ({
+        files: [docs, projector, ...parts].map((part) => ({
           name: part,
-          size: 4 * 1024 ** 3,
+          size: part === docs ? 2048 : 4 * 1024 ** 3,
           status: 'not_downloaded',
         })),
         groups: [
+          ...[docs, projector].map((file) => ({
+            id: file,
+            name: file,
+            kind: 'standalone',
+            required: [file],
+            complete: true,
+            local_status: { [file]: 'not_downloaded' },
+            downloaded_count: 0,
+            failed_count: 0,
+            downloading_count: 0,
+          })),
           {
             id: 'bundle',
             name,
@@ -238,4 +251,53 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
     .boundingBox())!;
   expect(Math.abs(stem.x - shardGuide.x)).toBeLessThan(1);
   expect(stem.y + stem.height).toBeGreaterThanOrEqual(shardGuide.y);
+
+  const docRow = table
+    .getByText(docs, { exact: true })
+    .locator('xpath=ancestor::tr');
+  const projectorRow = table
+    .getByText(projector, { exact: true })
+    .locator('xpath=ancestor::tr');
+  for (const width of [320, 360, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    const geometry = await Promise.all(
+      [expanded.locator('xpath=ancestor::tr'), shard, projectorRow, docRow].map(
+        (current) =>
+          current.evaluate((element) => {
+            const getBox = (selector: string) =>
+              element.querySelector(selector)!.getBoundingClientRect();
+            const type = getBox('[data-table-stack="meta-start"]');
+            const quant = getBox('[data-table-stack="meta-middle"]');
+            const size = getBox('[data-table-stack="meta-end"]');
+            const chip = getBox(
+              '[data-table-stack="meta-start"] [data-slot="badge"]',
+            );
+            const rails = [
+              ...element.querySelectorAll('[data-tree-guide]'),
+            ].map((line) => line.getBoundingClientRect().right);
+            return {
+              typeX: type.x,
+              quantX: quant.x,
+              sizeRight: size.right,
+              railRight: Math.max(0, ...rails),
+              chipX: chip.x,
+              chipRight: chip.right,
+              sizeX: size.x,
+            };
+          }),
+      ),
+    );
+    const [bundleMeta] = geometry;
+    for (const meta of geometry) {
+      expect(Math.abs(meta.typeX - bundleMeta.typeX)).toBeLessThan(1);
+      if (meta.quantX)
+        expect(Math.abs(meta.quantX - bundleMeta.quantX)).toBeLessThan(1);
+      expect(Math.abs(meta.sizeRight - bundleMeta.sizeRight)).toBeLessThan(1);
+      expect(meta.chipX - meta.railRight).toBeGreaterThanOrEqual(4);
+      expect(meta.chipRight).toBeLessThan(meta.quantX || meta.sizeX);
+    }
+    expect(await table.evaluate((e) => e.parentElement!.scrollWidth)).toBe(
+      await table.evaluate((e) => e.parentElement!.clientWidth),
+    );
+  }
 });

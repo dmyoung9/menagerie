@@ -1,6 +1,9 @@
 /* Rails and disclosure icons share the first line's center, not the row midpoint. */
-td:has(> .repo-tree-name) {
+.repo-file-tree {
   --repo-tree-indent: clamp(0.875rem, 3vw, 1.125rem);
+}
+
+td:has(> .repo-tree-name) {
   --repo-tree-start: 0.5rem;
   --repo-tree-axis: 1.375rem;
   vertical-align: top;
@@ -49,5 +52,63 @@ td:has(> .repo-tree-name) {
 
   tr:has(> td > .repo-tree-name) > [data-table-stack='select'] {
     min-height: 1.75rem;
+  }
+
+  .repo-file-tree
+    tbody
+    tr:has(> td[data-table-stack='primary'] > .repo-tree-name) {
+    /* Keep the furthest visible rail plus a small gap out of all metadata. */
+    --repo-meta-gutter: max(
+      0px,
+      calc((var(--repo-visible-depth) - 1) * var(--repo-tree-indent) + 0.875rem)
+    );
+    grid-template-columns:
+      var(--table-stack-leading)
+      var(--repo-meta-gutter)
+      minmax(0, 1.45fr)
+      minmax(0, 1fr)
+      minmax(0, 0.95fr)
+      var(--table-stack-trailing);
+  }
+
+  .repo-file-tree tbody [data-table-stack='primary'] {
+    grid-area: 1 / 2 / 2 / 6;
+  }
+
+  .repo-file-tree tbody [data-table-stack='meta-start'] {
+    grid-column: 3;
+  }
+
+  .repo-file-tree tbody [data-table-stack='meta-middle'] {
+    grid-column: 4;
+  }
+
+  .repo-file-tree tbody [data-table-stack='meta-end'] {
+    grid-column: 5;
+    padding-inline-end: 0;
+    text-align: end;
+  }
+
+  .repo-file-tree
+    tbody
+    :is(
+      [data-table-stack='meta-start'],
+      [data-table-stack='meta-middle'],
+      [data-table-stack='meta-end']
+    ) {
+    align-self: center;
+  }
+
+  .repo-file-tree tbody [data-table-stack='meta-start'] [data-slot='badge'] {
+    height: auto;
+    min-height: 1.25rem;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .repo-file-tree tbody [data-table-stack='status'],
+  .repo-file-tree tbody [data-table-stack='action'] {
+    grid-column: 6;
   }
 }

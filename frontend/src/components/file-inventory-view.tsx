@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -115,8 +115,10 @@ export function FileEntriesTable<K extends string>({
   onSort,
   selection,
   children,
+  containerProps,
 }: {
   label: string;
+  containerProps?: ComponentProps<typeof FileInventoryTable>['containerProps'];
   columns: ReadonlyArray<Column<K>>;
   sort: { key: K; desc: boolean };
   onSort: (k: K, desc?: boolean) => void;
@@ -129,7 +131,7 @@ export function FileEntriesTable<K extends string>({
   children: ReactNode;
 }) {
   return (
-    <FileInventoryTable label={label}>
+    <FileInventoryTable label={label} containerProps={containerProps}>
       <TableHeader role="rowgroup">
         <TableRow role="row">
           <TableHead
