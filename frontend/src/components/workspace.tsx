@@ -13,7 +13,7 @@ import { Check, Copy, LoaderCircle, MoreHorizontal, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { NativeSelect } from '@/components/ui/native-select';
+import { ChoicePicker } from '@/components/choice-picker';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog as DialogRoot,
@@ -58,7 +58,7 @@ import {
 import { cn } from '@/lib/utils';
 import { ConfigurationMatch } from './configuration-search';
 
-const fieldControls = new Set<unknown>([Input, Textarea, NativeSelect]);
+const fieldControls = new Set<unknown>([Input, Textarea, ChoicePicker]);
 
 export function Status({ value }: { value: string }) {
   const failed = /failed|degraded|error/i.test(value);
@@ -354,6 +354,7 @@ export function Field({
   if (control)
     nodes[direct] = cloneElement(control, {
       id: control.props.id || id,
+      ...(control.type === ChoicePicker ? { label } : {}),
       'aria-describedby':
         [control.props['aria-describedby'], hint ? `${id}-hint` : undefined]
           .filter(Boolean)

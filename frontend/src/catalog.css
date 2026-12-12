@@ -19,7 +19,7 @@
   gap: 12px;
   color: var(--muted-foreground);
 }
-.variant-revision select {
+.variant-revision [data-slot='option-picker-trigger'] {
   max-width: 100%;
 }
 .variant-loading {

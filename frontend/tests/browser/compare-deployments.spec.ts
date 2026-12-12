@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { expect, test } from './fixtures';
 
 test('compares the selected resident deployments with one prompt, no invented speed', async ({
@@ -98,7 +99,7 @@ test('shows task accuracy separately and does not request a test conversation', 
     });
   });
   await page.goto('/#/deployments/compare');
-  await page.getByLabel('Workload', { exact: true }).selectOption('quality');
+  await pickOption(page.getByLabel('Workload', { exact: true }), 'quality');
   await expect(page.getByLabel('Prompt', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Run comparison' }).click();
   await expect(page.getByText('1 / 2 scored (3 attempts)')).toBeVisible();

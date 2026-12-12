@@ -11,10 +11,7 @@ import {
   GENERATION_KEYS,
 } from './configuration-sections';
 import { FieldSet, FieldGroup } from '@/components/ui/field';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -426,11 +423,11 @@ export function ConfigurationFields({
       >
         <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Model">
-            <NativeSelect
-              required
+            <ChoicePicker
+              label="Model"
               value={value.artifact_id || ''}
-              onChange={async (e) => {
-                const id = e.target.value;
+              onValueChange={async (pickedValue) => {
+                const id = pickedValue;
                 const next = data.models?.find((m) => m.id === id);
                 if (
                   next &&
@@ -477,19 +474,19 @@ export function ConfigurationFields({
                     runtime?.capabilities?.formats?.includes(m.format),
                 )
                 .map((m) => (
-                  <NativeSelectOption key={m.id} value={m.id}>
+                  <PickerOption key={m.id} value={m.id}>
                     {m.name}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-            </NativeSelect>
+            </ChoicePicker>
           </Field>
           <Field label="Engine">
-            <NativeSelect
-              required
+            <ChoicePicker
+              label="Engine"
               disabled={runtimeLocked}
               value={value.runtime_id || ''}
-              onChange={async (e) => {
-                const id = e.target.value;
+              onValueChange={async (pickedValue) => {
+                const id = pickedValue;
                 if (
                   value.runtime_id &&
                   !(await confirm(
@@ -503,20 +500,20 @@ export function ConfigurationFields({
                 set({ ...value, runtime_id: id, config, raw_args: [] });
               }}
             >
-              <NativeSelectOption value="" disabled>
+              <PickerOption value="" disabled>
                 Select compatible engine
-              </NativeSelectOption>
+              </PickerOption>
               {engines.map((r) => (
-                <NativeSelectOption key={r.id} value={r.id}>
+                <PickerOption key={r.id} value={r.id}>
                   {r.name}
                   {engineHint.engine === r.engine &&
                   (!engineHint.source ||
                     r.managed?.source === engineHint.source)
                     ? ' · Recommended'
                     : ''}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
             <Button
               variant="outline"
               type="button"
@@ -1516,18 +1513,15 @@ export function Editor(props: EditorProps) {
         <>
           <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Mode">
-              <NativeSelect
+              <ChoicePicker
+                label="Mode"
                 value={deployment.residency}
-                onChange={(e) => set('residency', e.target.value)}
+                onValueChange={(pickedValue) => set('residency', pickedValue)}
               >
-                <NativeSelectOption value="on-demand">
-                  On demand
-                </NativeSelectOption>
-                <NativeSelectOption value="pinned">Pinned</NativeSelectOption>
-                <NativeSelectOption value="evictable">
-                  Evictable
-                </NativeSelectOption>
-              </NativeSelect>
+                <PickerOption value="on-demand">On demand</PickerOption>
+                <PickerOption value="pinned">Pinned</PickerOption>
+                <PickerOption value="evictable">Evictable</PickerOption>
+              </ChoicePicker>
             </Field>
             {input('priority', 'Priority', 'number', 0, 100)}
             {deployment.residency === 'on-demand' && (
@@ -1742,24 +1736,30 @@ export function Editor(props: EditorProps) {
               <>
                 <FieldGroup className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
                   <Field label="Engine">
-                    <NativeSelect
+                    <ChoicePicker
+                      label="Engine"
                       value={runtime.engine}
-                      onChange={(e) => set('engine', e.target.value)}
+                      onValueChange={(pickedValue) =>
+                        set('engine', pickedValue)
+                      }
                     >
                       {['llama.cpp', 'vllm', 'sglang', 'custom'].map((v) => (
-                        <NativeSelectOption key={v}>{v}</NativeSelectOption>
+                        <PickerOption key={v}>{v}</PickerOption>
                       ))}
-                    </NativeSelect>
+                    </ChoicePicker>
                   </Field>
                   <Field label="Execution">
-                    <NativeSelect
+                    <ChoicePicker
+                      label="Execution"
                       value={runtime.execution_kind}
-                      onChange={(e) => set('execution_kind', e.target.value)}
+                      onValueChange={(pickedValue) =>
+                        set('execution_kind', pickedValue)
+                      }
                     >
                       {['native', 'docker', 'podman'].map((v) => (
-                        <NativeSelectOption key={v}>{v}</NativeSelectOption>
+                        <PickerOption key={v}>{v}</PickerOption>
                       ))}
-                    </NativeSelect>
+                    </ChoicePicker>
                   </Field>
                 </FieldGroup>
                 {input(

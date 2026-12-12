@@ -1,3 +1,4 @@
+import { openPicker, pickOption } from './pick-option';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, openCard, openIdentity } from './fixtures';
 import { deploymentDraft } from '../../src/contracts';
@@ -23,19 +24,19 @@ for (const width of [1440, 576, 320]) {
       },
     });
     await page.goto('/#/deployments/idle/configuration');
-    const attention = page.getByRole('combobox', {
+    const attention = page.getByRole('button', {
       name: 'Flash attention',
       exact: true,
     });
     await expect(attention).toBeHidden();
     await openCard(page, 'memory');
-    await expect(attention).toHaveValue('');
+    await expect(attention).toHaveAttribute('data-value', '');
     await expect(
       page.getByRole('button', { name: 'Discard', exact: true }),
     ).toBeDisabled();
     for (const value of ['on', 'off', 'auto']) {
-      await attention.selectOption(value);
-      await expect(attention).toHaveValue(value);
+      await pickOption(attention, value);
+      await expect(attention).toHaveAttribute('data-value', value);
     }
     await attention.scrollIntoViewIfNeeded();
     await page.screenshot({
@@ -88,11 +89,12 @@ for (const selected of ['auto', 'on', 'off']) {
     ).toHaveAttribute('data-overrides', '1');
     await openCard(page, 'memory');
     const attention = page.getByLabel('Flash attention', { exact: true });
-    await expect(attention).toHaveValue(selected);
-    await attention.selectOption(selected === 'on' ? 'auto' : 'on');
+    await expect(attention).toHaveAttribute('data-value', selected);
+    await pickOption(attention, selected === 'on' ? 'auto' : 'on');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await openCard(page, 'memory');
-    await expect(attention).toHaveValue(selected);
+    await expect(attention).toHaveAttribute('data-value', selected);
     await openIdentity(page);
     await page.getByLabel('Display name', { exact: true }).fill('Renamed');
     await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
@@ -136,15 +138,19 @@ test('quantized V cache and attention Off stay mutually exclusive; loaded contro
   await openCard(page, 'memory');
   const attention = page.getByLabel('Flash attention', { exact: true });
   await expect(
-    attention.getByRole('option', { name: 'off', exact: true }),
+    (await openPicker(attention)).and(
+      page.getByRole('button', { name: 'off', exact: true }),
+    ),
   ).toBeDisabled();
-  await page.getByLabel('V cache', { exact: true }).selectOption('f16');
-  await attention.selectOption('off');
+  await page.keyboard.press('Escape');
+  await pickOption(page.getByLabel('V cache', { exact: true }), 'f16');
+  await pickOption(attention, 'off');
   await expect(
-    page
-      .getByLabel('V cache', { exact: true })
-      .getByRole('option', { name: 'q8_0', exact: true }),
+    (await openPicker(page.getByLabel('V cache', { exact: true }))).and(
+      page.getByRole('button', { name: 'q8_0', exact: true }),
+    ),
   ).toBeDisabled();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Discard', exact: true }).click();
   await page.goto('/#/deployments/ready/configuration');
   await openCard(page, 'memory');

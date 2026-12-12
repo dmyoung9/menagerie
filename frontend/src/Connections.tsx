@@ -9,10 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { clientModelId } from './deployment-presentation';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { backup } from './contracts';
@@ -67,20 +64,21 @@ export function Connections({
               <Field>
                 <FieldLabel htmlFor={modelInput}>Model ID</FieldLabel>
                 <div className="copy-value">
-                  <NativeSelect
+                  <ChoicePicker
+                    label="Model ID"
                     id={modelInput}
                     value={alias}
-                    onChange={(e) => setChosen(e.target.value)}
+                    onValueChange={(pickedValue) => setChosen(pickedValue)}
                   >
-                    <NativeSelectOption value="" disabled>
+                    <PickerOption value="" disabled>
                       Select a model
-                    </NativeSelectOption>
+                    </PickerOption>
                     {available.map((d) => (
-                      <NativeSelectOption key={d.id} value={clientModelId(d)}>
+                      <PickerOption key={d.id} value={clientModelId(d)}>
                         {clientModelId(d)}
-                      </NativeSelectOption>
+                      </PickerOption>
                     ))}
-                  </NativeSelect>
+                  </ChoicePicker>
                   {alias && <CopyButton value={alias} label="Copy model ID" />}
                 </div>
               </Field>

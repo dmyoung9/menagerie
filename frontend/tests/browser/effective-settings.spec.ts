@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect } from './fixtures';
 import { deploymentDraft } from '../../src/contracts';
 import type { ParameterPresentation } from '../../src/types';
@@ -96,10 +97,10 @@ test('uses presets with exact context input, a temperature slider and a flag dro
     .getByRole('button', { name: 'Add Hardware and context override' })
     .click();
   await dialog.getByRole('button', { name: /Flash attention/ }).click();
-  await expect(dialog.getByRole('combobox', { name: 'Value' })).toBeVisible();
-  await dialog
-    .getByRole('combobox', { name: 'Value' })
-    .selectOption({ label: 'on' });
+  await expect(dialog.getByRole('button', { name: 'Value' })).toBeVisible();
+  await pickOption(dialog.getByRole('button', { name: 'Value' }), {
+    label: 'on',
+  });
   await dialog.getByRole('button', { name: 'Set override' }).click();
   await expect(page.locator('[data-setting="flash-attn"]')).toContainText('on');
   expect(
@@ -168,9 +169,9 @@ for (const width of [1440, 390]) {
     await drawer
       .getByRole('button', { name: 'Choose Device split mode' })
       .click();
-    await drawer
-      .getByRole('combobox', { name: 'Value' })
-      .selectOption({ label: 'layer' });
+    await pickOption(drawer.getByRole('button', { name: 'Value' }), {
+      label: 'layer',
+    });
     await drawer.getByRole('button', { name: 'Set override' }).click();
     await expect(drawer).toBeHidden();
     const row = card.locator('[data-setting="split-mode"]');

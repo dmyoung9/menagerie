@@ -29,7 +29,8 @@ test('listed, resident, and disabled are independent; load and connection use th
   await expect(
     page.getByRole('heading', { name: 'Connections' }),
   ).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Model ID' })).toHaveValue(
+  await expect(page.getByRole('button', { name: 'Model ID', exact: true })).toHaveAttribute(
+    'data-value',
     'served-ready',
   );
   await page.getByText('Example request', { exact: true }).click();

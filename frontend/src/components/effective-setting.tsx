@@ -12,7 +12,7 @@ import {
   DrawerTitle,
 } from './ui/drawer';
 import { Input } from './ui/input';
-import { NativeSelect, NativeSelectOption } from './ui/native-select';
+import { ChoicePicker, PickerOption } from './choice-picker';
 import { Slider } from './ui/slider';
 import { Switch } from './ui/switch';
 import { flagError } from '@/flag-validation';
@@ -377,20 +377,21 @@ function SettingEditor({
             Value
           </label>
           {options.length ? (
-            <NativeSelect
+            <ChoicePicker
+              label="Value"
               id={id}
               value={input}
-              onChange={(event) => setInput(event.target.value)}
+              onValueChange={(pickedValue) => setInput(pickedValue)}
             >
-              <NativeSelectOption value="-1" disabled>
+              <PickerOption value="-1" disabled>
                 Choose a value
-              </NativeSelectOption>
+              </PickerOption>
               {options.map((option, index) => (
-                <NativeSelectOption key={index} value={String(index)}>
+                <PickerOption key={index} value={String(index)}>
                   {prettyValue(option)}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           ) : isSwitch ? (
             <Switch
               id={id}

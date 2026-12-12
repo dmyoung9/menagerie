@@ -1,7 +1,4 @@
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Field } from './ui';
 import { Input } from '@/components/ui/input';
 import {
@@ -74,24 +71,25 @@ export function SpeculationControls({
   return (
     <div className="grid gap-3">
       <Field label="Speculative decoding method">
-        <NativeSelect
+        <ChoicePicker
+          label="Speculative decoding method"
           value={configured}
-          onChange={(event) =>
-            change(selectSpeculation(config, event.target.value))
+          onValueChange={(pickedValue) =>
+            change(selectSpeculation(config, pickedValue))
           }
         >
-          <NativeSelectOption value="">Engine default</NativeSelectOption>
+          <PickerOption value="">Engine default</PickerOption>
           {configured && !selectable.includes(configured) && (
-            <NativeSelectOption value={configured}>
+            <PickerOption value={configured}>
               {configured} (saved configuration)
-            </NativeSelectOption>
+            </PickerOption>
           )}
           {selectable.map((key) => (
-            <NativeSelectOption key={key} value={key}>
+            <PickerOption key={key} value={key}>
               {speculationMode(key)?.label}
-            </NativeSelectOption>
+            </PickerOption>
           ))}
-        </NativeSelect>
+        </ChoicePicker>
       </Field>
 
       {mode?.kind === 'lookup' && (
@@ -109,26 +107,25 @@ export function SpeculationControls({
           <Field
             label={mode?.kind === 'mtp' ? 'MTP head source' : 'Draft file'}
           >
-            <NativeSelect
+            <ChoicePicker
+              label={mode?.kind === 'mtp' ? 'MTP head source' : 'Draft file'}
               value={path}
-              onChange={(event) => setPath(event.target.value)}
+              onValueChange={(pickedValue) => setPath(pickedValue)}
             >
-              <NativeSelectOption value="">
+              <PickerOption value="">
                 {mode?.kind === 'mtp' && builtIn
                   ? 'Use built-in head'
                   : 'No file selected'}
-              </NativeSelectOption>
+              </PickerOption>
               {path && !candidates.some((item) => item.path === path) && (
-                <NativeSelectOption value={path}>
-                  Custom draft file
-                </NativeSelectOption>
+                <PickerOption value={path}>Custom draft file</PickerOption>
               )}
               {candidates.map((item) => (
-                <NativeSelectOption key={item.path} value={item.path}>
+                <PickerOption key={item.path} value={item.path}>
                   {item.name}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </Field>
           <details
             open={

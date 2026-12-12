@@ -15,10 +15,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Capabilities } from './Capabilities';
 import { Variants } from './ReasoningVariants';
 import { defaultReasoningOptions } from './capabilityOptions';
@@ -573,10 +570,11 @@ export function DeploymentWizard({
         aria-label="Model and deployment"
       >
         <Field label="Model">
-          <NativeSelect
+          <ChoicePicker
+            label="Model"
             value={artifactId}
-            onChange={(e) => {
-              select(e.target.value);
+            onValueChange={(pickedValue) => {
+              select(pickedValue);
               setName(null);
               setCustomAlias(null);
               setRuntimeId('');
@@ -591,18 +589,16 @@ export function DeploymentWizard({
             }}
           >
             {!artifact && (
-              <NativeSelectOption value="">
-                Select an installed model
-              </NativeSelectOption>
+              <PickerOption value="">Select an installed model</PickerOption>
             )}
             {(data.models || [])
               .filter((m) => !m.storage_missing?.length)
               .map((m) => (
-                <NativeSelectOption key={m.id} value={m.id}>
+                <PickerOption key={m.id} value={m.id}>
                   {deploymentName(m, [])}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-          </NativeSelect>
+          </ChoicePicker>
         </Field>
         <Field label="Deployment name">
           <Input
@@ -643,26 +639,25 @@ export function DeploymentWizard({
           label="Runtime"
           hint="Reuse an unloaded runtime or create a separate one."
         >
-          <NativeSelect
+          <ChoicePicker
+            label="Runtime"
             value={choice}
-            onChange={(e) => {
-              setPlacement(e.target.value);
+            onValueChange={(pickedValue) => {
+              setPlacement(pickedValue);
               resetEngine();
             }}
           >
-            <NativeSelectOption value="">Choose a runtime</NativeSelectOption>
+            <PickerOption value="">Choose a runtime</PickerOption>
             {options.pools.map((p) => (
-              <NativeSelectOption key={p.id} value={'pool:' + p.id}>
+              <PickerOption key={p.id} value={'pool:' + p.id}>
                 {p.name}
                 {p.runtime_id
                   ? ` · ${options.engines.find((r) => r.id === p.runtime_id)?.name || 'llama.cpp'}`
                   : ''}
-              </NativeSelectOption>
+              </PickerOption>
             ))}
-            <NativeSelectOption value="new">
-              Separate runtime
-            </NativeSelectOption>
-          </NativeSelect>
+            <PickerOption value="new">Separate runtime</PickerOption>
+          </ChoicePicker>
         </Field>
       )}
       {artifact && options.engines.length > 0 && (
@@ -677,25 +672,26 @@ export function DeploymentWizard({
                   : 'Menagerie will create a separate runtime for this deployment.'
             }
           >
-            <NativeSelect
+            <ChoicePicker
+              label="Engine"
               value={runtime?.id ?? ''}
-              onChange={(e) => {
+              onValueChange={(pickedValue) => {
                 setPlacement('new');
-                setRuntimeId(e.target.value);
+                setRuntimeId(pickedValue);
                 resetEngine();
               }}
             >
               {(!runtime || options.engines.length > 1) && (
-                <NativeSelectOption value="" disabled>
+                <PickerOption value="" disabled>
                   Choose an installed engine
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {options.engines.map((r) => (
-                <NativeSelectOption key={r.id} value={r.id}>
+                <PickerOption key={r.id} value={r.id}>
                   {r.name}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </Field>
           <Button
             type="button"

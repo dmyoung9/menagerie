@@ -2,10 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Field, api, message, number } from './ui';
 import * as d from './decode';
 import type { Deployment } from './types';
@@ -156,40 +153,42 @@ export function CompareDeployments({
             ] as const
           ).map(([label, selected, other, set]) => (
             <Field label={label} key={label}>
-              <NativeSelect
+              <ChoicePicker
+                label={label}
                 disabled={busy || ready.length < 2}
                 value={selected?.id ?? ''}
-                onChange={(event) => set(event.target.value)}
+                onValueChange={(pickedValue) => set(pickedValue)}
               >
-                <NativeSelectOption value="" disabled>
+                <PickerOption value="" disabled>
                   Select a loaded deployment
-                </NativeSelectOption>
+                </PickerOption>
                 {ready.map((row) => (
-                  <NativeSelectOption
+                  <PickerOption
                     key={row.id}
                     value={row.id}
                     disabled={row.id === other?.id}
                   >
                     {row.name}
                     {row.inflight ? ' · Busy' : ''}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-              </NativeSelect>
+              </ChoicePicker>
             </Field>
           ))}
         </div>
         <Field label="Workload">
-          <NativeSelect
+          <ChoicePicker
+            label="Workload"
             disabled={busy}
             value={workload}
-            onChange={(event) => setWorkload(event.target.value as Workload)}
+            onValueChange={(pickedValue) =>
+              setWorkload(pickedValue as Workload)
+            }
           >
-            <NativeSelectOption value="prompt">My prompt</NativeSelectOption>
-            <NativeSelectOption value="quality">Task checks</NativeSelectOption>
-            <NativeSelectOption value="generation">
-              Generation benchmark
-            </NativeSelectOption>
-          </NativeSelect>
+            <PickerOption value="prompt">My prompt</PickerOption>
+            <PickerOption value="quality">Task checks</PickerOption>
+            <PickerOption value="generation">Generation benchmark</PickerOption>
+          </ChoicePicker>
         </Field>
         {workload === 'prompt' ? (
           <Field label="Prompt">

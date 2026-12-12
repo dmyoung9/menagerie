@@ -1,10 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import {
   measuredMemoryPlacement,
   type MemoryPlacement,
@@ -100,21 +97,19 @@ export function OverviewPlacement({
           <h3 className="font-heading font-semibold">Model placement</h3>
           {loaded.length > 1 ? (
             <>
-              <NativeSelect
+              <ChoicePicker
                 aria-label="Loaded model placement"
                 className="h-7 max-w-54 text-xs"
                 value={manual?.id ?? ''}
-                onChange={(event) => setPinned(event.target.value || null)}
+                onValueChange={(pickedValue) => setPinned(pickedValue || null)}
               >
-                <NativeSelectOption value="">
-                  Auto · {automatic.name}
-                </NativeSelectOption>
+                <PickerOption value="">Auto · {automatic.name}</PickerOption>
                 {loaded.map((row) => (
-                  <NativeSelectOption value={row.id} key={row.id}>
+                  <PickerOption value={row.id} key={row.id}>
                     {row.name}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-              </NativeSelect>
+              </ChoicePicker>
               <span className="text-xs text-muted-foreground">
                 {loaded.length} loaded
               </span>

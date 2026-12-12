@@ -2,10 +2,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
 import { SettingsSection } from '@/components/settings-section';
@@ -130,20 +127,18 @@ export function PoolWizard({
           </Field>
           <Field label="Shared installed engine">
             {poolRuntimes.length ? (
-              <NativeSelect
-                required
+              <ChoicePicker
+                label="Shared installed engine"
                 value={runtimeId}
-                onChange={(e) => setRuntimeId(e.target.value)}
+                onValueChange={(pickedValue) => setRuntimeId(pickedValue)}
               >
-                <NativeSelectOption value="">
-                  Choose a runtime…
-                </NativeSelectOption>
+                <PickerOption value="">Choose a runtime…</PickerOption>
                 {poolRuntimes.map((runtime) => (
-                  <NativeSelectOption key={runtime.id} value={runtime.id}>
+                  <PickerOption key={runtime.id} value={runtime.id}>
                     {runtime.name}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-              </NativeSelect>
+              </ChoicePicker>
             ) : (
               <div className="empty">
                 <h3>No pool-ready engines</h3>

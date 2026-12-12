@@ -1,3 +1,4 @@
+import { openPicker, pickOption } from './pick-option';
 import { test, expect, openAdvanced, openCard } from './fixtures';
 import { deploymentDraft } from '../../src/contracts';
 import AxeBuilder from '@axe-core/playwright';
@@ -63,36 +64,37 @@ test('projectors and MTP heads use matching inventory and None clears both draft
     extension: 'keep',
   });
   await page.goto('/#/deployments/idle/configuration');
-  const head = page.getByRole('combobox', { name: 'MTP head', exact: true });
-  const projector = page.getByRole('combobox', {
+  const head = page.getByRole('button', { name: 'MTP head', exact: true });
+  const projector = page.getByRole('button', {
     name: 'Projector',
     exact: true,
   });
-  await expect(head).toHaveValue('/old/custom.gguf');
-  await expect(head.locator('option')).toHaveText([
+  await expect(head).toHaveAttribute('data-value', '/old/custom.gguf');
+  await expect(await openPicker(head)).toHaveText([
     'None',
     'Embedded',
     'Configured head (not in matching inventory)',
     'Matching head',
   ]);
-  await expect(projector).toHaveValue('');
-  await projector.selectOption('/models/projector.gguf');
-  await head.selectOption('/models/head.gguf');
+  await page.keyboard.press('Escape');
+  await expect(projector).toHaveAttribute('data-value', '');
+  await pickOption(projector, '/models/projector.gguf');
+  await pickOption(head, '/models/head.gguf');
   await expect(
     page.getByLabel('Maximum draft tokens', { exact: true }),
   ).toBeEnabled();
-  await head.selectOption('embedded');
+  await pickOption(head, 'embedded');
   await expect(
     page.getByLabel('Maximum draft tokens', { exact: true }),
   ).toHaveValue('3');
-  await head.selectOption('');
+  await pickOption(head, '');
   await expect(
     page.getByLabel('Maximum draft tokens', { exact: true }),
   ).toBeDisabled();
   await expect(
     page.getByLabel('Minimum draft tokens', { exact: true }),
   ).toBeDisabled();
-  await projector.selectOption('');
+  await pickOption(projector, '');
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect
     .poll(
@@ -124,9 +126,9 @@ test('a model name containing MTP does not offer Embedded without GGUF evidence'
   });
   await page.goto('/#/deployments/idle/configuration');
   await expect(
-    page
-      .getByRole('combobox', { name: 'MTP head', exact: true })
-      .locator('option'),
+    await openPicker(
+      page.getByRole('button', { name: 'MTP head', exact: true }),
+    ),
   ).toHaveText(['None']);
 });
 
@@ -339,9 +341,10 @@ for (const width of [1440, 576, 320]) {
     await expect(
       page.getByRole('button', { name: 'Discard', exact: true }),
     ).toBeDisabled();
-    await page
-      .getByRole('combobox', { name: 'MTP head', exact: true })
-      .selectOption('embedded');
+    await pickOption(
+      page.getByRole('button', { name: 'MTP head', exact: true }),
+      'embedded',
+    );
     await minimum.focus();
     await page.keyboard.press('ArrowRight');
     await expect(minInput).toHaveValue('1');
@@ -409,9 +412,10 @@ for (const width of [1440, 576, 320]) {
     ).config;
     expect(saved).toMatchObject({ [keys[0]]: 1, [keys[1]]: 8 });
     await openCard(page, 'model');
-    await page
-      .getByRole('combobox', { name: 'MTP head', exact: true })
-      .selectOption('');
+    await pickOption(
+      page.getByRole('button', { name: 'MTP head', exact: true }),
+      '',
+    );
     await expect(minimum).toBeDisabled();
     await expect(maximum).toBeDisabled();
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
@@ -447,18 +451,23 @@ test('only advertises the installed speculative modes and switching to lookup re
     'spec-draft-model': '/models/head.gguf',
   });
   await page.goto('/#/deployments/idle/configuration');
-  const mode = page.getByLabel('Speculative decoding method', { exact: true });
-  await expect(mode).toHaveValue('draft-mtp');
-  await expect(page.getByLabel('MTP head source')).toHaveValue(
+  const mode = page.getByRole('button', {
+    name: 'Speculative decoding method',
+    exact: true,
+  });
+  await expect(mode).toHaveAttribute('data-value', 'draft-mtp');
+  await expect(page.getByLabel('MTP head source')).toHaveAttribute(
+    'data-value',
     '/models/head.gguf',
   );
-  await expect(mode.locator('option')).toHaveText([
+  await expect(await openPicker(mode)).toHaveText([
     'Engine default',
     'Off',
     'Multi-token prediction (MTP)',
     'N-gram lookup',
   ]);
-  await mode.selectOption('ngram-simple');
+  await page.keyboard.press('Escape');
+  await pickOption(mode, 'ngram-simple');
   await expect(page.getByText(/No extra file/)).toBeVisible();
   await expect(page.getByLabel('MTP head source')).toHaveCount(0);
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();

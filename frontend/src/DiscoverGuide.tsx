@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { catalogFiles } from './contracts';
 import { starters, type StarterTask as Task } from './discover-starters';
 import type { api as request } from './ui';
@@ -293,19 +290,20 @@ export function DiscoverGuide({
       {selection && (
         <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           Intended context
-          <NativeSelect
+          <ChoicePicker
+            label="Intended context"
             value={context}
-            onChange={(event) => {
-              setContext(Number(event.target.value));
+            onValueChange={(pickedValue) => {
+              setContext(Number(pickedValue));
               finish(null);
             }}
           >
             {[4096, 8192, 16384, 32768, 65536, 131072].map((tokens) => (
-              <NativeSelectOption key={tokens} value={tokens}>
+              <PickerOption key={tokens} value={tokens}>
                 {tokens / 1024}K tokens
-              </NativeSelectOption>
+              </PickerOption>
             ))}
-          </NativeSelect>
+          </ChoicePicker>
         </label>
       )}
       {selection && !current && (

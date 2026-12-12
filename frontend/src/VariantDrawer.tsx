@@ -4,10 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { FieldGroup } from '@/components/ui/field';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
   Drawer,
@@ -224,10 +221,11 @@ export function VariantDrawer({
                       : 'Sets reasoning_effort in the request body.'
                   }
                 >
-                  <NativeSelect
+                  <ChoicePicker
+                    label="Send through"
                     disabled={invalidText}
                     value={templateEffort ? 'template' : 'request'}
-                    onChange={(e) => {
+                    onValueChange={(pickedValue) => {
                       const body = { ...mode.body };
                       const args = { ...kwargs };
                       const effort = templateEffort
@@ -235,7 +233,7 @@ export function VariantDrawer({
                         : body.reasoning_effort;
                       delete body.reasoning_effort;
                       delete args.reasoning_effort;
-                      if (e.target.value === 'template')
+                      if (pickedValue === 'template')
                         args.reasoning_effort = effort;
                       else body.reasoning_effort = effort;
                       if (Object.keys(args).length)
@@ -244,13 +242,9 @@ export function VariantDrawer({
                       write(body);
                     }}
                   >
-                    <NativeSelectOption value="request">
-                      Request field
-                    </NativeSelectOption>
-                    <NativeSelectOption value="template">
-                      Chat template
-                    </NativeSelectOption>
-                  </NativeSelect>
+                    <PickerOption value="request">Request field</PickerOption>
+                    <PickerOption value="template">Chat template</PickerOption>
+                  </ChoicePicker>
                 </Field>
               </>
             )}
@@ -277,44 +271,46 @@ export function VariantDrawer({
                   label="Request field"
                   hint={`Sends ${budgetKey} in the request body. Check your runtime’s documentation for support.`}
                 >
-                  <NativeSelect
+                  <ChoicePicker
+                    label="Request field"
                     disabled={invalidText}
                     value={budgetKey}
-                    onChange={(e) => {
+                    onValueChange={(pickedValue) => {
                       const body = { ...mode.body };
                       const budget = body[budgetKey];
                       delete body[budgetKey];
-                      write({ ...body, [e.target.value]: budget });
+                      write({ ...body, [pickedValue]: budget });
                     }}
                   >
-                    <NativeSelectOption value="reasoning_budget">
+                    <PickerOption value="reasoning_budget">
                       reasoning_budget
-                    </NativeSelectOption>
-                    <NativeSelectOption value="thinking_budget">
+                    </PickerOption>
+                    <PickerOption value="thinking_budget">
                       thinking_budget
-                    </NativeSelectOption>
-                  </NativeSelect>
+                    </PickerOption>
+                  </ChoicePicker>
                 </Field>
               </>
             )}
             {control === 'thinking' && (
               <Field label="Thinking">
-                <NativeSelect
+                <ChoicePicker
+                  label="Thinking"
                   disabled={invalidText}
                   value={String(kwargs.enable_thinking)}
-                  onChange={(e) =>
+                  onValueChange={(pickedValue) =>
                     write({
                       ...mode.body,
                       chat_template_kwargs: {
                         ...kwargs,
-                        enable_thinking: e.target.value === 'true',
+                        enable_thinking: pickedValue === 'true',
                       },
                     })
                   }
                 >
-                  <NativeSelectOption value="true">On</NativeSelectOption>
-                  <NativeSelectOption value="false">Off</NativeSelectOption>
-                </NativeSelect>
+                  <PickerOption value="true">On</PickerOption>
+                  <PickerOption value="false">Off</PickerOption>
+                </ChoicePicker>
               </Field>
             )}
             <details open={!!initial.prompt_prefix || undefined}>

@@ -293,7 +293,7 @@ for (const { width, components } of [1440, 576, 320].flatMap((width) =>
     const grid = page.locator('.configuration-grid');
     const controls = grid
       .getByRole('spinbutton')
-      .or(grid.getByRole('combobox'))
+      .or(grid.locator('[data-slot="option-picker-trigger"]'))
       .or(grid.getByRole('checkbox'))
       .or(grid.getByRole('switch'));
     expect(await controls.count()).toBeLessThanOrEqual(components ? 18 : 16);
@@ -301,7 +301,7 @@ for (const { width, components } of [1440, 576, 320].flatMap((width) =>
       expect(
         await card
           .getByRole('spinbutton')
-          .or(card.getByRole('combobox'))
+          .or(card.locator('[data-slot="option-picker-trigger"]'))
           .or(card.getByRole('checkbox'))
           .or(card.getByRole('switch'))
           .count(),

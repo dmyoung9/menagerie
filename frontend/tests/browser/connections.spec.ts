@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, navigate } from './fixtures';
 
@@ -18,7 +19,8 @@ test('Connections separates direct API access from harness discovery and static 
   await expect(
     page.getByRole('button', { name: 'Copy base URL' }),
   ).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Model ID' })).toHaveValue(
+  await expect(page.getByRole('button', { name: 'Model ID', exact: true })).toHaveAttribute(
+    'data-value',
     'ready',
   );
   await page.getByText('Set up discovery', { exact: true }).click();
@@ -33,7 +35,8 @@ test('Connections separates direct API access from harness discovery and static 
     .click();
   await page.getByRole('button', { name: 'Export configuration' }).click();
   await expect(page.getByText('Saved to /example/opencode.json')).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Model ID' })).toHaveValue(
+  await expect(page.getByRole('button', { name: 'Model ID', exact: true })).toHaveAttribute(
+    'data-value',
     'ready',
   );
   expect(
@@ -56,13 +59,13 @@ test('an unavailable model shortcut does not silently substitute another model',
   page,
 }) => {
   await page.goto('/#/connections?model=missing-model');
-  const select = page.getByRole('combobox', { name: 'Model ID' });
-  await expect(select).toHaveValue('');
+  const select = page.getByRole('button', { name: 'Model ID', exact: true });
+  await expect(select).toHaveAttribute('data-value', '');
   await expect(
     page.getByText('The requested model ID is no longer available.'),
   ).toBeVisible();
   await expect(page.getByText('Example request', { exact: true })).toBeHidden();
-  await select.selectOption('ready');
+  await pickOption(select, 'ready');
   await expect(
     page.getByText('Example request', { exact: true }),
   ).toBeVisible();

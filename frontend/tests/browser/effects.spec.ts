@@ -1,3 +1,4 @@
+import { openPicker } from './pick-option';
 import type { Page } from '@playwright/test';
 import { test, expect } from './network';
 
@@ -43,7 +44,11 @@ test('catalog effects switch API clients and ignore the old in-flight response',
   await page.getByText('1 file included', { exact: true }).click();
   await expect(page.getByText('Pinned commit: replacement')).toBeVisible();
   await expect(
-    page.getByRole('option', { name: 'replacement · branch' }),
+    (
+      await openPicker(
+        page.getByRole('button', { name: 'Revision', exact: true }),
+      )
+    ).filter({ hasText: 'replacement · branch' }),
   ).toHaveCount(1);
   await expect(page.getByLabel('API calls')).toHaveText(
     'original:files,original:revisions,replacement:files,replacement:revisions',

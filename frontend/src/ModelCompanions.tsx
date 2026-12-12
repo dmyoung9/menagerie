@@ -1,8 +1,5 @@
 import { FieldSet, FieldLegend } from '@/components/ui/field';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Field } from './ui';
 import { Input } from '@/components/ui/input';
 import { CompanionFiles } from '@/components/companion-files';
@@ -58,27 +55,28 @@ export function ModelCompanions({
             Multimodal
           </FieldLegend>
           <Field label="Projector">
-            <NativeSelect
+            <ChoicePicker
+              label="Projector"
               value={projector}
-              onChange={(e) => {
+              onValueChange={(pickedValue) => {
                 const next = { ...config };
-                if (e.target.value) next.mmproj = e.target.value;
+                if (pickedValue) next.mmproj = pickedValue;
                 else delete next.mmproj;
                 change({ ...value, config: next });
               }}
             >
-              <NativeSelectOption value="">None</NativeSelectOption>
+              <PickerOption value="">None</PickerOption>
               {projector && !projectors.some((p) => p.path === projector) && (
-                <NativeSelectOption value={projector}>
+                <PickerOption value={projector}>
                   Configured projector (not in matching inventory)
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {projectors.map((p) => (
-                <NativeSelectOption key={p.path} value={p.path}>
+                <PickerOption key={p.path} value={p.path}>
                   {p.name}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </Field>
           {allowProjectorPath && (
             <details>
@@ -121,43 +119,42 @@ export function ModelCompanions({
         <FieldSet className="model-settings-group">
           <FieldLegend>MTP</FieldLegend>
           <Field label="MTP head">
-            <NativeSelect
+            <ChoicePicker
+              label="MTP head"
               value={head}
-              onChange={(e) =>
+              onValueChange={(pickedValue) =>
                 change({
                   ...value,
-                  config: selectMtp(config, e.target.value, draftKey),
+                  config: selectMtp(config, pickedValue, draftKey),
                 })
               }
             >
-              <NativeSelectOption value="">None</NativeSelectOption>
+              <PickerOption value="">None</PickerOption>
               {embedded && (
-                <NativeSelectOption value="embedded">
-                  Embedded
-                </NativeSelectOption>
+                <PickerOption value="embedded">Embedded</PickerOption>
               )}
               {head === 'embedded' && !embedded && (
-                <NativeSelectOption value="embedded" disabled>
+                <PickerOption value="embedded" disabled>
                   Configured embedded head (metadata unavailable)
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {head === 'configured' && (
-                <NativeSelectOption value="configured" disabled>
+                <PickerOption value="configured" disabled>
                   Configured speculative decoding
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {path && !heads.some((h) => h.path === path) && (
-                <NativeSelectOption value={path}>
+                <PickerOption value={path}>
                   Configured head (not in matching inventory)
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {(schema['spec-draft-model'] || schema['model-draft']) &&
                 heads.map((h) => (
-                  <NativeSelectOption key={h.path} value={h.path}>
+                  <PickerOption key={h.path} value={h.path}>
                     {h.name}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-            </NativeSelect>
+            </ChoicePicker>
           </Field>
           <CompanionFiles
             model={model}

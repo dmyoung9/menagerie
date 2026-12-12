@@ -12,10 +12,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Empty, number } from '@/ui';
 import { timestamp } from '@/lib/formatters';
 import {
@@ -162,55 +159,55 @@ export function RequestHistory({
           {isGlobal && (
             <label className="min-w-36 grow space-y-1 text-xs sm:grow-0">
               <span>Deployment / model</span>
-              <NativeSelect
+              <ChoicePicker
+                label="Deployment / model"
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                onValueChange={(pickedValue) => setModel(pickedValue)}
               >
-                <NativeSelectOption value="">All models</NativeSelectOption>
+                <PickerOption value="">All models</PickerOption>
                 {modelChoices.map(([id, name]) => (
-                  <NativeSelectOption key={id} value={id}>
+                  <PickerOption key={id} value={id}>
                     {name}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-              </NativeSelect>
+              </ChoicePicker>
             </label>
           )}
           <label className="min-w-24 grow space-y-1 text-xs sm:grow-0">
             <span>Outcome</span>
-            <NativeSelect
+            <ChoicePicker
+              label="Outcome"
               value={outcome}
-              onChange={(e) => setOutcome(e.target.value)}
+              onValueChange={(pickedValue) => setOutcome(pickedValue)}
             >
-              <NativeSelectOption value="">All outcomes</NativeSelectOption>
+              <PickerOption value="">All outcomes</PickerOption>
               {Object.entries(requestOutcomes).map(([id, name]) => (
-                <NativeSelectOption key={id} value={id}>
+                <PickerOption key={id} value={id}>
                   {name}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </label>
           <label className="min-w-24 grow space-y-1 text-xs sm:grow-0">
             <span>Time range</span>
-            <NativeSelect
+            <ChoicePicker
+              label="Time range"
               value={windowSeconds}
-              onChange={(e) => setWindowSeconds(e.target.value)}
+              onValueChange={(pickedValue) => setWindowSeconds(pickedValue)}
             >
-              <NativeSelectOption value="">Any time</NativeSelectOption>
-              <NativeSelectOption value="3600">Past hour</NativeSelectOption>
-              <NativeSelectOption value="86400">
-                Past 24 hours
-              </NativeSelectOption>
-              <NativeSelectOption value="604800">
-                Past 7 days
-              </NativeSelectOption>
-            </NativeSelect>
+              <PickerOption value="">Any time</PickerOption>
+              <PickerOption value="3600">Past hour</PickerOption>
+              <PickerOption value="86400">Past 24 hours</PickerOption>
+              <PickerOption value="604800">Past 7 days</PickerOption>
+            </ChoicePicker>
           </label>
           <label className="grow space-y-1 text-xs lg:hidden">
             <span>Sort by</span>
-            <NativeSelect
+            <ChoicePicker
+              label="Sort by"
               value={sort.field + (sort.desc ? ':desc' : ':asc')}
-              onChange={(e) => {
-                const [field, direction] = e.target.value.split(':');
+              onValueChange={(pickedValue) => {
+                const [field, direction] = pickedValue.split(':');
                 setSort({
                   field: field as RequestSortField,
                   desc: direction === 'desc',
@@ -221,10 +218,7 @@ export function RequestHistory({
                 ['ts', 'latency', 'prompt_tokens', 'output_tokens'] as const
               ).map((field) =>
                 (['desc', 'asc'] as const).map((order) => (
-                  <NativeSelectOption
-                    key={field + order}
-                    value={field + ':' + order}
-                  >
+                  <PickerOption key={field + order} value={field + ':' + order}>
                     {requestSortFields[field]} ·{' '}
                     {field === 'ts'
                       ? order === 'desc'
@@ -233,10 +227,10 @@ export function RequestHistory({
                       : order === 'desc'
                         ? 'highest'
                         : 'lowest'}
-                  </NativeSelectOption>
+                  </PickerOption>
                 )),
               )}
-            </NativeSelect>
+            </ChoicePicker>
           </label>
           {hasFilters && (
             <Button

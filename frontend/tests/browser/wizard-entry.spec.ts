@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 
@@ -65,9 +66,9 @@ test('New pool opens a pool wizard that lists the pool-ready engine', async ({
   // engine both verifies it is present and exercises the dropdown.
   await expect(dialog.getByLabel('Shared installed engine')).toBeVisible();
   await expect(dialog.getByText('No pool-ready engines')).toHaveCount(0);
-  await dialog
-    .getByLabel('Shared installed engine')
-    .selectOption({ label: 'Example engine' });
+  await pickOption(dialog.getByLabel('Shared installed engine'), {
+    label: 'Example engine',
+  });
   await expect(
     dialog.getByRole('button', { name: 'Create pool', exact: true }),
   ).toBeVisible();

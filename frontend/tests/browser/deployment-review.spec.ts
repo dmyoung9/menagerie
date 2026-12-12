@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect, openAdvanced, openIdentity, openCard } from './fixtures';
 import AxeBuilder from '@axe-core/playwright';
 import { deploymentDraft } from '../../src/contracts';
@@ -129,7 +130,7 @@ for (const width of [1440, 576, 320]) {
     ).toHaveCount(0);
     const model = config.locator('[data-settings-section="model"]');
     const engineField = model.locator('[data-slot="field"]').filter({
-      has: page.getByRole('combobox', { name: 'Engine', exact: true }),
+      has: page.getByRole('button', { name: 'Engine', exact: true }),
     });
     await expect(
       engineField.getByRole('button', {
@@ -143,13 +144,13 @@ for (const width of [1440, 576, 320]) {
     });
     const mtp = model.getByRole('group', { name: 'MTP', exact: true });
     await expect(
-      multimodal.getByRole('combobox', { name: 'Projector', exact: true }),
+      multimodal.getByRole('button', { name: 'Projector', exact: true }),
     ).toBeVisible();
     await expect(
       multimodal.getByLabel('Speculative decoding type (MTP)', { exact: true }),
     ).toHaveCount(0);
     await expect(
-      mtp.getByRole('combobox', { name: 'MTP head', exact: true }),
+      mtp.getByRole('button', { name: 'MTP head', exact: true }),
     ).toBeVisible();
     await expect(
       mtp.getByLabel('Multimodal projector path', { exact: true }),
@@ -160,15 +161,16 @@ for (const width of [1440, 576, 320]) {
         exact: true,
       }),
     ).toBeVisible();
-    await multimodal
-      .getByRole('combobox', { name: 'Projector', exact: true })
-      .selectOption('/models/example-mmproj.gguf');
+    await pickOption(
+      multimodal.getByRole('button', { name: 'Projector', exact: true }),
+      '/models/example-mmproj.gguf',
+    );
     await expect(
-      multimodal.getByRole('combobox', { name: 'Projector', exact: true }),
-    ).toHaveValue('/models/example-mmproj.gguf');
+      multimodal.getByRole('button', { name: 'Projector', exact: true }),
+    ).toHaveAttribute('data-value', '/models/example-mmproj.gguf');
     await expect(
-      mtp.getByRole('combobox', { name: 'MTP head', exact: true }),
-    ).toHaveValue('');
+      mtp.getByRole('button', { name: 'MTP head', exact: true }),
+    ).toHaveAttribute('data-value', '');
     await expect(
       model.getByLabel('Maximum draft tokens', { exact: true }),
     ).toHaveValue('3');
@@ -288,9 +290,10 @@ for (const width of [1440, 576, 320]) {
     })) {
       await config.getByLabel(key, { exact: true }).fill(value);
     }
-    await config
-      .getByRole('combobox', { name: 'MTP head', exact: true })
-      .selectOption('embedded');
+    await pickOption(
+      config.getByRole('button', { name: 'MTP head', exact: true }),
+      'embedded',
+    );
     await expect(
       config.getByLabel('MTP / draft model path', { exact: true }),
     ).toHaveCount(0);
@@ -386,9 +389,10 @@ test('template defaults stay quiet while missing selected templates remain actio
     .getByRole('alert')
     .filter({ hasText: 'Selected template is unavailable.' });
   await expect(warning).toBeVisible();
-  await page
-    .getByRole('combobox', { name: 'Chat template', exact: true })
-    .selectOption('inherit-model');
+  await pickOption(
+    page.getByRole('button', { name: 'Chat template', exact: true }),
+    'inherit-model',
+  );
   await expect(warning).toHaveCount(0);
   await expect(page.getByText(/^Effective:/)).toHaveCount(0);
   await expect(
