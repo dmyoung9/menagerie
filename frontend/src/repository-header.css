@@ -61,12 +61,30 @@
     align-self: end;
     margin-bottom: 8px;
   }
-  .repository-hero-actions > :is(button, a) {
+  .repository-hero-actions > .model-header-utility {
     width: 44px;
     height: 44px;
     padding: 0;
   }
-  .repository-hero-actions span {
+  .repository-hero-actions > .model-header-utility > span {
     display: none;
+  }
+}
+
+.installed-hero .repository-hero-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.installed-hero .repository-hero-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+@container (max-width: 495px) {
+  .installed-hero .repository-hero-actions > .installed-model-deploy {
+    min-height: 44px;
   }
 }

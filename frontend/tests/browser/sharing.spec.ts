@@ -11,7 +11,7 @@ function handlerLandingPage(link: string) {
   return '/#' + pathname + search;
 }
 
-test('model detail offers a Hub link and a recipient-instance link', async ({
+test('model detail links to the repository and copies a recipient-instance link', async ({
   page,
   fixture,
   context,
@@ -19,14 +19,18 @@ test('model detail offers a Hub link and a recipient-instance link', async ({
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   Object.assign(fixture.registry.models[0], {
     repo,
+    source: 'huggingface',
     source_revision: revision,
   });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value: undefined });
+  });
   await page.goto('/#/models/installed/model');
-  await page.getByRole('button', { name: 'Copy Hugging Face link' }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    'https://huggingface.co/' + repo,
-  );
-  await page.getByRole('button', { name: 'Copy Menagerie link' }).click();
+  const header = page.locator('.installed-hero');
+  await expect(
+    header.getByRole('button', { name: 'Explore repository' }),
+  ).toBeVisible();
+  await header.getByRole('button', { name: 'Copy', exact: true }).click();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   expect(link).toBe(
     'menagerie://open/models/repo/' +

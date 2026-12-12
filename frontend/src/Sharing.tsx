@@ -20,7 +20,6 @@ import {
   makeDeploymentShare,
   matchingArtifact,
   matchingBuild,
-  modelLinks,
   portableLink,
   type DeploymentShare,
 } from './share-links';
@@ -59,26 +58,6 @@ function CopyShareLink({ label, value }: { label: string; value: string }) {
           onFocus={(event) => event.currentTarget.select()}
         />
       )}
-    </div>
-  );
-}
-
-export function ModelShareButton({
-  repo,
-  revision,
-}: {
-  repo?: string | null;
-  revision?: string | null;
-}) {
-  const links = repo && modelLinks(repo, revision);
-  if (!links) return null;
-  return (
-    <div className="flex flex-wrap items-start gap-2">
-      <CopyShareLink label="Copy Hugging Face link" value={links.huggingFace} />
-      <CopyShareLink
-        label="Copy Menagerie link"
-        value={portableLink(links.path)}
-      />
     </div>
   );
 }

@@ -32,7 +32,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, BookOpen, RefreshCw } from 'lucide-react';
 import {
   active,
   api,
@@ -49,12 +49,15 @@ import {
   templateKindLabel,
   type Registry,
 } from './ui';
-import { DeploymentShareButton, ModelShareButton } from './Sharing';
+import { DeploymentShareButton } from './Sharing';
+import { InstalledDeployAction, InstalledResult } from './InstalledResult';
+import { ModelMetrics } from './model-summary';
+import { modelLinks, portableLink } from './share-links';
 import { ModelDetailHeader } from '@/components/model-detail-header';
-import { InstalledResult } from './InstalledResult';
 import {
   countInstalledDeployments,
   installedModelGroupKey,
+  installedModelSummary,
   savedDeploymentCounts,
 } from './installed-model-summary';
 import { ResourceHistory } from '@/components/resource-history';
@@ -703,12 +706,18 @@ export function ModelLibrary({
   );
   const referenced = deploymentsUsingModel.length > 0;
   const siblings = current
-    ? (data.models || []).filter((m) =>
-        current.repo
-          ? m.repo === current.repo && m.source === current.source
-          : m.id === current.id,
+    ? (data.models || []).filter(
+        (m) => installedModelGroupKey(m) === installedModelGroupKey(current),
       )
     : [];
+  const installedHeader = siblings.length
+    ? installedModelSummary(siblings)
+    : null;
+  const installedLink =
+    current?.repo && modelLinks(current.repo, current.source_revision);
+  const checkableVariants = siblings.filter(
+    (model) => model.source === 'huggingface' && !model.storage_missing?.length,
+  );
   useEffect(
     () => {
       if (!current) return;
@@ -905,24 +914,46 @@ export function ModelLibrary({
           <a href="#/models/installed">Back to installed models</a>
         </Empty>
       )}
-      {current && (
+      {current && installedHeader && (
         <section aria-label="Installed model details" className="max-w-6xl">
           <ModelDetailHeader
-            title={current.repo?.split('/').at(-1) || current.name}
-            eyebrow="Installed model"
-            detail={current.repo && <span>{current.repo}</span>}
+            installed
+            title={installedHeader.name}
+            fullName={installedHeader.modelId}
+            publisher={installedHeader.publisherName}
+            avatar={installedHeader.avatar || undefined}
+            metadata={installedHeader.metadata}
+            status={
+              installedHeader.missing > 0 ? (
+                <Badge variant="secondary">
+                  {installedHeader.installed.length
+                    ? 'Some files missing'
+                    : 'Download required'}
+                </Badge>
+              ) : undefined
+            }
             returnTo="models/installed"
             backLabel="Installed models"
+            metrics={
+              <ModelMetrics
+                row={installedHeader.summary}
+                quantizationCount={installedHeader.quantizationCount}
+                deploymentCount={countInstalledDeployments(
+                  siblings,
+                  deploymentCounts,
+                )}
+              />
+            }
+            link={installedLink ? portableLink(installedLink.path) : undefined}
             actions={
               <>
-                <ModelShareButton
-                  repo={current.repo}
-                  revision={current.source_revision}
-                />
                 {current.repo && (
                   <Button
+                    className="model-header-utility"
                     variant="outline"
                     type="button"
+                    aria-label="Explore repository"
+                    title="Explore repository"
                     onClick={() =>
                       go(
                         repoPath(current.repo!, {
@@ -932,34 +963,52 @@ export function ModelLibrary({
                       )
                     }
                   >
-                    Explore repository
+                    <BookOpen aria-hidden="true" />
+                    <span>Explore repository</span>
                   </Button>
                 )}
-                {current.source === 'huggingface' && (
+                {checkableVariants.length > 0 && (
                   <Button
+                    className="model-header-utility"
                     type="button"
                     variant="outline"
+                    aria-label={
+                      modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'
+                    }
+                    title={
+                      modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'
+                    }
                     disabled={modelUpdates.busy}
-                    onClick={() => void modelUpdates.check([current])}
+                    onClick={() => void modelUpdates.check(checkableVariants)}
                   >
-                    {modelUpdates.busy
-                      ? 'Checking for updates…'
-                      : 'Check for updates'}
+                    <RefreshCw aria-hidden="true" />
+                    <span>
+                      {modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'}
+                    </span>
                   </Button>
                 )}
-                {current.storage_missing?.length ? (
-                  <Badge variant="secondary">Download required</Badge>
-                ) : (
-                  <Button type="button" onClick={() => create(current.id)}>
-                    Deploy model
-                  </Button>
+                {installedHeader.installed.length > 0 && (
+                  <InstalledDeployAction
+                    models={installedHeader.installed}
+                    host={host}
+                    fitOptions={fitOptions}
+                    deploy={create}
+                    className="installed-model-deploy"
+                  />
                 )}
               </>
             }
           />
           <InstalledModelUpdateResults
-            models={[current]}
+            models={siblings}
             updates={modelUpdates}
+            showName={siblings.length > 1}
           />
           {!!current.storage_missing?.length && (
             <div className="mb-4">
