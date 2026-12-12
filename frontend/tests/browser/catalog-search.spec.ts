@@ -304,6 +304,7 @@ test('Discover keeps the sign-in chip pinned as model titles wrap', async ({
         rect('.model-tile-title').height >
         parseFloat(getComputedStyle(title).lineHeight) * 1.5,
       aboveTitle: badge.top < rect('.model-tile-title').top,
+      titleStopsBeforeChip: rect('.model-tile-title').right < badge.left,
       alignedTop: Math.abs(badge.top - rect('.model-tile-icon').top) < 3,
       alignedRight:
         Math.abs(badge.right - rect('.model-tile-identity').right) < 3,
@@ -313,6 +314,7 @@ test('Discover keeps the sign-in chip pinned as model titles wrap', async ({
   expect(layout).toEqual({
     wraps: true,
     aboveTitle: true,
+    titleStopsBeforeChip: true,
     alignedTop: true,
     alignedRight: true,
     noOverflow: true,

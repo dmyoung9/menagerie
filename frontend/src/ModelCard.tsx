@@ -137,13 +137,11 @@ export function ModelCard({
           {avatarUrl && <PublisherAvatar key={avatarUrl} url={avatarUrl} />}
         </span>
         <div className="model-tile-identity">
-          <div className="model-tile-byline">
-            <div className="model-tile-source break-all">{source}</div>
-            {status && <div className="model-tile-badge">{status}</div>}
-          </div>
+          <div className="model-tile-source break-all">{source}</div>
           <CardTitle className="model-tile-title" title={name}>
             {displayName}
           </CardTitle>
+          {status && <div className="model-tile-badge">{status}</div>}
         </div>
       </CardHeader>
       <CardContent className="min-w-0">
