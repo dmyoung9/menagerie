@@ -23,7 +23,32 @@ for (const width of [1440, 375]) {
       width === 375 ? 'down' : 'right',
     );
     await expect(icons.getByRole('button')).toHaveCount(12);
-    await expect(colors.getByRole('button')).toHaveCount(7);
+    const swatches = colors.getByRole('button');
+    await expect(swatches).toHaveCount(14);
+    expect(
+      await swatches.evaluateAll((buttons) => {
+        const rows = new Map<number, (string | null)[]>();
+        for (const button of buttons) {
+          const y = button.getBoundingClientRect().y;
+          rows.set(y, [
+            ...(rows.get(y) ?? []),
+            button.getAttribute('aria-label'),
+          ]);
+        }
+        return [...rows.values()];
+      }),
+    ).toEqual([
+      ['White', 'Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple'],
+      [
+        'Dark gray',
+        'Dark red',
+        'Dark orange',
+        'Dark yellow',
+        'Dark green',
+        'Dark blue',
+        'Dark purple',
+      ],
+    ]);
     await expect(icons.getByRole('button', { name: 'Terminal' })).toHaveText(
       '',
     );
@@ -41,10 +66,10 @@ for (const width of [1440, 375]) {
     await expect(defaultIcon).toHaveAttribute('aria-pressed', 'true');
     await expect(white).toHaveAttribute('aria-pressed', 'true');
     await expect(save).toBeDisabled();
-    await colors.getByRole('button', { name: 'Teal' }).click();
+    await colors.getByRole('button', { name: 'Dark purple' }).click();
     await expect(
       dialog.locator(
-        '[data-deployment-icon="deployment"][data-deployment-icon-color="teal"]',
+        '[data-deployment-icon="deployment"][data-deployment-icon-color="dark-purple"]',
       ),
     ).toBeVisible();
     const terminal = icons.getByRole('button', { name: 'Terminal' });
@@ -53,18 +78,18 @@ for (const width of [1440, 375]) {
     await expect(terminal).toHaveAttribute('aria-pressed', 'true');
     await expect(
       dialog.locator(
-        '[data-deployment-icon="code"][data-deployment-icon-color="teal"]',
+        '[data-deployment-icon="code"][data-deployment-icon-color="dark-purple"]',
       ),
     ).toBeVisible();
     await expect(heading.locator('[data-deployment-icon]')).toHaveCount(0);
     await save.click();
     await expect(dialog).not.toBeVisible();
     await expect(
-      heading.locator('[data-deployment-icon-color="teal"]'),
+      heading.locator('[data-deployment-icon-color="dark-purple"]'),
     ).toBeVisible();
     await page.reload();
     await expect(
-      heading.locator('[data-deployment-icon-color="teal"]'),
+      heading.locator('[data-deployment-icon-color="dark-purple"]'),
     ).toBeVisible();
     await trigger.click();
     await dialog.getByRole('button', { name: 'Use default' }).click();
@@ -77,7 +102,7 @@ for (const width of [1440, 375]) {
     ).toEqual([
       {
         path: '/api/deployments/ready/appearance',
-        body: { icon: 'code', icon_color: 'teal', revision: 0 },
+        body: { icon: 'code', icon_color: 'dark-purple', revision: 0 },
       },
       {
         path: '/api/deployments/ready/appearance',

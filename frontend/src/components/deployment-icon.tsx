@@ -46,44 +46,35 @@ const icons = [
 ] as const;
 
 const colors = [
-  { id: null, label: 'White', ink: 'text-foreground', swatch: 'bg-white' },
-  {
-    id: 'blue',
-    label: 'Blue',
-    ink: 'text-blue-700 dark:text-blue-400',
-    swatch: 'bg-blue-500',
-  },
-  {
-    id: 'teal',
-    label: 'Teal',
-    ink: 'text-teal-700 dark:text-teal-400',
-    swatch: 'bg-teal-500',
-  },
-  {
-    id: 'lime',
-    label: 'Lime',
-    ink: 'text-lime-700 dark:text-lime-400',
-    swatch: 'bg-lime-500',
-  },
-  {
-    id: 'amber',
-    label: 'Amber',
-    ink: 'text-amber-700 dark:text-amber-400',
-    swatch: 'bg-amber-500',
-  },
-  {
-    id: 'rose',
-    label: 'Rose',
-    ink: 'text-rose-700 dark:text-rose-400',
-    swatch: 'bg-rose-500',
-  },
-  {
-    id: 'violet',
-    label: 'Violet',
-    ink: 'text-violet-700 dark:text-violet-400',
-    swatch: 'bg-violet-500',
-  },
+  { id: null, label: 'White', hex: '#ffffff', check: 'black' },
+  { id: 'red', label: 'Red', hex: '#f87171', check: 'black' },
+  { id: 'orange', label: 'Orange', hex: '#fb923c', check: 'black' },
+  { id: 'yellow', label: 'Yellow', hex: '#facc15', check: 'black' },
+  { id: 'green', label: 'Green', hex: '#4ade80', check: 'black' },
+  { id: 'blue', label: 'Blue', hex: '#60a5fa', check: 'black' },
+  { id: 'purple', label: 'Purple', hex: '#c084fc', check: 'black' },
+  { id: 'dark-gray', label: 'Dark gray', hex: '#606774', check: 'white' },
+  { id: 'dark-red', label: 'Dark red', hex: '#b52e43', check: 'white' },
+  { id: 'dark-orange', label: 'Dark orange', hex: '#a84310', check: 'white' },
+  { id: 'dark-yellow', label: 'Dark yellow', hex: '#8e6313', check: 'white' },
+  { id: 'dark-green', label: 'Dark green', hex: '#18734a', check: 'white' },
+  { id: 'dark-blue', label: 'Dark blue', hex: '#2453ad', check: 'white' },
+  { id: 'dark-purple', label: 'Dark purple', hex: '#7542a3', check: 'white' },
 ] as const;
+
+const legacyColors: Record<string, string> = {
+  teal: 'green',
+  lime: 'green',
+  amber: 'yellow',
+  rose: 'red',
+  violet: 'purple',
+};
+
+function selectedColor(id?: string | null) {
+  const resolved =
+    id && Object.hasOwn(legacyColors, id) ? legacyColors[id] : (id ?? null);
+  return colors.find((choice) => choice.id === resolved) ?? colors[0];
+}
 
 type Appearance = Pick<Deployment, 'name' | 'icon' | 'icon_color'>;
 
@@ -102,19 +93,23 @@ function DeploymentGlyph({
   const choice = selectedIcon(deployment.icon);
   if (choice.id === 'deployment' && !deployment.icon_color && !preview)
     return null;
-  const color =
-    colors.find(({ id }) => id === (deployment.icon_color ?? null)) ??
-    colors[0];
+  const color = selectedColor(deployment.icon_color);
   const Glyph = choice.Icon;
   return (
     <Glyph
       aria-hidden="true"
       data-deployment-icon={choice.id}
       data-deployment-icon-color={color.id ?? 'white'}
+      style={{
+        color: color.hex,
+        filter:
+          color.check === 'white'
+            ? 'drop-shadow(0 0 0.75px rgb(255 255 255 / 75%))'
+            : 'drop-shadow(0 0 0.75px rgb(0 0 0 / 65%))',
+      }}
       className={cn(
         'shrink-0',
         preview ? 'size-5' : 'size-[.85em] translate-y-[.1em]',
-        color.ink,
       )}
     />
   );
@@ -148,7 +143,7 @@ export function DeploymentIconSettings({
   const [revision, setRevision] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const currentColor = deployment.icon_color ?? null;
+  const currentColor = selectedColor(deployment.icon_color).id;
   const currentIcon = selectedIcon(deployment.icon).id;
   const changed = icon !== currentIcon || color !== currentColor;
 
@@ -261,7 +256,7 @@ export function DeploymentIconSettings({
           </div>
           <div role="group" aria-label="Color">
             <p className="mb-2 text-sm font-medium">Color</p>
-            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+            <div className="grid grid-cols-7 gap-1">
               {colors.map((choice) => (
                 <Button
                   key={choice.id ?? 'white'}
@@ -277,10 +272,8 @@ export function DeploymentIconSettings({
                   onClick={() => setColor(choice.id)}
                 >
                   <span
-                    className={cn(
-                      'grid size-5 place-items-center rounded-full text-black',
-                      choice.swatch,
-                    )}
+                    className="grid size-5 place-items-center rounded-full border border-current/20"
+                    style={{ backgroundColor: choice.hex, color: choice.check }}
                   >
                     {color === choice.id && (
                       <Check aria-hidden="true" className="size-3.5" />

@@ -193,7 +193,27 @@ DeploymentIcon = Literal[
     "orbit",  # Legacy previews map this option to Terminal.
     "sparkles",
 ]
-DeploymentIconColor = Literal["blue", "teal", "lime", "amber", "rose", "violet"]
+DeploymentIconColor = Literal[
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "blue",
+    "purple",
+    "dark-gray",
+    "dark-red",
+    "dark-orange",
+    "dark-yellow",
+    "dark-green",
+    "dark-blue",
+    "dark-purple",
+    # Kept for previously saved preview appearances.
+    "teal",
+    "lime",
+    "amber",
+    "rose",
+    "violet",
+]
 
 
 class DeploymentAppearance(BaseModel):
