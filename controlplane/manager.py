@@ -78,6 +78,7 @@ class Manager:
         self.live_feed = LiveFeed()
         self.draining = {}
         self.apply_holds = set()
+        self._review_active_ports: dict[str, int] | None = None
         self.waiting = 0
         self.last_use = {}
         self.tasks = set()
@@ -569,6 +570,14 @@ class Manager:
                 )
         return result | {"profile_hash": fingerprint}
 
+    def _active_serving_ports(self):
+        return {
+            unit["id"]: unit["port"]
+            for unit in deployment_sets.units(self.store)
+            if unit["port"] is not None
+            and any(member["state"] in ACTIVE for member in unit["members"])
+        }
+
     def validate(self, ids, authorized_stops=None):
         duplicates = len(set(ids)) != len(ids)
         ids = deployment_sets.expand(self.store, ids)
@@ -597,11 +606,9 @@ class Manager:
         # already served by the unit's own process is never re-probed.
         port_owner = {}
         checked_ports = set()
-        active_units = {
-            u["id"]
-            for u in deployment_sets.units(self.store)
-            if any(m["state"] in ACTIVE for m in u.get("members") or [])
-        }
+        active_ports = self._review_active_ports
+        if active_ports is None:
+            active_ports = self._active_serving_ports()
         for d in selected:
             unit = self.unit(d["id"])
             if not d["enabled"] and not unit.get("engine_pool"):
@@ -657,21 +664,18 @@ class Manager:
                     and not Path(p["config"][key]).expanduser().is_file()
                 ):
                     errors.append(f"Missing auxiliary artifact for {d['alias']}: {key}")
-            if d["state"] not in ACTIVE:
-                if (
-                    port is not None
-                    and port not in checked_ports
-                    and unit["id"] not in active_units
-                ):
-                    checked_ports.add(port)
-                    sock = socket.socket()
+            if (
+                port is not None
+                and port not in checked_ports
+                and active_ports.get(unit["id"]) != port
+            ):
+                checked_ports.add(port)
+                with socket.socket() as sock:
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     try:
                         sock.bind(("127.0.0.1", port))
                     except OSError:
                         errors.append(f"Port {port} is already occupied")
-                    finally:
-                        sock.close()
             est = self.estimate(d)
             estimates[d["id"]] = est
         settings = self.settings()

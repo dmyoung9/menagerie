@@ -844,20 +844,24 @@ export function DeploymentSetEditor({
             </Alert>
           )}
           <div className="dialog-actions configuration-save-bar">
-            <span className="muted" role="status">
-              {changed ? 'Unsaved changes' : 'All changes saved'}
-            </span>
-            <Button
-              variant="outline"
-              type="button"
-              disabled={busy || !changed}
-              onClick={() => {
-                reset();
-                setError('');
-              }}
-            >
-              Discard
-            </Button>
+            {(!proposed || changed) && (
+              <>
+                <span className="muted" role="status">
+                  {changed ? 'Unsaved changes' : 'All changes saved'}
+                </span>
+                <Button
+                  variant="outline"
+                  type="button"
+                  disabled={busy || !changed}
+                  onClick={() => {
+                    reset();
+                    setError('');
+                  }}
+                >
+                  Discard
+                </Button>
+              </>
+            )}
             {initial && (
               <PendingChanges
                 deploymentId={initial.id}

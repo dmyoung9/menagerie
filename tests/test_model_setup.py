@@ -6,6 +6,7 @@ Members join a runtime pool only when the caller targets it: an inline
 """
 
 import asyncio
+import socket
 import time
 
 import httpx
@@ -277,6 +278,37 @@ async def test_members_join_a_pool_only_when_explicitly_targeted(setup):
     assert "pool" in response.text
     assert {s["id"] for s in store.list("deployment_set")} == pools_before
     assert {d["name"] for d in store.list("deployment")} == members_before
+
+
+async def test_apply_review_reuses_only_the_live_runtime_port(setup):
+    manager, store, client = setup
+    with socket.socket() as own, socket.socket() as other:
+        for listener in (own, other):
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+        own_port, foreign_port = [s.getsockname()[1] for s in (own, other)]
+        first = await save(
+            client,
+            draft("Alpha", port()) | {"pool": pool_spec("Alpha pool", own_port)},
+        )
+        unit = manager.unit(first["id"])
+        snap = model_setup.snapshot(store, unit)
+        assert snap["rows"][1]["data"]["state"] == "STOPPED"
+        snap["rows"][1]["data"]["name"] = "Proposed name"
+        store.put("desired", snap)
+        store.put("deployment", first | {"state": "READY"})
+        result = model_setup.plan(manager, unit["id"])
+        assert result["loaded"]
+        assert f"Port {own_port} is already occupied" not in result["errors"]
+
+        # A new target isn't excused just because the runtime is already loaded.
+        snap["rows"][0]["data"]["port"] = foreign_port
+        snap["rows"][1]["data"]["state"] = "READY"
+        store.put("desired", snap)
+        result = model_setup.plan(manager, unit["id"])
+        assert f"Port {foreign_port} is already occupied" in result["errors"]
+        assert manager.unit(first["id"])["port"] == own_port
+        assert store.get("deployment", first["id"])["name"] == "Alpha"
 
 
 async def test_cancel_during_drain_never_stops_live_model(setup, monkeypatch):
