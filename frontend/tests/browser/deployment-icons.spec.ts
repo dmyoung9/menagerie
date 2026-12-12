@@ -66,7 +66,26 @@ for (const width of [1440, 375]) {
     await expect(defaultIcon).toHaveAttribute('aria-pressed', 'true');
     await expect(white).toHaveAttribute('aria-pressed', 'true');
     await expect(save).toBeDisabled();
-    await colors.getByRole('button', { name: 'Dark purple' }).click();
+    await expect(white).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(white).toHaveCSS('border-top-color', 'rgb(0, 0, 0)');
+    await expect(white.locator('svg')).toHaveCSS('color', 'rgb(0, 0, 0)');
+    const darkPurple = colors.getByRole('button', { name: 'Dark purple' });
+    await darkPurple.click();
+    await expect(darkPurple).toHaveCSS('background-color', 'rgb(117, 66, 163)');
+    await expect(darkPurple).toHaveCSS(
+      'border-top-color',
+      'rgb(255, 255, 255)',
+    );
+    await expect(darkPurple.locator('svg')).toHaveCSS(
+      'color',
+      'rgb(255, 255, 255)',
+    );
+    await expect(white.locator('svg')).toHaveCount(0);
+    await expect(
+      dialog.locator(
+        '[data-deployment-icon="deployment"][data-deployment-icon-color="dark-purple"]',
+      ),
+    ).toHaveCSS('filter', 'none');
     await expect(
       dialog.locator(
         '[data-deployment-icon="deployment"][data-deployment-icon-color="dark-purple"]',

@@ -100,13 +100,7 @@ function DeploymentGlyph({
       aria-hidden="true"
       data-deployment-icon={choice.id}
       data-deployment-icon-color={color.id ?? 'white'}
-      style={{
-        color: color.hex,
-        filter:
-          color.check === 'white'
-            ? 'drop-shadow(0 0 0.75px rgb(255 255 255 / 75%))'
-            : 'drop-shadow(0 0 0.75px rgb(0 0 0 / 65%))',
-      }}
+      style={{ color: color.hex }}
       className={cn(
         'shrink-0',
         preview ? 'size-5' : 'size-[.85em] translate-y-[.1em]',
@@ -257,30 +251,29 @@ export function DeploymentIconSettings({
           <div role="group" aria-label="Color">
             <p className="mb-2 text-sm font-medium">Color</p>
             <div className="grid grid-cols-7 gap-1">
-              {colors.map((choice) => (
-                <Button
-                  key={choice.id ?? 'white'}
-                  type="button"
-                  variant={color === choice.id ? 'secondary' : 'outline'}
-                  aria-label={choice.label}
-                  aria-pressed={color === choice.id}
-                  disabled={pending}
-                  className={cn(
-                    'h-11 w-full px-0',
-                    color === choice.id && 'ring-1 ring-primary',
-                  )}
-                  onClick={() => setColor(choice.id)}
-                >
-                  <span
-                    className="grid size-5 place-items-center rounded-full border border-current/20"
-                    style={{ backgroundColor: choice.hex, color: choice.check }}
+              {colors.map((choice) => {
+                const selected = color === choice.id;
+                return (
+                  <button
+                    key={choice.id ?? 'white'}
+                    type="button"
+                    aria-label={choice.label}
+                    aria-pressed={selected}
+                    disabled={pending}
+                    className="grid h-11 w-full place-items-center rounded-md border-2 border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                    style={{
+                      backgroundColor: choice.hex,
+                      color: choice.check,
+                      borderColor: selected ? choice.check : undefined,
+                    }}
+                    onClick={() => setColor(choice.id)}
                   >
-                    {color === choice.id && (
-                      <Check aria-hidden="true" className="size-3.5" />
+                    {selected && (
+                      <Check aria-hidden="true" className="size-4" />
                     )}
-                  </span>
-                </Button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
           {error && (
