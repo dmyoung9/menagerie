@@ -30,6 +30,12 @@ td:has(> .repo-tree-name) {
 }
 
 @container stacked-table (width >= 38rem) {
+  .repo-file-tree tbody [data-table-stack='meta-end'] {
+    padding-block-start: 0.75rem;
+    vertical-align: top;
+    line-height: 1.25rem;
+  }
+
   .repo-file-tree tbody [data-table-stack='action'] {
     padding-inline: 0.5rem;
     vertical-align: top;
@@ -78,12 +84,12 @@ td:has(> .repo-tree-name) {
       var(--repo-meta-gutter)
       minmax(0, 1.45fr)
       minmax(0, 1fr)
-      minmax(0, 0.95fr)
+      minmax(3.75rem, 0.95fr)
       calc(var(--table-stack-trailing) + 0.5rem);
   }
 
   .repo-file-tree tbody [data-table-stack='primary'] {
-    grid-area: 1 / 2 / 2 / 6;
+    grid-area: 1 / 2 / 2 / 5;
   }
 
   .repo-file-tree tbody [data-table-stack='meta-start'] {
@@ -91,22 +97,23 @@ td:has(> .repo-tree-name) {
   }
 
   .repo-file-tree tbody [data-table-stack='meta-middle'] {
-    grid-column: 4;
+    grid-column: 4 / 6;
   }
 
+  /* Size shares the filename's first line, not the metadata row. */
   .repo-file-tree tbody [data-table-stack='meta-end'] {
-    grid-column: 5;
+    grid-area: 1 / 5;
+    align-self: start;
+    margin-block-start: 0.25rem;
     padding-inline-end: 0;
     text-align: end;
+    line-height: 1.25rem;
+    white-space: nowrap;
   }
 
   .repo-file-tree
     tbody
-    :is(
-      [data-table-stack='meta-start'],
-      [data-table-stack='meta-middle'],
-      [data-table-stack='meta-end']
-    ) {
+    :is([data-table-stack='meta-start'], [data-table-stack='meta-middle']) {
     align-self: center;
   }
 

@@ -115,6 +115,26 @@ for (const width of [1440, 360]) {
       }),
     });
     await expect(rootRow.locator('[data-tree-guide]')).toHaveCount(0);
+    if (width === 1440) {
+      const desktop = await rootRow.evaluate((element) => {
+        const textBox = (selector: string) => {
+          const range = document.createRange();
+          range.selectNodeContents(element.querySelector(selector)!);
+          return range.getBoundingClientRect();
+        };
+        const filename = textBox('.repo-tree-label strong');
+        const size = textBox('[data-table-stack="meta-end"]');
+        const action = element
+          .querySelector('[data-table-stack="action"] button')!
+          .getBoundingClientRect();
+        return {
+          lineOffset: size.top - filename.top,
+          sizeGap: action.left - size.right,
+        };
+      });
+      expect(Math.abs(desktop.lineOffset)).toBeLessThan(2);
+      expect(desktop.sizeGap).toBeGreaterThanOrEqual(8);
+    }
 
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
@@ -314,7 +334,9 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
               top: action.top - row.top,
               right: row.right - action.right,
               sizeGap: action.left - size.right,
-              titleGap: action.left - title.right,
+              titleGap: size.left - title.right,
+              sizeTop: size.top - title.top,
+              sizeHeight: size.height,
             };
           }),
       ),
@@ -324,6 +346,8 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
       expect(action.right).toBeCloseTo(actionGeometry[0].right, 0);
       expect(action.sizeGap).toBeGreaterThanOrEqual(8);
       expect(action.titleGap).toBeGreaterThanOrEqual(8);
+      expect(action.sizeTop).toBeCloseTo(4, 0);
+      expect(action.sizeHeight).toBeCloseTo(20, 0);
     }
 
     expect(await table.evaluate((e) => e.parentElement!.scrollWidth)).toBe(
