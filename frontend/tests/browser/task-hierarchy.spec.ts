@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect } from './fixtures';
 
 test('configured models and setup lead; runtime ownership is advanced', async ({
@@ -130,11 +131,11 @@ test('a loaded runtime is not interrupted or silently duplicated', async ({
   );
   const engine = dialog.getByLabel('Engine', { exact: true });
   await expect(engine).toBeVisible();
-  await expect(engine).toHaveValue('');
+  await expect(engine).toHaveAttribute('data-value', '');
   await expect(
     dialog.getByRole('button', { name: 'Use a separate runtime' }),
   ).toHaveCount(0);
-  await engine.selectOption('engine');
+  await pickOption(engine, 'engine');
   await expect(
     dialog.getByRole('button', { name: 'Install another engine' }),
   ).toBeEnabled();
@@ -186,13 +187,13 @@ test('engine install and selection stay in the model deployment flow', async ({
     'Separate engine deployment',
   );
   const engine = dialog.getByLabel('Engine', { exact: true });
-  await expect(engine).toHaveValue('');
+  await expect(engine).toHaveAttribute('data-value', '');
   const deploy = dialog.getByRole('button', {
     name: 'Deploy model',
     exact: true,
   });
   await expect(deploy).toBeDisabled();
-  await engine.selectOption('alternate');
+  await pickOption(engine, 'alternate');
   await expect(deploy).toBeEnabled();
   await deploy.click();
   expect(
@@ -286,9 +287,9 @@ test('new deployment has a direct client handoff with the right model selected',
   await expect(
     page.getByRole('heading', { name: 'Connections' }),
   ).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Model ID' })).toHaveValue(
-    row.alias,
-  );
+  await expect(
+    page.getByRole('button', { name: 'Model ID', exact: true }),
+  ).toHaveAttribute('data-value', row.alias);
   expect(
     fixture.writes.some(
       (w) =>

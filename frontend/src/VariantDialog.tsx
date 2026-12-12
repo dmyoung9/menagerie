@@ -3,10 +3,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CapabilityBadges } from '@/components/capability-badges';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { FieldSet, FieldLegend } from '@/components/ui/field';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/workspace';
@@ -265,33 +262,34 @@ export function VariantDialog({
         {source === 'hf' && (
           <label className="variant-revision">
             Revision
-            <NativeSelect
+            <ChoicePicker
+              label="Revision"
               disabled={loading || submitting}
               value={revision}
-              onChange={(e) => {
+              onValueChange={(pickedValue) => {
                 setRelated(null);
-                setRevision(e.target.value);
+                setRevision(pickedValue);
               }}
             >
               {starter && (
-                <NativeSelectOption value={starter.revision}>
+                <PickerOption value={starter.revision}>
                   Checked version · {starter.revision.slice(0, 7)}
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {pinnedRevision && pinnedRevision !== starter?.revision && (
-                <NativeSelectOption value={pinnedRevision}>
+                <PickerOption value={pinnedRevision}>
                   Linked commit · {pinnedRevision.slice(0, 7)}
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {!refs.some((r) => r.name === 'main') && (
-                <NativeSelectOption value="main">main</NativeSelectOption>
+                <PickerOption value="main">main</PickerOption>
               )}
               {refs.map((r) => (
-                <NativeSelectOption key={r.kind + ':' + r.name} value={r.name}>
+                <PickerOption key={r.kind + ':' + r.name} value={r.name}>
                   {r.name} · {r.kind}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </label>
         )}
         {error && (
@@ -441,14 +439,15 @@ export function VariantDialog({
                       <FileTypeChip role="Projector candidate" /> Multimodal
                       projector
                     </span>
-                    <NativeSelect
+                    <ChoicePicker
+                      label="Multimodal projector"
                       value={projectorChoice}
                       disabled={submitting}
-                      onChange={(e) => setProjector(e.target.value)}
+                      onValueChange={(pickedValue) => setProjector(pickedValue)}
                     >
-                      <NativeSelectOption value="">
+                      <PickerOption value="">
                         Do not download a projector
-                      </NativeSelectOption>
+                      </PickerOption>
                       {[...availableProjectors]
                         .sort(
                           (a, b) =>
@@ -456,7 +455,7 @@ export function VariantDialog({
                             Number(matchesVariant(a)),
                         )
                         .map((d) => (
-                          <NativeSelectOption key={d.name} value={d.name}>
+                          <PickerOption key={d.name} value={d.name}>
                             {d.name} · {byteSize(d.size)}
                             {(d.modalities ?? [])
                               .map(
@@ -477,9 +476,9 @@ export function VariantDialog({
                                 : matchesVariant(d)
                                   ? ' · Matching filename'
                                   : ''}
-                          </NativeSelectOption>
+                          </PickerOption>
                         ))}
-                    </NativeSelect>
+                    </ChoicePicker>
                     <small>
                       {recommended?.match_reason
                         ? `${recommended.match_reason}. Runtime compatibility is not yet verified.`
@@ -497,20 +496,23 @@ export function VariantDialog({
                       <FileTypeChip role="Drafting head candidate" /> MTP draft
                       head (optional)
                     </span>
-                    <NativeSelect
+                    <ChoicePicker
+                      label="MTP draft head (optional)"
                       value={selectedDraft?.name || ''}
                       disabled={submitting}
-                      onChange={(event) => setDraftChoice(event.target.value)}
+                      onValueChange={(pickedValue) =>
+                        setDraftChoice(pickedValue)
+                      }
                     >
-                      <NativeSelectOption value="">
+                      <PickerOption value="">
                         Download without a draft head
-                      </NativeSelectOption>
+                      </PickerOption>
                       {drafts.map((draft) => (
-                        <NativeSelectOption key={draft.name} value={draft.name}>
+                        <PickerOption key={draft.name} value={draft.name}>
                           {draft.name} · {byteSize(draft.size)}
-                        </NativeSelectOption>
+                        </PickerOption>
                       ))}
-                    </NativeSelect>
+                    </ChoicePicker>
                     <small>
                       Download this only if you want to try MTP. It won’t turn
                       it on.

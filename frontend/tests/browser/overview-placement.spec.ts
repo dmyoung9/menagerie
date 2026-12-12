@@ -1,3 +1,4 @@
+import { openPicker, pickOption } from './pick-option';
 import { test, expect } from './fixtures';
 
 test('overview shows one resident model, holds manual choice and never invents missing RAM', async ({
@@ -41,29 +42,28 @@ test('overview shows one resident model, holds manual choice and never invents m
   };
   await page.goto('/#/overview');
   const box = page.getByRole('region', { name: 'Model placement' });
-  const select = box.getByRole('combobox', { name: 'Loaded model placement' });
+  const select = box.getByRole('button', { name: 'Loaded model placement' });
   await expect(box).toContainText('2 loaded');
-  await expect(select.getByRole('option', { name: 'Auto · Beta' })).toHaveCount(
-    1,
-  );
-  await expect(
-    select.getByRole('option', { name: unavailable.name, exact: true }),
-  ).toHaveCount(0);
+  const choices = await openPicker(select);
+  await expect(choices.filter({ hasText: 'Auto · Beta' })).toHaveCount(1);
+  await expect(choices.filter({ hasText: unavailable.name })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(box).toContainText('4.5 GiB');
   await expect(box).toContainText('Not reported'); // Missing device is not 0.
   await expect(box).not.toContainText('Partial CPU offload');
-  await select.selectOption(alpha.id);
+  await pickOption(select, alpha.id);
   await expect(box).toContainText('288 MiB');
   await expect(box).toContainText(
     '20 / 24 layers on GPU · Partial CPU offload',
   );
   beta.inflight = 2;
   fixture.host.ts += 1;
-  await expect(select).toHaveValue(alpha.id);
+  await expect(select).toHaveAttribute('data-value', alpha.id);
 
   alpha.runtime_observation = { source: 'fixture', residency: 'sleeping' };
   fixture.host.ts += 1;
   await expect(select).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(box).toContainText('4.5 GiB');
   await expect(box).not.toContainText('288 MiB');
   expect(

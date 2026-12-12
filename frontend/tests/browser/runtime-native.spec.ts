@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect, navigate } from './fixtures';
 import { deploymentDraft, deploymentSetDraft } from '../../src/contracts';
 
@@ -40,9 +41,10 @@ test('a native pool remains a pool even with one model and round-trips its polic
   await page.getByRole('button', { name: 'New pool', exact: true }).click();
   const wizard = page.getByRole('dialog');
   await wizard.getByLabel('Name', { exact: true }).fill('Native pool');
-  await wizard
-    .getByLabel('Shared installed engine', { exact: true })
-    .selectOption('Example engine');
+  await pickOption(
+    wizard.getByLabel('Shared installed engine', { exact: true }),
+    'engine',
+  );
   // NumberControl commits on blur/Enter, not on fill alone.
   await wizard.getByLabel('Serving port', { exact: true }).fill('8125');
   await wizard.getByLabel('Serving port', { exact: true }).blur();
@@ -63,12 +65,7 @@ test('a native pool remains a pool even with one model and round-trips its polic
     await dialog.getByRole('button', { name: 'Customize deployment' }).click();
   }
   const runtime = page.getByLabel('Runtime', { exact: true });
-  const native = runtime.getByRole('option', {
-    name: 'Native pool · Example engine',
-    exact: true,
-  });
-  await expect(native).toBeAttached();
-  await runtime.selectOption({ label: 'Native pool · Example engine' });
+  await pickOption(runtime, { label: 'Native pool · Example engine' });
   await page.getByLabel('Deployment name', { exact: true }).fill('Native pool');
   await page
     .getByRole('button', { name: 'Deploy model', exact: true })
@@ -156,7 +153,7 @@ test('native pool device visibility is edited once and saved for all members', a
   await expect(page.getByLabel('GPU', { exact: true })).toBeVisible();
   // One shared device edit; no per-member device controls exist in a pool.
   await expect(page.getByLabel('GPU', { exact: true })).toHaveCount(1);
-  await page.getByLabel('GPU', { exact: true }).selectOption('0');
+  await pickOption(page.getByLabel('GPU', { exact: true }), '0');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect
     .poll(() =>

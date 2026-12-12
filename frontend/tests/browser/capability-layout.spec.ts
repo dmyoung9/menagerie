@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, openCard, openIdentity } from './fixtures';
 import { deploymentDraft } from '../../src/contracts';
@@ -158,9 +159,10 @@ test('variants can be edited, enabled and selected as default while Reasoning st
   await section
     .getByRole('switch', { name: 'Enable Ultra variant', exact: true })
     .check();
-  await page
-    .getByLabel('Default reasoning level', { exact: true })
-    .selectOption('ultra');
+  await pickOption(
+    page.getByLabel('Default reasoning level', { exact: true }),
+    'ultra',
+  );
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect
     .poll(

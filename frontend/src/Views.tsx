@@ -25,10 +25,7 @@ import {
   CardTitle,
   CardDescription,
 } from '@/components/ui/card';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useEffect, useRef, useState } from 'react';
@@ -186,17 +183,17 @@ export function MemoryChart({ samples }: { samples: MetricSample[] }) {
       <CardHeader className="flex-row items-center justify-between gap-3">
         <CardTitle>GPU memory</CardTitle>
         {gpus.length > 1 && (
-          <NativeSelect
+          <ChoicePicker
             aria-label="Chart GPU"
             value={gpuIndex}
-            onChange={(e) => setGpuIndex(Number(e.target.value))}
+            onValueChange={(pickedValue) => setGpuIndex(Number(pickedValue))}
           >
             {gpus.map((g, i: number) => (
-              <NativeSelectOption key={i} value={i}>
+              <PickerOption key={i} value={i}>
                 {g.name} · GPU {g.index ?? i}
-              </NativeSelectOption>
+              </PickerOption>
             ))}
-          </NativeSelect>
+          </ChoicePicker>
         )}
       </CardHeader>
       <CardContent className="p-0">
@@ -859,28 +856,28 @@ export function ModelLibrary({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <NativeSelect
+            <ChoicePicker
               aria-label="Filter model format"
               value={format}
-              onChange={(e) => setFormat(e.target.value)}
+              onValueChange={(pickedValue) => setFormat(pickedValue)}
             >
-              <NativeSelectOption value="">All formats</NativeSelectOption>
+              <PickerOption value="">All formats</PickerOption>
               {[...new Set((data.models || []).map((m) => m.format))].map(
                 (f) => (
-                  <NativeSelectOption key={f}>{f}</NativeSelectOption>
+                  <PickerOption key={f}>{f}</PickerOption>
                 ),
               )}
-            </NativeSelect>
-            <NativeSelect
+            </ChoicePicker>
+            <ChoicePicker
               aria-label="Filter model capability"
               value={capability}
-              onChange={(e) => setCapability(e.target.value)}
+              onValueChange={(pickedValue) => setCapability(pickedValue)}
             >
-              <NativeSelectOption value="">All capabilities</NativeSelectOption>
+              <PickerOption value="">All capabilities</PickerOption>
               {['reasoning', 'tools', 'image', 'audio', 'video'].map((c) => (
-                <NativeSelectOption key={c}>{c}</NativeSelectOption>
+                <PickerOption key={c}>{c}</PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
             {upstreamModels.length > 0 && (
               <Button
                 type="button"
@@ -1242,14 +1239,15 @@ export function ModelLibrary({
               </CardHeader>
               <CardContent className="space-y-3">
                 <Field label="Model default">
-                  <NativeSelect
+                  <ChoicePicker
+                    label="Model default"
                     value={
                       modelDefault && modelDefault.source !== 'automatic'
                         ? (modelDefault.asset_id ?? 'automatic')
                         : 'automatic'
                     }
-                    onChange={(e) => {
-                      const value = e.target.value;
+                    onValueChange={(pickedValue) => {
+                      const value = pickedValue;
                       if (value === 'automatic') {
                         applyModelDefault('automatic', null);
                       } else {
@@ -1258,15 +1256,15 @@ export function ModelLibrary({
                       }
                     }}
                   >
-                    <NativeSelectOption value="automatic">
+                    <PickerOption value="automatic">
                       Automatic (engine default)
-                    </NativeSelectOption>
+                    </PickerOption>
                     {templates.map((t) => (
-                      <NativeSelectOption key={t.id} value={t.id}>
+                      <PickerOption key={t.id} value={t.id}>
                         {templateKindLabel(t.kind)} · {t.name}
-                      </NativeSelectOption>
+                      </PickerOption>
                     ))}
-                  </NativeSelect>
+                  </ChoicePicker>
                 </Field>
                 {templates.length === 0 ? (
                   <p className="muted">

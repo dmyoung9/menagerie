@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from './fixtures';
 
@@ -34,7 +35,7 @@ test('resource preview pairs stacked capacity and allocation selection without p
     .click();
   const dialog = page.getByRole('dialog');
   const selector = dialog.getByLabel('Runtime', { exact: true });
-  if (await selector.count()) await selector.selectOption('pool:seed-pool');
+  if (await selector.count()) await pickOption(selector, 'pool:seed-pool');
   await dialog.getByRole('button', { name: 'Customize deployment' }).click();
   await page.getByRole('button', { name: 'Hardware & context' }).click();
   const preview = page.getByRole('complementary', {
@@ -116,7 +117,7 @@ test('process ownership, RAM residency and per-GPU telemetry stay explicit', asy
   await expect(
     page.getByRole('cell', { name: 'external-worker', exact: true }),
   ).toBeVisible();
-  await page.getByLabel('Process ownership').selectOption('menagerie');
+  await pickOption(page.getByLabel('Process ownership'), 'menagerie');
   await expect(
     page.getByRole('cell', { name: 'external-worker', exact: true }),
   ).toHaveCount(0);
@@ -132,7 +133,7 @@ test('process ownership, RAM residency and per-GPU telemetry stay explicit', asy
   await expect(
     page.getByRole('heading', { name: 'GPU memory', exact: true }),
   ).toBeVisible();
-  await page.getByLabel('Telemetry time window').selectOption('5');
+  await pickOption(page.getByLabel('Telemetry time window'), '5');
   await expect(
     page.getByRole('heading', { name: 'Decode throughput', exact: true }),
   ).toBeVisible();

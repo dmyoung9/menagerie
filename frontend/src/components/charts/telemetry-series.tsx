@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import {
   memory,
   percent,
@@ -26,10 +23,10 @@ export function TimeWindow({
   change: (value: number) => void;
 }) {
   return (
-    <NativeSelect
+    <ChoicePicker
       aria-label="Telemetry time window"
       value={minutes}
-      onChange={(e) => change(Number(e.target.value))}
+      onValueChange={(pickedValue) => change(Number(pickedValue))}
     >
       {[
         [5, '5 minutes'],
@@ -38,11 +35,11 @@ export function TimeWindow({
         [1440, '24 hours'],
         [10080, '7 days'],
       ].map(([value, label]) => (
-        <NativeSelectOption key={value} value={value}>
+        <PickerOption key={value} value={value}>
           {label}
-        </NativeSelectOption>
+        </PickerOption>
       ))}
-    </NativeSelect>
+    </ChoicePicker>
   );
 }
 
@@ -247,18 +244,18 @@ export function TelemetrySeries({
           <CardTitle>Inference throughput</CardTitle>
         </CardHeader>
         <CardContent>
-          <NativeSelect
+          <ChoicePicker
             aria-label="Throughput deployment"
             value={deploymentId}
-            onChange={(e) => setDeployment(e.target.value)}
+            onValueChange={(pickedValue) => setDeployment(pickedValue)}
           >
-            <NativeSelectOption value="">All deployments</NativeSelectOption>
+            <PickerOption value="">All deployments</PickerOption>
             {deployments.map((d) => (
-              <NativeSelectOption key={d.id} value={d.id}>
+              <PickerOption key={d.id} value={d.id}>
                 {d.name}
-              </NativeSelectOption>
+              </PickerOption>
             ))}
-          </NativeSelect>
+          </ChoicePicker>
           <TrendChart
             label="Decode throughput"
             points={visible.map((s) => ({

@@ -1,8 +1,5 @@
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { ArrowUpRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useEffect, useEffectEvent, useState } from 'react';
@@ -185,43 +182,39 @@ export function ModelCatalog({
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-sm">
             Format
-            <NativeSelect
+            <ChoicePicker
+              label="Format"
               disabled={controlsBusy}
               value={format}
-              onChange={(e) => {
-                const value = e.target.value as CatalogFormat;
+              onValueChange={(pickedValue) => {
+                const value = pickedValue as CatalogFormat;
                 setFormat(value);
                 void search({ query: query.trim(), sort, format: value });
               }}
             >
-              <NativeSelectOption value="">All formats</NativeSelectOption>
-              <NativeSelectOption value="gguf">GGUF</NativeSelectOption>
-              <NativeSelectOption value="safetensors">
-                Safetensors
-              </NativeSelectOption>
-            </NativeSelect>
+              <PickerOption value="">All formats</PickerOption>
+              <PickerOption value="gguf">GGUF</PickerOption>
+              <PickerOption value="safetensors">Safetensors</PickerOption>
+            </ChoicePicker>
           </label>
           <label className="flex items-center gap-2 text-sm">
             Sort by
-            <NativeSelect
+            <ChoicePicker
+              label="Sort by"
               disabled={controlsBusy}
               value={sort}
-              onChange={(e) => {
-                const value = e.target.value as CatalogSort;
+              onValueChange={(pickedValue) => {
+                const value = pickedValue as CatalogSort;
                 setSort(value);
                 void search({ query: query.trim(), sort: value, format });
               }}
             >
-              <NativeSelectOption value="trending_score">
-                Trending
-              </NativeSelectOption>
-              <NativeSelectOption value="downloads">
-                Most downloaded
-              </NativeSelectOption>
-              <NativeSelectOption value="last_modified">
+              <PickerOption value="trending_score">Trending</PickerOption>
+              <PickerOption value="downloads">Most downloaded</PickerOption>
+              <PickerOption value="last_modified">
                 Recently updated
-              </NativeSelectOption>
-            </NativeSelect>
+              </PickerOption>
+            </ChoicePicker>
           </label>
           <a
             className="ml-auto inline-flex items-center gap-1 text-sm underline"

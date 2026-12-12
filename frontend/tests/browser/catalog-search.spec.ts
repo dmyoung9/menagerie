@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect } from './fixtures';
 import { devices } from '@playwright/test';
 
@@ -43,16 +44,18 @@ test('searches by Hub trending, applies a server-side format filter, and extends
   await expect(page.getByText(/Showing 26 results/)).toBeVisible();
   expect(requests[1].get('offset')).toBe('24');
   await expect(page.getByLabel('Open fixture/model-25')).toBeVisible();
-  await page
-    .getByRole('combobox', { name: 'Format', exact: true })
-    .selectOption('gguf');
+  await pickOption(
+    page.getByRole('button', { name: 'Format', exact: true }),
+    'gguf',
+  );
   await expect(page.getByLabel('Open fixture/model-gguf')).toBeVisible();
   await expect(page.getByLabel('Open fixture/model-25')).toHaveCount(0);
   expect(requests[2].get('format')).toBe('gguf');
   expect(requests[2].get('offset')).toBe('0');
-  await page
-    .getByRole('combobox', { name: 'Sort by', exact: true })
-    .selectOption('downloads');
+  await pickOption(
+    page.getByRole('button', { name: 'Sort by', exact: true }),
+    'downloads',
+  );
   await expect.poll(() => requests[3]?.get('sort')).toBe('downloads');
   expect(
     await page
@@ -165,15 +168,15 @@ test('a pasted repository URL bypasses a leftover browse format filter', async (
     await route.fulfill({ json: [{ id: 'fixture/browse-result' }] });
   });
   await page.goto('/#/models/discover');
-  const format = page.getByRole('combobox', { name: 'Format', exact: true });
-  await format.selectOption('safetensors');
+  const format = page.getByRole('button', { name: 'Format', exact: true });
+  await pickOption(format, 'safetensors');
   await expect.poll(() => calls.at(-1)?.get('format')).toBe('safetensors');
   const search = page.getByRole('textbox', { name: 'Catalog search' });
   await search.fill('https://huggingface.co/fixture/model-gguf/tree/main');
   await search.press('Enter');
   await expect(page.getByLabel('Open fixture/model-gguf')).toBeVisible();
   expect(calls.at(-1)?.has('format')).toBe(false);
-  await expect(format).toHaveValue('safetensors');
+  await expect(format).toHaveAttribute('data-value', 'safetensors');
   await search.fill('another model');
   await search.press('Enter');
   await expect.poll(() => calls.at(-1)?.get('q')).toBe('another model');
@@ -243,9 +246,10 @@ test('an exact Hub repository ID is not screened out by the browse format', asyn
     });
   });
   await page.goto('/#/models/discover');
-  await page
-    .getByRole('combobox', { name: 'Format', exact: true })
-    .selectOption('safetensors');
+  await pickOption(
+    page.getByRole('button', { name: 'Format', exact: true }),
+    'safetensors',
+  );
   const input = page.getByRole('textbox', { name: 'Catalog search' });
   await input.fill(repo);
   await input.press('Enter');
@@ -254,6 +258,35 @@ test('an exact Hub repository ID is not screened out by the browse format', asyn
     page.getByRole('link', { name: /Open on Hugging Face/ }),
   ).toHaveAttribute('href', 'https://huggingface.co/' + repo);
 });
+
+for (const [width, direction] of [
+  [390, 'down'],
+  [1280, 'right'],
+] as const) {
+  test(`Discover uses a ${direction} picker and preserves the filter when dismissed`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/#/models/discover');
+    const trigger = page.getByRole('button', { name: 'Format', exact: true });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const picker = page.getByRole('dialog', { name: 'Format' });
+    await expect(picker).toHaveAttribute('data-swipe-direction', direction);
+    await expect(
+      picker.getByRole('button', { name: 'All formats' }),
+    ).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(picker.getByRole('button', { name: 'GGUF' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(picker).not.toBeVisible();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('data-value', '');
+    await pickOption(trigger, 'gguf');
+    await expect(trigger).toHaveAttribute('data-value', 'gguf');
+    await expect(page.locator('select:visible')).toHaveCount(0);
+  });
+}
 
 test('Discover keeps the sign-in chip pinned as model titles wrap', async ({
   page,
