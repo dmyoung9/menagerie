@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   Table,
@@ -16,7 +16,7 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
-import { Empty, readApi, message, number } from '@/ui';
+import { Empty, number } from '@/ui';
 import { timestamp } from '@/lib/formatters';
 import {
   requestDuration,
@@ -27,8 +27,7 @@ import {
   sortRequests,
   type RequestSortField,
 } from '@/lib/request-timeline';
-import { historyRequest } from '@/contracts';
-import { array } from '@/decode';
+import { useRequestHistory } from '@/hooks/use-request-history';
 import type { HistoryRequest, Deployment } from '@/types';
 
 function RequestOutcome({ row }: { row: HistoryRequest }) {
@@ -51,16 +50,14 @@ function RequestOutcome({ row }: { row: HistoryRequest }) {
 export function RequestHistory({
   deploymentId,
   deployments = [],
+  initialSearch = '',
 }: {
   deploymentId?: string;
+  initialSearch?: string;
   deployments?: Deployment[];
 }) {
-  const [loaded, setLoaded] = useState<{
-    scope?: string;
-    rows: HistoryRequest[];
-  }>();
-  const [error, setError] = useState<{ scope?: string; text: string }>();
-  const [search, setSearch] = useState('');
+  const { rows, error: failure, loaded } = useRequestHistory(deploymentId);
+  const [search, setSearch] = useState(initialSearch);
   const [model, setModel] = useState('');
   const [outcome, setOutcome] = useState('');
   const [windowSeconds, setWindowSeconds] = useState('');
@@ -68,41 +65,7 @@ export function RequestHistory({
     field: 'ts',
     desc: true,
   });
-  const rows = loaded?.scope === deploymentId ? (loaded?.rows ?? []) : [];
-  const failure = error?.scope === deploymentId ? error?.text : undefined;
   const isGlobal = !deploymentId;
-
-  useEffect(() => {
-    let alive = true;
-    let busy = false;
-    async function load() {
-      if (busy) return;
-      busy = true;
-      try {
-        const data = await readApi(
-          '/api/history/requests' +
-            (deploymentId
-              ? `?deployment_id=${encodeURIComponent(deploymentId)}`
-              : ''),
-          array(historyRequest),
-        );
-        if (alive) {
-          setLoaded({ scope: deploymentId, rows: data });
-          setError(undefined);
-        }
-      } catch (e) {
-        if (alive) setError({ scope: deploymentId, text: message(e) });
-      } finally {
-        busy = false;
-      }
-    }
-    void load();
-    const timer = setInterval(load, 5000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [deploymentId]);
 
   const byId = new Map(deployments.map((d) => [d.id, d]));
   const modelName = (row: HistoryRequest) =>
@@ -146,7 +109,7 @@ export function RequestHistory({
     (max, row) => Math.max(max, requestPhases(row)?.total ?? 0),
     0,
   );
-  const loading = !failure && (!loaded || loaded.scope !== deploymentId);
+  const loading = !failure && !loaded;
 
   function sortBy(field: RequestSortField) {
     setSort((prev) => ({
@@ -431,6 +394,44 @@ export function RequestHistory({
         ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+/** The event header already shows the request identity, time and outcome. */
+export function RequestEventFacts({ row }: { row: HistoryRequest }) {
+  return (
+    <div className="mt-2 space-y-2 border-t pt-2">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0">
+          <dt className="text-muted-foreground">Prompt tokens</dt>
+          <dd className="font-medium tabular-nums">
+            <TokenCount
+              value={row.data.prompt_tokens}
+              cached={row.data.cached_prompt_tokens}
+            />
+          </dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-muted-foreground">Output tokens</dt>
+          <dd className="font-medium tabular-nums">
+            <TokenCount value={row.data.output_tokens} />
+          </dd>
+        </div>
+        <div className="col-span-2 min-w-0 sm:col-span-1">
+          <dt className="text-muted-foreground">Timing</dt>
+          <dd>
+            <RequestTiming row={row} scale={requestPhases(row)?.total ?? 0} />
+          </dd>
+        </div>
+      </dl>
+      {row.data.error && (
+        <p className="text-muted-foreground [overflow-wrap:anywhere]">
+          {requestOutcome(row) === 'cancelled'
+            ? 'The client cancelled this request before it finished.'
+            : row.data.error}
+        </p>
+      )}
+    </div>
   );
 }
 

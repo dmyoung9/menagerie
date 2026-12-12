@@ -61,19 +61,28 @@ async def test_hf_search_contract_and_offline_error(tmp_path, monkeypatch):
 
     class Model:
         id, downloads, gated, tags = "org/model", 12, False, []
+        likes, pipeline_tag = 4, "text-generation"
 
     class API:
         def model_info(self, repo):
             self.__class__.exact = repo
             return Model()
 
-        def list_models(self, *, search, limit, sort, **kwargs):
+        def list_models(self, *, search, limit, sort, expand, **kwargs):
             self.__class__.last_call = (search, limit, sort, kwargs)
-            return [Model()] * limit
+            self.__class__.expanded = expand
+            model = Model()
+            model.gated = "auto" if "gated" in expand else None
+            return [model] * limit
 
     monkeypatch.setattr("controlplane.jobs.HfApi", API)
     jobs = Jobs(app.state.manager)
-    assert (await jobs.hf_search("  a   model "))[0]["id"] == "org/model"
+    [row, *_] = await jobs.hf_search("  a   model ")
+    assert row["id"] == "org/model"
+    assert row["gated"] == "auto"
+    assert row["likes"] == 4 and row["downloads"] == 12
+    assert row["pipeline_tag"] == "text-generation"
+    assert set(API.expanded) == {"gated", "likes", "downloads", "tags", "pipeline_tag"}
     assert API.last_call == ("a model", 30, "trending_score", {})
     page = await jobs.hf_search(
         "https://huggingface.co/org/model/tree/main?foo=bar",
@@ -85,10 +94,18 @@ async def test_hf_search_contract_and_offline_error(tmp_path, monkeypatch):
     assert API.exact == "org/model"
     assert API.last_call == ("a model", 30, "trending_score", {})
     assert await jobs.hf_search("https://huggingface.co/org/model", offset=1) == []
-    await jobs.hf_search(
-        "org/model", sort="last_modified", file_format="gguf", offset=3, limit=2
+    page = await jobs.hf_search(
+        "unsloth/Qwen3-VL-4B-Instruct-GGUF",
+        sort="trending_score",
+        file_format="safetensors",
     )
-    assert API.last_call == ("org/model", 5, "last_modified", {"filter": "gguf"})
+    assert len(page) == 1 and API.exact == "unsloth/Qwen3-VL-4B-Instruct-GGUF"
+    assert API.last_call == ("a model", 30, "trending_score", {})
+    assert await jobs.hf_search("org/model", offset=3, limit=2) == []
+    await jobs.hf_search(
+        "some model", sort="last_modified", file_format="gguf", offset=3, limit=2
+    )
+    assert API.last_call == ("some model", 5, "last_modified", {"filter": "gguf"})
     await jobs.hf_search("org/")
     assert API.last_call == (None, 30, "trending_score", {"author": "org"})
     with pytest.raises(ValueError, match="Hugging Face model URL"):

@@ -28,7 +28,14 @@ import * as d from '@/decode';
 const preview = d.object({
   allowed: d.array(d.object({ id: d.string, name: d.string, bytes: d.number })),
   blocked: d.array(
-    d.object({ id: d.string, name: d.string, reason: d.string }),
+    d.object({
+      id: d.string,
+      name: d.string,
+      reason: d.string,
+      deployments: d.optional(
+        d.array(d.object({ id: d.string, name: d.string })),
+      ),
+    }),
   ),
   token: d.string,
 });
@@ -75,6 +82,7 @@ export function InstalledFileInventory({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [usedBy, setUsedBy] = useState<{ id: string; name: string }[]>([]);
   const { confirm, confirmation } = useConfirmation();
   const rows = useMemo(() => {
     const entries: Row[] = [];
@@ -147,22 +155,33 @@ export function InstalledFileInventory({
     if (!ids.length || busy) return;
     setBusy(true);
     setError('');
+    setUsedBy([]);
     setNotice('');
     try {
       const plan = await readApi(endpoint + '/file-removal', preview, ids);
       const blocked = plan.blocked.map((row) => row.name + ': ' + row.reason);
+      setUsedBy([
+        ...new Map(
+          plan.blocked.flatMap((row) =>
+            (row.deployments ?? []).map((owner) => [owner.id, owner] as const),
+          ),
+        ).values(),
+      ]);
       if (!plan.allowed.length) {
         setError(blocked.join(' ') || 'No selected files can be removed.');
         return;
       }
       const allowed = plan.allowed.map((row) => row.name);
-      const size = bytes(plan.allowed.reduce((sum, row) => sum + row.bytes, 0));
+      const reclaimableBytes = plan.allowed.reduce(
+        (sum, row) => sum + row.bytes,
+        0,
+      );
       const review =
         'Delete ' +
         allowed.join(', ') +
-        ' and free ' +
-        size +
+        (reclaimableBytes ? ' and free ' + bytes(reclaimableBytes) : '') +
         '?' +
+        (!reclaimableBytes ? ' This won’t free disk space.' : '') +
         (plan.allowed.some((row) => row.id === 'weights')
           ? ' Deployments stay saved but need the weights again to run.'
           : '') +
@@ -187,9 +206,11 @@ export function InstalledFileInventory({
         items.filter((id) => !plan.allowed.some((row) => row.id === id)),
       );
       setNotice(
-        'Freed ' +
-          bytes(removed.bytes) +
-          '.' +
+        (removed.bytes
+          ? 'Freed ' + bytes(removed.bytes) + '.'
+          : removed.removed
+            ? 'Removed the selected files from this model. No disk space was freed.'
+            : 'No files were removed.') +
           (blocked.length
             ? ' Files that could not be removed were kept.'
             : '') +
@@ -350,6 +371,23 @@ export function InstalledFileInventory({
         <p role="alert" className="text-destructive">
           {error}
         </p>
+      )}
+      {usedBy.length > 0 && (
+        <ul
+          aria-label="Deployments using these files"
+          className="space-y-1 text-sm"
+        >
+          {usedBy.map(({ id, name }) => (
+            <li key={id}>
+              <a
+                href={`#/deployments/${encodeURIComponent(id)}/configuration`}
+                className="text-primary underline underline-offset-2"
+              >
+                Configure {name}
+              </a>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );

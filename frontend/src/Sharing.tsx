@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Link2, Share2 } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -8,9 +8,10 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { usePortableLinkAction } from '@/hooks/use-portable-link-action';
 import { Input } from '@/components/ui/input';
 import { go, repoPath } from './navigation';
-import { Dialog, Field, message, readApi } from './ui';
+import { Field, message, readApi } from './ui';
 import { job } from './contracts';
 import { useResourcePreview } from './hooks/use-resource-preview';
 import {
@@ -19,8 +20,6 @@ import {
   makeDeploymentShare,
   matchingArtifact,
   matchingBuild,
-  modelLinks,
-  pastedSharePath,
   portableLink,
   type DeploymentShare,
 } from './share-links';
@@ -33,34 +32,18 @@ import type {
   ResourcePreview,
 } from './types';
 
-function CopyShareLink({ label, value }: { label: string; value: string }) {
-  const [status, setStatus] = useState<'ready' | 'copied' | 'manual'>('ready');
-  async function copy() {
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(value);
-      } else {
-        const field = document.createElement('textarea');
-        field.value = value;
-        field.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-        document.body.append(field);
-        field.select();
-        try {
-          if (!document.execCommand('copy'))
-            throw new Error('Clipboard not available');
-        } finally {
-          field.remove();
-        }
-      }
-      setStatus('copied');
-    } catch {
-      setStatus('manual');
-    }
-  }
+function DeploymentLinkAction({ value }: { value: string }) {
+  const { canShare, shareOrCopy, status } = usePortableLinkAction(value);
+  const Icon = status === 'copied' ? Check : canShare ? Share2 : Copy;
   return (
     <div className="inline-flex flex-col gap-2">
-      <Button type="button" variant="outline" onClick={() => void copy()}>
-        {status === 'copied' ? <Check /> : <Link2 />} {label}
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => void shareOrCopy()}
+      >
+        <Icon aria-hidden="true" /> {canShare ? 'Share' : 'Copy'} deployment
+        link
       </Button>
       <span className="sr-only" role="status">
         {status === 'copied' ? 'Link copied' : ''}
@@ -73,87 +56,6 @@ function CopyShareLink({ label, value }: { label: string; value: string }) {
           onFocus={(event) => event.currentTarget.select()}
         />
       )}
-    </div>
-  );
-}
-
-function ShareLinkActions({
-  label,
-  value,
-  compact = false,
-}: {
-  label: string;
-  value: string;
-  compact?: boolean;
-}) {
-  const [failed, setFailed] = useState(false);
-  // The Web Share URL field does not accept our custom scheme.
-  const data: ShareData = value.startsWith('menagerie:')
-    ? { text: value }
-    : { url: value };
-  const canShare =
-    typeof navigator.share === 'function' &&
-    (typeof navigator.canShare !== 'function' || navigator.canShare(data));
-
-  async function share() {
-    setFailed(false);
-    try {
-      await navigator.share(data);
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) {
-        setFailed(true);
-      }
-    }
-  }
-
-  return (
-    <div className="space-y-1">
-      <div className="flex items-start gap-1.5">
-        <CopyShareLink key={value} label={'Copy ' + label} value={value} />
-        {canShare && (
-          <Button
-            type="button"
-            variant="outline"
-            size={compact ? 'icon' : 'default'}
-            aria-label={'Share ' + label}
-            title={'Share ' + label}
-            onClick={() => void share()}
-          >
-            <Share2 aria-hidden="true" />
-            {!compact && 'Share…'}
-          </Button>
-        )}
-      </div>
-      {failed && (
-        <p role="status" className="text-xs text-muted-foreground">
-          Sharing isn’t available here. You can still copy the link.
-        </p>
-      )}
-    </div>
-  );
-}
-
-export function ModelShareButton({
-  repo,
-  revision,
-}: {
-  repo?: string | null;
-  revision?: string | null;
-}) {
-  const links = repo && modelLinks(repo, revision);
-  if (!links) return null;
-  return (
-    <div className="flex flex-wrap items-start gap-2">
-      <ShareLinkActions
-        label="Hugging Face link"
-        value={links.huggingFace}
-        compact
-      />
-      <ShareLinkActions
-        compact
-        label="Menagerie link"
-        value={portableLink(links.path)}
-      />
     </div>
   );
 }
@@ -192,7 +94,7 @@ export function DeploymentShareButton({
   );
   return (
     <div className="flex flex-wrap items-start gap-2">
-      <ShareLinkActions label="deployment link" value={link} />
+      <DeploymentLinkAction key={link} value={link} />
       {share.sender && (
         <label className="flex min-h-8 items-center gap-1 text-xs text-muted-foreground">
           <input
@@ -204,60 +106,6 @@ export function DeploymentShareButton({
         </label>
       )}
     </div>
-  );
-}
-
-export function PasteShareButton() {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState('');
-  const [error, setError] = useState(false);
-  return (
-    <>
-      <Button type="button" variant="outline" onClick={() => setOpen(true)}>
-        <Link2 /> Open shared link
-      </Button>
-      {open && (
-        <Dialog
-          title="Open shared link"
-          close={() => setOpen(false)}
-          guardChanges={false}
-        >
-          <form
-            className="space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const path = pastedSharePath(value);
-              if (!path) return setError(true);
-              setOpen(false);
-              setError(false);
-              setValue('');
-              go(path);
-            }}
-          >
-            <p className="text-sm text-muted-foreground">
-              Paste a Menagerie model or deployment link to open it here.
-            </p>
-            <Field label="Shared Menagerie link">
-              <Input
-                value={value}
-                aria-invalid={error}
-                required
-                onChange={(event) => {
-                  setValue(event.target.value);
-                  setError(false);
-                }}
-              />
-            </Field>
-            {error && (
-              <p role="alert" className="text-sm">
-                This isn’t a supported Menagerie share link.
-              </p>
-            )}
-            <Button type="submit">Open here</Button>
-          </form>
-        </Dialog>
-      )}
-    </>
   );
 }
 
@@ -286,7 +134,7 @@ function fitSummary(
   host: HostSnapshot,
   bytes?: number,
   projector?: string,
-) {
+): [string, string, showAlternatives?: boolean] {
   const current = host.ts && !host.stale && Date.now() / 1000 - host.ts <= 10;
   const newest =
     preview?.sample_ts &&
@@ -306,6 +154,7 @@ function fitSummary(
       return [
         'Estimated over budget right now',
         'The saved settings exceed available memory after headroom. Free memory or adjust placement or context before loading.',
+        true,
       ];
     if (
       est?.basis === 'observed' &&
@@ -326,6 +175,7 @@ function fitSummary(
     return [
       'Weights exceed one GPU',
       'The files alone exceed the largest GPU’s capacity. CPU offload or a verified multi-GPU configuration may work.',
+      true,
     ];
   if (
     preview &&
@@ -373,12 +223,9 @@ export function SharedDeploymentPage({
         <h1 className="text-lg font-semibold">Invalid deployment link</h1>
         <CardDescription>
           The link is incomplete or uses an unsupported share format. Nothing
-          was changed.
+          was changed. Ask the sender for a new link.
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        <PasteShareButton />
-      </CardContent>
     </Card>
   );
 }
@@ -447,7 +294,7 @@ function ImportDeployment({
       : [],
     host.ts,
   );
-  const [verdict, caveat] =
+  const [verdict, caveat, showAlternatives] =
     artifact && runtime && ready && !resources.data && !resources.error
       ? [
           'Checking this machine…',
@@ -536,6 +383,14 @@ function ImportDeployment({
           <CardContent className="space-y-3 text-sm">
             <p className="font-semibold">{verdict}</p>
             <p>{caveat}</p>
+            {showAlternatives && (
+              <a
+                href="#/models/discover"
+                className="underline underline-offset-4"
+              >
+                Find a different model for this computer
+              </a>
+            )}
             {resources.error && (
               <p role="status">Resource check unavailable: {resources.error}</p>
             )}
@@ -552,7 +407,7 @@ function ImportDeployment({
             Import reuses or downloads the exact pinned model files and matching
             managed engine. It saves the deployment enabled without loading the
             model or replacing an existing setup. You can leave this page once
-            the import is queued. Follow progress in Activity.
+            the import is queued. Follow progress in Events.
           </CardDescription>
         </CardHeader>
         <CardContent>

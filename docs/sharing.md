@@ -1,17 +1,18 @@
 # Share a model or deployment
 
-Use the share button next to a copy action to open your system share sheet if
-your browser supports it. Copy remains available, including on a dashboard
-served over HTTP on your local network. Some receiving apps display Menagerie
-links as plain text instead of making them clickable.
+Menagerie shows a **Share** action when your browser can open the system share
+sheet. Otherwise it shows **Copy**, including when you open a dashboard over
+plain HTTP on your local network. Some messaging apps display Menagerie links
+as plain text instead of making them clickable.
 
 ## Share a model
 
 1. Open a Hugging Face model in **Discover** or in your installed models.
-2. Choose **Copy Hugging Face link** to share the repository in any browser.
-   Choose **Copy Menagerie link** to share a link that opens it in Menagerie.
-3. If a Menagerie link does not open directly, the recipient can paste it into
-   **Deployments → Open shared link** in their own dashboard.
+2. Choose **Share** or **Copy** to send a link that opens in Menagerie. To send a
+   regular browser link instead, open **HuggingFace** from the repository page
+   and share that address.
+3. The recipient opens the link on a device with the Menagerie link handler
+   installed. The handler opens the recipient's configured dashboard.
 
 A Menagerie link does not contain your dashboard address. The native Windows
 installer registers links by default; clear **Open Menagerie links from your
@@ -19,15 +20,17 @@ browser and other apps** to opt out. On Linux, the installer registers links whe
 run from a desktop session. Use `--no-links` to skip registration on this and
 future installs, or run `menagerie register-links` to register manually. An
 existing desktop handler is kept by default. Docker and headless installs do not
-register desktop links. If a chat app does not make the link clickable, use
-**Open shared link** to paste it.
+register desktop links. If your server is headless, register the handler on a
+desktop that can reach it. On Linux, use
+`menagerie register-links --dashboard https://your-dashboard.example`.
 
 ## Share one deployment
 
 For an eligible Hugging Face GGUF model running with native llama.cpp, choose
-**Copy deployment link**. The link contains the model revision and portable
-settings, not the whole runtime pool. Leave **Include hardware summary** off
-unless you want to share it: anyone with the link can read what you include.
+**Share deployment link** or **Copy deployment link**. The link contains the
+model revision and portable settings, not the whole runtime pool. Leave
+**Include hardware summary** off unless you want to share it: anyone with the
+link can read what you include.
 Menagerie leaves out local paths, credentials, network settings, raw flags,
 and custom templates.
 
@@ -40,7 +43,7 @@ If a required file or build can't be verified, it does not save a deployment.
 
 Opening a link alone never installs, downloads, or starts a model. After you
 click **Import deployment**, the server continues even if you close the page.
-Follow progress in **Activity**. If Menagerie restarts mid-import, reopen the
+Follow progress in **Events**. If Menagerie restarts mid-import, reopen the
 link and retry; completed downloads and installs are reused. Importing the
 same settings and name again does not create another deployment.
 

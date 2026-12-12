@@ -1,4 +1,4 @@
-"""Bounded, read-only inventory of files under Menagerie's own storage roots."""
+"""Bounded inventory and cleanup under Menagerie's own storage roots."""
 
 import hashlib
 import hmac
@@ -13,6 +13,17 @@ from pathlib import Path
 
 CATEGORIES = {"models": "models", "engines": "engines", "cache": "cache"}
 MAX_ENTRIES = 50_000
+MAX_PARTIALS = 128
+HF_REPO = re.compile(r"models--[A-Za-z0-9_.-]+")
+# Earlier workers used unique eight-hex suffixes for abandoned attempts.
+# Both forms belong to the lock for the canonical Hub blob, not a new lock.
+HF_PARTIAL = re.compile(r"([0-9a-f]{40}|[0-9a-f]{64})(?:\.[0-9a-f]{8})?\.incomplete")
+
+
+def impact_token(file_token, rows, stopping):
+    return hashlib.sha256(
+        json.dumps([file_token, sorted(rows), sorted(stopping)]).encode()
+    ).hexdigest()
 
 
 def _linked(info):
@@ -22,7 +33,7 @@ def _linked(info):
     )
 
 
-def overview(root, *, limit=MAX_ENTRIES):
+def overview(root, *, limit=MAX_ENTRIES, inventory=None):
     totals = dict.fromkeys((*CATEGORIES, "partial_downloads"), 0)
     counted = set()
     entries = 0
@@ -73,6 +84,8 @@ def overview(root, *, limit=MAX_ENTRIES):
                             else category
                         )
                         totals[target] += info.st_size
+                        if inventory is not None:
+                            inventory.add(target, relative, info.st_size)
         except (OSError, RecursionError):
             incomplete.add(category)
 
@@ -100,6 +113,7 @@ def overview(root, *, limit=MAX_ENTRIES):
             for kind, size in totals.items()
         ],
         "volume": {"total_bytes": total, "free_bytes": free},
+        **({"items": inventory.rows()} if inventory is not None else {}),
         "named_library": (
             "models/library"
             if hasattr(os, "O_NOFOLLOW") and os.symlink in os.supports_dir_fd
@@ -109,26 +123,30 @@ def overview(root, *, limit=MAX_ENTRIES):
 
 
 def partial_cleanup_supported():
-    # Fail closed until the deletion path has equivalent handle-based
-    # protections on Windows.
+    # Other model storage operations still rely on POSIX directory fds.
     return hasattr(os, "O_NOFOLLOW") and os.unlink in os.supports_dir_fd
 
 
-def _partial_candidates(root, now):
+def partial_reclaim_supported():
+    return partial_cleanup_supported() or os.name == "nt"
+
+
+def _partial_candidates(root, *, before=None, only_repo=None):
     hub = root / "models" / "hf"
     if hub.resolve() != hub or not hub.is_dir():
         return []
     candidates = []
     checked = 0
-    # Only ordinary HF blob names; random Xet work files are not ours to infer.
     with os.scandir(hub) as repos:
         for repo in repos:
             checked += 1
             if checked > MAX_ENTRIES:
                 return candidates
-            if not re.fullmatch(r"models--[A-Za-z0-9_.-]+", repo.name):
+            if only_repo is not None and repo.name != only_repo:
                 continue
-            if not repo.is_dir(follow_symlinks=False):
+            if not HF_REPO.fullmatch(repo.name) or not repo.is_dir(
+                follow_symlinks=False
+            ):
                 continue
             blobs = hub / repo.name / "blobs"
             if blobs.resolve() != blobs or not blobs.is_dir():
@@ -136,20 +154,20 @@ def _partial_candidates(root, now):
             with os.scandir(blobs) as files:
                 for file in files:
                     checked += 1
-                    if checked > MAX_ENTRIES or len(candidates) >= 128:
+                    if checked > MAX_ENTRIES or len(candidates) >= MAX_PARTIALS:
                         return candidates
-                    if not re.fullmatch(
-                        r"(?:[0-9a-f]{40}|[0-9a-f]{64})\.incomplete", file.name
-                    ):
+                    if not HF_PARTIAL.fullmatch(file.name):
                         continue
                     try:
-                        info = file.stat(follow_symlinks=False)
+                        # Windows DirEntry stat may omit file identity and
+                        # link count; compare a real lstat before deleting.
+                        info = os.lstat(file.path)
                     except FileNotFoundError:
                         continue
                     if (
                         stat.S_ISREG(info.st_mode)
                         and info.st_nlink == 1
-                        and info.st_mtime < now - 86400
+                        and (before is None or info.st_mtime < before)
                     ):
                         candidates.append((repo.name, file.name, _identity(info)))
     return candidates
@@ -197,8 +215,12 @@ def references(store):
 
 def partial_plan(root, blocked=()):
 
-    supported = partial_cleanup_supported()
-    candidates = sorted(_partial_candidates(root, time.time())) if supported else []
+    supported = partial_reclaim_supported()
+    candidates = (
+        sorted(_partial_candidates(root, before=time.time() - 86400))
+        if supported
+        else []
+    )
     candidates = [
         entry
         for entry in candidates
@@ -213,27 +235,28 @@ def partial_plan(root, blocked=()):
     }, candidates
 
 
-def lock_blob(stack, root, repo, name, prior):
+def open_storage_dir(stack, root, parts):
+    """Open an instance-owned directory without following component symlinks."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(root, flags)
+    stack.callback(os.close, descriptor)
+    device = os.fstat(descriptor).st_dev
+    for part in parts:
+        descriptor = os.open(part, flags, dir_fd=descriptor)
+        stack.callback(os.close, descriptor)
+        if os.fstat(descriptor).st_dev != device:
+            raise OSError("Storage crosses a filesystem boundary")
+    return descriptor, device
+
+
+def lock_blob(stack, root, repo, name, prior, *, link_target=None, lock_key=None):
     """Return a managed blobs directory handle while holding the Hub file lock."""
     import fcntl
 
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-
-    def open_chain(parts):
-        descriptor = os.open(root, flags)
-        stack.callback(os.close, descriptor)
-        device = os.fstat(descriptor).st_dev
-        for part in parts:
-            descriptor = os.open(part, flags, dir_fd=descriptor)
-            stack.callback(os.close, descriptor)
-            if os.fstat(descriptor).st_dev != device:
-                raise OSError("Storage crosses a filesystem boundary")
-        return descriptor, device
-
     folders = ("models", "hf")
-    blobs, device = open_chain((*folders, repo, "blobs"))
-    locks, _ = open_chain((*folders, ".locks", repo))
-    lock_name = name.removesuffix(".incomplete") + ".lock"
+    blobs, device = open_storage_dir(stack, root, (*folders, repo, "blobs"))
+    locks, _ = open_storage_dir(stack, root, (*folders, ".locks", repo))
+    lock_name = (lock_key or name.removesuffix(".incomplete")) + ".lock"
     lock = os.open(
         lock_name,
         os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
@@ -250,29 +273,69 @@ def lock_blob(stack, root, repo, name, prior):
         raise OSError("Hub lock changed")
     info = os.stat(name, dir_fd=blobs, follow_symlinks=False)
     if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_dev != device
+        info.st_dev != device
         or info.st_nlink != 1
         or _identity(info) != prior
+        or (
+            not stat.S_ISREG(info.st_mode)
+            if link_target is None
+            else not stat.S_ISLNK(info.st_mode)
+            or os.readlink(name, dir_fd=blobs) != link_target
+        )
     ):
         raise OSError("Managed file changed")
     return blobs
 
 
 def clear_partials(root, expected, blocked=()):
-    if not partial_cleanup_supported():
+    if not partial_reclaim_supported():
         raise ValueError("Partial download cleanup is unavailable on this host")
     plan, candidates = partial_plan(root, blocked)
     if not hmac.compare_digest(plan["token"], expected):
         raise ValueError("Storage changed. Review the files again before clearing.")
+    return _clear_candidates(root, candidates)
+
+
+def reclaim_partials(store, *, repo=None):
+    """Drop interrupted work, but never active, completed or referenced files."""
+    if not partial_reclaim_supported():
+        return None
+    only_repo = "models--" + repo.replace("/", "--") if repo is not None else None
+    if only_repo is not None and not HF_REPO.fullmatch(only_repo):
+        return None
+    try:
+        pending = _partial_candidates(store.root, only_repo=only_repo)
+        if not pending:
+            return None
+        blocked = references(store)
+        candidates = [
+            entry
+            for entry in pending
+            if store.root / "models" / "hf" / entry[0] / "blobs" / entry[1]
+            not in blocked
+        ]
+        return _clear_candidates(store.root, candidates)
+    except (OSError, RuntimeError, ValueError):
+        # Don't prevent startup or mask the original transfer error if disks
+        # are unavailable. A later startup can retry.
+        return None
+
+
+def _clear_candidates(root, candidates):
     removed = size = 0
     for repo, name, prior in candidates:
         try:
-            with ExitStack() as stack:
-                blobs = lock_blob(stack, root, repo, name, prior)
-                os.unlink(name, dir_fd=blobs)
-                removed += 1
-                size += prior[2]
+            lock_key = HF_PARTIAL.fullmatch(name).group(1)
+            if os.name == "nt":
+                from .windows_partial_storage import unlink_partial
+
+                unlink_partial(root, repo, name, lock_key, prior, _identity)
+            else:
+                with ExitStack() as stack:
+                    blobs = lock_blob(stack, root, repo, name, prior, lock_key=lock_key)
+                    os.unlink(name, dir_fd=blobs)
+            removed += 1
+            size += prior[2]
         except OSError:
             continue
     return {"removed": removed, "bytes": size, "skipped": len(candidates) - removed}

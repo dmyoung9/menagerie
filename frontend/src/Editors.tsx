@@ -530,6 +530,7 @@ export function ConfigurationFields({
         {installing && (
           <EngineCatalog
             runtimes={data.runtimes || []}
+            jobs={data.jobs}
             recommended={engineHint.source ?? engineHint.engine ?? undefined}
           />
         )}
@@ -1803,16 +1804,14 @@ export function Editor(props: EditorProps) {
           </Alert>
         )}
         <div className="dialog-actions configuration-save-bar">
-          {deployment && (
+          {deployment && (!props.applicationOwnsActions || changed) && (
             <>
               <span className="muted" role="status">
                 {issues
                   ? `${issues} issue${issues === 1 ? '' : 's'} · check highlighted fields`
                   : changed
                     ? 'Unsaved changes'
-                    : props.applicationOwnsActions
-                      ? 'Proposed configuration'
-                      : 'All changes saved'}
+                    : 'All changes saved'}
               </span>
               <Button
                 variant="outline"

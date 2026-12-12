@@ -419,7 +419,7 @@ test('discard resets typed controls, invalid raw edits and the navigation guard'
   await expect(
     page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }),
   ).toBeEnabled();
-  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
 });
 

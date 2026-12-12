@@ -1,0 +1,128 @@
+/* Intentional plain-text default for logs: no per-line DOM unless requested. */
+.shared-code-block {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+
+.shared-code-header {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.15rem 0.45rem 0.15rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--card);
+}
+
+.shared-code-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.shared-code-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+@media (pointer: coarse) {
+  .shared-code-actions > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+.shared-code-block .shared-code-content {
+  background: transparent;
+  padding: 0.8rem;
+  margin: 0;
+  max-height: 440px;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  border: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+  line-height: 1.55;
+  tab-size: 2;
+}
+
+.shared-code-content:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.shared-code-content[data-wrap='true'] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.shared-code-block .shared-code-content > code {
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.shared-code-line {
+  display: block;
+  position: relative;
+  min-height: 1lh;
+  padding-inline-start: 3.25em;
+}
+
+.shared-code-line::before {
+  content: attr(data-line);
+  position: absolute;
+  inset-inline-start: 0;
+  width: 2.5em;
+  text-align: end;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+.shared-code-block .shared-code-copy-error {
+  padding: 0.5rem 0.75rem;
+  margin: 0;
+  font-size: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.shared-code-content :is(.hljs-string, .hljs-addition) {
+  color: color-mix(in oklch, var(--foreground) 48%, var(--primary));
+}
+.shared-code-content
+  :is(.hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-type, .hljs-meta) {
+  color: color-mix(in oklch, var(--foreground) 78%, var(--destructive));
+  font-weight: 600;
+}
+.shared-code-content
+  :is(
+    .hljs-attr,
+    .hljs-attribute,
+    .hljs-title,
+    .hljs-name,
+    .hljs-number,
+    .hljs-variable
+  ) {
+  color: color-mix(in oklch, var(--foreground) 66%, var(--chart-3));
+}
+.shared-code-content :is(.hljs-comment, .hljs-quote) {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+.shared-code-content .hljs-deletion {
+  color: color-mix(in oklch, var(--foreground) 70%, var(--destructive));
+}

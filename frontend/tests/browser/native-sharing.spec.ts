@@ -27,7 +27,7 @@ test('shares complete model links on a narrow screen and cancel leaves the clipb
       share: {
         value: async (data: ShareData) => {
           shares.push(data);
-          if (data.text) throw new DOMException('Canceled', 'AbortError');
+          throw new DOMException('Canceled', 'AbortError');
         },
       },
     });
@@ -38,24 +38,23 @@ test('shares complete model links on a narrow screen and cancel leaves the clipb
   });
   await page.goto('/#/models/installed/model');
   await page.evaluate(() => navigator.clipboard.writeText('unchanged'));
-  await page.getByRole('button', { name: 'Share Hugging Face link' }).click();
-  await page.getByRole('button', { name: 'Share Menagerie link' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Copy', exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
   expect(
     await page.evaluate(() => Reflect.get(window, 'recordedShares')),
-  ).toEqual([
-    { url: 'https://huggingface.co/' + repo },
-    { text: portableModel },
-  ]);
+  ).toEqual([{ text: portableModel }]);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     'unchanged',
   );
   await expect(
-    page.getByText('Sharing isn’t available here.', { exact: false }),
-  ).toHaveCount(0);
+    page.getByRole('button', { name: 'Share', exact: true }),
+  ).toBeVisible();
   await expect(page).toHaveURL(/models\/installed\/model/);
 });
 
-test('shares the same deployment payload that Copy provides', async ({
+test('offers a single deployment action and copies the same payload if sharing fails', async ({
   page,
   fixture,
   context,
@@ -65,8 +64,10 @@ test('shares the same deployment payload that Copy provides', async ({
     Object.defineProperties(navigator, {
       canShare: { value: () => true },
       share: {
-        value: async (data: ShareData) =>
-          Reflect.set(window, 'recordedShare', data),
+        value: async (data: ShareData) => {
+          Reflect.set(window, 'recordedShare', data);
+          throw new DOMException('Sharing blocked', 'NotAllowedError');
+        },
       },
     });
   });
@@ -81,26 +82,36 @@ test('shares the same deployment payload that Copy provides', async ({
   });
   fixture.registry.runtimes[0].trust = true;
   await page.goto('/#/deployments/idle');
-  await page.getByRole('button', { name: 'Share deployment link' }).click();
-  const shared = await page.evaluate(() =>
-    Reflect.get(window, 'recordedShare'),
-  );
-  await page.getByRole('button', { name: 'Copy deployment link' }).click();
+  const share = page.getByRole('button', { name: 'Share deployment link' });
+  const copy = page.getByRole('button', { name: 'Copy deployment link' });
+  await expect(share).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  await share.click();
+  await expect(copy).toBeVisible();
+  await expect(share).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .not.toBe('');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(shared).toEqual({ text: copied });
+  expect(
+    await page.evaluate(() => Reflect.get(window, 'recordedShare')),
+  ).toEqual({ text: copied });
   expect(decodeShare(copied.split('deployment=')[1])?.sender).toBeUndefined();
 });
 
-test('keeps Copy available without web share and handles a blocked clipboard', async ({
+test('offers Copy when native share cannot handle the link and allows manual copying', async ({
   page,
   fixture,
 }) => {
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'share', { value: undefined });
-    Object.defineProperty(navigator, 'clipboard', {
-      value: {
-        writeText: async () => {
-          throw new DOMException('Denied', 'NotAllowedError');
+    Object.defineProperties(navigator, {
+      canShare: { value: () => false },
+      share: { value: async () => Reflect.set(window, 'shareCalled', true) },
+      clipboard: {
+        value: {
+          writeText: async () => {
+            throw new DOMException('Denied', 'NotAllowedError');
+          },
         },
       },
     });
@@ -111,10 +122,13 @@ test('keeps Copy available without web share and handles a blocked clipboard', a
   });
   await page.goto('/#/models/installed/model');
   await expect(
-    page.getByRole('button', { name: 'Share Menagerie link' }),
+    page.getByRole('button', { name: 'Share', exact: true }),
   ).toHaveCount(0);
-  await page.getByRole('button', { name: 'Copy Menagerie link' }).click();
+  await page.getByRole('button', { name: 'Copy', exact: true }).click();
   await expect(
-    page.getByRole('textbox', { name: 'Select and copy link' }),
+    page.getByRole('textbox', { name: 'Select and copy Menagerie link' }),
   ).toHaveValue(portableModel);
+  expect(
+    await page.evaluate(() => Reflect.get(window, 'shareCalled')),
+  ).toBeUndefined();
 });

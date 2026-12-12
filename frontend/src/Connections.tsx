@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Code2, Plug } from 'lucide-react';
+import { CodeBlock } from '@/components/ui/code-block';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -105,10 +106,14 @@ export function Connections({
                 <summary className="cursor-pointer font-medium">
                   Example request
                 </summary>
-                <div className="code-block mt-2">
-                  <CopyButton value={request} label="Copy example request" />
-                  <pre>{request}</pre>
-                </div>
+                <CodeBlock
+                  className="mt-2"
+                  title="Shell"
+                  language="bash"
+                  text={request}
+                  copyLabel="Copy example request"
+                  defaultWrap
+                />
               </details>
             )}
           </CardContent>
@@ -160,13 +165,14 @@ function OpenCodeIntegration({ endpoint }: { endpoint: string }) {
           <li>
             On the machine running the OpenCode server, install the plugin:
             {pluginCommand && (
-              <div className="code-block mt-2">
-                <CopyButton
-                  value={pluginCommand}
-                  label="Copy plugin install command"
-                />
-                <pre>{pluginCommand}</pre>
-              </div>
+              <CodeBlock
+                className="mt-2"
+                title="Shell"
+                language="bash"
+                text={pluginCommand}
+                copyLabel="Copy plugin install command"
+                defaultWrap
+              />
             )}
             <p className="mt-1 text-muted-foreground">
               Using a source checkout? Run <code>.venv/bin/menagerie</code>{' '}

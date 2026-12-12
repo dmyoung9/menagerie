@@ -18,6 +18,8 @@ import {
   SidebarProvider,
   Sidebar,
   SidebarHeader,
+  SidebarGroup,
+  SidebarGroupLabel,
   SidebarContent,
   SidebarFooter,
   SidebarMenu,
@@ -36,27 +38,34 @@ import {
   ArrowUpRight,
   CpuAi,
   CircuitBoard,
+  Cog,
   Server,
   Plug,
   Plus,
   RefreshCw,
   Settings,
+  X,
 } from 'lucide-react';
 import { ModelCatalog } from './ModelCatalog';
 import { ModelHome } from './ModelHome';
 import { OverviewLive } from './OverviewLive';
 import { useCatalogSearch } from './hooks/use-catalog-search';
-import { PasteShareButton, SharedDeploymentPage } from './Sharing';
+import { SharedDeploymentPage } from './Sharing';
 import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
 import { array } from './decode';
+import { EnginesPage } from './EnginesPage';
 import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
 import { Downloads } from '@/components/downloads';
 import { OperationProgress } from '@/components/operation-progress';
-import { pendingFirstDownload } from '@/lib/model-downloads';
+import { DownloadStop } from '@/components/download-stop';
+import {
+  partiallyDownloaded,
+  pendingFirstDownload,
+} from '@/lib/model-downloads';
 import { ProcessResources } from '@/components/process-resources';
 import { TelemetrySeries } from '@/components/charts/telemetry-series';
 import { Editor } from './Editors';
@@ -74,12 +83,12 @@ import {
 } from './ServingDeployments';
 import {
   ActivityFeed,
-  ActivityPage,
+  EventsPage,
   DeploymentDetail,
   ModelLibrary,
   SettingsPage,
 } from './Views';
-import { go, canNavigate } from './navigation';
+import { go, canNavigate, eventsPath } from './navigation';
 import { api, Dialog, Empty, Field, Json, message, number, Tabs } from './ui';
 import brandLogo from './assets/logo-mono.png';
 import type {
@@ -97,15 +106,27 @@ import type {
   ServingDeployment,
 } from './types';
 
-const navigation = [
-  { id: 'overview', label: 'Overview', icon: Activity },
-  { id: 'models', label: 'Models', icon: CpuAi },
-  { id: 'deployments', label: 'Deployments', icon: Server },
-  { id: 'connections', label: 'Connections', icon: Plug },
-  { id: 'activity', label: 'Activity', icon: RefreshCw },
-  { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
-  { id: 'settings', label: 'Settings', icon: Settings },
+const navigationGroups = [
+  { links: [{ id: 'overview', label: 'Overview', icon: Activity }] },
+  {
+    label: 'Run',
+    links: [
+      { id: 'models', label: 'Models', icon: CpuAi },
+      { id: 'engines', label: 'Engines', icon: Cog },
+      { id: 'deployments', label: 'Deployments', icon: Server },
+      { id: 'connections', label: 'Connections', icon: Plug },
+    ],
+  },
+  {
+    label: 'Operate',
+    links: [
+      { id: 'events', label: 'Events', icon: RefreshCw },
+      { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
+      { id: 'settings', label: 'Settings', icon: Settings },
+    ],
+  },
 ];
+const navigation = navigationGroups.flatMap((group) => group.links);
 function MainNavigation({
   page,
   busyCount,
@@ -115,29 +136,34 @@ function MainNavigation({
 }) {
   const { setOpenMobile } = useSidebar();
   return (
-    <nav aria-label="Main navigation" className="px-2">
-      <SidebarMenu>
-        {navigation.map((n) => (
-          <SidebarMenuItem key={n.id}>
-            <SidebarMenuButton
-              isActive={page === n.id}
-              onClick={() => setOpenMobile(false)}
-              render={
-                <a
-                  href={'#/' + n.id}
-                  aria-current={page === n.id ? 'page' : undefined}
-                />
-              }
-            >
-              <n.icon />
-              <span>{n.label}</span>
-            </SidebarMenuButton>
-            {n.id === 'activity' && busyCount > 0 && (
-              <SidebarMenuBadge>{busyCount}</SidebarMenuBadge>
-            )}
-          </SidebarMenuItem>
-        ))}
-      </SidebarMenu>
+    <nav aria-label="Main navigation">
+      {navigationGroups.map(({ label, links }) => (
+        <SidebarGroup key={label || 'overview'}>
+          {label && <SidebarGroupLabel>{label}</SidebarGroupLabel>}
+          <SidebarMenu aria-label={label}>
+            {links.map((n) => (
+              <SidebarMenuItem key={n.id}>
+                <SidebarMenuButton
+                  isActive={page === n.id}
+                  onClick={() => setOpenMobile(false)}
+                  render={
+                    <a
+                      href={'#/' + n.id}
+                      aria-current={page === n.id ? 'page' : undefined}
+                    />
+                  }
+                >
+                  <n.icon />
+                  <span>{n.label}</span>
+                </SidebarMenuButton>
+                {n.id === 'events' && busyCount > 0 && (
+                  <SidebarMenuBadge>{busyCount}</SidebarMenuBadge>
+                )}
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </SidebarGroup>
+      ))}
     </nav>
   );
 }
@@ -146,6 +172,30 @@ const titleCase = (s: string) =>
 function useRoute() {
   const readRoute = () => {
     const parts = window.location.hash.slice(2).split('?')[0].split('/');
+    // Old engine-management links still open engine management.
+    if (parts[0] === 'settings' && parts[1] === 'engines') {
+      window.history.replaceState(
+        null,
+        '',
+        window.location.hash.replace(/^#\/settings\/engines/, '#/engines'),
+      );
+      return ['engines'];
+    }
+    // Both old deployment timelines now land on the same Events tab.
+    if (
+      parts[0] === 'deployments' &&
+      ['activity', 'requests'].includes(parts[2])
+    ) {
+      parts[2] = 'events';
+      window.history.replaceState(
+        null,
+        '',
+        window.location.hash.replace(
+          /^(#\/deployments\/[^/?]+)\/(?:activity|requests)(?=$|\?)/,
+          '$1/events',
+        ),
+      );
+    }
     // The retired Advanced tab now lives inside Configuration cards.
     if (parts[0] === 'deployments' && parts[2] === 'advanced') {
       parts[2] = 'configuration';
@@ -236,6 +286,7 @@ const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING', 'STOPPING'];
 const completedJobSlices = (job: Job): SliceKey[] => {
   if (job.operation === 'shared_deployment_import')
     return ['status', 'runtimes', 'models'];
+  if (job.engine_recipe_id) return ['runtimes'];
   if (
     job.operation === 'download' ||
     job.operation === 'local-model' ||
@@ -273,12 +324,21 @@ function initSlice<T>(data: T): Slice<T> {
   return { data, error: null, updatedAt: null };
 }
 
+function notifyDownload(job: Job) {
+  const description = job.error?.slice(0, 280) || job.repo;
+  const options = { id: 'download-' + job.id, description };
+  if (partiallyDownloaded(job)) toast.error('Partial download', options);
+  else if (job.state === 'FAILED') toast.error('Download failed', options);
+  else if (job.state === 'CANCELLED') toast('Download cancelled', options);
+  else toast.success('Download complete', options);
+}
+
 export default function App() {
   const catalog = useCatalogSearch();
   const { confirm: confirmApply, confirmation: applyConfirmation } =
     useConfirmation();
   const { route, hashQuery } = useRoute(),
-    page = route[0] || 'overview';
+    page = route[0] === 'activity' ? 'events' : route[0] || 'overview';
   const [slices, setSlices] = useState<Slices>({
       status: initSlice<AppStatus | null>(null),
       models: initSlice<Artifact[]>([]),
@@ -293,6 +353,7 @@ export default function App() {
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
+  const [dismissedJobs, setDismissedJobs] = useState<string[]>([]);
   // Per-slice sequence counters guard against stale responses: a refresh that
   // starts after one in-flight discards the older one's result.
   const seq = useRef<Record<SliceKey, number>>({
@@ -399,9 +460,7 @@ export default function App() {
       due('status', 1800);
       due(
         'jobs',
-        busyJobCount.current || currentPage.current === 'activity'
-          ? 1800
-          : 9000,
+        busyJobCount.current || currentPage.current === 'events' ? 1800 : 9000,
       );
       due('models', 29000);
       due('runtimes', 29000);
@@ -411,8 +470,7 @@ export default function App() {
       void fetchSlice('status', false);
       void fetchSlice('jobs', false);
       if (currentPage.current === 'models') void fetchSlice('models', false);
-      if (currentPage.current === 'settings')
-        void fetchSlice('runtimes', false);
+      if (currentPage.current === 'engines') void fetchSlice('runtimes', false);
     };
     void fetchSlice('status', false);
     const warm = window.setTimeout(poll, 400);
@@ -506,9 +564,15 @@ export default function App() {
   useEffect(() => {
     if (page === 'models')
       void fetchSlice(route[1] === 'downloads' ? 'jobs' : 'models', false);
-    if (page === 'settings' && (!route[1] || route[1] === 'engines'))
+    if (page === 'engines') {
       void fetchSlice('runtimes', false);
-    if (page === 'activity') void fetchSlice('jobs', false);
+      void fetchSlice('jobs', false);
+    }
+    if (page === 'events') void fetchSlice('jobs', false);
+    if (page === 'deployments' && route[2] === 'events') {
+      void fetchSlice('models', false);
+      void fetchSlice('jobs', false);
+    }
     if (page === 'deployments' && route[2] === 'configuration') {
       void fetchSlice('models', false);
       void fetchSlice('runtimes', false);
@@ -637,8 +701,15 @@ export default function App() {
         ? ['status', 'models', 'runtimes']
         : ['status'],
     connections: ['status'],
-    activity: route[1] === 'requests' ? [] : ['jobs'],
-    settings: route[1] && route[1] !== 'engines' ? ['status'] : ['runtimes'],
+    events:
+      route[1] === 'requests' ||
+      hashQuery.type === 'request' ||
+      hashQuery.request ||
+      hashQuery.origin
+        ? []
+        : ['jobs'],
+    settings: ['status'],
+    engines: ['runtimes'],
   };
   const pageName =
     page === 'share'
@@ -861,9 +932,11 @@ export default function App() {
       'connections' +
         (modelAlias ? '?model=' + encodeURIComponent(modelAlias) : ''),
     );
-  const activityTab = route[1] === 'requests' ? 'Requests' : 'Events';
+  const eventsType =
+    route[0] === 'activity' && route[1] === 'requests'
+      ? 'request'
+      : hashQuery.type;
   const settingsTab = [
-    'engines',
     'host',
     'storage',
     'history',
@@ -871,24 +944,49 @@ export default function App() {
     'updates',
   ].includes(route[1])
     ? titleCase(route[1])
-    : 'Engines';
+    : 'Host';
   const busyJobs = jobs.filter((j) => BUSY_STATES.includes(j.state));
+  const toastJobs = busyJobs.filter((job) => !dismissedJobs.includes(job.id));
   useEffect(() => {
-    if (page === 'activity' && ['operations', 'launches'].includes(route[1]))
-      go('activity/events');
-    if (page === 'activity' && route[1] === 'sessions')
+    if (route[0] === 'activity' && route[1] === 'sessions')
       go('settings/history/runs');
     if (page === 'deployments' && route[2] === 'policy')
       go(`deployments/${route[1]}/configuration`);
   }, [page, route]);
 
   const finishedJobs = useRef<Record<string, string>>({});
+  const seenDownloadJobs = useRef<Set<string> | null>(null);
+  const acceptedDownloads = useRef(new Set<string>());
+  const announcedDownloads = useRef(new Set<string>());
+  function onDownloadAccepted(job: Job) {
+    if (announcedDownloads.current.has(job.id)) return;
+    if (['FAILED', 'SUCCEEDED', 'CANCELLED'].includes(job.state)) {
+      notifyDownload(job);
+      announcedDownloads.current.add(job.id);
+    } else acceptedDownloads.current.add(job.id);
+  }
   useEffect(() => {
     const current: Record<string, string> = {};
     const affected: SliceKey[] = [];
+    const seen = seenDownloadJobs.current;
+    if (!seen && slices.jobs.updatedAt !== null)
+      seenDownloadJobs.current = new Set(jobs.map((job) => job.id));
     for (const job of jobs) {
       current[job.id] = job.state;
       const prev = finishedJobs.current[job.id];
+      if (
+        !announcedDownloads.current.has(job.id) &&
+        (job.operation === 'download' || job.operation === 'download_files') &&
+        ['FAILED', 'SUCCEEDED', 'CANCELLED'].includes(job.state) &&
+        (acceptedDownloads.current.has(job.id) ||
+          (seen && !seen.has(job.id)) ||
+          (prev !== undefined && BUSY_STATES.includes(prev)))
+      ) {
+        notifyDownload(job);
+        announcedDownloads.current.add(job.id);
+        acceptedDownloads.current.delete(job.id);
+      }
+      seen?.add(job.id);
       if (
         prev !== undefined &&
         BUSY_STATES.includes(prev) &&
@@ -905,7 +1003,7 @@ export default function App() {
     const unique = [...new Set(affected)];
     if (unique.length) void refreshSlices(unique);
     finishedJobs.current = current;
-  }, [jobs, refreshSlices]);
+  }, [jobs, refreshSlices, slices.jobs.updatedAt]);
   const partialOffloadSupported =
     data.runtimes.some(
       (runtime) =>
@@ -998,7 +1096,7 @@ export default function App() {
                     target: 'model',
                   });
                   close();
-                  go('settings/engines');
+                  go('engines');
                 }}
                 created={(row) => {
                   setSuspendedWizard(null);
@@ -1033,7 +1131,6 @@ export default function App() {
                           >
                             Compare models
                           </a>
-                          <PasteShareButton />
                           <Button
                             variant="default"
                             type="button"
@@ -1108,7 +1205,7 @@ export default function App() {
                         go(
                           row.state === 'SUCCEEDED' && row.deployment_id
                             ? 'deployments/' + row.deployment_id
-                            : 'activity/events',
+                            : eventsPath(),
                         );
                       }}
                     />
@@ -1143,20 +1240,18 @@ export default function App() {
                       <div className="mt-6">
                         <div className="section-heading">
                           <h2>Activity</h2>
-                          <a href="#/activity">
+                          <a href={'#/' + eventsPath()}>
                             View all <ArrowUpRight size={14} />
                           </a>
                         </div>
-                        <Card className="mb-5 min-w-0 gap-0 p-0">
-                          <CardContent className="p-0">
-                            <ActivityFeed
-                              events={events}
-                              jobs={jobs}
-                              limit={4}
-                              deployments={deployments}
-                            />
-                          </CardContent>
-                        </Card>
+                        <ActivityFeed
+                          events={events}
+                          jobs={jobs}
+                          limit={4}
+                          deployments={deployments}
+                          includeRequests
+                          refresh={() => void refreshSlices(['jobs'])}
+                        />
                       </div>
                     </>
                   )}
@@ -1258,7 +1353,7 @@ export default function App() {
                         )
                         .map(({ id, name }) => ({ id, name }))}
                       onJobFinished={onRepoJobFinished}
-                      refreshJobs={() => void refreshSlices(['jobs'])}
+                      onDownloadAccepted={onDownloadAccepted}
                     />
                   )}
                   {page === 'models' && route[1] !== 'repo' && (
@@ -1313,6 +1408,7 @@ export default function App() {
                         <ModelCatalog
                           host={host}
                           settings={status?.settings}
+                          partialOffloadSupported={partialOffloadSupported}
                           api={api}
                           catalog={catalog}
                           queued={() => {
@@ -1340,9 +1436,8 @@ export default function App() {
                             tab={
                               [
                                 'configuration',
-                                'requests',
                                 'policy',
-                                'activity',
+                                'events',
                                 'logs',
                               ].includes(route[2])
                                 ? titleCase(route[2])
@@ -1353,6 +1448,9 @@ export default function App() {
                             metricsDelayed={Boolean(slices.status.error)}
                             actions={actions}
                             events={events}
+                            focusedRequest={hashQuery.request}
+                            eventFilterType={hashQuery.type}
+                            eventFilterOutcome={hashQuery.outcome}
                             saved={() =>
                               void refreshSlices(
                                 affectedSlices('deployment_set'),
@@ -1364,12 +1462,9 @@ export default function App() {
                             key={selected.id}
                             d={selected}
                             tab={
-                              [
-                                'configuration',
-                                'requests',
-                                'activity',
-                                'logs',
-                              ].includes(route[2])
+                              ['configuration', 'events', 'logs'].includes(
+                                route[2],
+                              )
                                 ? titleCase(route[2])
                                 : 'Overview'
                             }
@@ -1379,6 +1474,9 @@ export default function App() {
                             actions={actions}
                             connect={connect}
                             events={events}
+                            focusedRequest={hashQuery.request}
+                            eventFilterType={hashQuery.type}
+                            eventFilterOutcome={hashQuery.outcome}
                             saved={() =>
                               void refreshSlices(affectedSlices('deployments'))
                             }
@@ -1514,33 +1612,35 @@ export default function App() {
                       modelAlias={hashQuery.model}
                     />
                   )}
-                  {page === 'activity' && (
-                    <ActivityPage
-                      tab={activityTab}
+                  {page === 'events' && (
+                    <EventsPage
+                      filterType={eventsType}
+                      filterOutcome={hashQuery.outcome}
+                      request={hashQuery.request}
+                      event={hashQuery.event}
+                      origin={hashQuery.origin}
                       jobs={jobs}
                       events={events}
                       deployments={deployments}
                       refreshJobs={() => void refreshSlices(['jobs'])}
                     />
                   )}
-                  {page === 'settings' && (
-                    <SettingsPage
-                      engineQueued={(recipeId) =>
+                  {page === 'engines' && (
+                    <EnginesPage
+                      data={data}
+                      edit={actions.edit}
+                      inspect={actions.inspect}
+                      refresh={() => void refreshSlices(['runtimes'])}
+                      engineQueued={(recipeId, receipt) => {
+                        // A fast install can finish before the first job poll.
+                        // Remember the admitted state so completion refreshes
+                        // the engine inventory and resumes the suspended wizard.
+                        finishedJobs.current[receipt.id] = receipt.state;
                         setEngineDetour((current) =>
                           current ? { ...current, recipeId } : null,
-                        )
-                      }
-                      tab={settingsTab}
-                      data={data}
-                      status={status}
-                      refreshUpdateStatus={refreshUpdateStatus}
-                      actions={actions}
-                      savePolicy={async (value) => {
-                        await api('/api/settings', value);
-                        await refresh();
+                        );
+                        void refreshSlices(['jobs']);
                       }}
-                      purge={() => open({ type: 'purge', days: 7 })}
-                      backup={() => open({ type: 'backup' })}
                       install={() => open({ type: 'source' })}
                       pull={() =>
                         open({
@@ -1557,28 +1657,40 @@ export default function App() {
                       }
                     />
                   )}
+                  {page === 'settings' && (
+                    <SettingsPage
+                      tab={settingsTab}
+                      status={status}
+                      refreshUpdateStatus={refreshUpdateStatus}
+                      savePolicy={async (value) => {
+                        await api('/api/settings', value);
+                        await refresh();
+                      }}
+                      purge={() => open({ type: 'purge', days: 7 })}
+                      backup={() => open({ type: 'backup' })}
+                    />
+                  )}
                 </>
               )}
             </>
           )}
-          {busyJobs.length > 0 &&
-            !(page === 'activity' && activityTab === 'Events') && (
-              <div
-                className="operation-notifications"
-                aria-label="Operations running"
-              >
-                {busyJobs.slice(0, 3).map((job) => (
-                  <a
-                    key={job.id}
-                    className="operation-indicator"
-                    href={
-                      job.operation === 'download' ||
-                      job.operation === 'download_files'
-                        ? '#/models/downloads'
-                        : '#/activity/events'
-                    }
-                  >
-                    <div className="flex min-w-0 items-center justify-between gap-2">
+          {toastJobs.length > 0 && page !== 'events' && (
+            <div
+              className="operation-notifications"
+              aria-label="Operations running"
+            >
+              {toastJobs.slice(0, 3).map((job) => (
+                <div key={job.id} className="operation-indicator">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <a
+                      className="flex min-w-0 items-center gap-2"
+                      href={
+                        job.operation === 'download' ||
+                        job.operation === 'download_files'
+                          ? '#/' + eventsPath({ type: 'download' })
+                          : '#/' + eventsPath()
+                      }
+                    >
                       <strong className="min-w-0 truncate" title={job.name}>
                         {job.name}
                       </strong>
@@ -1587,17 +1699,37 @@ export default function App() {
                         className="shrink-0"
                         aria-hidden
                       />
+                    </a>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Dismiss progress notification for ${job.name}`}
+                      onClick={() =>
+                        setDismissedJobs((ids) => [...ids.slice(-99), job.id])
+                      }
+                    >
+                      <X aria-hidden />
+                    </Button>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <OperationProgress job={job} compact />
                     </div>
-                    <OperationProgress job={job} compact />
-                  </a>
-                ))}
-                {busyJobs.length > 3 && (
-                  <a href="#/activity/events" className="operation-indicator">
-                    {busyJobs.length - 3} more in Activity
-                  </a>
-                )}
-              </div>
-            )}
+                    <DownloadStop
+                      job={job}
+                      refresh={() => void refreshSlices(['jobs'])}
+                    />
+                  </div>
+                </div>
+              ))}
+              {toastJobs.length > 3 && (
+                <a href={'#/' + eventsPath()} className="operation-indicator">
+                  {toastJobs.length - 3} more in Events
+                </a>
+              )}
+            </div>
+          )}
         </div>
       </SidebarInset>
       {modal?.type === 'launch' && (
@@ -1636,7 +1768,7 @@ export default function App() {
               returnTo: window.location.hash.slice(2) || 'deployments',
             });
             close();
-            go('settings/engines');
+            go('engines');
           }}
           close={() => {
             if (suspendedWizard) {

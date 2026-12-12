@@ -6,10 +6,9 @@ import {
 import { ArrowUpRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useEffect, useEffectEvent, useState } from 'react';
-import { ModelCard } from './ModelCard';
+import { DiscoverResult } from './DiscoverResult';
 import { VariantDialog } from './VariantDialog';
 import { DiscoverGuide, type StarterChoice } from './DiscoverGuide';
-import { parameterSize } from './variants';
 import './catalog.css';
 
 import type {
@@ -22,9 +21,16 @@ import type { api as request } from './ui';
 import type { HostSnapshot, HostSettings } from './types';
 import { array } from './decode';
 import { catalogModel } from './contracts';
-import { go, repoPath } from '@/navigation';
 const HF_MODEL_URL =
   /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/i;
+const HF_MODEL_ID =
+  /^[A-Za-z0-9_][A-Za-z0-9_.-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+function exactModelRepo(query: string) {
+  return (
+    query.match(HF_MODEL_URL)?.[1] ??
+    (HF_MODEL_ID.test(query) ? query : undefined)
+  );
+}
 const HF_PINNED_MODEL_URL =
   /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)\/(?:tree|blob|resolve|commit)\/([a-f0-9]{40})(?=[/?#]|$)/i;
 const PAGE_SIZE = 24;
@@ -34,10 +40,18 @@ type Props = {
   api: typeof request;
   host: HostSnapshot;
   settings?: HostSettings;
+  partialOffloadSupported?: boolean;
   queued: () => void;
   catalog: ReturnType<typeof useCatalogSearch>;
 };
-export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
+export function ModelCatalog({
+  api,
+  host,
+  settings,
+  partialOffloadSupported,
+  queued,
+  catalog,
+}: Props) {
   const {
     query,
     setQuery,
@@ -69,10 +83,10 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
   };
   let hf = new URL('https://huggingface.co/models');
   const resultQuery = results?.query ?? query.trim();
-  const repoLink = resultQuery.match(HF_MODEL_URL);
+  const repoLink = exactModelRepo(resultQuery);
   const pinnedLink = results?.query.match(HF_PINNED_MODEL_URL);
-  const label = repoLink?.[1] ?? resultQuery;
-  if (repoLink) hf = new URL(repoLink[1], 'https://huggingface.co');
+  const label = repoLink ?? resultQuery;
+  if (repoLink) hf = new URL(repoLink, 'https://huggingface.co');
   if (resultQuery && !repoLink) hf.searchParams.set('search', resultQuery);
   if (results?.format && !repoLink)
     hf.searchParams.set('library', results.format);
@@ -95,7 +109,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
       offset: String(offset),
       limit: String(PAGE_SIZE + 1),
     });
-    const exactLink = HF_MODEL_URL.test(selection.query);
+    const exactLink = exactModelRepo(selection.query);
     if (selection.format && !exactLink) params.set('format', selection.format);
     try {
       const path = '/api/catalog/hf?' + params;
@@ -145,6 +159,7 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
         api={api}
         host={host}
         settings={settings}
+        partialOffloadSupported={partialOffloadSupported}
         open={openModel}
       />
       <form
@@ -241,100 +256,18 @@ export function ModelCatalog({ api, host, settings, queued, catalog }: Props) {
                 ? 'Search again to retry.'
                 : 'Loading trending models…'}
       </p>
-      {rows.some(
-        (row) =>
-          row.capabilities?.decision_model ||
-          [
-            ...(row.capabilities?.input || []),
-            ...(row.capabilities?.output || []),
-          ].some((mode) => ['audio', 'image', 'video'].includes(mode)),
-      ) && (
-        <p className="mb-3 text-sm text-muted-foreground">
-          Capability labels come from the publisher. Check the variant for
-          compatible files.
-        </p>
-      )}
       <div className="catalog-grid">
-        {rows.map((row) => {
-          const name = row.id;
-          const revision =
-            pinnedLink?.[1].toLowerCase() === name.toLowerCase()
-              ? pinnedLink[2].toLowerCase()
-              : undefined;
-          const tags: string[] = row.tags || [];
-          const formats = [
-            'GGUF',
-            'Safetensors',
-            'MLX',
-            'AWQ',
-            'GPTQ',
-            'FP8',
-          ].filter(
-            (t) =>
-              tags.some((tag) => tag.toLowerCase() === t.toLowerCase()) ||
-              new RegExp(`(?:^|[-_/])${t}(?:$|[-_/])`, 'i').test(name),
-          );
-          const media = ['image', 'audio', 'video'];
-          const capabilities = [
-            ...media
-              .filter((mode) => row.capabilities?.input?.includes(mode))
-              .map((mode) => mode[0].toUpperCase() + mode.slice(1) + ' input'),
-            ...media
-              .filter((mode) => row.capabilities?.output?.includes(mode))
-              .map((mode) => mode[0].toUpperCase() + mode.slice(1) + ' output'),
-            ...(row.capabilities?.decision_model ? ['Typed decisions'] : []),
-          ];
-          const params = parameterSize(name);
-          return (
-            <ModelCard
-              key={name}
-              name={name}
-              url={`https://huggingface.co/${name}`}
-              chips={[
-                'Hugging Face',
-                ...capabilities,
-                ...formats,
-                ...(params !== 'Unspecified' ? [params] : []),
-                ...(row.gated ? ['Gated'] : []),
-              ]}
-              footer={[
-                row.likes
-                  ? `${row.likes.toLocaleString()} ${row.likes === 1 ? 'like' : 'likes'}`
-                  : '',
-                row.downloads != null
-                  ? `${row.downloads.toLocaleString()} ${row.downloads === 1 ? 'download' : 'downloads'}`
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            >
-              <div className="actions">
-                <Button
-                  variant="default"
-                  type="button"
-                  onClick={() =>
-                    go(
-                      repoPath(name, {
-                        revision,
-                        returnTo: 'models/discover',
-                        view: 'about',
-                      }),
-                    )
-                  }
-                >
-                  Explore model
-                </Button>
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={() => openModel(name, undefined, revision)}
-                >
-                  Choose variant
-                </Button>
-              </div>
-            </ModelCard>
-          );
-        })}
+        {rows.map((row) => (
+          <DiscoverResult
+            key={row.id}
+            row={row}
+            revision={
+              pinnedLink?.[1].toLowerCase() === row.id.toLowerCase()
+                ? pinnedLink[2].toLowerCase()
+                : undefined
+            }
+          />
+        ))}
       </div>
       {results?.nextOffset != null && (
         <Button
