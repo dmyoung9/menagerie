@@ -1,102 +1,136 @@
 import { expect, test } from './fixtures';
 
-test('storage shows measured usage and clears only a reviewed set of old partial downloads', async ({
+test('the full-drive map opens details and reviews removal in Storage', async ({
   page,
 }) => {
   const token = 'a'.repeat(64);
   const size = 256 * 1024 ** 2;
-  let cleared = false;
+  let removed = false;
   let calls = 0;
   await page.route('**/api/storage', (route) =>
     route.fulfill({
       json: {
         categories: [
-          { id: 'models', bytes: 10 * 1024 ** 3, complete: true },
+          { id: 'models', bytes: removed ? 0 : size, complete: true },
+          { id: 'engines', bytes: 1024 ** 3, complete: true },
+          { id: 'cache', bytes: 1024 ** 2, complete: true },
+          { id: 'partial_downloads', bytes: 1024 ** 2, complete: true },
+        ],
+        items: [
           {
-            id: 'partial_downloads',
-            bytes: cleared ? 0 : size,
-            complete: true,
+            id: 'model',
+            category: 'models',
+            kind: removed ? 'missing' : 'weights',
+            label: 'Example model',
+            model_id: 'model',
+            used_by: ['Example service'],
+            bytes: removed ? 0 : size,
+            file_count: 1,
+            files: ['example.gguf'],
+          },
+          {
+            id: 'pending',
+            category: 'models',
+            kind: 'partial',
+            label: 'example/incomplete',
+            bytes: 1024 ** 2,
+            file_count: 1,
+            files: [],
+          },
+          {
+            id: 'engine',
+            category: 'engines',
+            kind: 'engine',
+            label: 'Example llama.cpp build',
+            bytes: 1024 ** 3,
+            file_count: 1,
+            files: [],
           },
         ],
         volume: { total_bytes: 64 * 1024 ** 3, free_bytes: 32 * 1024 ** 3 },
       },
     }),
   );
-  await page.route('**/api/storage/partial-downloads', (route) =>
-    route.fulfill({ json: { supported: true, count: 1, bytes: size, token } }),
+  await page.route('**/api/storage/models/model/removal', (route) =>
+    route.fulfill({
+      json: {
+        token,
+        bytes: size,
+        deployments: ['Example service'],
+        will_stop: ['Example service'],
+      },
+    }),
   );
-  await page.route('**/api/storage/partial-downloads/clear?*', (route) => {
+  await page.route('**/api/storage/models/model/remove?*', (route) => {
     expect(route.request().method()).toBe('POST');
     expect(new URL(route.request().url()).searchParams.get('token')).toBe(
       token,
     );
     calls++;
-    cleared = true;
-    return route.fulfill({ json: { removed: 1, bytes: size, skipped: 0 } });
+    removed = true;
+    return route.fulfill({ json: { bytes: size, skipped: 0 } });
   });
+  await page.setViewportSize({ width: 390, height: 840 });
   await page.goto('/#/settings/storage');
-  await expect(page.getByText('10.0 GiB', { exact: true })).toBeVisible();
-  await expect(page.getByText('256.0 MiB', { exact: true })).toBeVisible();
-  const review = page.getByRole('button', {
-    name: 'Review old partial downloads',
-  });
+  await expect(
+    page.getByText('Other or reserved', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('example/incomplete')).toBeVisible();
+  await expect(page.getByText('Used by: Example service')).toBeVisible();
+  await page.getByRole('button', { name: /Engines 1.0 GiB/ }).click();
+  await expect(page.getByText('Example llama.cpp build')).toBeVisible();
+  const action = page.getByRole('button', { name: 'Remove… Example model' });
   const dialog = page.getByRole('alertdialog');
-  await review.click();
-  await expect(dialog).toContainText('those bytes will download again');
+  await action.click();
+  await expect(dialog).toContainText(
+    'Menagerie will stop Example service first',
+  );
+  await expect(dialog).toContainText('Deployment settings stay saved');
+  await dialog
+    .getByRole('checkbox', {
+      name: 'Also delete the listed deployments and their settings',
+    })
+    .check();
+  await expect(
+    dialog.getByRole('button', {
+      name: 'Stop and remove files and deployments',
+    }),
+  ).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   expect(calls).toBe(0);
-  await review.click();
-  await dialog.getByRole('button', { name: 'Clear partial downloads' }).click();
+  await action.click();
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked();
+  await dialog
+    .getByRole('button', { name: 'Stop and remove files', exact: true })
+    .click();
   await expect(
-    page.getByText('Cleared 1 partial download (256.0 MiB).'),
+    page.getByRole('button', { name: 'Restore Example model' }),
   ).toBeVisible();
-  await expect(page.getByText('0 MiB', { exact: true })).toBeVisible();
   expect(calls).toBe(1);
 });
 
-test('storage hides cleanup when partials are too recent and keeps model actions out of settings', async ({
+test('an empty partial list does not show a cleanup action or a partial category', async ({
   page,
-  fixture,
 }) => {
-  Object.assign(fixture.registry.models[0], {
-    source: 'huggingface',
-    repo: 'example/model',
-  });
-  await page.route('**/api/storage/partial-downloads', (route) =>
-    route.fulfill({
-      json: { supported: true, count: 0, bytes: 0, token: 'none' },
-    }),
-  );
   await page.route('**/api/storage', (route) =>
     route.fulfill({
       json: {
-        named_library: 'models/library',
         categories: [
-          { id: 'partial_downloads', bytes: 256 * 1024 ** 2, complete: true },
+          { id: 'models', bytes: 0, complete: true },
+          { id: 'partial_downloads', bytes: 0, complete: true },
         ],
+        items: [],
         volume: { free_bytes: 300, total_bytes: 600 },
       },
     }),
   );
-  const planned = page.waitForResponse('**/api/storage/partial-downloads');
   await page.goto('/#/settings/storage');
-  await planned;
-  await expect(page.getByText('256.0 MiB', { exact: true })).toBeVisible();
   await expect(
-    page.getByRole('button', { name: 'Refresh storage' }),
-  ).toBeEnabled();
+    page.getByText('Nothing stored here.').filter({ visible: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Review old partial downloads' }),
   ).toHaveCount(0);
-  await expect(
-    page.getByRole('button', { name: 'Review file removal' }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole('link', { name: 'Manage installed engines' }),
-  ).toHaveCount(0);
-  await expect(page.getByText('models/library', { exact: true })).toHaveCount(
-    0,
-  );
 });
 
 test('previously removed weights can still be re-downloaded', async ({
@@ -124,6 +158,29 @@ test('previously removed weights can still be re-downloaded', async ({
   await expect(
     page.getByText('Re-download queued. Follow its progress in Downloads.'),
   ).toBeVisible();
+  expect(restores).toBe(1);
+});
+
+test('a saved deployment with missing files offers an explicit restore instead of Load', async ({
+  page,
+  fixture,
+}) => {
+  Object.assign(fixture.registry.models[0], {
+    source: 'huggingface',
+    storage_missing: ['weight-0'],
+  });
+  let restores = 0;
+  await page.route('**/api/models/model/storage/restore', (route) => {
+    restores++;
+    return route.fulfill({ json: { id: 'restore-job', state: 'QUEUED' } });
+  });
+  await page.goto('/#/deployments/idle');
+  await expect(page.getByText('Files missing', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Review and load' }),
+  ).toHaveCount(0);
+  expect(restores).toBe(0);
+  await page.getByRole('button', { name: 'Restore', exact: true }).click();
   expect(restores).toBe(1);
 });
 

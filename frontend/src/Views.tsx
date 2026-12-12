@@ -280,6 +280,7 @@ export function DeploymentDetail({
   const profile = d.profile_snapshot;
   const modelArtifact =
     data.models?.find((m) => m.id === profile?.artifact_id) || undefined;
+  const filesMissing = !!modelArtifact?.storage_missing?.length;
   const [logs, setLogs] = useState(''),
     [error, setError] = useState('');
   const logRun = new URLSearchParams(window.location.hash.split('?')[1]).get(
@@ -357,11 +358,22 @@ export function DeploymentDetail({
       <div className="page-head">
         <div>
           <h1>{d.name}</h1>
-          <Status value={display.memory} />
+          {filesMissing ? (
+            <Badge variant="secondary">Files missing</Badge>
+          ) : (
+            <Status value={display.memory} />
+          )}
         </div>
         <div className="actions">
           <DeploymentShareButton row={d} data={data} host={host} />
-          {display.canLoad && (
+          {filesMissing && modelArtifact && (
+            <ModelStorageActions
+              model={modelArtifact}
+              refresh={saved}
+              restoreLabel="Restore"
+            />
+          )}
+          {!filesMissing && display.canLoad && (
             <Button
               type="button"
               onClick={() => actions.load('deployments', d)}
