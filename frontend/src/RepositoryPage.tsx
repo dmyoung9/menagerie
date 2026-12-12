@@ -53,12 +53,10 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { ModelShareButton } from './Sharing';
+import { RepositoryHeader } from './RepositoryHeader';
 import { VariantDialog } from './VariantDialog';
 import './repository-file-tree.css';
 import { decodeShare, sharedFileGroups } from './share-links';
-import { ModelDetailHeader } from '@/components/model-detail-header';
-import { SignInRequiredBadge } from '@/components/sign-in-required-badge';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { bytes } from '@/lib/formatters';
@@ -619,36 +617,12 @@ export function RepositoryPage({
 
   return (
     <div className="flex flex-col gap-3">
-      <ModelDetailHeader
-        title={repo.split('/').at(-1) || repo}
-        eyebrow="Hugging Face repository"
-        status={manifest?.gated ? <SignInRequiredBadge /> : undefined}
-        detail={
-          <>
-            {repo}
-            {resolvedRevision && (
-              <span title={resolvedRevision}>
-                {' '}
-                · Revision {resolvedRevision.slice(0, 7)}
-              </span>
-            )}
-          </>
-        }
+      <RepositoryHeader
+        key={repo}
+        repo={repo}
+        revision={resolvedRevision ?? revision}
+        manifest={manifest?.repo === repo ? manifest : null}
         returnTo={returnTo || 'models'}
-        backLabel="Back to models"
-        actions={
-          <>
-            <ModelShareButton repo={repo} revision={resolvedRevision} />
-            <a
-              className={buttonVariants({ variant: 'outline' })}
-              href={`https://huggingface.co/${repo}`}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              View on Hugging Face
-            </a>
-          </>
-        }
       />
       {resumeShare && (
         <Alert>

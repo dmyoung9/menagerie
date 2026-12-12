@@ -412,22 +412,22 @@
   gap: 3px;
   white-space: nowrap;
 }
-.discover-result [data-metric='parameters'] {
+.discover-result-metrics [data-metric='parameters'] {
   --metric-accent: #15803d;
 }
-.discover-result [data-metric='likes'] {
+.discover-result-metrics [data-metric='likes'] {
   --metric-accent: #be185d;
 }
-.discover-result [data-metric='downloads'] {
+.discover-result-metrics [data-metric='downloads'] {
   --metric-accent: #1d4ed8;
 }
-.dark .discover-result [data-metric='parameters'] {
+.dark .discover-result-metrics [data-metric='parameters'] {
   --metric-accent: #86efac;
 }
-.dark .discover-result [data-metric='likes'] {
+.dark .discover-result-metrics [data-metric='likes'] {
   --metric-accent: #f9a8d4;
 }
-.dark .discover-result [data-metric='downloads'] {
+.dark .discover-result-metrics [data-metric='downloads'] {
   --metric-accent: #93c5fd;
 }
 @media (prefers-reduced-motion: no-preference) {

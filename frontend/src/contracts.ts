@@ -904,6 +904,10 @@ const manifestGroup = d.object<T.ManifestGroup>({
   downloading_count: d.number,
 });
 export const repositoryManifest = d.object<T.RepositoryManifest>({
+  pipeline_tag: opt(d.nullable(d.string)),
+  likes: opt(d.nullable(d.number)),
+  downloads: opt(d.nullable(d.number)),
+  tags: opt(stringArray),
   repo: d.string,
   revision: d.string,
   gated: opt(d.nullable(d.union(d.boolean, d.string))),

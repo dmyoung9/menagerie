@@ -814,6 +814,9 @@ export const test = base.extend<{ fixture: Fixture }>({
             repo: b.repo || 'fixture/model',
             revision: rev,
             gated: fixture.gatedRepository,
+            likes: 1150,
+            downloads: 410000,
+            pipeline_tag: 'image-text-to-text',
             files: [
               {
                 name: 'model-7B-Q4_K_M-00001-of-00002.gguf',

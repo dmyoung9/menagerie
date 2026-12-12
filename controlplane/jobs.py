@@ -539,6 +539,9 @@ class Jobs:
                 "repo": repo,
                 "revision": info.sha,
                 "pipeline_tag": getattr(info, "pipeline_tag", None),
+                "likes": getattr(info, "likes", None),
+                "downloads": getattr(info, "downloads", None),
+                "tags": getattr(info, "tags", None) or [],
                 "gated": getattr(info, "gated", False) or False,
                 "files": [
                     {
@@ -1732,6 +1735,10 @@ class Jobs:
             "repo": repo,
             "revision": resolved,
             "gated": metadata.get("gated") or False,
+            "pipeline_tag": metadata.get("pipeline_tag"),
+            "likes": metadata.get("likes"),
+            "downloads": metadata.get("downloads"),
+            "tags": metadata.get("tags") or [],
             "files": file_rows,
             "groups": groups,
         }

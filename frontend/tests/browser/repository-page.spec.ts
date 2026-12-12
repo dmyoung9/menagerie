@@ -182,8 +182,7 @@ test('renders the repository page, README card, and files table', async ({
   await expect(
     page.getByRole('heading', { name: 'model', exact: true }),
   ).toBeVisible();
-  await expect(page.getByText(REPO, { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('Revision main')).toBeVisible();
+  await expect(page.locator('.repository-hero')).not.toContainText('Revision');
   await expect(rows(page)).toHaveCount(5);
   // All five groups are present; the first/last of the default file sort
   // are unambiguous across locales.
@@ -228,15 +227,16 @@ test('renders the repository page, README card, and files table', async ({
     page.getByText('A small fixture model used only by tests.'),
   ).toBeVisible();
   await expect(page.getByText('Run it with')).toBeVisible();
-  await expect(
-    page.getByRole('link', { name: 'View on Hugging Face' }),
-  ).toHaveAttribute('href', 'https://huggingface.co/fixture/model');
+  await expect(page.getByRole('link', { name: 'HuggingFace' })).toHaveAttribute(
+    'href',
+    'https://huggingface.co/fixture/model',
+  );
 
   // Back button honors returnTo.
   await page.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Model card' })).toBeHidden();
   await expect(selectAll(page)).toBeVisible();
-  await page.getByRole('link', { name: 'Back to models' }).click();
+  await page.getByRole('link', { name: 'Back to Discover' }).click();
   await expect(page).toHaveURL(/#\/models\/discover$/);
 });
 
@@ -495,12 +495,12 @@ test('long repository quant picker supports search without changing the filter o
 
 test('guards revision changes when a selection is in flight', async ({
   page,
+  fixture,
 }) => {
   await page.goto(
     `/#/models/repo/${REPO}?revision=main&returnTo=models/discover`,
   );
   await expect(rows(page)).toHaveCount(5);
-  await expect(page.getByText('Revision main')).toBeVisible();
 
   // Make a selection against the main revision.
   await page
@@ -525,8 +525,11 @@ test('guards revision changes when a selection is in flight', async ({
       'Changing revision clears the selection; downloaded files are kept',
     ),
   ).toBeVisible();
-  // The table still shows main-revision data (manifest not re-fetched yet).
-  await expect(page.getByText('Revision main')).toBeVisible();
+  // The manifest is still on main while confirmation is open.
+  expect(
+    fixture.writes.filter((w) => w.path === '/api/downloads/manifest').at(-1)
+      ?.body,
+  ).toMatchObject({ revision: 'main' });
 
   // "Keep revision" returns to the selected revision without clearing it.
   await page.getByRole('button', { name: 'Keep revision' }).click();
@@ -534,7 +537,6 @@ test('guards revision changes when a selection is in flight', async ({
   await expect(
     page.getByText('2 files selected \u00b7 4.0 GiB to download'),
   ).toBeVisible();
-  await expect(page.getByText('Revision main')).toBeVisible();
 
   // "Change revision" clears the selection and fetches the new revision.
   setHash(page, hashDev);
@@ -548,7 +550,14 @@ test('guards revision changes when a selection is in flight', async ({
   await expect(
     page.getByRole('group', { name: 'Selected file actions' }),
   ).toHaveCount(0);
-  await expect(page.getByText('Revision dev')).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        fixture.writes
+          .filter((w) => w.path === '/api/downloads/manifest')
+          .at(-1)?.body,
+    )
+    .toMatchObject({ revision: 'dev' });
   await expect(
     page.getByText('2 files selected \u00b7 4.0 GiB to download'),
   ).toBeHidden();
@@ -841,4 +850,78 @@ test('loads the model card from the same immutable revision as the files', async
     page.getByRole('heading', { name: 'Pinned model card' }),
   ).toBeVisible();
   expect(readmeRevisions).toEqual([revision]);
+});
+
+test('repository header keeps colored stats and both actions on one row', async ({
+  page,
+  context,
+  fixture,
+}) => {
+  const repo = 'fixture/very-long-vision-model-8B-Instruct-GGUF';
+  const revision = 'a'.repeat(40);
+  fixture.gatedRepository = 'manual';
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value: undefined });
+  });
+  await page.goto(`/#/models/repo/${repo}?revision=${revision}&view=about`);
+  const hero = page.locator('.repository-hero');
+  const share = hero.getByRole('button', { name: 'Share', exact: true });
+  const hub = hero.getByRole('link', { name: 'HuggingFace' });
+  await expect(hero.getByText('Image-Text-to-Text')).toBeVisible();
+  await expect(hero.getByText('Sign-in required')).toBeVisible();
+  await expect(hero).not.toContainText('Revision');
+  await expect(hub).toHaveAttribute('href', 'https://huggingface.co/' + repo);
+  const icons = hero.locator('[data-metric] > svg');
+  await expect(icons).toHaveCount(3);
+  await expect(share.getByText('Share')).toBeVisible();
+  await expect(hub.getByText('HuggingFace')).toBeVisible();
+  const rest = await icons.evaluateAll((items) =>
+    items.map((icon) => getComputedStyle(icon).color),
+  );
+  expect(new Set(rest).size).toBe(3);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(share.getByText('Share')).toBeHidden();
+    await expect(hub.getByText('HuggingFace')).toBeHidden();
+    const stats = await hero.locator('.discover-result-metrics').boundingBox();
+    const action = await share.boundingBox();
+    expect(stats!.x + stats!.width).toBeLessThan(action!.x);
+    expect(stats!.y).toBeLessThan(action!.y + action!.height);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+  }
+  await share.focus();
+  expect(
+    await icons.evaluateAll((items) =>
+      items.map((icon) => getComputedStyle(icon).color),
+    ),
+  ).toEqual(rest);
+  await share.click();
+  await expect(hero.getByRole('status')).toHaveText('Link copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    `menagerie://open/models/repo/${repo}?revision=${revision}&view=about`,
+  );
+});
+
+test('repository Share hands the pinned link to the system share API', async ({
+  page,
+}) => {
+  const revision = 'b'.repeat(40);
+  await page.addInitScript(() => {
+    Object.defineProperties(navigator, {
+      canShare: { value: () => true },
+      share: {
+        value: async (data: ShareData) =>
+          document.body.setAttribute('data-shared-text', data.text || ''),
+      },
+    });
+  });
+  await page.goto(`/#/models/repo/${REPO}?revision=${revision}&view=about`);
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-shared-text',
+    `menagerie://open/models/repo/${REPO}?revision=${revision}&view=about`,
+  );
 });

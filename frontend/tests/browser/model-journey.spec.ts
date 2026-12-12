@@ -17,7 +17,7 @@ test('discovery keeps the search around and links to the installed artifact', as
   await expect(
     page.getByRole('checkbox', { name: 'Select all visible files' }),
   ).toBeVisible();
-  await page.getByRole('link', { name: 'Back to models' }).click();
+  await page.getByRole('link', { name: 'Back to Discover' }).click();
   await expect(
     page.getByRole('textbox', { name: 'Catalog search' }),
   ).toHaveValue('fixture');

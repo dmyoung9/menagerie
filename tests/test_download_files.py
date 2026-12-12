@@ -899,6 +899,10 @@ async def test_gated_repository_cannot_start_downloads(tmp_path, monkeypatch):
         return {
             "revision": revision,
             "gated": "manual",
+            "pipeline_tag": "image-text-to-text",
+            "likes": 120,
+            "downloads": 3200,
+            "tags": ["gguf"],
             "files": [hf_file("weights.gguf")],
         }
 
@@ -907,7 +911,13 @@ async def test_gated_repository_cannot_start_downloads(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Jobs, "hf_files", gated)
     monkeypatch.setattr(Jobs, "transfer", unexpected)
-    assert (await jobs.manifest(REPO, SHA))["gated"] == "manual"
+    manifest = await jobs.manifest(REPO, SHA)
+    assert manifest["gated"] == "manual"
+    assert manifest["revision"] == SHA
+    assert manifest["pipeline_tag"] == "image-text-to-text"
+    assert manifest["likes"] == 120
+    assert manifest["downloads"] == 3200
+    assert manifest["tags"] == ["gguf"]
     with pytest.raises(ValueError, match="Hugging Face access is required"):
         await jobs.download_files("job", REPO, SHA, ["weights.gguf"])
     with pytest.raises(ValueError, match="Hugging Face access is required"):

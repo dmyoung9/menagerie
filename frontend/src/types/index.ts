@@ -745,6 +745,10 @@ export type ManifestGroup = {
 };
 
 export type RepositoryManifest = {
+  pipeline_tag?: string | null;
+  likes?: number | null;
+  downloads?: number | null;
+  tags?: string[];
   repo: string;
   revision: string;
   gated?: boolean | string | null;
