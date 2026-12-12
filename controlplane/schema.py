@@ -179,6 +179,7 @@ class DeploymentPolicy(Record):
 
 
 DeploymentIcon = Literal[
+    "deployment",
     "code",
     "conversation",
     "vision",
@@ -189,7 +190,7 @@ DeploymentIcon = Literal[
     "compass",
     "robot",
     "puzzle",
-    "orbit",
+    "orbit",  # Legacy previews map this option to Terminal.
     "sparkles",
 ]
 DeploymentIconColor = Literal["blue", "teal", "lime", "amber", "rose", "violet"]

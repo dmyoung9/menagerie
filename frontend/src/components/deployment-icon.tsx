@@ -8,7 +8,6 @@ import {
   FlaskConical,
   Image,
   MessagesSquare,
-  Orbit,
   PenTool,
   Puzzle,
   Server,
@@ -32,7 +31,7 @@ import { api, message } from '../ui';
 import type { Deployment } from '../types';
 
 const icons = [
-  { id: 'code', label: 'Terminal', Icon: Terminal },
+  { id: 'deployment', label: 'Deployment', Icon: Server },
   { id: 'conversation', label: 'Chat bubbles', Icon: MessagesSquare },
   { id: 'vision', label: 'Image', Icon: Image },
   { id: 'audio', label: 'Waveform', Icon: AudioLines },
@@ -42,11 +41,12 @@ const icons = [
   { id: 'compass', label: 'Compass', Icon: Compass },
   { id: 'robot', label: 'Robot', Icon: Bot },
   { id: 'puzzle', label: 'Puzzle piece', Icon: Puzzle },
-  { id: 'orbit', label: 'Orbit', Icon: Orbit },
+  { id: 'code', label: 'Terminal', Icon: Terminal },
   { id: 'sparkles', label: 'Sparkles', Icon: Sparkles },
 ] as const;
 
 const colors = [
+  { id: null, label: 'White', ink: 'text-foreground', swatch: 'bg-white' },
   {
     id: 'blue',
     label: 'Blue',
@@ -87,6 +87,11 @@ const colors = [
 
 type Appearance = Pick<Deployment, 'name' | 'icon' | 'icon_color'>;
 
+function selectedIcon(icon: Appearance['icon']) {
+  const id = icon === 'orbit' ? 'code' : icon;
+  return icons.find((choice) => choice.id === id) ?? icons[0];
+}
+
 function DeploymentGlyph({
   deployment,
   preview = false,
@@ -94,26 +99,33 @@ function DeploymentGlyph({
   deployment: Appearance;
   preview?: boolean;
 }) {
-  const choice = icons.find(({ id }) => id === deployment.icon);
-  if (!choice && !preview) return null;
-  const color = choice && colors.find(({ id }) => id === deployment.icon_color);
-  const Glyph = choice?.Icon ?? Server;
+  const choice = selectedIcon(deployment.icon);
+  if (choice.id === 'deployment' && !deployment.icon_color && !preview)
+    return null;
+  const color =
+    colors.find(({ id }) => id === (deployment.icon_color ?? null)) ??
+    colors[0];
+  const Glyph = choice.Icon;
   return (
     <Glyph
       aria-hidden="true"
-      data-deployment-icon={choice?.id}
-      data-deployment-icon-color={color ? color.id : undefined}
+      data-deployment-icon={choice.id}
+      data-deployment-icon-color={color.id ?? 'white'}
       className={cn(
         'shrink-0',
         preview ? 'size-5' : 'size-[.85em] translate-y-[.1em]',
-        color ? color.ink : 'text-muted-foreground',
+        color.ink,
       )}
     />
   );
 }
 
 export function DeploymentName({ deployment }: { deployment: Appearance }) {
-  if (!icons.some(({ id }) => id === deployment.icon)) return deployment.name;
+  if (
+    selectedIcon(deployment.icon).id === 'deployment' &&
+    !deployment.icon_color
+  )
+    return deployment.name;
   return (
     <span className="inline-flex min-w-0 items-baseline gap-2">
       <DeploymentGlyph deployment={deployment} />
@@ -131,13 +143,13 @@ export function DeploymentIconSettings({
 }) {
   const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
-  const [icon, setIcon] = useState<string | null>(null);
+  const [icon, setIcon] = useState<string>('deployment');
   const [color, setColor] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const currentColor = deployment.icon_color ?? null;
-  const currentIcon = deployment.icon ?? null;
+  const currentIcon = selectedIcon(deployment.icon).id;
   const changed = icon !== currentIcon || color !== currentColor;
 
   function changeOpen(next: boolean) {
@@ -156,8 +168,8 @@ export function DeploymentIconSettings({
     setError('');
     try {
       await api(`/api/deployments/${deployment.id}/appearance`, {
-        icon,
-        icon_color: icon ? color : null,
+        icon: icon === 'deployment' && !color ? null : icon,
+        icon_color: color,
         revision,
       });
       setOpen(false);
@@ -249,10 +261,10 @@ export function DeploymentIconSettings({
           </div>
           <div role="group" aria-label="Color">
             <p className="mb-2 text-sm font-medium">Color</p>
-            <div className="grid grid-cols-6 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
               {colors.map((choice) => (
                 <Button
-                  key={choice.id}
+                  key={choice.id ?? 'white'}
                   type="button"
                   variant={color === choice.id ? 'secondary' : 'outline'}
                   aria-label={choice.label}
@@ -278,11 +290,6 @@ export function DeploymentIconSettings({
               ))}
             </div>
           </div>
-          {!icon && color && (
-            <p className="text-muted-foreground">
-              Choose an icon to use this color.
-            </p>
-          )}
           {error && (
             <p role="alert" className="text-destructive">
               {error}
@@ -293,9 +300,9 @@ export function DeploymentIconSettings({
           <Button
             type="button"
             variant="outline"
-            disabled={pending || (!icon && !color)}
+            disabled={pending || (icon === 'deployment' && !color)}
             onClick={() => {
-              setIcon(null);
+              setIcon('deployment');
               setColor(null);
             }}
           >
@@ -303,7 +310,7 @@ export function DeploymentIconSettings({
           </Button>
           <Button
             type="button"
-            disabled={pending || !changed || (!icon && !!color)}
+            disabled={pending || !changed}
             onClick={() => void saveAppearance()}
           >
             Save appearance

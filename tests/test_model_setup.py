@@ -718,7 +718,7 @@ async def test_deployment_icons_are_scoped_to_the_deployment_and_do_not_reload(s
     assert pending
     path = f"/api/deployments/{first['id']}/appearance"
     response = await client.post(
-        path, json={"icon": "orbit", "icon_color": "teal", "revision": 0}
+        path, json={"icon": "deployment", "icon_color": "teal", "revision": 0}
     )
     assert response.status_code == 200, response.text
     assert response.json()["revision"] == 1
@@ -730,7 +730,7 @@ async def test_deployment_icons_are_scoped_to_the_deployment_and_do_not_reload(s
     projected = {
         row["id"]: row for row in (await client.get("/api/deployments")).json()
     }
-    assert projected[first["id"]]["icon"] == "orbit"
+    assert projected[first["id"]]["icon"] == "deployment"
     assert projected[first["id"]]["icon_color"] == "teal"
     assert projected[second["id"]]["icon"] == "vision"
     status = (await client.get("/api/status")).json()
@@ -739,13 +739,13 @@ async def test_deployment_icons_are_scoped_to_the_deployment_and_do_not_reload(s
         for unit in status["serving_deployments"]
         for row in unit["members"]
     }
-    assert members[first["id"]]["icon"] == "orbit"
+    assert members[first["id"]]["icon"] == "deployment"
     assert members[first["id"]]["icon_color"] == "teal"
     assert members[second["id"]]["icon"] == "vision"
     response = await client.post(path, json={"icon": "custom.svg", "revision": 1})
     assert response.status_code == 422
     response = await client.post(
-        path, json={"icon": "orbit", "icon_color": "#fff", "revision": 1}
+        path, json={"icon": "code", "icon_color": "#fff", "revision": 1}
     )
     assert response.status_code == 422
     response = await client.post(path, json={"icon": None, "revision": 0})
