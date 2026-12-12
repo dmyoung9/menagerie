@@ -234,3 +234,58 @@ async def test_slow_worker_termination_allows_other_loop_work(monkeypatch):
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.skipif(
+    not job_module.storage_usage.partial_reclaim_supported(),
+    reason="protected deletion required",
+)
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_transfer_cleans_unfinished_repo_on_cancel_or_failure(
+    tmp_path, monkeypatch, cancel
+):
+    app = create_app(tmp_path)
+    jobs = job_module.Jobs(app.state.manager)
+    hub = tmp_path / "models" / "hf"
+    repo = "models--test--unfinished"
+    locks = hub / ".locks" / repo
+    locks.mkdir(parents=True)
+    blobs = hub / repo / "blobs"
+    blobs.mkdir(parents=True)
+    partial = blobs / ("a" * 64 + ".incomplete")
+    complete = blobs / ("a" * 64)
+    complete.write_bytes(b"verified")
+    other = hub / "models--test--other" / "blobs"
+    other.mkdir(parents=True)
+    other_partial = other / ("b" * 64 + ".incomplete")
+    other_partial.write_bytes(b"other job")
+    started = asyncio.Event()
+    fail = asyncio.Event()
+
+    async def worker(_method, _options, _report):
+        partial.write_bytes(b"abandoned")
+        started.set()
+        await fail.wait()
+        raise RuntimeError("Transfer failed")
+
+    async def action(ident):
+        return await jobs.transfer(
+            ident, "file", cache_dir=str(hub), repo_id="test/unfinished"
+        )
+
+    monkeypatch.setattr(job_module, "run_transfer", worker)
+    try:
+        job = jobs.submit("Acquire model", action, operation="download_files")
+        await asyncio.wait_for(started.wait(), 4)
+        assert partial.is_file()
+        if cancel:
+            assert jobs.stop_download(job["id"])["state"] == "STOPPING"
+        else:
+            fail.set()
+        expected = "CANCELLED" if cancel else "FAILED"
+        await until(lambda: jobs.store.get("job", job["id"])["state"] == expected)
+        assert not partial.exists()
+        assert complete.read_bytes() == b"verified"
+        assert other_partial.read_bytes() == b"other job"
+    finally:
+        await app.state.manager.close()

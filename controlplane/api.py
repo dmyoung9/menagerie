@@ -281,6 +281,14 @@ def create_app(
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
                 temporary.replace(instance_file)
+
+            async def reclaim_interrupted_downloads():
+                result = await asyncio.to_thread(storage_usage.reclaim_partials, store)
+                if result and result["removed"]:
+                    await asyncio.to_thread(store.event, "storage_cleanup", result)
+
+            if not boot_check:
+                manager.spawn(reclaim_interrupted_downloads())
             updates.start()
             yield
         finally:
