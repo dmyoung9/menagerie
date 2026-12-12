@@ -236,3 +236,87 @@ test('overview shows separate rates for two active models and keeps the survivin
   await expect(live).toContainText('127.3 prompt tokens/s');
   await expect(live).not.toContainText('42.6 output tokens/s');
 });
+
+test('a failed engine install can be retried without abandoning first deployment setup', async ({
+  page,
+  fixture,
+}) => {
+  const engine = fixture.registry.runtimes[0];
+  fixture.registry.deployments = [];
+  fixture.registry.runtimes = [];
+  fixture.sets = [];
+  const recipeId = 'first-cuda-engine';
+  await page.route('**/api/engines/releases', (route) =>
+    route.fulfill({
+      json: {
+        engines: [
+          {
+            id: 'llama.cpp',
+            name: 'llama.cpp',
+            description: 'GGUF engine',
+            releases: [{ id: recipeId, version: 'example', backend: 'cuda' }],
+          },
+        ],
+      },
+    }),
+  );
+  const submissions: unknown[] = [];
+  await page.route('**/api/engines/install', async (route) => {
+    submissions.push(route.request().postDataJSON());
+    const job = {
+      id: 'engine-attempt-' + submissions.length,
+      revision: 1,
+      name: 'Install llama.cpp example',
+      created_at: Date.now() / 1000,
+      state: 'QUEUED',
+      engine_recipe_id: recipeId,
+    };
+    fixture.registry.jobs.unshift(job);
+    await route.fulfill({ json: job });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
+  const wizard = page.getByRole('dialog', { name: 'Deploy model' });
+  await wizard.getByLabel('Deployment name').fill('My first deployment');
+  await wizard.getByRole('button', { name: 'Install engine' }).click();
+  const catalog = page.getByRole('region', { name: 'Install engines' });
+  await catalog.getByRole('button', { name: 'Install', exact: true }).click();
+  await expect(
+    catalog.getByRole('button', { name: 'Queued — see Events' }),
+  ).toBeDisabled();
+
+  Object.assign(fixture.registry.jobs[0], {
+    revision: 2,
+    state: 'FAILED',
+    error: 'The NVIDIA driver does not meet this build’s requirements.',
+  });
+  await expect(catalog.getByText(/NVIDIA driver does not meet/)).toBeVisible({
+    timeout: 15000,
+  });
+  const retry = catalog.getByRole('button', { name: 'Retry install' });
+  await expect(retry).toBeEnabled();
+  expect(submissions).toEqual([{ recipe_id: recipeId }]);
+
+  await retry.click();
+  await expect(
+    catalog.getByRole('button', { name: 'Queued — see Events' }),
+  ).toBeDisabled();
+  await expect(catalog.getByText(/NVIDIA driver does not meet/)).toHaveCount(0);
+  expect(submissions).toEqual([
+    { recipe_id: recipeId },
+    { recipe_id: recipeId },
+  ]);
+  fixture.registry.runtimes = [{ ...engine, managed: { recipe_id: recipeId } }];
+  Object.assign(fixture.registry.jobs[0], { revision: 2, state: 'SUCCEEDED' });
+
+  await expect(wizard).toBeVisible({ timeout: 15000 });
+  await expect(wizard.getByLabel('Deployment name')).toHaveValue(
+    'My first deployment',
+  );
+  await expect(
+    wizard.getByRole('button', { name: 'Deploy model' }),
+  ).toBeEnabled();
+  expect(
+    fixture.writes.some((write) => write.path === '/api/model-setups'),
+  ).toBe(false);
+});

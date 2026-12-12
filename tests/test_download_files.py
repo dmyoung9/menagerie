@@ -512,6 +512,7 @@ async def test_safetensors_bundle_is_registered_only_when_complete(
         return {
             "repo": repo,
             "revision": revision,
+            "pipeline_tag": "text-generation",
             "files": [hf_file(n, verified=False) for n in names],
             "contents": {"chat_template.jinja": "synthetic published template"},
         }
@@ -541,6 +542,7 @@ async def test_safetensors_bundle_is_registered_only_when_complete(
     assert artifact["format"] == "safetensors"
     assert artifact["architecture"] == "synthetic"
     assert artifact["name"] == REPO
+    assert artifact["metadata"]["pipeline_tag"] == "text-generation"
     assert store.list("template")
     published = next(t for t in store.list("template") if t["kind"] == "published")
     assert (
@@ -611,7 +613,8 @@ async def test_installed_companions_come_from_pinned_inventory(tmp_path):
             "source": "huggingface",
             "repo": REPO,
             "source_revision": SHA,
-            "metadata": {},
+            "metadata": {"general.file_type": 2},
+            "quantization": "2",
         },
     )
     jobs = Jobs(SimpleNamespace(store=store))
@@ -638,6 +641,8 @@ async def test_installed_companions_come_from_pinned_inventory(tmp_path):
     ) as client:
         for endpoint in ["/api/models", "/api/registry/models"]:
             (model,) = (await client.get(endpoint)).json()
+            assert model["quantization_label"] == "Q4_0"
+            assert model["quantization"] == "2"
             companions = {f["name"]: f for f in model["companion_files"]}
             assert set(companions) == {"vision.mmproj", "missing-mmproj.gguf"}
             assert companions["vision.mmproj"]["status"] == "downloaded"
@@ -748,3 +753,201 @@ def test_acquisition_rehashes_replaced_bytes(tmp_path):
     other.write_bytes(b"new")
     other.replace(path)
     assert checksums.digest(path) == hashlib.sha256(b"new").hexdigest()
+
+
+async def test_direct_safetensors_download_uses_only_the_resolved_bundle(tmp_path):
+    app = create_app(tmp_path / "state")
+    jobs = Jobs(app.state.manager)
+    shards = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+    names = sorted(["config.json", "model.safetensors.index.json", *shards])
+    unrelated = "adapter_model.safetensors"
+    cache = tmp_path / "snapshot"
+    cache.mkdir()
+    contents = {
+        "config.json": b'{"model_type":"test"}',
+        "model.safetensors.index.json": b"{}",
+        shards[0]: b"first shard",
+        shards[1]: b"second shard",
+        unrelated: b"unrelated cached weights",
+    }
+    for name, content in contents.items():
+        (cache / name).write_bytes(content)
+    incomplete = False
+
+    async def metadata(repo, revision):
+        return {
+            "repo": repo,
+            "revision": revision,
+            "pipeline_tag": "text-generation",
+            "files": [
+                {
+                    "name": name,
+                    "size": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                }
+                for name, content in contents.items()
+                if not incomplete or name != shards[1]
+            ],
+            "bundle_map": {"Model snapshot": names},
+        }
+
+    calls = []
+
+    async def transfer(_ident, method, **options):
+        assert method == "snapshot"
+        calls.append(options["allow_patterns"])
+        return cache
+
+    jobs.hf_files = metadata
+    jobs.transfer = transfer
+    store = app.state.store
+    job = store.put("job", {"id": "snapshot", "state": "RUNNING"})
+    artifact = await jobs.download(job["id"], REPO, SHA, "__safetensors__")
+    assert calls == [names]
+    assert artifact["metadata"]["pipeline_tag"] == "text-generation"
+    assert set(artifact["metadata"]["file_sha256"]) == set(names)
+    assert artifact["size_bytes"] == sum(len(contents[name]) for name in names)
+
+    incomplete = True
+    with pytest.raises(ValueError, match="No complete indexed safetensors snapshot"):
+        await jobs.download(job["id"], REPO, SHA, "__safetensors__")
+    assert calls == [names]
+    await app.state.manager.close()
+
+
+async def test_batch_records_manifest_paths_in_live_jobs_and_completed_events(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path / "state")
+    first_name, second_name = "folder/config.json", "folder/readme.md"
+    names = [first_name, second_name]
+    monkeypatch.setattr(
+        Jobs,
+        "hf_files",
+        hf_files_factory([hf_file(name, verified=False) for name in names]),
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def transfer(self, ident, method, *, filename, **options):
+        if filename == second_name:
+            raise RuntimeError("fixture failure")
+        entered.set()
+        await release.wait()
+        path = tmp_path / "downloaded-config"
+        path.write_text("{}")
+        return path
+
+    async def register(self, *args, **kwargs):
+        return []
+
+    # These tiny transfer fixtures exercise progress, not the real disk
+    # reserve; the checkout running CI can itself be low on disk.
+    monkeypatch.setattr(
+        Jobs,
+        "_download_destination",
+        lambda self, destination, required: destination.mkdir(
+            parents=True, exist_ok=True
+        ),
+    )
+    monkeypatch.setattr(Jobs, "transfer", transfer)
+    monkeypatch.setattr(Jobs, "_register_downloaded_models", register)
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            token = (await client.get("/api/status")).json()["csrf_token"]
+            response = await client.post(
+                "/api/downloads/files",
+                headers={"X-Menagerie-Token": token},
+                json={
+                    "repo": REPO,
+                    "revision": SHA,
+                    "selected": ["bundle-Fixture"],
+                    "bundle_map": {"Fixture": names},
+                },
+            )
+            assert response.status_code == 200, response.text
+            ident = response.json()["id"]
+            await asyncio.wait_for(entered.wait(), 5)
+            running = (await client.get("/api/registry/jobs")).json()
+            assert (
+                next(job for job in running if job["id"] == ident)["file_names"]
+                == names
+            )
+            release.set()
+            async with asyncio.timeout(5):
+                while not (
+                    events := [
+                        e["data"]
+                        for e in app.state.store.events()
+                        if e["kind"] == "job" and e["data"].get("id") == ident
+                    ]
+                ):
+                    await asyncio.sleep(0.02)
+            assert events[0]["file_names"] == names
+            assert events[0]["failed_file_count"] == 1
+            assert events[0]["state"] == "FAILED"
+            finished = app.state.store.get("job", ident)
+            assert finished["state"] == "FAILED"
+            assert finished["progress"] == "Partial download"
+            assert finished["file_names"] == names
+            assert [f["name"] for f in finished["result"]["files"]] == names
+    finally:
+        release.set()
+        await app.state.manager.close()
+
+
+async def test_gated_repository_cannot_start_downloads(tmp_path, monkeypatch):
+
+    jobs, _ = make_jobs(tmp_path, [hf_file("weights.gguf")], monkeypatch)
+
+    async def gated(self, repo, revision):
+        return {
+            "revision": revision,
+            "gated": "manual",
+            "pipeline_tag": "image-text-to-text",
+            "likes": 120,
+            "downloads": 3200,
+            "tags": ["gguf"],
+            "files": [hf_file("weights.gguf")],
+        }
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("The gated download must not start a worker")
+
+    monkeypatch.setattr(Jobs, "hf_files", gated)
+    monkeypatch.setattr(Jobs, "transfer", unexpected)
+    manifest = await jobs.manifest(REPO, SHA)
+    assert manifest["gated"] == "manual"
+    assert manifest["revision"] == SHA
+    assert manifest["pipeline_tag"] == "image-text-to-text"
+    assert manifest["likes"] == 120
+    assert manifest["downloads"] == 3200
+    assert manifest["tags"] == ["gguf"]
+    with pytest.raises(ValueError, match="Hugging Face access is required"):
+        await jobs.download_files("job", REPO, SHA, ["weights.gguf"])
+    with pytest.raises(ValueError, match="Hugging Face access is required"):
+        await jobs.download("job", REPO, SHA, "weights.gguf")
+
+
+def test_legacy_all_failed_selected_file_job_is_not_reported_as_complete(
+    tmp_path, monkeypatch
+):
+    jobs, _ = make_jobs(tmp_path, [], monkeypatch)
+    old = {
+        "id": "legacy",
+        "state": "SUCCEEDED",
+        "operation": "download_files",
+        "progress": "Complete",
+        "result": {
+            "downloaded": 0,
+            "failed": 1,
+            "files": [{"status": "failed", "error": "Cannot access gated repo"}],
+        },
+    }
+    result = jobs.dashboard_jobs([old])[0]
+    assert result["state"] == "FAILED"
+    assert result["progress"] == "Download failed"
+    assert result["error"] == jobs_module.GATED_DOWNLOAD
+    assert old["state"] == "SUCCEEDED"

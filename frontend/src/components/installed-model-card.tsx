@@ -115,3 +115,91 @@ export function InstalledModelCard({
     </Card>
   );
 }
+
+const evidenceLabels = {
+  'inference-test': 'Inference test',
+  artifact: 'Model file metadata',
+  tokenizer: 'Tokenizer metadata',
+  'model-card': 'Publisher documentation',
+  runtime: 'Engine report',
+  user: 'User setting',
+};
+
+const capabilityLabels = {
+  input_image: 'Image input',
+  input_audio: 'Audio input',
+  input_video: 'Video input',
+  output_image: 'Image output',
+  output_audio: 'Audio output',
+  output_video: 'Video output',
+  reasoning: 'Reasoning',
+  tools: 'Tools',
+  decisions: 'Typed decisions',
+};
+
+export function InstalledCapabilityEvidence({
+  hints,
+}: {
+  hints?: import('@/types').DiscoveredCapabilities;
+}) {
+  const findings = hints?.findings;
+  const recommendations = hints?.recommendations ?? [];
+  return (
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer font-medium">
+        What Menagerie knows about this model
+      </summary>
+      {!findings && !recommendations.length && (
+        <p className="mt-2 text-muted-foreground">
+          No detailed capability metadata was recorded for these weights.
+        </p>
+      )}
+      {findings && (
+        <dl className="mt-2 space-y-2">
+          {Object.entries(capabilityLabels).map(([key, name]) => {
+            const finding = findings[key];
+            const status = finding?.conflicting
+              ? 'Sources disagree'
+              : !finding || finding.status === 'unknown'
+                ? 'Unknown'
+                : finding.status === 'unsupported'
+                  ? 'Not supported'
+                  : finding.evidence.some(
+                        ({ source }) => source === 'inference-test',
+                      )
+                    ? 'Verified by inference'
+                    : 'Indicated by metadata';
+            return (
+              <div key={key}>
+                <dt className="font-medium">{name}</dt>
+                <dd className="text-muted-foreground">
+                  {status}
+                  {finding?.evidence.map((item, index) => (
+                    <span key={index} className="block break-words">
+                      {evidenceLabels[item.source]}: {item.detail}
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+      {!!recommendations.length && (
+        <>
+          <h4 className="mt-3 font-medium">Publisher-recommended settings</h4>
+          <p className="text-muted-foreground">
+            For reference. These settings are not applied automatically.
+          </p>
+          <ul className="mt-1 space-y-1 text-muted-foreground">
+            {recommendations.map((item, index) => (
+              <li key={item.parameter + ':' + index} className="break-words">
+                <code>{item.parameter}</code>: {item.value} · {item.detail}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </details>
+  );
+}

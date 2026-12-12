@@ -171,3 +171,25 @@ async def test_readme_endpoint_is_public_get_no_token(tmp_path, monkeypatch):
         response = await c.get("/api/catalog/hf/readme", params={"repo": "org/model"})
         # No X-Menagerie-Token header supplied — a public read.
         assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_pinned_card_fetch_does_not_repeat_manifest_probe(tmp_path, monkeypatch):
+    app = create_app(tmp_path)
+    sha = "00c00da0690c4b14b5539b02c4ea5d7c9102b35e"
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Immutable README requests must not re-probe the repository")
+
+    monkeypatch.setattr(Jobs, "hf_files", unexpected)
+    client = _fake_client([(200, b"# Pinned card")])
+    app.state.manager.client = client
+    assert (
+        await Jobs(app.state.manager).hf_readme(
+            "unsloth/Qwen3-VL-4B-Instruct-GGUF", sha
+        )
+        == "# Pinned card"
+    )
+    assert client.urls == [
+        f"https://huggingface.co/unsloth/Qwen3-VL-4B-Instruct-GGUF/resolve/{sha}/README.md"
+    ]

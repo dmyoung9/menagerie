@@ -11,6 +11,7 @@ import {
   RepositoryFitLegend,
 } from '@/components/repository-fit-badge';
 import {
+  hasFileFitBadge,
   repositoryProjectorDependencies,
   repositoryWeightFit,
 } from '@/variant-fit';
@@ -27,6 +28,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
 import {
@@ -37,7 +39,6 @@ import {
   File,
   Folder,
   FolderOpen,
-  Info,
   RefreshCw,
 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -52,10 +53,10 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { ModelShareButton } from './Sharing';
+import { RepositoryHeader } from './RepositoryHeader';
+import { VariantDialog } from './VariantDialog';
+import './repository-file-tree.css';
 import { decodeShare, sharedFileGroups } from './share-links';
-import { DownloadStop } from '@/components/download-stop';
-import { ModelDetailHeader } from '@/components/model-detail-header';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { bytes } from '@/lib/formatters';
@@ -75,7 +76,11 @@ import {
   type SortKey,
   type StatusFilter,
 } from '@/repository-model';
-import { repositoryManifest, repositoryReadme } from '@/contracts';
+import {
+  job as downloadJob,
+  repositoryManifest,
+  repositoryReadme,
+} from '@/contracts';
 import { api, message, readApi, Tabs, waitForToken } from '@/ui';
 import type {
   HostSettings,
@@ -103,7 +108,7 @@ interface RepositoryPageProps {
   partialOffloadSupported?: boolean;
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
-  refreshJobs?: () => void;
+  onDownloadAccepted?: (job: Job) => void;
   initialSection?: 'About' | 'Files';
   installed?: { id: string; name: string }[];
 }
@@ -111,6 +116,8 @@ interface RepositoryPageProps {
 function repositoryRepoPath(repo: string) {
   return 'models/repo/' + repo;
 }
+
+const MAX_TREE_INDENT = 5;
 
 /** Connect sibling rows continuously, without moving the checkbox column. */
 function FileTreeName({
@@ -122,15 +129,15 @@ function FileTreeName({
   open?: boolean;
   children: ReactNode;
 }) {
-  const maxIndent = 5;
-  const lanes = guides.slice(0, maxIndent);
-  const step = 'clamp(0.75rem, 3vw, 1.125rem)';
+  const lanes = guides.slice(0, MAX_TREE_INDENT);
+  const step = 'var(--repo-tree-indent)';
   const guideInset = (lane: number) =>
-    `calc(var(--table-stack-guide-offset, 0px) + 0.9375rem + ${lane} * ${step})`;
+    `calc(var(--repo-tree-start) + 0.4375rem + ${lane} * ${step})`;
 
   return (
     <div
-      className="min-w-0"
+      className="repo-tree-name min-w-0"
+      data-tree-root={lanes.length === 0 ? '' : undefined}
       style={{ marginInlineStart: `calc(${lanes.length} * ${step})` }}
     >
       <span aria-hidden="true" className="pointer-events-none absolute inset-0">
@@ -146,25 +153,29 @@ function FileTreeName({
               className="absolute -top-px border-s border-muted-foreground/65"
               style={{
                 insetInlineStart: guideInset(lane),
-                bottom: continues ? '-1px' : '50%',
+                bottom: continues ? '-1px' : 'auto',
+                height: continues
+                  ? undefined
+                  : 'calc(var(--repo-tree-axis) + 1px)',
               }}
             >
               {current && (
                 <span
+                  data-tree-branch=""
                   className="absolute start-0 border-t border-muted-foreground/65"
                   style={{
-                    top: continues ? '50%' : '100%',
-                    width: `calc(${step} - 0.25rem)`,
+                    top: 'calc(var(--repo-tree-axis) + 1px)',
+                    width: `calc(${step} - 0.625rem)`,
                   }}
                 />
               )}
             </span>
           );
         })}
-        {open && guides.length < maxIndent && (
+        {open && guides.length < MAX_TREE_INDENT && (
           <span
             data-tree-guide="stem"
-            className="absolute -bottom-px top-[calc(50%+0.5rem)] border-s border-muted-foreground/65"
+            className="absolute -bottom-px top-[calc(var(--repo-tree-axis)+0.625rem)] border-s border-muted-foreground/65"
             style={{ insetInlineStart: guideInset(lanes.length) }}
           />
         )}
@@ -198,7 +209,7 @@ export function RepositoryPage({
   partialOffloadSupported,
   jobs = [],
   onJobFinished,
-  refreshJobs,
+  onDownloadAccepted,
   initialSection = 'Files',
   installed = [],
 }: RepositoryPageProps) {
@@ -230,6 +241,7 @@ export function RepositoryPage({
     ReadonlyMap<string, boolean>
   >(() => new Map());
   const [section, setSection] = useState(initialSection);
+  const [variantOpen, setVariantOpen] = useState(false);
   const [quantGuidanceOpen, setQuantGuidanceOpen] = useState(false);
 
   const manifestSeq = useRef(0);
@@ -237,31 +249,6 @@ export function RepositoryPage({
   const processedJob = useRef<string | null>(null);
 
   const resolvedRevision = manifest?.revision ?? null;
-
-  // The manifest is a POST; block it until the dashboard token is established
-  // so an initial-load POST never races the /api/status that carries it.
-  const loadManifest = useCallback(async (repoName: string, rev: string) => {
-    const seq = ++manifestSeq.current;
-    setManifestLoading(true);
-    setManifestError('');
-    await waitForToken();
-    readApi<RepositoryManifest>('/api/downloads/manifest', repositoryManifest, {
-      repo: repoName,
-      revision: rev || 'main',
-    })
-      .then((value) => {
-        if (seq === manifestSeq.current) {
-          setManifest(value);
-          setManifestLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (seq === manifestSeq.current) {
-          setManifestError(message(err));
-          setManifestLoading(false);
-        }
-      });
-  }, []);
 
   const loadReadme = useCallback((repoName: string, rev: string) => {
     const seq = ++readmeSeq.current;
@@ -277,7 +264,13 @@ export function RepositoryPage({
     )
       .then((value) => {
         if (seq === readmeSeq.current) {
-          setReadme(value);
+          if (value.repo !== repoName || value.revision !== rev) {
+            setReadmeError(
+              'The model card did not match this repository revision.',
+            );
+          } else {
+            setReadme(value);
+          }
           setReadmeLoading(false);
         }
       })
@@ -289,6 +282,46 @@ export function RepositoryPage({
       });
   }, []);
 
+  // The manifest is a POST; block it until the dashboard token is established
+  // so an initial-load POST never races the /api/status that carries it.
+  const loadManifest = useCallback(
+    async (repoName: string, rev: string) => {
+      const seq = ++manifestSeq.current;
+      setManifestLoading(true);
+      setManifest(null);
+      ++readmeSeq.current;
+      setReadme(null);
+      setReadmeLoading(true);
+      setReadmeError('');
+      setManifestError('');
+      await waitForToken();
+      readApi<RepositoryManifest>(
+        '/api/downloads/manifest',
+        repositoryManifest,
+        {
+          repo: repoName,
+          revision: rev || 'main',
+        },
+      )
+        .then((value) => {
+          if (seq === manifestSeq.current) {
+            setManifest(value);
+            setManifestLoading(false);
+            loadReadme(repoName, value.revision);
+          }
+        })
+        .catch((err) => {
+          if (seq === manifestSeq.current) {
+            setManifestError(message(err));
+            setReadmeLoading(false);
+            setReadmeError('Could not identify the model card revision.');
+            setManifestLoading(false);
+          }
+        });
+    },
+    [loadReadme],
+  );
+
   const adopt = useCallback(
     (repoName: string, revName: string) => {
       setSelected([]);
@@ -297,14 +330,12 @@ export function RepositoryPage({
       setRequestedRepo(repoName);
       setRequestedRevision(revName);
       void loadManifest(repoName, revName);
-      loadReadme(repoName, revName);
     },
-    [loadManifest, loadReadme],
+    [loadManifest],
   );
 
   function reload() {
     void loadManifest(repo, requestedRevision || 'main');
-    loadReadme(repo, requestedRevision || 'main');
   }
 
   function acceptChangeRevision() {
@@ -316,7 +347,6 @@ export function RepositoryPage({
     setRequestedRepo(repo);
     setRequestedRevision(revisionPrompt);
     void loadManifest(repo, revisionPrompt);
-    loadReadme(repo, revisionPrompt);
   }
 
   function keepRevision() {
@@ -381,16 +411,8 @@ export function RepositoryPage({
       onJobFinished?.(repo);
       const rev = requestedRevision || 'main';
       void loadManifest(repo, rev);
-      loadReadme(repo, rev);
     }
-  }, [
-    currentJob,
-    repo,
-    requestedRevision,
-    onJobFinished,
-    loadManifest,
-    loadReadme,
-  ]);
+  }, [currentJob, repo, requestedRevision, onJobFinished, loadManifest]);
 
   const rows = useMemo(
     () => (manifest ? buildGroupRows(manifest) : []),
@@ -454,6 +476,22 @@ export function RepositoryPage({
     () => flattenRepositoryFileTree(tree, expandedPaths),
     [tree, expandedPaths],
   );
+  const visibleTreeDepth = Math.min(
+    MAX_TREE_INDENT,
+    visibleNodes.reduce(
+      (deepest, { node, depth }) =>
+        Math.max(
+          deepest,
+          depth +
+            (node.kind === 'file' &&
+            isBundle(node.row) &&
+            expanded === node.row.id
+              ? 1
+              : 0),
+        ),
+      0,
+    ),
+  );
   const visibleIds = useMemo(
     () =>
       visibleNodes.flatMap(({ node }) =>
@@ -505,17 +543,22 @@ export function RepositoryPage({
   function downloadSelected(ids = selected) {
     if (
       !manifest ||
+      manifest.gated ||
       !resolvedRevision ||
       !ids.length ||
       summaryFor(manifest, ids).toDownload === 0
     )
       return;
-    api('/api/downloads/files', {
+    readApi('/api/downloads/files', downloadJob, {
       repo,
       revision: resolvedRevision,
       selected: ids,
+      ...(!requestedRevision || requestedRevision === 'main'
+        ? { upstream_ref: 'main' }
+        : {}),
     })
-      .then(() => {
+      .then((job) => {
+        onDownloadAccepted?.(job);
         onJobFinished?.(repo);
       })
       .catch((err) => {
@@ -524,13 +567,23 @@ export function RepositoryPage({
   }
 
   function retryFailed() {
-    if (!manifest || !resolvedRevision || retryIds.length === 0) return;
-    api('/api/downloads/files', {
+    if (
+      !manifest ||
+      manifest.gated ||
+      !resolvedRevision ||
+      retryIds.length === 0
+    )
+      return;
+    readApi('/api/downloads/files', downloadJob, {
       repo,
       revision: resolvedRevision,
       selected: retryIds,
+      ...(!requestedRevision || requestedRevision === 'main'
+        ? { upstream_ref: 'main' }
+        : {}),
     })
-      .then(() => {
+      .then((job) => {
+        onDownloadAccepted?.(job);
         onJobFinished?.(repo);
       })
       .catch((err) => {
@@ -562,59 +615,14 @@ export function RepositoryPage({
     }
   }
 
-  function jobTitle(job: Job) {
-    switch (job.state) {
-      case 'QUEUED':
-        return `Download queued: ${repo}`;
-      case 'RUNNING':
-        return `Downloading ${repo}`;
-      case 'SUCCEEDED':
-        return `Download complete: ${repo}`;
-      case 'STOPPING':
-        return `Cancelling download: ${repo}`;
-      case 'CANCELLED':
-        return `Download cancelled: ${repo}`;
-      default:
-        return `Download failed: ${repo}`;
-    }
-  }
-
-  function jobDesc(job: Job) {
-    if (job.state === 'FAILED') return job.error || 'Something went wrong.';
-    return job.progress || (job.state === 'RUNNING' ? 'Starting…' : '');
-  }
-
   return (
     <div className="flex flex-col gap-3">
-      <ModelDetailHeader
-        title={repo.split('/').at(-1) || repo}
-        eyebrow="Hugging Face repository"
-        detail={
-          <>
-            {repo}
-            {resolvedRevision && (
-              <span title={resolvedRevision}>
-                {' '}
-                · Revision {resolvedRevision.slice(0, 7)}
-              </span>
-            )}
-          </>
-        }
+      <RepositoryHeader
+        key={repo}
+        repo={repo}
+        revision={resolvedRevision ?? revision}
+        manifest={manifest?.repo === repo ? manifest : null}
         returnTo={returnTo || 'models'}
-        backLabel="Back to models"
-        actions={
-          <>
-            <ModelShareButton repo={repo} revision={resolvedRevision} />
-            <a
-              className={buttonVariants({ variant: 'outline' })}
-              href={`https://huggingface.co/${repo}`}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              View on Hugging Face
-            </a>
-          </>
-        }
       />
       {resumeShare && (
         <Alert>
@@ -670,6 +678,19 @@ export function RepositoryPage({
           </CardContent>
         </Card>
       )}
+      {variantOpen && host && manifest && !manifest.gated && (
+        <VariantDialog
+          source="hf"
+          name={repo}
+          host={host}
+          settings={settings}
+          pinnedRevision={resolvedRevision || revision || undefined}
+          api={api}
+          close={() => setVariantOpen(false)}
+          queued={() => onJobFinished?.(repo)}
+          openModel={(name) => go(repositoryRepoPath(name))}
+        />
+      )}
       {section === 'Files' && (
         <>
           {manifestError && (
@@ -690,13 +711,24 @@ export function RepositoryPage({
                   Browse the published files and choose what to download.
                 </p>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => go('models/downloads')}
-              >
-                View downloads
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {host && manifest && !manifest.gated && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setVariantOpen(true)}
+                  >
+                    Choose variant
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => go('models/downloads')}
+                >
+                  View downloads
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               <InventoryFilters
@@ -718,6 +750,7 @@ export function RepositoryPage({
                 }}
               >
                 <InventoryFilter
+                  customPicker
                   label="File type"
                   value={filters.type}
                   options={typeOptions().map((o) => [
@@ -732,6 +765,7 @@ export function RepositoryPage({
                   }
                 />
                 <InventoryFilter
+                  customPicker
                   label="Quantization"
                   value={filters.quantization}
                   options={quantOptions(rows).map((o) => [
@@ -741,6 +775,7 @@ export function RepositoryPage({
                   onChange={(v) => setFilters({ ...filters, quantization: v })}
                 />
                 <InventoryFilter
+                  customPicker
                   label="Local status"
                   value={filters.status}
                   options={statusFilterOptions().map((o) => [
@@ -785,7 +820,12 @@ export function RepositoryPage({
                   onClear={clearSelection}
                 >
                   {retryIds.length > 0 && (
-                    <Button variant="outline" size="sm" onClick={retryFailed}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={Boolean(manifest?.gated)}
+                      onClick={retryFailed}
+                    >
                       <RefreshCw />
                       Retry failed files
                     </Button>
@@ -797,7 +837,9 @@ export function RepositoryPage({
                   ) : (
                     <Button
                       size="sm"
-                      disabled={summary.toDownload === 0}
+                      disabled={
+                        Boolean(manifest?.gated) || summary.toDownload === 0
+                      }
                       onClick={() => downloadSelected()}
                     >
                       <Download />
@@ -807,7 +849,14 @@ export function RepositoryPage({
                 </InventorySelectionBar>
               )}
               <FileEntriesTable
+                customPicker
                 label="Repository files"
+                containerProps={{
+                  className: 'repo-file-tree',
+                  style: {
+                    '--repo-visible-depth': visibleTreeDepth,
+                  } as CSSProperties,
+                }}
                 columns={[
                   ['file', 'File'],
                   ['type', 'Type'],
@@ -854,7 +903,7 @@ export function RepositoryPage({
                           <FileTreeName guides={guides} open={open}>
                             <button
                               type="button"
-                              className="flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-sm text-left font-semibold text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                              className="repo-tree-label w-fit max-w-full rounded-sm text-left font-semibold text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                               title={node.path}
                               aria-label={
                                 (open ? 'Collapse ' : 'Expand ') + node.path
@@ -916,7 +965,7 @@ export function RepositoryPage({
                             {isRowBundle ? (
                               <button
                                 type="button"
-                                className="flex min-h-7 items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="repo-tree-label max-w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 onClick={() =>
                                   setExpanded((prev) =>
                                     prev === row.id ? null : row.id,
@@ -941,19 +990,18 @@ export function RepositoryPage({
                                   />
                                 )}
                                 <FileTreeIcon />
-                                <strong className="min-w-0 [overflow-wrap:anywhere]">
-                                  {node.name}
-                                </strong>
-                                <span className="shrink-0 text-muted-foreground">
-                                  · {row.count} files
+                                <span className="min-w-0 [overflow-wrap:anywhere]">
+                                  <strong>{node.name}</strong>{' '}
+                                  <span className="whitespace-nowrap text-muted-foreground">
+                                    · {row.count} files
+                                  </span>
                                 </span>
                               </button>
                             ) : (
-                              <span className="flex items-center gap-1.5">
+                              <span className="repo-tree-label">
                                 <span
-                                  className="inline-flex shrink-0 items-center gap-1.5"
+                                  className="repo-tree-decoration"
                                   aria-hidden="true"
-                                  data-stack-hide-decoration
                                 >
                                   <span className="w-3.5" />
                                   <FileTreeIcon />
@@ -983,7 +1031,7 @@ export function RepositoryPage({
                         }
                         quantUnavailable={
                           row.quantization === 'Unknown' &&
-                          !estimates.get(row.id)?.kind
+                          !hasFileFitBadge(estimates.get(row.id)?.kind)
                         }
                         size={row.size === null ? '—' : bytes(row.size)}
                         downloaded={downloaded(
@@ -998,6 +1046,7 @@ export function RepositoryPage({
                               variant="outline"
                               size="icon-sm"
                               aria-label={'Download ' + row.name}
+                              disabled={Boolean(manifest?.gated)}
                               title={
                                 row.available_locally
                                   ? 'Download this repository path'
@@ -1023,11 +1072,10 @@ export function RepositoryPage({
                                   index < row.files.length - 1,
                                 ]}
                               >
-                                <span className="flex items-center gap-1.5">
+                                <span className="repo-tree-label">
                                   <span
-                                    className="inline-flex shrink-0 items-center gap-1.5"
+                                    className="repo-tree-decoration"
                                     aria-hidden="true"
-                                    data-stack-hide-decoration
                                   >
                                     <span className="w-3.5" />
                                     <FileTreeIcon />
@@ -1072,28 +1120,6 @@ export function RepositoryPage({
               </p>
             </CardContent>
           </Card>
-
-          {currentJob && (
-            <Alert variant="default" className="flex items-start gap-2">
-              <Info className="h-4 w-4 mt-0.5 text-primary shrink-0" />
-              <div className="flex-1">
-                <AlertTitle>{jobTitle(currentJob)}</AlertTitle>
-                {currentJob.progress ? (
-                  <AlertDescription>{currentJob.progress}</AlertDescription>
-                ) : currentJob.state !== 'QUEUED' &&
-                  currentJob.state !== 'SUCCEEDED' ? (
-                  <AlertDescription>{jobDesc(currentJob)}</AlertDescription>
-                ) : null}
-              </div>
-              {refreshJobs && (
-                <DownloadStop
-                  key={currentJob.id}
-                  job={currentJob}
-                  refresh={refreshJobs}
-                />
-              )}
-            </Alert>
-          )}
         </>
       )}
       {section === 'About' && (
@@ -1124,7 +1150,7 @@ export function RepositoryPage({
               <Alert variant="destructive" className="p-3">
                 <AlertTitle>Could not load the model card.</AlertTitle>
                 <AlertDescription>
-                  {readmeError} You can still browse and download files.
+                  {readmeError} You can still browse repository files.
                 </AlertDescription>
               </Alert>
             ) : (

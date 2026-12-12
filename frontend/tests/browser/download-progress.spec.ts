@@ -209,8 +209,18 @@ test('first download failure offers exact retry and returns to the installed mod
   ).toBeVisible({ timeout: 3500 });
   await home.getByRole('link', { name: 'Resume setup' }).click();
   await expect(page.getByText(failed.error)).toBeVisible();
+  const files = page.getByRole('list', { name: 'Files in this download' });
+  const weights = files
+    .getByRole('listitem')
+    .filter({ hasText: 'weights-Q4.gguf' });
+  const projector = files
+    .getByRole('listitem')
+    .filter({ hasText: 'mmproj-Q8.gguf' });
   await expect(
-    page.getByText('Multimodal projector: mmproj-Q8.gguf'),
+    weights.getByText('Model weights', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    projector.getByText('Multimodal projector', { exact: true }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Retry download' }).click();
   await expect(
@@ -270,10 +280,12 @@ test('Cancel applies to one download and shows cancellation before the final res
     await route.fulfill({ json: a });
   });
   await page.goto('/#/models/downloads');
-  const target = page.getByRole('listitem').filter({ hasText: 'fixture/stop' });
-  const neighbor = page
-    .getByRole('listitem')
-    .filter({ hasText: 'fixture/keep' });
+  const downloadRow = (repo: string) =>
+    page.getByRole('listitem').filter({
+      has: page.getByRole('heading', { name: repo, exact: true }),
+    });
+  const target = downloadRow('fixture/stop');
+  const neighbor = downloadRow('fixture/keep');
   await target.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(
     target.getByRole('button', { name: 'Cancelling…' }),
@@ -350,6 +362,83 @@ test('operation toasts and Activity share real or indeterminate progress', async
   await expect(finished.getByText('Done', { exact: true })).toBeVisible();
 });
 
+test('engine progress stays current after toast dismissal and Activity navigation', async ({
+  page,
+  fixture,
+}) => {
+  const job = {
+    id: 'managed-install',
+    revision: 1,
+    name: 'Install managed engine fixture',
+    operation: 'engine-install',
+    state: 'QUEUED',
+    created_at: Date.now() / 1000,
+    progress: 'Queued',
+    transfer: null as { done_bytes: number; total_bytes: number } | null,
+    error: undefined as string | undefined,
+  };
+  fixture.registry.jobs = [job];
+  const change = (
+    state: string,
+    progress: string,
+    transfer: typeof job.transfer = null,
+  ) => {
+    Object.assign(job, {
+      state,
+      progress,
+      transfer,
+      revision: job.revision + 1,
+    });
+  };
+  await page.goto('/#/settings');
+  const toast = page.getByLabel('Operations running');
+  await expect(toast.getByText('Queued', { exact: true })).toBeVisible();
+  change('RUNNING', 'Downloading archive', {
+    done_bytes: 1024 ** 2,
+    total_bytes: 4 * 1024 ** 2,
+  });
+  await expect(toast.getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '25',
+  );
+  await toast
+    .getByRole('button', { name: /Dismiss progress notification/ })
+    .click();
+  await expect(toast).toHaveCount(0);
+  await page
+    .locator('nav')
+    .getByRole('link', { name: 'Events', exact: true })
+    .first()
+    .click();
+  const timeline = page.getByRole('region', { name: 'Activity timeline' });
+  await expect(timeline.getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '25',
+  );
+  change('RUNNING', 'Verified SHA-256; extracting engine');
+  await expect(
+    timeline.getByText('Verified SHA-256; extracting engine', { exact: true }),
+  ).toBeVisible();
+  await expect(timeline.getByRole('progressbar')).not.toHaveAttribute(
+    'aria-valuenow',
+  );
+  job.error = 'Engine probe failed';
+  change('FAILED', 'Failed');
+  await expect(
+    timeline.getByText('Needs attention', { exact: true }),
+  ).toBeVisible();
+  await expect(timeline.getByRole('progressbar')).toHaveCount(0);
+  await timeline.getByRole('button', { name: 'View error' }).click();
+  await expect(
+    timeline.getByText('Engine probe failed', { exact: true }),
+  ).toBeVisible();
+  await page.goto('/#/settings');
+  await page.goto('/#/activity/events');
+  await expect(
+    timeline.getByText('Needs attention', { exact: true }),
+  ).toBeVisible();
+});
+
 test('managed engine downloads show readable transfer bars in Activity and toasts', async ({
   page,
   fixture,
@@ -379,5 +468,103 @@ test('managed engine downloads show readable transfer bars in Activity and toast
     await expect(
       surface.getByText('Downloading archive 2 of 2 · 1.0 MiB / 4.0 MiB'),
     ).toBeVisible();
+  }
+});
+
+test('Events and Models Downloads use one timeline and show only recorded file paths', async ({
+  page,
+  fixture,
+}) => {
+  const repo = 'LiquidAI/LFM3-Omni-2B-GGUF';
+  const timestamp = Math.floor(Date.now() / 1000);
+  fixture.registry.jobs = [
+    {
+      id: 'bf16',
+      revision: 1,
+      name: 'Download files from ' + repo,
+      operation: 'download_files',
+      repo,
+      state: 'SUCCEEDED',
+      created_at: timestamp,
+      selected: ['LFM3-Omni-2B-BF16.gguf'],
+      result: {
+        files: [{ name: 'LFM3-Omni-2B-BF16.gguf', status: 'downloaded' }],
+        failed: 0,
+      },
+    },
+    {
+      id: 'batch',
+      revision: 1,
+      name: 'Download files from example/many',
+      operation: 'download_files',
+      repo: 'example/many',
+      state: 'SUCCEEDED',
+      created_at: timestamp - 1,
+      selected: ['bundle-opaque.gguf'],
+      file_names: [
+        'folder/a.gguf',
+        'folder/b.gguf',
+        'mmproj.gguf',
+        'folder/d.gguf',
+      ],
+      result: {
+        files: [
+          { name: 'folder/a.gguf', status: 'downloaded' },
+          { name: 'folder/d.gguf', status: 'failed' },
+        ],
+        failed: 1,
+      },
+    },
+    {
+      id: 'legacy',
+      revision: 1,
+      name: 'Download files from example/legacy',
+      operation: 'download_files',
+      repo: 'example/legacy',
+      state: 'SUCCEEDED',
+      created_at: timestamp - 2,
+      selected: ['bundle-not-a-file.gguf', 'gguf-undecodable-00002'],
+    },
+    {
+      id: 'selected',
+      revision: 1,
+      name: 'Download files from example/standalone',
+      operation: 'download_files',
+      repo: 'example/standalone',
+      state: 'SUCCEEDED',
+      created_at: timestamp - 3,
+      selected: ['recorded-standalone.gguf', 'bundle-group'],
+    },
+  ];
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cases = [
+    ['/#/events?type=download', 'Activity timeline'],
+    ['/#/models/downloads', 'Recent downloads timeline'],
+  ];
+  for (const [path, region] of cases) {
+    await page.goto(path);
+    const timeline = page.getByRole('region', { name: region, exact: true });
+    const model = timeline
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('heading', { name: new RegExp(repo) }) });
+    await expect(
+      model.getByText('LFM3-Omni-2B-BF16.gguf', { exact: true }),
+    ).toBeVisible();
+    const batch = timeline
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('heading', { name: /example\/many/ }) });
+    await expect(
+      batch.getByText('Partial download', { exact: true }),
+    ).toBeVisible();
+    await expect(batch.getByText('folder/d.gguf')).toBeHidden();
+    await batch.getByText('Show 1 more file').click();
+    await expect(batch.getByText('folder/d.gguf')).toBeVisible();
+    await expect(timeline.getByText('recorded-standalone.gguf')).toBeVisible();
+    await expect(timeline.getByText('File names not recorded')).toBeVisible();
+    await expect(timeline.getByText('bundle-not-a-file.gguf')).toHaveCount(0);
+    if (path.includes('models'))
+      await expect(
+        batch.getByRole('link', { name: 'Choose files again' }),
+      ).toHaveAttribute('href', /models\/repo\/example\/many/);
   }
 });

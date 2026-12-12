@@ -123,10 +123,6 @@ jobs:
           notes="${RUNNER_TEMP}/release-notes.md"
           test -s "$ATTESTATION_BUNDLE"
           cp -- "$ATTESTATION_BUNDLE" "$staging/SHA256SUMS.sigstore.json"
-          gh attestation verify "$staging/SHA256SUMS" --repo "$GITHUB_REPOSITORY" \
-            --bundle "$staging/SHA256SUMS.sigstore.json" --source-ref "$GITHUB_REF" \
-            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
-            --deny-self-hosted-runners
           {
             echo '## Install Menagerie'
             echo
@@ -144,6 +140,14 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --pattern '*' --dir "$readback"
           diff --brief --recursive "$staging" "$readback"
           (cd "$readback" && sha256sum --strict --check SHA256SUMS)
+          repository_id="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.id')"
+          attested_repository_id="$(gh attestation verify "$readback/SHA256SUMS" \
+            --repo "$GITHUB_REPOSITORY" --bundle "$readback/SHA256SUMS.sigstore.json" \
+            --source-ref "$GITHUB_REF" \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --deny-self-hosted-runners --format json \
+            --jq '.[].verificationResult.signature.certificate.sourceRepositoryIdentifier' | sort -u)"
+          test "$attested_repository_id" = "$repository_id"
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$GITHUB_REF_NAME"
       - name: Promote latest only after GitHub release publication

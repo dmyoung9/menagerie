@@ -221,10 +221,12 @@ export const artifact = d.object<T.Artifact>({
   format: d.string,
   repo: maybeString,
   source_revision: maybeString,
+  upstream_ref: maybeString,
   source: opt(d.string),
   architecture: maybeString,
   size_bytes: opt(d.number),
   quantization: maybeString,
+  quantization_label: maybeString,
   local_path: opt(d.string),
   sha256: maybeString,
   metadata: opt(metadata),
@@ -645,10 +647,13 @@ export const operationEvent: d.Decoder<T.OperationEvent> = (value, path) => {
 };
 export const job = d.object<T.Job>({
   operation: opt(d.string),
+  engine_recipe_id: opt(d.string),
   deployment_id: opt(d.string),
   model_id: opt(d.string),
   repo: opt(d.string),
   filename: opt(d.string),
+  file_names: opt(d.array(d.string)),
+  selected: opt(d.array(d.string)),
   download_selection: opt(
     d.object({
       source_revision: d.string,
@@ -841,6 +846,7 @@ const catalogFile = d.object<import('./variants').CatalogFile>({
 });
 export const catalogFiles = d.object<T.CatalogFiles>({
   revision: d.string,
+  bundle_map: opt(d.object({ 'Model snapshot': opt(stringArray) })),
   files: d.array(catalogFile),
   capabilities: opt(
     d.object({
@@ -901,8 +907,13 @@ const manifestGroup = d.object<T.ManifestGroup>({
   downloading_count: d.number,
 });
 export const repositoryManifest = d.object<T.RepositoryManifest>({
+  pipeline_tag: opt(d.nullable(d.string)),
+  likes: opt(d.nullable(d.number)),
+  downloads: opt(d.nullable(d.number)),
+  tags: opt(stringArray),
   repo: d.string,
   revision: d.string,
+  gated: opt(d.nullable(d.union(d.boolean, d.string))),
   files: d.array(manifestFile),
   groups: d.array(manifestGroup),
   selected: opt(stringArray),

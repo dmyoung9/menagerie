@@ -5,8 +5,8 @@
 1. Open a Hugging Face model in **Discover** or in your installed models.
 2. Choose **Copy Hugging Face link** to share the repository in any browser.
    Choose **Copy Menagerie link** to share a link that opens it in Menagerie.
-3. If a Menagerie link does not open directly, the recipient can paste it into
-   **Deployments → Open shared link** in their own dashboard.
+3. The recipient opens the link on a device with the Menagerie link handler
+   installed. The handler opens the recipient's configured dashboard.
 
 A Menagerie link does not contain your dashboard address. The native Windows
 installer registers links by default; clear **Open Menagerie links from your
@@ -14,8 +14,9 @@ browser and other apps** to opt out. On Linux, the installer registers links whe
 run from a desktop session. Use `--no-links` to skip registration on this and
 future installs, or run `menagerie register-links` to register manually. An
 existing desktop handler is kept by default. Docker and headless installs do not
-register desktop links. If a chat app does not make the link clickable, use
-**Open shared link** to paste it.
+register desktop links. If your server is headless, register the handler on a
+desktop that can reach it. On Linux, use
+`menagerie register-links --dashboard https://your-dashboard.example`.
 
 ## Share one deployment
 
@@ -35,7 +36,7 @@ If a required file or build can't be verified, it does not save a deployment.
 
 Opening a link alone never installs, downloads, or starts a model. After you
 click **Import deployment**, the server continues even if you close the page.
-Follow progress in **Activity**. If Menagerie restarts mid-import, reopen the
+Follow progress in **Events**. If Menagerie restarts mid-import, reopen the
 link and retry; completed downloads and installs are reused. Importing the
 same settings and name again does not create another deployment.
 

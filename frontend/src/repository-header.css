@@ -1,0 +1,80 @@
+.repository-hero {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  color: var(--card-foreground);
+  padding: 14px 14px 8px;
+  container-type: inline-size;
+}
+.repository-hero-identity {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+.repository-hero-identity .model-tile-icon {
+  width: 38px;
+  height: 38px;
+}
+.repository-hero-name p {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.repository-hero-name h1 {
+  margin: 2px 0 0;
+  font: 620 clamp(1.1rem, 4cqi, 1.65rem)/1.1 var(--font-heading);
+  overflow-wrap: anywhere;
+}
+.repository-hero-badge {
+  justify-self: end;
+}
+.repository-hero-identity .discover-result-meta {
+  grid-column: 2 / -1;
+}
+.repository-hero-identity .discover-result-meta svg {
+  flex: none;
+}
+.repository-hero-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-inline-start: 46px;
+  margin-top: 6px;
+}
+.repository-hero-footer [data-metric] > svg {
+  color: var(--metric-accent);
+}
+.repository-hero-actions {
+  display: flex;
+  gap: 8px;
+  grid-column: 2;
+  justify-self: end;
+}
+@container (max-width: 495px) {
+  .repository-hero-footer {
+    padding-inline-start: 0;
+  }
+  .repository-hero-actions > .model-header-utility {
+    width: calc(var(--spacing) * 7);
+    padding: 0;
+  }
+  .repository-hero-actions > .model-header-utility > span {
+    display: none;
+  }
+}
+
+.installed-hero .repository-hero-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.installed-hero .repository-hero-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  margin-inline-start: auto;
+  max-width: 100%;
+}

@@ -5,7 +5,7 @@ umask 077
 
 prefix="${XDG_DATA_HOME:-$HOME/.local/share}/menagerie/app"
 bin_dir="$HOME/.local/bin"
-version=3.1.0
+version=3.5.0
 bundle='' wheel='' constraints=''
 service=ask plugin=ask open=ask links=auto
 unattended=false rollback=false stage_only=false expected_bundle_sha256=''
@@ -15,7 +15,7 @@ Usage: bash install.sh [options]
   --bundle PATH         Install a local release bundle with adjacent SHA256SUMS
   --wheel PATH          Install a locally built wheel (before publication)
   --constraints PATH    Use release dependency constraints
-  --version VERSION     Release version (default: 3.1.0)
+  --version VERSION     Release version (default: 3.5.0)
   --prefix PATH         Application directory
   --bin-dir PATH        CLI launcher directory
   --service | --no-service   Enable/start the systemd user service
@@ -46,7 +46,7 @@ while (($#)); do
   esac
 done
 [[ "$(uname -s)" == Linux ]] || { echo 'This installer currently supports Linux.' >&2; exit 1; }
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta[1-9][0-9]*)?$ ]] || { echo 'Use a release version such as 3.1.0.' >&2; exit 2; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta[1-9][0-9]*)?$ ]] || { echo 'Use a release version such as 3.5.0.' >&2; exit 2; }
 if [[ -n "$wheel" && -n "$bundle" || -n "$constraints" && -z "$wheel" ]]; then
   echo 'Use --bundle by itself, or use --wheel with optional --constraints.' >&2
   exit 2

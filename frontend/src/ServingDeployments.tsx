@@ -1,4 +1,5 @@
 import { DeploymentName } from '@/components/deployment-icon';
+import { CodeBlock } from '@/components/ui/code-block';
 import {
   clientModelId,
   deploymentPresentation,
@@ -54,10 +55,9 @@ import {
   telemetryStale,
   type Registry,
 } from './ui';
-import { ActivityFeed } from './Views';
 import { ResourceHistory } from '@/components/resource-history';
 import { EmbeddedEditor } from '@/components/embedded-editor';
-import { RequestHistory } from '@/components/request-history';
+import { DeploymentEvents } from '@/components/deployment-events';
 import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { go, repoPath } from './navigation';
@@ -849,20 +849,24 @@ export function DeploymentSetEditor({
             </Alert>
           )}
           <div className="dialog-actions configuration-save-bar">
-            <span className="muted" role="status">
-              {changed ? 'Unsaved changes' : 'All changes saved'}
-            </span>
-            <Button
-              variant="outline"
-              type="button"
-              disabled={busy || !changed}
-              onClick={() => {
-                reset();
-                setError('');
-              }}
-            >
-              Discard
-            </Button>
+            {(!proposed || changed) && (
+              <>
+                <span className="muted" role="status">
+                  {changed ? 'Unsaved changes' : 'All changes saved'}
+                </span>
+                <Button
+                  variant="outline"
+                  type="button"
+                  disabled={busy || !changed}
+                  onClick={() => {
+                    reset();
+                    setError('');
+                  }}
+                >
+                  Discard
+                </Button>
+              </>
+            )}
             {initial && (
               <PendingChanges
                 deploymentId={initial.id}
@@ -917,6 +921,9 @@ export function MultiDeploymentDetail({
   metricsDelayed,
   actions,
   events,
+  focusedRequest,
+  eventFilterType,
+  eventFilterOutcome,
   saved,
 }: {
   d: DeploymentSet;
@@ -926,6 +933,9 @@ export function MultiDeploymentDetail({
   metricsDelayed?: boolean;
   actions: DeploymentActions;
   events: OperationEvent[];
+  focusedRequest?: string;
+  eventFilterType?: string;
+  eventFilterOutcome?: string;
   saved: () => void;
 }) {
   const logQuery = new URLSearchParams(window.location.hash.split('?')[1]);
@@ -1045,7 +1055,7 @@ export function MultiDeploymentDetail({
         </Alert>
       )}
       <Tabs
-        items={['Models', 'Configuration', 'Activity', 'Requests', 'Logs']}
+        items={['Models', 'Configuration', 'Events', 'Logs']}
         value={tab}
         onChange={(t) => go(`deployments/${d.id}/${t.toLowerCase()}`)}
       />
@@ -1060,9 +1070,6 @@ export function MultiDeploymentDetail({
             embedded
           />
         </>
-      )}
-      {tab === 'Requests' && (
-        <RequestHistory deploymentId={d.id} deployments={data.deployments} />
       )}
       {tab === 'Models' && (
         <>
@@ -1218,42 +1225,45 @@ export function MultiDeploymentDetail({
           </CardContent>
         </Card>
       )}
-      {tab === 'Activity' && (
-        <Card className="mb-5 min-w-0 gap-0 p-0">
-          <CardContent className="p-0">
-            <ActivityFeed
-              events={events.filter(
-                (e) =>
-                  e.deployment_id === d.id ||
-                  (typeof e.deployment_id === 'string' &&
-                    d.member_ids.includes(e.deployment_id)),
-              )}
-              deployments={[...(data.deployments || []), d]}
-            />
-          </CardContent>
-        </Card>
+      {tab === 'Events' && (
+        <DeploymentEvents
+          scopeId={d.id}
+          members={d.members}
+          pool={d}
+          data={data}
+          events={events}
+          request={focusedRequest}
+          filterType={eventFilterType}
+          filterOutcome={eventFilterOutcome}
+          refresh={saved}
+        />
       )}
       {tab === 'Logs' && (
-        <Card className="mb-5 min-w-0 gap-0 p-5">
-          <CardContent className="p-0">
-            <Field label="Model">
-              <NativeSelect
-                value={requestedMember || logMember}
-                onChange={(e) => {
-                  setLogMember(e.target.value);
-                  go(`deployments/${d.id}/logs`);
-                }}
-              >
-                {d.members.map((m) => (
-                  <NativeSelectOption key={m.id} value={m.id}>
-                    {m.name}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </Field>
-            <pre tabIndex={0}>{logs || 'Loading logs…'}</pre>
-          </CardContent>
-        </Card>
+        <div className="mb-5 min-w-0 space-y-3">
+          <Field label="Model">
+            <NativeSelect
+              value={requestedMember || logMember}
+              onChange={(e) => {
+                setLogMember(e.target.value);
+                go(`deployments/${d.id}/logs`);
+              }}
+            >
+              {d.members.map((m) => (
+                <NativeSelectOption key={m.id} value={m.id}>
+                  {m.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </Field>
+          <CodeBlock
+            key={JSON.stringify([requestedMember || logMember, logRun])}
+            followTail
+            title="Deployment logs"
+            text={logs}
+            copyLabel="Copy deployment logs"
+            placeholder="Loading logs…"
+          />
+        </div>
       )}
     </>
   );

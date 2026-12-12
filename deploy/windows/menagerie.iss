@@ -184,7 +184,7 @@ begin
   if WizardIsTaskSelected('protocol') and not ProtocolAvailable then begin
     Log('Menagerie link registration skipped: an existing handler was not changed.');
     if not WizardSilent() then
-      MsgBox('Another app already handles Menagerie links. The existing handler was not changed. You can still paste a link in Menagerie.', mbInformation, MB_OK);
+      MsgBox('Another app already handles Menagerie links. The existing handler was not changed. Menagerie links will continue to use that app.', mbInformation, MB_OK);
   end;
 end;
 

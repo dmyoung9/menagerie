@@ -6,6 +6,7 @@ Members join a runtime pool only when the caller targets it: an inline
 """
 
 import asyncio
+import socket
 import time
 
 import httpx
@@ -279,6 +280,37 @@ async def test_members_join_a_pool_only_when_explicitly_targeted(setup):
     assert {d["name"] for d in store.list("deployment")} == members_before
 
 
+async def test_apply_review_reuses_only_the_live_runtime_port(setup):
+    manager, store, client = setup
+    with socket.socket() as own, socket.socket() as other:
+        for listener in (own, other):
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+        own_port, foreign_port = [s.getsockname()[1] for s in (own, other)]
+        first = await save(
+            client,
+            draft("Alpha", port()) | {"pool": pool_spec("Alpha pool", own_port)},
+        )
+        unit = manager.unit(first["id"])
+        snap = model_setup.snapshot(store, unit)
+        assert snap["rows"][1]["data"]["state"] == "STOPPED"
+        snap["rows"][1]["data"]["name"] = "Proposed name"
+        store.put("desired", snap)
+        store.put("deployment", first | {"state": "READY"})
+        result = model_setup.plan(manager, unit["id"])
+        assert result["loaded"]
+        assert f"Port {own_port} is already occupied" not in result["errors"]
+
+        # A new target isn't excused just because the runtime is already loaded.
+        snap["rows"][0]["data"]["port"] = foreign_port
+        snap["rows"][1]["data"]["state"] = "READY"
+        store.put("desired", snap)
+        result = model_setup.plan(manager, unit["id"])
+        assert f"Port {foreign_port} is already occupied" in result["errors"]
+        assert manager.unit(first["id"])["port"] == own_port
+        assert store.get("deployment", first["id"])["name"] == "Alpha"
+
+
 async def test_cancel_during_drain_never_stops_live_model(setup, monkeypatch):
     manager, store, client = setup
     first = await save(
@@ -360,6 +392,11 @@ async def test_failed_application_preserves_desired_configuration(
     assert model_setup.desired(store, key)
     assert store.get("deployment", first["id"])["alias"] == "alpha"
     assert key not in manager.apply_holds
+    assert not any(
+        event["kind"] == "deployment_configuration"
+        and event["deployment_id"] == first["id"]
+        for event in store.events()
+    )
     if change != "launch":
         assert stopped == []
     assert apply_ops.find_op(store, key).state in {"failed", "expired"}
@@ -711,3 +748,107 @@ async def test_deployment_icons_are_scoped_to_the_deployment_and_do_not_reload(s
     assert manager.unit(first["id"]) == before
     assert store.list("desired") == pending
     assert store.list("job") == []
+
+
+async def test_create_history_keeps_exact_member_and_pool_origins(setup):
+    _, store, client = setup
+    pool_port = port()
+    model = await save(
+        client, draft("Alpha", port()) | {"pool": pool_spec("Pool", pool_port)}
+    )
+    pool = store.list("deployment_set")[0]
+
+    # Same display name as another pool must never substitute its identity.
+    other = await client.post("/api/deployment-sets", json=pool_spec("Pool", port()))
+    assert other.status_code == 200, other.text
+
+    direct = await client.post(
+        "/api/deployments", json=draft("Beta", port()) | {"pool_id": pool["id"]}
+    )
+    assert direct.status_code == 200, direct.text
+    direct_id = direct.json()["id"]
+
+    actual_pool = store.get("deployment_set", pool["id"])
+    updated = await client.post(
+        "/api/deployment-sets",
+        params={"expected": actual_pool["revision"]},
+        json=pool_spec("Renamed pool", pool_port)
+        | {"id": pool["id"], "member_ids": actual_pool["member_ids"]},
+    )
+    assert updated.status_code == 200, updated.text
+    await save(
+        client,
+        draft("Renamed alpha", port()) | {"id": model["id"], "alias": "renamed-alpha"},
+        store.get("deployment", model["id"])["revision"],
+    )
+    beta_edit = draft("Renamed beta", port()) | {
+        "id": direct_id,
+        "alias": "renamed-beta",
+        "port": None,
+    }
+    for _ in range(2):
+        # Submitting the same effective configuration twice must not create
+        # a second event merely because the stored revision advances.
+        direct_edit = await client.post(
+            "/api/deployments",
+            params={"expected": store.get("deployment", direct_id)["revision"]},
+            json=beta_edit,
+        )
+        assert direct_edit.status_code == 200, direct_edit.text
+    removed = await client.post(
+        f"/api/deployment-sets/{pool['id']}/members/{direct_id}/remove",
+        params={"expected": store.get("deployment_set", pool["id"])["revision"]},
+    )
+    assert removed.status_code == 200, removed.text
+
+    events = (await client.get("/api/events")).json()
+    created = {
+        event["deployment_id"]: event
+        for event in events
+        if event["kind"] == "deployment_created"
+    }
+    assert (
+        len([event for event in events if event["kind"] == "deployment_created"]) == 4
+    )
+    assert created[model["id"]]["data"] == {"name": "Alpha", "resource": "deployment"}
+    assert created[direct_id]["data"] == {"name": "Beta", "resource": "deployment"}
+    assert created[pool["id"]]["data"] == {"name": "Pool", "resource": "pool"}
+    assert created[other.json()["id"]]["data"] == {"name": "Pool", "resource": "pool"}
+    configuration = next(
+        event
+        for event in events
+        if event["kind"] == "deployment_configuration"
+        and event["data"]["name"] == "Renamed pool"
+    )
+    assert configuration["deployment_id"] == pool["id"]
+    assert configuration["data"]["resource"] == "pool"
+    assert configuration["seq"] > created[pool["id"]]["seq"]
+    for ident, name in (
+        (model["id"], "Renamed alpha"),
+        (direct_id, "Renamed beta"),
+    ):
+        edits = [
+            event
+            for event in events
+            if event["kind"] == "deployment_configuration"
+            and event["deployment_id"] == ident
+        ]
+        assert len(edits) == 1
+        assert edits[0]["data"] == {"name": name, "resource": "deployment"}
+        assert edits[0]["seq"] > created[ident]["seq"]
+    removal = next(event for event in events if event["kind"] == "deployment_removed")
+    assert removal["deployment_id"] == direct_id
+    assert removal["seq"] > created[direct_id]["seq"]
+
+
+async def test_rollback_rejects_a_failed_pool_and_member_creation_event(setup):
+    _, store, client = setup
+    result = await client.post(
+        "/api/model-setups",
+        json=draft("Broken", port(), artifact_id="missing")
+        | {"pool": pool_spec("Rolled back", port())},
+    )
+    assert result.status_code == 404, result.text
+    assert store.list("deployment_set") == []
+    assert store.list("deployment") == []
+    assert all(row["kind"] != "deployment_created" for row in store.events())
