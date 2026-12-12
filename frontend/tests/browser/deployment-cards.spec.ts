@@ -70,6 +70,18 @@ for (const width of [320, 1440]) {
     await expect(
       card.getByRole('button', { name: 'Unload shared runtime' }),
     ).toHaveCount(0);
+    await card
+      .getByRole('button', { name: 'Unload model', exact: true })
+      .click();
+    await expect
+      .poll(
+        () =>
+          fixture.writes.filter(
+            (w) => w.path === '/api/deployments/ready/unload-model',
+          ).length,
+      )
+      .toBe(1);
+    expect(fixture.writes.some((w) => w.path.endsWith('/stop'))).toBe(false);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
@@ -77,6 +89,9 @@ for (const width of [320, 1440]) {
     await expect(page).toHaveURL(/#\/deployments\/pool$/);
     await expect(
       page.getByText('Example pool', { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Models loaded', { exact: true }),
     ).toBeVisible();
     await page.goBack();
     regular.inflight = 0;

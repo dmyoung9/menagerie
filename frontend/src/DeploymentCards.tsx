@@ -249,6 +249,13 @@ export function ConfiguredModels({
                   >
                     <Play aria-hidden="true" /> Load model
                   </Button>
+                ) : display.canUnloadModel ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => actions.unloadModel(model)}
+                  >
+                    <Square aria-hidden="true" /> Unload model
+                  </Button>
                 ) : display.memory === 'Loaded' && !display.shared ? (
                   <Button
                     variant="outline"
@@ -279,7 +286,9 @@ export function ConfiguredModels({
                     </DropdownMenuItem>
                   )}
                   {display.published &&
-                    (display.canLoad || !display.shared) && (
+                    (display.canLoad ||
+                      display.canUnloadModel ||
+                      !display.shared) && (
                       <DropdownMenuItem onClick={() => connect(alias)}>
                         Connect client
                       </DropdownMenuItem>

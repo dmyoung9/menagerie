@@ -213,7 +213,7 @@ export function PoolSection({
                 <TableRow>
                   <TableHead>Status</TableHead>
                   <TableHead>Model</TableHead>
-                  <TableHead>Availability</TableHead>
+                  <TableHead>Model memory</TableHead>
                   <TableHead className="numeric">
                     VRAM (GiB)
                     {stale && (
@@ -919,11 +919,15 @@ export function MultiDeploymentDetail({
           <div className="stats">
             <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
               <CardHeader className="p-0 pb-3">
-                <CardDescription>Models ready</CardDescription>
+                <CardDescription>Models loaded</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3 p-0">
                 <strong>
-                  {d.members.filter((m) => m.state === 'READY').length}{' '}
+                  {
+                    d.members.filter(
+                      (m) => deploymentPresentation(m, d).memory === 'Loaded',
+                    ).length
+                  }{' '}
                   <small>/ {d.members.length}</small>
                 </strong>
               </CardContent>
@@ -949,7 +953,7 @@ export function MultiDeploymentDetail({
                   key={m.id}
                 >
                   <CardContent className="p-0">
-                    <Status value={state(m)} />
+                    <Status value={deploymentPresentation(m, d).memory} />
                     <h2>
                       <DeploymentName deployment={m} />
                     </h2>
