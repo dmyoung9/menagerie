@@ -880,9 +880,57 @@ async def test_batch_records_manifest_paths_in_live_jobs_and_completed_events(
                     await asyncio.sleep(0.02)
             assert events[0]["file_names"] == names
             assert events[0]["failed_file_count"] == 1
+            assert events[0]["state"] == "FAILED"
             finished = app.state.store.get("job", ident)
+            assert finished["state"] == "FAILED"
+            assert finished["progress"] == "Partial download"
             assert finished["file_names"] == names
             assert [f["name"] for f in finished["result"]["files"]] == names
     finally:
         release.set()
         await app.state.manager.close()
+
+
+async def test_gated_repository_cannot_start_downloads(tmp_path, monkeypatch):
+
+    jobs, _ = make_jobs(tmp_path, [hf_file("weights.gguf")], monkeypatch)
+
+    async def gated(self, repo, revision):
+        return {
+            "revision": revision,
+            "gated": "manual",
+            "files": [hf_file("weights.gguf")],
+        }
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("The gated download must not start a worker")
+
+    monkeypatch.setattr(Jobs, "hf_files", gated)
+    monkeypatch.setattr(Jobs, "transfer", unexpected)
+    assert (await jobs.manifest(REPO, SHA))["gated"] == "manual"
+    with pytest.raises(ValueError, match="Hugging Face access is required"):
+        await jobs.download_files("job", REPO, SHA, ["weights.gguf"])
+    with pytest.raises(ValueError, match="Hugging Face access is required"):
+        await jobs.download("job", REPO, SHA, "weights.gguf")
+
+
+def test_legacy_all_failed_selected_file_job_is_not_reported_as_complete(
+    tmp_path, monkeypatch
+):
+    jobs, _ = make_jobs(tmp_path, [], monkeypatch)
+    old = {
+        "id": "legacy",
+        "state": "SUCCEEDED",
+        "operation": "download_files",
+        "progress": "Complete",
+        "result": {
+            "downloaded": 0,
+            "failed": 1,
+            "files": [{"status": "failed", "error": "Cannot access gated repo"}],
+        },
+    }
+    result = jobs.dashboard_jobs([old])[0]
+    assert result["state"] == "FAILED"
+    assert result["progress"] == "Download failed"
+    assert result["error"] == jobs_module.GATED_DOWNLOAD
+    assert old["state"] == "SUCCEEDED"

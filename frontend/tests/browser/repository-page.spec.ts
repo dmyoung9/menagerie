@@ -3,6 +3,53 @@ import type { Page } from '@playwright/test';
 
 const REPO = 'fixture/model';
 
+test('labels gated models and disables download controls before queuing work', async ({
+  page,
+  fixture,
+}) => {
+  fixture.gatedRepository = 'manual';
+  await page.goto('/#/models/discover');
+  await expect(
+    page.getByText('Access required', { exact: true }),
+  ).toBeVisible();
+  await page.goto(`/#/models/repo/${REPO}?revision=main`);
+  await expect(
+    page.getByText('Hugging Face access required', { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole('checkbox', { name: 'Select all visible files' })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Download selected', exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole('button', { name: 'Retry failed files', exact: true }),
+  ).toBeDisabled();
+  expect(
+    fixture.writes.some((write) => write.path === '/api/downloads/files'),
+  ).toBe(false);
+});
+
+test('reports an immediate download failure only in a toast', async ({
+  page,
+  fixture,
+}) => {
+  fixture.downloadFailure = 'The file could not be downloaded.';
+  await page.goto(`/#/models/repo/${REPO}?revision=main`);
+  await page
+    .getByRole('checkbox', { name: 'Select all visible files' })
+    .click();
+  await page
+    .getByRole('button', { name: 'Download selected', exact: true })
+    .click();
+  const notification = page.locator('[data-sonner-toast]').filter({
+    hasText: 'Download failed',
+  });
+  await expect(notification).toContainText('The file could not be downloaded.');
+  await expect(page.getByText('Download complete')).toHaveCount(0);
+  await expect(page.getByText('Download failed: fixture/model')).toHaveCount(0);
+});
+
 test('completed acquisition refreshes file inventory', async ({
   page,
   fixture,

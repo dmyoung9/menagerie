@@ -906,6 +906,7 @@ const manifestGroup = d.object<T.ManifestGroup>({
 export const repositoryManifest = d.object<T.RepositoryManifest>({
   repo: d.string,
   revision: d.string,
+  gated: opt(d.nullable(d.union(d.boolean, d.string))),
   files: d.array(manifestFile),
   groups: d.array(manifestGroup),
   selected: opt(stringArray),

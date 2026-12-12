@@ -33,6 +33,8 @@ export type Fixture = {
   releaseSave: () => void;
   conflictSave: boolean;
   jobCounter: number;
+  gatedRepository?: boolean | string;
+  downloadFailure?: string;
 };
 
 export async function openAdvanced(page: Page) {
@@ -783,7 +785,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             {
               id: 'fixture/model',
               downloads: 100,
-              gated: null,
+              gated: fixture.gatedRepository ?? null,
               tags: ['gguf'],
             },
           ]);
@@ -802,6 +804,7 @@ export const test = base.extend<{ fixture: Fixture }>({
           const manifest = {
             repo: b.repo || 'fixture/model',
             revision: rev,
+            gated: fixture.gatedRepository,
             files: [
               {
                 name: 'model-7B-Q4_K_M-00001-of-00002.gguf',
@@ -1005,10 +1008,13 @@ export const test = base.extend<{ fixture: Fixture }>({
             id: `job-${++fixture.jobCounter}`,
             revision: 1,
             name: 'Download files from ' + (b.repo || ''),
-            state: 'QUEUED',
+            state: fixture.downloadFailure ? 'FAILED' : 'QUEUED',
             operation: 'download_files',
             repo: b.repo,
             created_at: fixture.host.ts,
+            ...(fixture.downloadFailure
+              ? { error: fixture.downloadFailure, progress: 'Download failed' }
+              : {}),
           };
           fixture.registry.jobs.push(job);
           return send(job);

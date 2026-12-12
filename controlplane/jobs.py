@@ -22,6 +22,42 @@ from .download_worker import run_transfer
 from .manager import redact
 from .store import identity, uid
 
+GATED_DOWNLOAD = (
+    "Hugging Face access is required. Accept the repository’s terms or request "
+    "access on Hugging Face. Menagerie does not support Hugging Face sign-in yet."
+)
+
+
+def _selected_download_outcome(job):
+    """The worker returning a summary is not evidence that all files arrived."""
+    result = job.get("result")
+    if (
+        job.get("operation") != "download_files"
+        or job.get("state") != "SUCCEEDED"
+        or not isinstance(result, dict)
+        or not result.get("failed")
+    ):
+        return job
+    files = result.get("files") or []
+    completed = sum(row.get("status") == "downloaded" for row in files)
+    if any(
+        "gated repo" in (row.get("error") or "").lower()
+        or (row.get("error") or "") == GATED_DOWNLOAD
+        for row in files
+    ):
+        error = GATED_DOWNLOAD
+    else:
+        error = (
+            "Some files could not be downloaded."
+            if completed
+            else "No files could be downloaded."
+        )
+    return job | {
+        "state": "FAILED",
+        "progress": "Partial download" if completed else "Download failed",
+        "error": error,
+    }
+
 
 class _TemplateProgress(tqdm):
     """Silent progress for template-file downloads; they are small and
@@ -179,7 +215,7 @@ class Jobs:
         if stale:
             by_id.update(self.recent_download_outcomes)
         by_id.update(self.download_views)
-        return [by_id[ident] for ident in sorted(by_id)]
+        return [_selected_download_outcome(by_id[ident]) for ident in sorted(by_id)]
 
     async def cancel_download(self, ident):
         if ident in self.download_views:
@@ -279,6 +315,7 @@ class Jobs:
                     self.store.put("job", current, historical=False)
                 result = await action(job["id"])
                 current.update(state="SUCCEEDED", result=result, progress="Complete")
+                current = _selected_download_outcome(current)
             except asyncio.CancelledError:
                 if job["id"] in self.download_stop:
                     current.update(state="CANCELLED", progress="Download cancelled")
@@ -322,7 +359,11 @@ class Jobs:
 
                     if (
                         is_download
-                        and current["state"] == "SUCCEEDED"
+                        and (
+                            current["state"] == "SUCCEEDED"
+                            or failed
+                            and result.get("downloaded")
+                        )
                         and context.get("repo")
                     ):
                         from .model_library import sync
@@ -495,6 +536,7 @@ class Jobs:
                 "repo": repo,
                 "revision": info.sha,
                 "pipeline_tag": getattr(info, "pipeline_tag", None),
+                "gated": getattr(info, "gated", False) or False,
                 "files": [
                     {
                         "name": f.rfilename,
@@ -869,6 +911,8 @@ class Jobs:
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError("Select a resolved 40-character model revision")
         metadata = await self.hf_files(repo, revision)
+        if metadata.get("gated"):
+            raise ValueError(GATED_DOWNLOAD)
         from .companions import is_projector
 
         companion = None
@@ -1191,6 +1235,8 @@ class Jobs:
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError("Select a resolved 40-character model revision")
         metadata = await self.hf_files(repo, revision)
+        if metadata.get("gated"):
+            raise ValueError(GATED_DOWNLOAD)
         resolved = metadata["revision"]
         manifest = manifests.build_manifest(
             repo,
@@ -1682,6 +1728,7 @@ class Jobs:
         result = {
             "repo": repo,
             "revision": resolved,
+            "gated": metadata.get("gated") or False,
             "files": file_rows,
             "groups": groups,
         }

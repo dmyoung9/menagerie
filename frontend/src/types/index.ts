@@ -747,6 +747,7 @@ export type ManifestGroup = {
 export type RepositoryManifest = {
   repo: string;
   revision: string;
+  gated?: boolean | string | null;
   files: ManifestFile[];
   groups: ManifestGroup[];
   selected?: string[];

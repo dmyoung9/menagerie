@@ -321,7 +321,7 @@ export function ModelCatalog({
                   ? [{ label: 'Popularity', value: popularity }]
                   : []),
               ]}
-              status={row.gated ? 'Gated repository' : undefined}
+              status={row.gated ? 'Access required' : undefined}
               actions={
                 <>
                   <Button

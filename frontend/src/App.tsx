@@ -61,7 +61,11 @@ import { LiveResources } from './Resources';
 import { memory } from '@/lib/formatters';
 import { Downloads } from '@/components/downloads';
 import { OperationProgress } from '@/components/operation-progress';
-import { pendingFirstDownload } from '@/lib/model-downloads';
+import { DownloadStop } from '@/components/download-stop';
+import {
+  partiallyDownloaded,
+  pendingFirstDownload,
+} from '@/lib/model-downloads';
 import { ProcessResources } from '@/components/process-resources';
 import { TelemetrySeries } from '@/components/charts/telemetry-series';
 import { Editor } from './Editors';
@@ -318,6 +322,15 @@ type SliceDataValue = AppStatus | null | Artifact[] | Runtime[] | Job[];
 
 function initSlice<T>(data: T): Slice<T> {
   return { data, error: null, updatedAt: null };
+}
+
+function notifyDownload(job: Job) {
+  const description = job.error?.slice(0, 280) || job.repo;
+  const options = { id: 'download-' + job.id, description };
+  if (partiallyDownloaded(job)) toast.error('Partial download', options);
+  else if (job.state === 'FAILED') toast.error('Download failed', options);
+  else if (job.state === 'CANCELLED') toast('Download cancelled', options);
+  else toast.success('Download complete', options);
 }
 
 export default function App() {
@@ -942,12 +955,38 @@ export default function App() {
   }, [page, route]);
 
   const finishedJobs = useRef<Record<string, string>>({});
+  const seenDownloadJobs = useRef<Set<string> | null>(null);
+  const acceptedDownloads = useRef(new Set<string>());
+  const announcedDownloads = useRef(new Set<string>());
+  function onDownloadAccepted(job: Job) {
+    if (announcedDownloads.current.has(job.id)) return;
+    if (['FAILED', 'SUCCEEDED', 'CANCELLED'].includes(job.state)) {
+      notifyDownload(job);
+      announcedDownloads.current.add(job.id);
+    } else acceptedDownloads.current.add(job.id);
+  }
   useEffect(() => {
     const current: Record<string, string> = {};
     const affected: SliceKey[] = [];
+    const seen = seenDownloadJobs.current;
+    if (!seen && slices.jobs.updatedAt !== null)
+      seenDownloadJobs.current = new Set(jobs.map((job) => job.id));
     for (const job of jobs) {
       current[job.id] = job.state;
       const prev = finishedJobs.current[job.id];
+      if (
+        !announcedDownloads.current.has(job.id) &&
+        (job.operation === 'download' || job.operation === 'download_files') &&
+        ['FAILED', 'SUCCEEDED', 'CANCELLED'].includes(job.state) &&
+        (acceptedDownloads.current.has(job.id) ||
+          (seen && !seen.has(job.id)) ||
+          (prev !== undefined && BUSY_STATES.includes(prev)))
+      ) {
+        notifyDownload(job);
+        announcedDownloads.current.add(job.id);
+        acceptedDownloads.current.delete(job.id);
+      }
+      seen?.add(job.id);
       if (
         prev !== undefined &&
         BUSY_STATES.includes(prev) &&
@@ -964,7 +1003,7 @@ export default function App() {
     const unique = [...new Set(affected)];
     if (unique.length) void refreshSlices(unique);
     finishedJobs.current = current;
-  }, [jobs, refreshSlices]);
+  }, [jobs, refreshSlices, slices.jobs.updatedAt]);
   const partialOffloadSupported =
     data.runtimes.some(
       (runtime) =>
@@ -1314,7 +1353,7 @@ export default function App() {
                         )
                         .map(({ id, name }) => ({ id, name }))}
                       onJobFinished={onRepoJobFinished}
-                      refreshJobs={() => void refreshSlices(['jobs'])}
+                      onDownloadAccepted={onDownloadAccepted}
                     />
                   )}
                   {page === 'models' && route[1] !== 'repo' && (
@@ -1673,7 +1712,15 @@ export default function App() {
                       <X aria-hidden />
                     </Button>
                   </div>
-                  <OperationProgress job={job} compact />
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <OperationProgress job={job} compact />
+                    </div>
+                    <DownloadStop
+                      job={job}
+                      refresh={() => void refreshSlices(['jobs'])}
+                    />
+                  </div>
                 </div>
               ))}
               {toastJobs.length > 3 && (
