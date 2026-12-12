@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from . import adapters, storage_usage
+from . import adapters, storage_usage, templates
 from .store import encode
 
 _HEX = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -121,6 +121,7 @@ def _reference_predicate(blobs, aliases):
 
 def _external_references(store, artifact_id, blobs, allowed_rows, *, aliases=()):
     visit = _reference_predicate(blobs, aliases)
+    embedded = None
     for kind in (
         "artifact",
         "downloaded_file",
@@ -133,9 +134,27 @@ def _external_references(store, artifact_id, blobs, allowed_rows, *, aliases=())
     ):
         for row in store.list(kind):
             if kind == "artifact" and row["id"] == artifact_id:
+                if row.get("format") == "gguf":
+                    embedded = templates.template_from_gguf(
+                        row.get("metadata") or {}, row.get("local_path")
+                    )
                 continue
             if kind == "downloaded_file" and row["id"] in allowed_rows:
                 continue
+            # For this model only, an extracted template's source path is
+            # provenance, not a separate file that the template needs to read.
+            # Retain the template content and keep checking all other paths.
+            if (
+                kind == "template"
+                and artifact_id is not None
+                and row.get("artifact_id") == artifact_id
+                and embedded
+                and all(
+                    row.get(key) == embedded[key]
+                    for key in ("kind", "name", "relative_path", "file_path", "content")
+                )
+            ):
+                row = {key: value for key, value in row.items() if key != "file_path"}
             if visit(row):
                 return True
     return False
@@ -283,7 +302,9 @@ def _other_shared_aliases(shared, hub, canonical, *, ignore=None):
     return False
 
 
-def _sweep_shared_payload(store, shared, hub, canonical, identity):
+def _sweep_shared_payload(
+    store, shared, hub, canonical, identity, artifact_id=None, removed_rows=()
+):
     # Coordinate with the Hub downloader's per-payload lock. Use a directory
     # handle for unlink rather than following paths supplied by the filesystem.
     with ExitStack() as stack:
@@ -303,7 +324,7 @@ def _sweep_shared_payload(store, shared, hub, canonical, identity):
                 or info.st_nlink != 1
                 or storage_usage._identity(info) != identity
                 or references(canonical, hub) != set()
-                or _external_references(store, None, {canonical}, set())
+                or _external_references(store, artifact_id, {canonical}, removed_rows)
                 or _other_shared_aliases(shared, hub, canonical)
             ):
                 return 0
@@ -316,7 +337,9 @@ def _sweep_shared_payload(store, shared, hub, canonical, identity):
             return info.st_size
 
 
-def _remove_locked(store, handles):
+def _remove_locked(
+    store, handles, *, weight_artifact=None, weight_rows=(), weight_files=()
+):
     removed = size = 0
     reclaim = {}
     for fd, target in handles:
@@ -333,14 +356,24 @@ def _remove_locked(store, handles):
             continue
         removed += 1
         if target.canonical:
-            reclaim[Path(target.canonical)] = target.payload_identity
+            canonical = Path(target.canonical)
+            if target in weight_files:
+                reclaim[canonical] = (
+                    target.payload_identity,
+                    weight_artifact,
+                    weight_rows,
+                )
+            else:
+                reclaim.setdefault(canonical, (target.payload_identity, None, ()))
         else:
             size += target.reclaim
     if reclaim and (shared := _shared_store()):
         hub = store.root / "models" / "hf"
-        for canonical, identity in reclaim.items():
+        for canonical, (identity, artifact_id, removed_rows) in reclaim.items():
             try:
-                size += _sweep_shared_payload(store, shared, hub, canonical, identity)
+                size += _sweep_shared_payload(
+                    store, shared, hub, canonical, identity, artifact_id, removed_rows
+                )
             except (OSError, RuntimeError, ValueError):
                 # Safer to retain the payload than to guess at references.
                 continue
@@ -434,7 +467,13 @@ def remove(store, artifact, token):
                     historical=False,
                     c=conn,
                 )
-        return _remove_locked(store, handles)
+        return _remove_locked(
+            store,
+            handles,
+            weight_artifact=artifact["id"],
+            weight_rows={row["id"] for row in rows},
+            weight_files=set(files),
+        )
 
 
 def companion_rows(artifact, acquired):
@@ -594,7 +633,17 @@ def batch_remove(store, artifact, selected, token):
                         historical=False,
                         c=conn,
                     )
-        return _remove_locked(store, handles)
+        weights = next(
+            ((rows, files) for ident, rows, files in changes if ident == "weights"),
+            ([], []),
+        )
+        return _remove_locked(
+            store,
+            handles,
+            weight_artifact=artifact["id"],
+            weight_rows={row["id"] for row in weights[0]},
+            weight_files=set(weights[1]),
+        )
 
 
 async def restore(jobs, ident, artifact):

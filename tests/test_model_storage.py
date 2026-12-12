@@ -3,7 +3,7 @@ import hashlib
 import httpx
 import pytest
 
-from controlplane import model_storage, storage_usage
+from controlplane import model_storage, storage_usage, templates
 from controlplane.api import create_app
 from controlplane.store import Store
 
@@ -447,6 +447,45 @@ def test_shared_weights_group_marks_model_for_restore(tmp_path):
         "weight-0",
         "weight-1",
     }
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_embedded_template_provenance_does_not_pin_its_own_weights(tmp_path, batch):
+    store, model, snapshot, names = inventory(tmp_path)
+    pointer = snapshot / names[0]
+    _, payload = _publish_shared(store, pointer, "b" * 64)
+    content = "{{ messages }}"
+    model = store.put(
+        "artifact",
+        model
+        | {
+            "local_path": str(payload),
+            "metadata": {"tokenizer.chat_template": content},
+        },
+    )
+    acquire = store.get("downloaded_file", "weight-0")
+    store.put("downloaded_file", acquire | {"local_path": str(payload)})
+    template = templates.persist_embedded_assets(store, model)[0]
+
+    # Another template, even with identical contents, may be a real user.
+    other = store.put("template", template | {"id": "other", "artifact_id": "other"})
+    review, _, _ = model_storage.plan(store, model)
+    assert review["bytes"] == 0
+    store.delete("template", other["id"])
+
+    available = payload.stat().st_size
+    if batch:
+        review, _ = model_storage.batch_plan(store, model, ["weights"])
+        assert review["allowed"][0]["bytes"] == available
+        result = model_storage.batch_remove(store, model, ["weights"], review["token"])
+    else:
+        review, _, _ = model_storage.plan(store, model)
+        assert review["bytes"] == available
+        result = model_storage.remove(store, model, review["token"])
+    assert result == {"removed": 1, "bytes": available, "skipped": 0}
+    assert not payload.exists()
+    assert store.get("template", template["id"])["content"] == content
+    assert store.get("artifact", model["id"])["storage_missing"] == ["weight-0"]
 
 
 def test_reject_foreign_blob_without_changing_registry(tmp_path):
