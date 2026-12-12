@@ -275,6 +275,7 @@ export function ModelCatalog({
       <div className="catalog-grid">
         {rows.map((row) => {
           const name = row.id;
+          const [publisher, modelName] = name.split('/', 2);
           const revision =
             pinnedLink?.[1].toLowerCase() === name.toLowerCase()
               ? pinnedLink[2].toLowerCase()
@@ -307,7 +308,8 @@ export function ModelCatalog({
             <ModelCard
               key={name}
               name={name}
-              source="Hugging Face"
+              displayName={modelName || name}
+              source={modelName ? publisher : 'Hugging Face'}
               url={`https://huggingface.co/${name}`}
               hints={row.capabilities ? [row.capabilities] : []}
               facts={[

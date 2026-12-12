@@ -274,3 +274,47 @@ test('an exact Hub repository ID is not screened out by the browse format', asyn
     page.getByRole('link', { name: /Open on Hugging Face/ }),
   ).toHaveAttribute('href', 'https://huggingface.co/' + repo);
 });
+
+test('Discover keeps the sign-in chip pinned as model titles wrap', async ({
+  page,
+}) => {
+  const publisher = 'PrismML';
+  const name = 'UnusuallyLongModelNameThatMustWrapOnASmallScreen-27B-GGUF';
+  const repo = publisher + '/' + name;
+  await page.route('**/api/catalog/hf?*', (route) =>
+    route.fulfill({ json: [{ id: repo, gated: 'auto' }] }),
+  );
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/#/models/discover');
+  const card = page.getByRole('group', { name: repo, exact: true });
+  const title = card.getByRole('heading', { name, exact: true });
+  await expect(title).toBeVisible();
+  await expect(card.getByText(publisher, { exact: true })).toBeVisible();
+  await expect(card.getByText('Hugging Face', { exact: true })).toHaveCount(0);
+  await expect(
+    card.getByText('Sign-in required', { exact: true }),
+  ).toBeVisible();
+  const layout = await card.evaluate((element) => {
+    const rect = (selector: string) =>
+      element.querySelector(selector)!.getBoundingClientRect();
+    const title = element.querySelector('.model-tile-title')!;
+    const badge = rect('[data-slot=badge]');
+    return {
+      wraps:
+        rect('.model-tile-title').height >
+        parseFloat(getComputedStyle(title).lineHeight) * 1.5,
+      aboveTitle: badge.top < rect('.model-tile-title').top,
+      alignedTop: Math.abs(badge.top - rect('.model-tile-icon').top) < 3,
+      alignedRight:
+        Math.abs(badge.right - rect('.model-tile-identity').right) < 3,
+      noOverflow: element.scrollWidth <= element.clientWidth,
+    };
+  });
+  expect(layout).toEqual({
+    wraps: true,
+    aboveTitle: true,
+    alignedTop: true,
+    alignedRight: true,
+    noOverflow: true,
+  });
+});

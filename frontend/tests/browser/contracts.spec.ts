@@ -21,10 +21,14 @@ test('Discover renders public Hugging Face results with null SDK fields', async 
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('qwen');
   await page.getByRole('button', { name: 'Search catalog' }).click();
   await expect(
-    page.getByText('fixture/public-model', { exact: true }),
+    page
+      .getByRole('group', { name: 'fixture/public-model', exact: true })
+      .getByRole('heading', { name: 'public-model', exact: true }),
   ).toBeVisible();
   await expect(page.getByText(/^\d[\d,.]* downloads?$/i)).toHaveCount(0);
-  await expect(page.getByText('Gated', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Sign-in required', { exact: true })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole('button', { name: 'Choose variant' }),
   ).toBeEnabled();

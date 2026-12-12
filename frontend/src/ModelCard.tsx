@@ -75,6 +75,7 @@ const accents = [
 
 export function ModelCard({
   name,
+  displayName = name,
   source,
   facts,
   hints = [],
@@ -84,6 +85,7 @@ export function ModelCard({
   shortcuts,
 }: {
   name: string;
+  displayName?: string;
   source: string;
   facts: ModelFact[];
   hints?: DiscoveredCapabilities[];
@@ -110,9 +112,13 @@ export function ModelCard({
           <Icon aria-hidden="true" />
         </span>
         <div className="model-tile-identity">
-          <div className="model-tile-source">{source}</div>
-          <CardTitle className="model-tile-title">{name}</CardTitle>
-          {status && <div className="mt-1.5">{status}</div>}
+          <div className="model-tile-byline">
+            <div className="model-tile-source break-all">{source}</div>
+            {status && <div className="model-tile-badge">{status}</div>}
+          </div>
+          <CardTitle className="model-tile-title" title={name}>
+            {displayName}
+          </CardTitle>
         </div>
       </CardHeader>
       <CardContent className="min-w-0">

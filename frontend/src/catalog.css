@@ -208,6 +208,18 @@
   height: 20px;
 }
 
+.model-tile-byline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.model-tile-badge {
+  justify-self: end;
+  line-height: 1;
+}
+
 .model-tile-title {
   overflow-wrap: anywhere;
   font-size: 0.925rem;
