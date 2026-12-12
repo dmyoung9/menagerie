@@ -418,6 +418,15 @@ async def test_gateway_streaming_nonstream_and_unknown(tmp_path):
                     "ts": now,
                 }
                 m.decode_trends.add(ident, now, rate, "slots")
+            status = (await c.get("/api/status")).json()
+            assert {
+                row["deployment_id"]: row["trend"]
+                for row in status["model_request_throughput"]
+            } == {
+                "a": [{"ts": now, "rate": 17, "segment": 0}],
+                "b": [{"ts": now, "rate": 73, "segment": 0}],
+            }
+            assert status["model_request_queue"] == {}
             scoped = (await c.get("/api/deployments/a/throughput/current")).json()
             assert scoped["inflight"] == 1
             assert scoped["current"]["generation_tok_s"] == 17

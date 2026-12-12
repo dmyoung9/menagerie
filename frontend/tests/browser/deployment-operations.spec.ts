@@ -19,9 +19,12 @@ test('listed, resident, and disabled are independent; load and connection use th
   });
   idle.member_availability = true;
   await page.goto('/#/deployments');
-  const readyRow = page.getByRole('row').filter({ hasText: 'Example ready' });
-  await expect(readyRow.getByRole('cell').nth(1)).toContainText('Listed');
-  await expect(readyRow.getByRole('cell').nth(2)).toHaveText('Unloaded');
+  const readyRow = page.getByRole('article', {
+    name: 'Example ready',
+    exact: true,
+  });
+  await expect(readyRow.getByLabel('Client access')).toContainText('Available');
+  await expect(readyRow.getByLabel('Model memory')).toHaveText('Unloaded');
   await expect(
     readyRow.getByRole('button', { name: 'Load model' }),
   ).toHaveCount(0);
@@ -37,11 +40,12 @@ test('listed, resident, and disabled are independent; load and connection use th
   await page.goBack();
 
   await page.getByRole('button', { name: 'Disabled (1)' }).click();
-  const inactiveRow = page
-    .getByRole('row')
-    .filter({ hasText: 'Example inactive' });
-  await expect(inactiveRow.getByRole('cell').nth(1)).toHaveText('Disabled');
-  await expect(inactiveRow.getByRole('cell').nth(2)).toHaveText('Loaded');
+  const inactiveRow = page.getByRole('article', {
+    name: 'Example inactive',
+    exact: true,
+  });
+  await expect(inactiveRow.getByLabel('Client access')).toHaveText('Disabled');
+  await expect(inactiveRow.getByLabel('Model memory')).toHaveText('Loaded');
   await inactiveRow
     .getByRole('button', { name: 'Enable', exact: true })
     .click();
@@ -53,8 +57,13 @@ test('listed, resident, and disabled are independent; load and connection use th
   fixture.sets[0].enabled = false;
   await page.goto('/#/deployments');
   await page.reload();
-  const idleRow = page.getByRole('row').filter({ hasText: 'Example idle' });
-  await expect(idleRow.getByRole('cell').nth(1)).toHaveText('Runtime disabled');
+  const idleRow = page.getByRole('article', {
+    name: 'Example idle',
+    exact: true,
+  });
+  await expect(idleRow.getByLabel('Client access')).toHaveText(
+    'Runtime disabled',
+  );
   await expect(idleRow.getByRole('button', { name: 'Load model' })).toHaveCount(
     0,
   );

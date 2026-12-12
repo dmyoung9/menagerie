@@ -468,6 +468,7 @@ export type AppStatus = {
   latest_request_throughput?: ModelRequestThroughput | null;
   current_request_throughput?: ModelRequestThroughput | null;
   model_request_throughput?: ModelRequestThroughput[];
+  model_request_queue?: Record<string, number>;
   deployments: Deployment[];
   serving_deployments?: ServingDeployment[];
   settings: HostSettings;
@@ -799,8 +800,10 @@ export type HistoryRequest = {
     error?: string | null;
   } & UnknownRecord;
 };
+export type DecodeSample = { ts: number; rate: number; segment: number };
 export type ModelRequestThroughput = RequestThroughput & {
   deployment_id: string;
+  trend?: DecodeSample[];
 };
 export type RequestThroughput = {
   ts: number;
@@ -814,7 +817,7 @@ export type DeploymentThroughput = {
   current: ModelRequestThroughput | null;
   last: ModelRequestThroughput | null;
   sampled_at: number;
-  trend: { ts: number; rate: number; segment: number }[];
+  trend: DecodeSample[];
 };
 export type DeploymentLive = {
   deployment_id: string;

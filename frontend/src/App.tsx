@@ -1554,6 +1554,8 @@ export default function App() {
                                 .includes(query.toLowerCase()),
                             )}
                             pools={pools}
+                            status={status}
+                            metricsDelayed={Boolean(slices.status.error)}
                             connect={connect}
                             actions={actions}
                           />

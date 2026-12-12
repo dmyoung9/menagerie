@@ -24,21 +24,20 @@ for (const width of [1440, 320]) {
     await page
       .getByRole('button', { name: 'Disabled (1)', exact: true })
       .click();
-    const inactiveRow = page.getByRole('row').filter({
-      has: page.getByRole('link', { name: 'Example inactive', exact: true }),
+    const inactiveRow = page.getByRole('article', {
+      name: 'Example inactive',
+      exact: true,
     });
-    await expect(inactiveRow.getByRole('cell').nth(1)).toHaveText('Disabled');
+    await expect(inactiveRow.getByLabel('Client access')).toHaveText(
+      'Disabled',
+    );
     await page
       .getByRole('button', { name: 'Enabled (2)', exact: true })
       .click();
     await expect(
       page
-        .getByRole('row')
-        .filter({
-          has: page.getByRole('link', { name: 'Example ready', exact: true }),
-        })
-        .getByRole('cell')
-        .nth(2),
+        .getByRole('article', { name: 'Example ready', exact: true })
+        .getByLabel('Model memory'),
     ).toHaveText('Loaded');
 
     // Detail, back and reload keep the member's row.

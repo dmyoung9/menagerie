@@ -718,7 +718,11 @@ def create_app(
         return {
             "latest_request_throughput": throughput,
             "current_request_throughput": next(iter(live_by_model.values()), None),
-            "model_request_throughput": list(live_by_model.values()),
+            "model_request_throughput": [
+                reading | {"trend": manager.decode_trends.recent(ident)}
+                for ident, reading in live_by_model.items()
+            ],
+            "model_request_queue": dict(manager.waiting_by_model),
             "version": VERSION,
             "app_update": update["status"],
             "app_update_release": (

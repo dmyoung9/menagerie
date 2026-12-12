@@ -458,14 +458,10 @@ test('model rows show availability and keep settings and failure logs accessible
   idle.state = 'FAILED';
   idle.inflight = 2;
   await page.goto('/#/deployments');
-  await expect(
-    page.getByRole('columnheader', { name: 'Client access', exact: true }),
-  ).toBeVisible();
-  const row = page.getByRole('row').filter({
-    has: page.getByRole('link', { name: 'Example idle', exact: true }),
-  });
-  await expect(row.getByRole('cell').nth(1)).toContainText('Listed');
-  await expect(row.getByRole('cell').nth(2)).toHaveText('Load failed');
+  await expect(page.getByLabel('Configured deployments')).toBeVisible();
+  const row = page.getByRole('article', { name: 'Example idle', exact: true });
+  await expect(row.getByLabel('Client access')).toContainText('Available');
+  await expect(row.getByLabel('Model memory')).toHaveText('Load failed');
   // The failure log link now lives inside the member's Actions menu.
   await row.getByRole('button', { name: 'Actions for Example idle' }).click();
   const menu = page.getByRole('menu');

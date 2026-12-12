@@ -24,6 +24,7 @@ export type Fixture = {
   latestThroughput?: AppStatus['latest_request_throughput'];
   currentThroughput?: AppStatus['current_request_throughput'];
   modelThroughput?: AppStatus['model_request_throughput'];
+  modelQueue?: AppStatus['model_request_queue'];
   writes: { path: string; body: unknown }[];
   sets: DeploymentSet[];
   unexpected: string[];
@@ -309,6 +310,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             latest_request_throughput: fixture.latestThroughput,
             current_request_throughput: fixture.currentThroughput,
             model_request_throughput: fixture.modelThroughput,
+            model_request_queue: fixture.modelQueue,
             settings: {
               gpu_headroom_mib: 2048,
               ram_headroom_mib: 4096,

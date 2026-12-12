@@ -80,6 +80,7 @@ class Manager:
         self.apply_holds = set()
         self._review_active_ports: dict[str, int] | None = None
         self.waiting = 0
+        self.waiting_by_model: dict[str, int] = {}
         self.last_use = {}
         self.tasks = set()
         self.host = {"gpus": [], "errors": ["Collecting hardware baseline"]}
@@ -1655,7 +1656,17 @@ class Manager:
                         ):
                             d = self.store.get("deployment", d["id"])
                             return self.reserve_request(d)
-                    await self.wait_for_requests()
+                    ident = d["id"]
+                    self.waiting_by_model[ident] = (
+                        self.waiting_by_model.get(ident, 0) + 1
+                    )
+                    try:
+                        await self.wait_for_requests()
+                    finally:
+                        if self.waiting_by_model[ident] == 1:
+                            self.waiting_by_model.pop(ident)
+                        else:
+                            self.waiting_by_model[ident] -= 1
         finally:
             self.waiting -= 1
 
