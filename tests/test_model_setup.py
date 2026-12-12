@@ -717,7 +717,9 @@ async def test_deployment_icons_are_scoped_to_the_deployment_and_do_not_reload(s
     pending = store.list("desired")
     assert pending
     path = f"/api/deployments/{first['id']}/appearance"
-    response = await client.post(path, json={"icon": "orbit", "icon_color": "teal", "revision": 0})
+    response = await client.post(
+        path, json={"icon": "orbit", "icon_color": "teal", "revision": 0}
+    )
     assert response.status_code == 200, response.text
     assert response.json()["revision"] == 1
     response = await client.post(
@@ -742,7 +744,9 @@ async def test_deployment_icons_are_scoped_to_the_deployment_and_do_not_reload(s
     assert members[second["id"]]["icon"] == "vision"
     response = await client.post(path, json={"icon": "custom.svg", "revision": 1})
     assert response.status_code == 422
-    response = await client.post(path, json={"icon": "orbit", "icon_color": "#fff", "revision": 1})
+    response = await client.post(
+        path, json={"icon": "orbit", "icon_color": "#fff", "revision": 1}
+    )
     assert response.status_code == 422
     response = await client.post(path, json={"icon": None, "revision": 0})
     assert response.status_code == 400

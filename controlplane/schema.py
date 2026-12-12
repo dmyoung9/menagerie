@@ -179,8 +179,18 @@ class DeploymentPolicy(Record):
 
 
 DeploymentIcon = Literal[
-    "code", "conversation", "vision", "audio", "pen", "book", "research",
-    "compass", "robot", "puzzle", "orbit", "sparkles",
+    "code",
+    "conversation",
+    "vision",
+    "audio",
+    "pen",
+    "book",
+    "research",
+    "compass",
+    "robot",
+    "puzzle",
+    "orbit",
+    "sparkles",
 ]
 DeploymentIconColor = Literal["blue", "teal", "lime", "amber", "rose", "violet"]
 
