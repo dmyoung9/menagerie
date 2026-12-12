@@ -3,7 +3,7 @@
   border-radius: var(--radius-lg);
   background: var(--card);
   color: var(--card-foreground);
-  padding: 14px;
+  padding: 14px 14px 8px;
   container-type: inline-size;
 }
 .repository-hero-identity {
@@ -17,6 +17,7 @@
   height: 38px;
 }
 .repository-hero-name p {
+  margin: 0;
   font-size: 0.75rem;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
@@ -55,6 +56,10 @@
 @container (max-width: 495px) {
   .repository-hero-footer {
     padding-inline-start: 0;
+  }
+  .repository-hero-footer .discover-result-metrics {
+    align-self: end;
+    margin-bottom: 8px;
   }
   .repository-hero-actions > :is(button, a) {
     width: 44px;
