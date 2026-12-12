@@ -887,6 +887,8 @@ test('repository header keeps colored stats and both actions on one row', async 
     await expect(hub.getByText('HuggingFace')).toBeHidden();
     const stats = await hero.locator('.discover-result-metrics').boundingBox();
     const action = await copy.boundingBox();
+    expect(action!.height).toBe(28);
+    expect((await hub.boundingBox())!.height).toBe(28);
     expect(stats!.x + stats!.width).toBeLessThan(action!.x);
     expect(stats!.y).toBeLessThan(action!.y + action!.height);
     expect(

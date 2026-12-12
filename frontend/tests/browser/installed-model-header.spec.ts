@@ -61,6 +61,12 @@ for (const width of [320, 1200]) {
     await expect(explore).toBeVisible();
     await expect(update).toBeVisible();
     await expect(deploy.getByText('Deploy model')).toBeVisible();
+    const actionHeights = await header
+      .locator('.repository-hero-actions button')
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().height),
+      );
+    expect(actionHeights).toEqual([28, 28, 28, 28]);
     if (width === 320) {
       await expect(explore.getByText('Explore repository')).toBeHidden();
       await expect(update.getByText('Check for updates')).toBeHidden();

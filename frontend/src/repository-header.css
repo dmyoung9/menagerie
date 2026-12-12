@@ -57,13 +57,8 @@
   .repository-hero-footer {
     padding-inline-start: 0;
   }
-  .repository-hero-footer .discover-result-metrics {
-    align-self: end;
-    margin-bottom: 8px;
-  }
   .repository-hero-actions > .model-header-utility {
-    width: 44px;
-    height: 44px;
+    width: calc(var(--spacing) * 7);
     padding: 0;
   }
   .repository-hero-actions > .model-header-utility > span {
@@ -82,9 +77,4 @@
   justify-content: end;
   margin-inline-start: auto;
   max-width: 100%;
-}
-@container (max-width: 495px) {
-  .installed-hero .repository-hero-actions > .installed-model-deploy {
-    min-height: 44px;
-  }
 }
