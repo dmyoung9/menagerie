@@ -68,6 +68,38 @@ for (const width of [1440, 360]) {
         exact: true,
       }),
     });
+    const parentChevron = (await rootFolder
+      .locator('svg')
+      .first()
+      .boundingBox())!;
+    const parentStem = (await rootFolder
+      .locator('xpath=ancestor::tr')
+      .locator('[data-tree-guide="stem"]')
+      .boundingBox())!;
+    const childChevron = (await nestedFolder
+      .locator('svg')
+      .first()
+      .boundingBox())!;
+    const childBranch = (await nestedFolder
+      .locator('xpath=ancestor::tr')
+      .locator('[data-tree-branch]')
+      .boundingBox())!;
+    expect(
+      Math.abs(parentStem.x - (parentChevron.x + parentChevron.width / 2)),
+    ).toBeLessThan(1);
+    expect(
+      Math.abs(childBranch.y - (childChevron.y + childChevron.height / 2)),
+    ).toBeLessThan(1);
+    expect(childBranch.x + childBranch.width).toBeLessThan(childChevron.x);
+    const fileIcon = (await lastChild
+      .locator('.repo-tree-label svg')
+      .boundingBox())!;
+    const fileBranch = (await lastChild
+      .locator('[data-tree-branch]')
+      .boundingBox())!;
+    expect(
+      Math.abs(fileBranch.y - (fileIcon.y + fileIcon.height / 2)),
+    ).toBeLessThan(1);
     await expect(firstChild.locator('[data-tree-guide="tee"]')).toHaveCount(1);
     await expect(lastChild.locator('[data-tree-guide="elbow"]')).toHaveCount(1);
     const trunk = lastChild.locator('[data-tree-guide="trunk"]');
@@ -140,4 +172,70 @@ test('phone Files keeps names readable and row actions inside the viewport', asy
   await expect(
     row.getByRole('checkbox', { name: 'Select .gitattributes' }),
   ).toBeChecked();
+});
+
+test('phone file tree connects a wrapped bundle to its folder and shard rows', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const prefix = 'UD-Q5_K_XL/';
+  const label = 'Qwen-Coder-Huge-Model-Name-Long-Enough-to-Wrap-UD-Q5_K_XL';
+  const name = prefix + label;
+  const parts = ['00001', '00002'].map(
+    (part) => name + '-' + part + '-of-00002.gguf',
+  );
+  await page.route('**/api/downloads/manifest', (route) =>
+    route.fulfill({
+      json: {
+        repo: 'fixture/folders',
+        revision: 'main',
+        files: parts.map((part) => ({
+          name: part,
+          size: 4 * 1024 ** 3,
+          status: 'not_downloaded',
+        })),
+        groups: [
+          {
+            id: 'bundle',
+            name,
+            kind: 'gguf_split',
+            complete: true,
+            required: parts,
+            local_status: Object.fromEntries(
+              parts.map((part) => [part, 'not_downloaded']),
+            ),
+            downloaded_count: 0,
+            failed_count: 0,
+            downloading_count: 0,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/#/models/repo/fixture/folders?revision=main');
+  const table = page.getByRole('table', { name: 'Repository files' });
+  await table.getByRole('button', { name: 'Expand UD-Q5_K_XL' }).click();
+  const bundle = table.getByRole('button', { name: 'Show files in ' + name });
+  await expect(bundle).toBeVisible();
+  const box = (await bundle.boundingBox())!;
+  expect(box.height).toBeGreaterThan(32);
+  const row = bundle.locator('xpath=ancestor::tr');
+  const branch = (await row.locator('[data-tree-branch]').boundingBox())!;
+  const chevron = (await bundle.locator('svg').first().boundingBox())!;
+  expect(Math.abs(branch.y - (chevron.y + chevron.height / 2))).toBeLessThan(1);
+  expect(branch.x + branch.width).toBeLessThan(chevron.x);
+  await bundle.click();
+  const expanded = table.getByRole('button', { name: 'Hide files in ' + name });
+  const stem = (await expanded
+    .locator('xpath=ancestor::tr')
+    .locator('[data-tree-guide="stem"]')
+    .boundingBox())!;
+  const shard = table
+    .getByText(parts[0], { exact: true })
+    .locator('xpath=ancestor::tr');
+  const shardGuide = (await shard
+    .locator('[data-tree-guide="tee"]')
+    .boundingBox())!;
+  expect(Math.abs(stem.x - shardGuide.x)).toBeLessThan(1);
+  expect(stem.y + stem.height).toBeGreaterThanOrEqual(shardGuide.y);
 });

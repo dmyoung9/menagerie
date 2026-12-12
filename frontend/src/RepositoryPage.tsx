@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { ModelShareButton } from './Sharing';
+import './repository-file-tree.css';
 import { decodeShare, sharedFileGroups } from './share-links';
 import { DownloadStop } from '@/components/download-stop';
 import { ModelDetailHeader } from '@/components/model-detail-header';
@@ -124,13 +125,14 @@ function FileTreeName({
 }) {
   const maxIndent = 5;
   const lanes = guides.slice(0, maxIndent);
-  const step = 'clamp(0.75rem, 3vw, 1.125rem)';
+  const step = 'var(--repo-tree-indent)';
   const guideInset = (lane: number) =>
-    `calc(var(--table-stack-guide-offset, 0px) + 0.9375rem + ${lane} * ${step})`;
+    `calc(var(--repo-tree-start) + 0.4375rem + ${lane} * ${step})`;
 
   return (
     <div
-      className="min-w-0"
+      className="repo-tree-name min-w-0"
+      data-tree-root={lanes.length === 0 ? '' : undefined}
       style={{ marginInlineStart: `calc(${lanes.length} * ${step})` }}
     >
       <span aria-hidden="true" className="pointer-events-none absolute inset-0">
@@ -146,15 +148,19 @@ function FileTreeName({
               className="absolute -top-px border-s border-muted-foreground/65"
               style={{
                 insetInlineStart: guideInset(lane),
-                bottom: continues ? '-1px' : '50%',
+                bottom: continues ? '-1px' : 'auto',
+                height: continues
+                  ? undefined
+                  : 'calc(var(--repo-tree-axis) + 1px)',
               }}
             >
               {current && (
                 <span
+                  data-tree-branch=""
                   className="absolute start-0 border-t border-muted-foreground/65"
                   style={{
-                    top: continues ? '50%' : '100%',
-                    width: `calc(${step} - 0.25rem)`,
+                    top: 'calc(var(--repo-tree-axis) + 1px)',
+                    width: `calc(${step} - 0.625rem)`,
                   }}
                 />
               )}
@@ -164,7 +170,7 @@ function FileTreeName({
         {open && guides.length < maxIndent && (
           <span
             data-tree-guide="stem"
-            className="absolute -bottom-px top-[calc(50%+0.5rem)] border-s border-muted-foreground/65"
+            className="absolute -bottom-px top-[calc(var(--repo-tree-axis)+0.625rem)] border-s border-muted-foreground/65"
             style={{ insetInlineStart: guideInset(lanes.length) }}
           />
         )}
@@ -870,7 +876,7 @@ export function RepositoryPage({
                           <FileTreeName guides={guides} open={open}>
                             <button
                               type="button"
-                              className="flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-sm text-left font-semibold text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                              className="repo-tree-label w-fit max-w-full rounded-sm text-left font-semibold text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                               title={node.path}
                               aria-label={
                                 (open ? 'Collapse ' : 'Expand ') + node.path
@@ -932,7 +938,7 @@ export function RepositoryPage({
                             {isRowBundle ? (
                               <button
                                 type="button"
-                                className="flex min-h-7 items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="repo-tree-label max-w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 onClick={() =>
                                   setExpanded((prev) =>
                                     prev === row.id ? null : row.id,
@@ -957,19 +963,18 @@ export function RepositoryPage({
                                   />
                                 )}
                                 <FileTreeIcon />
-                                <strong className="min-w-0 [overflow-wrap:anywhere]">
-                                  {node.name}
-                                </strong>
-                                <span className="shrink-0 text-muted-foreground">
-                                  · {row.count} files
+                                <span className="min-w-0 [overflow-wrap:anywhere]">
+                                  <strong>{node.name}</strong>{' '}
+                                  <span className="whitespace-nowrap text-muted-foreground">
+                                    · {row.count} files
+                                  </span>
                                 </span>
                               </button>
                             ) : (
-                              <span className="flex items-center gap-1.5">
+                              <span className="repo-tree-label">
                                 <span
-                                  className="inline-flex shrink-0 items-center gap-1.5"
+                                  className="repo-tree-decoration"
                                   aria-hidden="true"
-                                  data-stack-hide-decoration
                                 >
                                   <span className="w-3.5" />
                                   <FileTreeIcon />
@@ -1039,11 +1044,10 @@ export function RepositoryPage({
                                   index < row.files.length - 1,
                                 ]}
                               >
-                                <span className="flex items-center gap-1.5">
+                                <span className="repo-tree-label">
                                   <span
-                                    className="inline-flex shrink-0 items-center gap-1.5"
+                                    className="repo-tree-decoration"
                                     aria-hidden="true"
-                                    data-stack-hide-decoration
                                   >
                                     <span className="w-3.5" />
                                     <FileTreeIcon />
