@@ -17,8 +17,13 @@ test('configured models and setup lead; runtime ownership is advanced', async ({
   await expect(
     page.getByRole('link', { name: 'Example pool', exact: true }),
   ).not.toBeVisible();
+  const card = page.getByRole('article', {
+    name: 'Example ready',
+    exact: true,
+  });
+  await expect(card).toBeVisible();
   await expect(
-    page.getByRole('columnheader', { name: 'Model', exact: true }),
+    card.getByRole('link', { name: 'Open Example pool' }),
   ).toBeVisible();
   await page.getByLabel('Search configured models').fill('no such model');
   await expect(
