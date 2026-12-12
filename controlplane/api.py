@@ -61,6 +61,7 @@ from .schema import (
     PROFILE_FIELDS,
     CapabilityPreview,
     Deployment,
+    DeploymentAppearance,
     DeploymentSet,
     ModelDownload,
     MovePoolMember,
@@ -311,20 +312,28 @@ def create_app(
 
     reads = DashboardReads()
 
-    def deployment_rows(units=None, settings=None, totals=None):
+    def deployment_appearances():
+        return {row["id"]: row for row in store.list("deployment_appearance")}
+
+    def deployment_rows(units=None, settings=None, totals=None, appearances=None):
         if units is None:
             units = deployment_sets.units(store)
         if settings is None:
             settings = manager.settings()
         if totals is None:
             totals = store.request_totals()
+        if appearances is None:
+            appearances = deployment_appearances()
         result = []
         for unit in units:
             for d in unit["members"]:
+                appearance = appearances.get(d["id"], {})
                 published = deployment_sets.member_visible(d, unit, settings)
                 result.append(
                     model_setup.projection(store, d)
                     | {
+                        "icon": appearance.get("icon"),
+                        "appearance_revision": appearance.get("revision", 0),
                         "unit_id": unit["id"],
                         "unit_name": unit["name"],
                         "engine_pool": bool(unit.get("engine_pool")),
@@ -339,13 +348,15 @@ def create_app(
                 )
         return result
 
-    def serving_rows(units=None, settings=None, totals=None):
+    def serving_rows(units=None, settings=None, totals=None, appearances=None):
         if units is None:
             units = deployment_sets.units(store)
         if settings is None:
             settings = manager.settings()
         if totals is None:
             totals = store.request_totals()
+        if appearances is None:
+            appearances = deployment_appearances()
         rows = []
         for unit in units:
             row = deployment_sets.describe(unit, settings, manager.inflight, totals) | {
@@ -381,6 +392,20 @@ def create_app(
                         if r["kind"] == "deployment"
                     ]
                 }
+            row["members"] = [
+                member
+                | {
+                    "icon": appearances.get(member["id"], {}).get("icon"),
+                    "appearance_revision": appearances.get(member["id"], {}).get(
+                        "revision", 0
+                    ),
+                }
+                for member in row["members"]
+            ]
+            # A standalone serving row also presents the single member's name.
+            if not unit["multi_model"]:
+                row["icon"] = row["members"][0]["icon"]
+                row["appearance_revision"] = row["members"][0]["appearance_revision"]
             rows.append(row)
         return rows
 
@@ -579,11 +604,12 @@ def create_app(
             throughput = latest_request_throughput(store)
         units = deployment_sets.units(store)
         totals = store.request_totals()
+        appearances = deployment_appearances()
         return (
             settings,
             throughput,
-            deployment_rows(units, settings, totals),
-            serving_rows(units, settings, totals),
+            deployment_rows(units, settings, totals, appearances),
+            serving_rows(units, settings, totals, appearances),
         )
 
     def update_snapshot(request):
@@ -2058,6 +2084,20 @@ def create_app(
                 progress=lambda text: jobs.progress(job, text),
             ),
         )
+
+    @app.post("/api/deployments/{ident}/appearance")
+    async def save_deployment_appearance(ident: str, body: DeploymentAppearance):
+        # Display metadata is independent of desired/applied configuration. It
+        # can change while loaded or while a runtime change awaits review.
+        async with manager.lock:
+            with store.transaction() as c:
+                store.get("deployment", ident, c)
+                return store.put(
+                    "deployment_appearance",
+                    {"id": ident, "icon": body.icon},
+                    expected=body.revision,
+                    c=c,
+                )
 
     @app.post("/api/deployments/{ident}/enabled")
     async def set_deployed(ident: str, request: Request):

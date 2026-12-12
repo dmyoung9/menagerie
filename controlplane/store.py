@@ -173,6 +173,8 @@ class Store:
             with self.connect() as c:
                 return self.delete(kind, ident, c)
         cur = c.execute("DELETE FROM objects WHERE kind=? AND id=?", (kind, ident))
+        if kind == "deployment" and cur.rowcount:
+            self.delete("deployment_appearance", ident, c)
         return cur.rowcount
 
     def event(self, kind, data, deployment=None, c=None):
