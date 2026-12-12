@@ -83,6 +83,7 @@ class Artifact(Record):
     source: str = "local"
     repo: str | None = None
     source_revision: str | None = None
+    upstream_ref: str | None = None
     format: Literal["gguf", "safetensors", "unknown"] = "gguf"
     quantization: str | None = None
     architecture: str | None = None
@@ -265,6 +266,7 @@ class ModelDownload(BaseModel):
     repo: str = Field(min_length=1)
     revision: str = Field(pattern=r"^[a-f0-9]{40}$")
     filename: str = Field(min_length=1)
+    upstream_ref: str | None = Field(default=None, max_length=160)
     projector: str | None = None
     draft: str | None = None
 

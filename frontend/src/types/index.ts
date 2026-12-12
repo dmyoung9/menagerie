@@ -152,10 +152,12 @@ export type Artifact = {
   format: string;
   repo?: string | null;
   source_revision?: string | null;
+  upstream_ref?: string | null;
   source?: string;
   architecture?: string | null;
   size_bytes?: number;
   quantization?: string | null;
+  quantization_label?: string | null;
   local_path?: string;
   sha256?: string | null;
   metadata?: ArtifactMetadata;
@@ -494,10 +496,13 @@ export type SourceBuildPlan = {
 };
 export type Job = {
   operation?: string;
+  engine_recipe_id?: string;
   deployment_id?: string;
   model_id?: string;
   repo?: string;
   filename?: string;
+  file_names?: string[];
+  selected?: string[];
   download_selection?: {
     source_revision: string;
     projector?: string;
@@ -688,6 +693,7 @@ export type CatalogModel = {
 };
 export type CatalogFiles = {
   revision: string;
+  bundle_map?: { 'Model snapshot'?: string[] };
   files: import('../variants').CatalogFile[];
   capabilities?: {
     input: string[];
@@ -740,8 +746,13 @@ export type ManifestGroup = {
 };
 
 export type RepositoryManifest = {
+  pipeline_tag?: string | null;
+  likes?: number | null;
+  downloads?: number | null;
+  tags?: string[];
   repo: string;
   revision: string;
+  gated?: boolean | string | null;
   files: ManifestFile[];
   groups: ManifestGroup[];
   selected?: string[];

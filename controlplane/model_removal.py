@@ -85,7 +85,15 @@ def preview(manager, ident):
     }
 
 
-def remove(manager, ident, expected, *, before_files_revision=None, removed_bytes=0):
+def remove(
+    manager,
+    ident,
+    expected,
+    *,
+    before_files_revision=None,
+    removed_bytes=0,
+    keep_model=False,
+):
     """Call with Manager.lock held. No disk deletion or runtime-wide deletion."""
     store = manager.store
     model, members, owner_ids, units, token, blockers = _scope(
@@ -128,19 +136,20 @@ def remove(manager, ident, expected, *, before_files_revision=None, removed_byte
                 member["id"],
                 connection,
             )
-        store.delete("artifact", ident, connection)
-        store.event(
-            "delete",
-            {
-                "kind": "models",
-                "id": ident,
-                "deployment_ids": sorted(removed_ids),
-                "disk_files_preserved": before_files_revision is None,
-            },
-            c=connection,
-        )
+        if not keep_model:
+            store.delete("artifact", ident, connection)
+            store.event(
+                "delete",
+                {
+                    "kind": "models",
+                    "id": ident,
+                    "deployment_ids": sorted(removed_ids),
+                    "disk_files_preserved": before_files_revision is None,
+                },
+                c=connection,
+            )
     return {
-        "deleted": ident,
+        "deleted": None if keep_model else ident,
         "deployments_removed": sorted(removed_ids),
         "disk_files_preserved": before_files_revision is None,
     } | ({"removed_bytes": removed_bytes} if before_files_revision is not None else {})

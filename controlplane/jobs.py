@@ -14,12 +14,49 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
 from huggingface_hub.errors import RepositoryNotFoundError
+from huggingface_hub.utils import validate_repo_id
 from tqdm.auto import tqdm
 
 from . import adapters, host, manifests, storage_usage, templates
 from .download_worker import run_transfer
 from .manager import redact
 from .store import identity, uid
+
+GATED_DOWNLOAD = (
+    "Hugging Face access is required. Accept the repository’s terms or request "
+    "access on Hugging Face. Menagerie does not support Hugging Face sign-in yet."
+)
+
+
+def _selected_download_outcome(job):
+    """The worker returning a summary is not evidence that all files arrived."""
+    result = job.get("result")
+    if (
+        job.get("operation") != "download_files"
+        or job.get("state") != "SUCCEEDED"
+        or not isinstance(result, dict)
+        or not result.get("failed")
+    ):
+        return job
+    files = result.get("files") or []
+    completed = sum(row.get("status") == "downloaded" for row in files)
+    if any(
+        "gated repo" in (row.get("error") or "").lower()
+        or (row.get("error") or "") == GATED_DOWNLOAD
+        for row in files
+    ):
+        error = GATED_DOWNLOAD
+    else:
+        error = (
+            "Some files could not be downloaded."
+            if completed
+            else "No files could be downloaded."
+        )
+    return job | {
+        "state": "FAILED",
+        "progress": "Partial download" if completed else "Download failed",
+        "error": error,
+    }
 
 
 class _TemplateProgress(tqdm):
@@ -188,7 +225,7 @@ class Jobs:
         if stale:
             by_id.update(self.recent_download_outcomes)
         by_id.update(self.download_views)
-        return [by_id[ident] for ident in sorted(by_id)]
+        return [_selected_download_outcome(by_id[ident]) for ident in sorted(by_id)]
 
     async def cancel_download(self, ident):
         if ident in self.download_views:
@@ -288,6 +325,7 @@ class Jobs:
                     self.store.put("job", current, historical=False)
                 result = await action(job["id"])
                 current.update(state="SUCCEEDED", result=result, progress="Complete")
+                current = _selected_download_outcome(current)
             except asyncio.CancelledError:
                 if job["id"] in self.download_stop:
                     current.update(state="CANCELLED", progress="Download cancelled")
@@ -301,6 +339,16 @@ class Jobs:
                 current.update(state="FAILED", error=redact(str(exc)))
             finally:
                 current["ended_at"] = time.time()
+                files = self.download_views.get(job["id"], {}).get("file_names")
+                if files:
+                    current["file_names"] = files
+                result = current.get("result")
+                failed = (
+                    result.get("failed")
+                    if context.get("operation") == "download_files"
+                    and isinstance(result, dict)
+                    else None
+                )
 
                 def persist():
                     self.store.put("job", current, historical=False)
@@ -313,13 +361,19 @@ class Jobs:
                             "state": current["state"],
                             "error": current.get("error"),
                             **context,
+                            **({"file_names": files} if files else {}),
+                            **({"failed_file_count": failed} if failed else {}),
                         },
                         context.get("deployment_id"),
                     )
 
                     if (
                         is_download
-                        and current["state"] == "SUCCEEDED"
+                        and (
+                            current["state"] == "SUCCEEDED"
+                            or failed
+                            and result.get("downloaded")
+                        )
                         and context.get("repo")
                     ):
                         from .model_library import sync
@@ -400,6 +454,10 @@ class Jobs:
                     "Paste a Hugging Face model URL or search by model name"
                 )
             exact_repo = "/".join(parts[:2])
+        elif re.fullmatch(
+            r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*", query
+        ):
+            exact_repo = query
         author = (
             query[:-1] if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/", query) else None
         )
@@ -428,6 +486,9 @@ class Jobs:
                     search=None if author or not query else query,
                     limit=offset + limit,
                     sort=sort,
+                    # The default Hub list response omits gated even when
+                    # downloads require sign-in. Fetch it in the same search.
+                    expand=["gated", "downloads", "likes", "tags", "pipeline_tag"],
                     **options,
                 )
             for model in islice(models, offset, offset + limit):
@@ -488,6 +549,10 @@ class Jobs:
                 "repo": repo,
                 "revision": info.sha,
                 "pipeline_tag": getattr(info, "pipeline_tag", None),
+                "likes": getattr(info, "likes", None),
+                "downloads": getattr(info, "downloads", None),
+                "tags": getattr(info, "tags", None) or [],
+                "gated": getattr(info, "gated", False) or False,
                 "files": [
                     {
                         "name": f.rfilename,
@@ -821,15 +886,11 @@ class Jobs:
             ) from exc
 
     async def hf_readme(self, repo, revision="main"):
-        """Fetch the repository's README at a resolved revision.
-
-        The revision is resolved via the same pinned-file metadata path used by
-        ``hf_files`` so the article always describes the bytes the all-files
-        table is showing. Returns the UTF-8 decoded text, or ``None`` when no
-        README file is present at that revision.
-        """
-        metadata = await self.hf_files(repo, revision)
-        resolved = metadata["revision"]
+        """Fetch only the README for a pinned revision; resolve mutable refs first."""
+        validate_repo_id(repo)
+        resolved = revision
+        if not re.fullmatch(r"[a-f0-9]{40}", revision):
+            resolved = (await self.hf_files(repo, revision))["revision"]
         base = f"https://huggingface.co/{quote(repo, safe='/')}/resolve/{resolved}"
 
         async def fetch(filename):
@@ -853,11 +914,21 @@ class Jobs:
         return None
 
     async def download(
-        self, ident, repo, revision, filename, projector=None, *, draft=None
+        self,
+        ident,
+        repo,
+        revision,
+        filename,
+        projector=None,
+        *,
+        draft=None,
+        upstream_ref=None,
     ):
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError("Select a resolved 40-character model revision")
         metadata = await self.hf_files(repo, revision)
+        if metadata.get("gated"):
+            raise ValueError(GATED_DOWNLOAD)
         from .companions import is_projector
 
         companion = None
@@ -903,6 +974,10 @@ class Jobs:
                 )
 
         async def attach_companions(artifact):
+            if task := metadata.get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
+            if upstream_ref:
+                artifact["upstream_ref"] = upstream_ref
             if companion:
                 path = await fetch_gguf(companion, "Downloading multimodal projector")
                 self.progress(ident, "Verifying multimodal projector")
@@ -952,11 +1027,29 @@ class Jobs:
             return await self._finish_storage(self.store.put, "artifact", artifact)
 
         if filename == "__safetensors__":
-            allowed = (".safetensors", ".json", ".model", ".tiktoken", ".txt", ".jinja")
-            files = [f for f in metadata["files"] if f["name"].endswith(allowed)]
-            if not any(f["name"].endswith(".safetensors") for f in files) or any(
-                f["size"] is None for f in files
+            groups = manifests.detect_groups(
+                metadata["files"], metadata.get("bundle_map")
+            )
+            group = next(
+                (g for g in groups if g["id"] == "bundle-Model snapshot"), None
+            )
+            by_name = {f["name"]: f for f in metadata["files"]}
+            if not group or not group["complete"]:
+                raise ValueError(
+                    "No complete indexed safetensors snapshot. Review the repository files."
+                )
+            names = group["required"]
+            # Hub snapshot allow_patterns are globs, not literal paths.
+            if any(
+                re.search(r"[*?\[\]\\]", name)
+                or any(part in {"", ".", ".."} for part in name.split("/"))
+                for name in names
             ):
+                raise ValueError(
+                    "Snapshot contains a file path that cannot be selected exactly"
+                )
+            files = [by_name[name] for name in names]
+            if any(not f["size"] for f in files):
                 raise ValueError(
                     "A safetensors snapshot with known file sizes is required"
                 )
@@ -977,7 +1070,9 @@ class Jobs:
                 cache_dir=str(destination / "hf"),
             )
             self.progress(ident, "Verifying repository file checksums")
-            artifact = await asyncio.to_thread(adapters.inspect_artifact, path, True)
+            artifact = await asyncio.to_thread(
+                adapters.inspect_artifact, path, True, snapshot_files=names
+            )
             for file in files:
                 if (
                     file["sha256"]
@@ -993,6 +1088,13 @@ class Jobs:
                 source_revision=revision,
             )
             artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
+            if task := metadata.get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
+            snapshot_group = (metadata.get("bundle_map") or {}).get("Model snapshot")
+            if snapshot_group:
+                artifact["metadata"]["repository_files"] = snapshot_group
+            if upstream_ref:
+                artifact["upstream_ref"] = upstream_ref
             await self._persist_template_assets(
                 artifact, repo, revision, metadata, ident=ident
             )
@@ -1085,15 +1187,30 @@ class Jobs:
             repo=repo,
             source_revision=revision,
         )
+        artifact["metadata"]["repository_filename"] = file["name"]
         artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
         return await attach_companions(artifact)
 
     async def download_files(
-        self, ident, repo, revision, selected, bundle_map=None, *, verify_local=False
+        self,
+        ident,
+        repo,
+        revision,
+        selected,
+        bundle_map=None,
+        *,
+        verify_local=False,
+        upstream_ref=None,
     ):
         async with self.acquisition_lock:
             return await self._download_files(
-                ident, repo, revision, selected, bundle_map, verify_local=verify_local
+                ident,
+                repo,
+                revision,
+                selected,
+                bundle_map,
+                verify_local=verify_local,
+                upstream_ref=upstream_ref,
             )
 
     @staticmethod
@@ -1119,7 +1236,15 @@ class Jobs:
             raise ValueError("Insufficient disk capacity (1 GiB reserve required)")
 
     async def _download_files(
-        self, ident, repo, revision, selected, bundle_map=None, *, verify_local=False
+        self,
+        ident,
+        repo,
+        revision,
+        selected,
+        bundle_map=None,
+        *,
+        verify_local=False,
+        upstream_ref=None,
     ):
         """Download selected files and register complete model groups.
         Partial success: one file failing never
@@ -1130,6 +1255,8 @@ class Jobs:
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError("Select a resolved 40-character model revision")
         metadata = await self.hf_files(repo, revision)
+        if metadata.get("gated"):
+            raise ValueError(GATED_DOWNLOAD)
         resolved = metadata["revision"]
         manifest = manifests.build_manifest(
             repo,
@@ -1138,6 +1265,11 @@ class Jobs:
             bundle_map if bundle_map is not None else metadata.get("bundle_map"),
         )
         required = manifests.required_files(manifest, selected)
+        # Selection strings identify groups, not necessarily individual paths.
+        # Keep the exact resolved files in the live job and final event; do not
+        # make history reconstruct a pinned manifest or guess bundle members.
+        if ident in self.download_views:
+            self.download_views[ident] |= {"file_names": required}
 
         name_to_group = {n: g["id"] for g in manifest["groups"] for n in g["required"]}
         files_by_name = {f["name"]: f for f in metadata["files"]}
@@ -1245,6 +1377,8 @@ class Jobs:
                 results["files"].append(
                     {"name": name, "status": "failed", "error": error}
                 )
+        if upstream_ref:
+            metadata = metadata | {"upstream_ref": upstream_ref}
         selected_manifest = {
             "groups": [g for g in manifest["groups"] if g["id"] in selected]
         }
@@ -1373,7 +1507,11 @@ class Jobs:
             (a for a in self.store.list("artifact") if a["id"] == artifact["id"]), None
         )
         if existing is None:
+            if ref := (metadata or {}).get("upstream_ref"):
+                artifact["upstream_ref"] = ref
             artifact["metadata"]["discovery"] = (metadata or {}).get("capabilities", {})
+            if task := (metadata or {}).get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
             # Cached/embedded templates only; registration adds no transfers.
             templates.ensure_defaults(artifact)
             drafts = templates.collect_template_drafts(artifact, metadata or {})
@@ -1612,6 +1750,11 @@ class Jobs:
         result = {
             "repo": repo,
             "revision": resolved,
+            "gated": metadata.get("gated") or False,
+            "pipeline_tag": metadata.get("pipeline_tag"),
+            "likes": metadata.get("likes"),
+            "downloads": metadata.get("downloads"),
+            "tags": metadata.get("tags") or [],
             "files": file_rows,
             "groups": groups,
         }

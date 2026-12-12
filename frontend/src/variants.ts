@@ -92,7 +92,10 @@ export function matchesVariantQuery(variant: Variant, query: string): boolean {
   );
 }
 
-export function hfVariants(files: CatalogFile[]): Variant[] {
+export function hfVariants(
+  files: CatalogFile[],
+  snapshotFiles?: string[],
+): Variant[] {
   const grouped = new Map<string, CatalogFile[]>();
   const splitName = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/i;
   for (const file of files) {
@@ -151,10 +154,10 @@ export function hfVariants(files: CatalogFile[]): Variant[] {
         : undefined,
     });
   }
-  if (files.some((f) => f.name.endsWith('.safetensors'))) {
-    const snapshot = files.filter((f) =>
-      /\.(safetensors|json|model|tiktoken|txt|jinja)$/.test(f.name),
-    );
+  if (snapshotFiles?.some((name) => name.endsWith('.safetensors'))) {
+    const memberNames = new Set(snapshotFiles);
+    const snapshot = files.filter((file) => memberNames.has(file.name));
+    const complete = snapshot.length === memberNames.size;
     result.push({
       id: '__safetensors__',
       label: 'Complete safetensors snapshot',
@@ -163,10 +166,14 @@ export function hfVariants(files: CatalogFile[]): Variant[] {
       suffix: 'None',
       parameters: 'Unspecified',
       files: snapshot,
-      bytes: snapshot.some((f) => f.size == null)
-        ? null
-        : snapshot.reduce((n, f) => n + f.size!, 0),
-      complete: true,
+      bytes:
+        !complete || snapshot.some((f) => f.size == null || f.size <= 0)
+          ? null
+          : snapshot.reduce((n, f) => n + f.size!, 0),
+      complete,
+      note: complete
+        ? undefined
+        : 'The published snapshot is missing required files',
     });
   }
   return result;

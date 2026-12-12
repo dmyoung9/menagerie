@@ -87,61 +87,88 @@ export function PendingChanges({
   const applying = status?.op?.state === 'applying';
   const mode: ApplyMode =
     status?.loaded === false ? 'apply' : status?.inflight ? 'idle' : 'reload';
+  const detail = error || status?.op?.error || '';
+  const portError = /\bPort \d+ is already occupied\b/.test(detail);
   return (
     <div
-      className="flex flex-wrap items-center gap-2"
+      className="grid w-full min-w-0 gap-3 text-start text-sm"
+      role="group"
       aria-label="Configuration application"
     >
       {confirmation}
-      <span role="status">
-        {queued
-          ? `Reload scheduled — waiting for ${status?.inflight ?? 'active'} requests`
-          : applying
-            ? 'Applying configuration…'
-            : 'Configuration not applied'}
-      </span>
-      {status?.op?.error && <span role="status">{status.op.error}</span>}
-      {error && <span role="alert">{error}</span>}
-      {queued ? (
-        <Button
-          type="button"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void action('cancel')}
-        >
-          Cancel scheduled reload
-        </Button>
-      ) : (
-        !applying &&
-        !hideApplyActions && (
+      <div className="space-y-1">
+        <p className="font-medium" role="status">
+          {queued
+            ? `Reload scheduled — waiting for ${status?.inflight ?? 'active'} requests`
+            : applying
+              ? 'Applying configuration…'
+              : status?.pending
+                ? 'Configuration not applied'
+                : 'Could not check saved changes'}
+        </p>
+        {portError ? (
           <>
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={() => void action(mode)}
-            >
-              {applyLabels[mode]}
-            </Button>
-            {Boolean(status?.inflight) && (
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={busy}
-                onClick={() => void action('now')}
-              >
-                Apply and Reload Now
-              </Button>
-            )}
+            <p className="text-muted-foreground" role="alert">
+              Menagerie couldn’t apply these changes. They’re still saved. Try
+              applying them again.
+            </p>
+            <details className="text-xs text-muted-foreground">
+              <summary className="w-fit cursor-pointer">
+                Technical details
+              </summary>
+              <p className="mt-1 break-words whitespace-pre-line">{detail}</p>
+            </details>
+          </>
+        ) : detail ? (
+          <p
+            className="break-words whitespace-pre-line text-muted-foreground"
+            role="alert"
+          >
+            {detail}
+          </p>
+        ) : null}
+      </div>
+      {status?.pending && !applying && (queued || !hideApplyActions) && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {queued ? (
             <Button
               type="button"
               variant="outline"
               disabled={busy}
-              onClick={() => void action('discard')}
+              onClick={() => void action('cancel')}
             >
-              Discard proposed configuration
+              Cancel scheduled reload
             </Button>
-          </>
-        )
+          ) : (
+            <>
+              <Button
+                type="button"
+                disabled={busy}
+                onClick={() => void action(mode)}
+              >
+                {applyLabels[mode]}
+              </Button>
+              {Boolean(status?.inflight) && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={() => void action('now')}
+                >
+                  Apply and Reload Now
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void action('discard')}
+              >
+                Discard proposed configuration
+              </Button>
+            </>
+          )}
+        </div>
       )}
     </div>
   );

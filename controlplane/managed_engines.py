@@ -390,8 +390,25 @@ async def install(jobs, ident, recipe_id):
                 if received != asset["size"] or digest.hexdigest() != asset["sha256"]:
                     raise ValueError("Engine download failed SHA-256/size verification")
                 jobs.progress(ident, "Verified SHA-256; extracting engine")
-                # Keep cleanup sequential with extraction even on task cancellation.
-                unpack(archive, root)
+                # Archive extraction can take seconds. Keep the dashboard and
+                # progress reads responsive, but never clean a tree still being
+                # written by the extraction thread.
+                extraction = asyncio.create_task(
+                    asyncio.to_thread(unpack, archive, root)
+                )
+                try:
+                    await asyncio.shield(extraction)
+                except asyncio.CancelledError:
+                    while not extraction.done():
+                        try:
+                            await asyncio.shield(extraction)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:
+                            break
+                    if not extraction.cancelled():
+                        extraction.exception()
+                    raise
                 archive.unlink()
             windows = platform.system() == "Windows"
             binaries = list(

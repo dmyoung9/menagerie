@@ -7,8 +7,9 @@ import re
 import stat
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
-from . import adapters, storage_usage
+from . import adapters, storage_usage, templates
 from .store import encode
 
 _HEX = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -88,13 +89,25 @@ def _pointers(root, artifact, rows):
     return pointer_by_row
 
 
-def _external_references(store, artifact_id, blobs, allowed_rows):
+def _reference_predicate(blobs, aliases):
+    # A shared file may be linked from unrelated repositories. Check whether
+    # a saved path depends on these particular repo aliases, not just whether
+    # both paths ultimately resolve to the same payload.
+    def visits_alias(path):
+        for _ in range(16):
+            if path in aliases:
+                return True
+            if not path.is_symlink():
+                return False
+            path = Path(os.path.abspath(path.parent / path.readlink()))
+        return False
+
     def visit(value):
         if isinstance(value, str) and len(value) < 4096 and "\0" not in value:
             path = Path(value)
             if path.is_absolute():
                 try:
-                    return path.resolve() in blobs
+                    return visits_alias(path) or path.resolve() in blobs
                 except (ValueError, OSError, RuntimeError):
                     return False
         if isinstance(value, list):
@@ -103,6 +116,12 @@ def _external_references(store, artifact_id, blobs, allowed_rows):
             return any(map(visit, value.values()))
         return False
 
+    return visit
+
+
+def _external_references(store, artifact_id, blobs, allowed_rows, *, aliases=()):
+    visit = _reference_predicate(blobs, aliases)
+    embedded = None
     for kind in (
         "artifact",
         "downloaded_file",
@@ -115,12 +134,250 @@ def _external_references(store, artifact_id, blobs, allowed_rows):
     ):
         for row in store.list(kind):
             if kind == "artifact" and row["id"] == artifact_id:
+                if row.get("format") == "gguf":
+                    embedded = templates.template_from_gguf(
+                        row.get("metadata") or {}, row.get("local_path")
+                    )
                 continue
             if kind == "downloaded_file" and row["id"] in allowed_rows:
                 continue
+            # For this model only, an extracted template's source path is
+            # provenance, not a separate file that the template needs to read.
+            # Retain the template content and keep checking all other paths.
+            if (
+                kind == "template"
+                and artifact_id is not None
+                and row.get("artifact_id") == artifact_id
+                and embedded
+                and all(
+                    row.get(key) == embedded[key]
+                    for key in ("kind", "name", "relative_path", "file_path", "content")
+                )
+            ):
+                row = {key: value for key, value in row.items() if key != "file_path"}
             if visit(row):
                 return True
     return False
+
+
+class FileTarget(NamedTuple):
+    repo: str
+    name: str
+    identity: tuple
+    link: str | None
+    canonical: str | None
+    payload_identity: tuple | None
+    reclaim: int
+
+
+def _shared_store():
+    try:
+        from huggingface_hub.utils import _shared_blobs
+    except ImportError:
+        return None
+    return _shared_blobs
+
+
+def _target(store, root, pointer, row, *, error):
+    """Return the repo-owned blob and optional cache-wide payload behind it."""
+    resolved = pointer.resolve()
+    if (
+        row.get("status") != "downloaded"
+        or row.get("local_path") not in {str(pointer), str(resolved)}
+        or pointer.parent.resolve() != pointer.parent
+        or not pointer.is_symlink()
+        or (root / "blobs").resolve() != root / "blobs"
+    ):
+        raise ValueError(error)
+    alias = Path(os.path.abspath(pointer.parent / pointer.readlink()))
+    if alias.parent != root / "blobs" or not _HEX.fullmatch(alias.name):
+        raise ValueError(error)
+    info = alias.lstat()
+    if stat.S_ISREG(info.st_mode):
+        if alias != resolved:
+            raise ValueError(error)
+        canonical = link = payload_identity = None
+    elif stat.S_ISLNK(info.st_mode):
+        shared = _shared_store()
+        if (
+            shared is None
+            or not shared.is_shared_blobs_dir(root.parent / "blobs")
+            or shared.shared_blob_target(alias, root.parent) != resolved
+            or resolved.parent.resolve() != resolved.parent
+        ):
+            raise ValueError(error)
+        payload = resolved.lstat()
+        if (
+            not stat.S_ISREG(payload.st_mode)
+            or payload.st_nlink != 1
+            or payload.st_dev != store.root.stat().st_dev
+            or (
+                row.get("size_bytes") is not None
+                and row["size_bytes"] != payload.st_size
+            )
+        ):
+            raise ValueError("This file is shared outside Menagerie or has changed.")
+        canonical, link = str(resolved), str(alias.readlink())
+        payload_identity = storage_usage._identity(payload)
+    else:
+        raise ValueError(error)
+    if info.st_nlink != 1 or info.st_dev != store.root.stat().st_dev:
+        raise ValueError("This file is shared outside Menagerie or has changed.")
+    return alias, FileTarget(
+        root.name,
+        alias.name,
+        storage_usage._identity(info),
+        link,
+        canonical,
+        payload_identity,
+        info.st_size if canonical is None else 0,
+    )
+
+
+def _snapshot_references(root, aliases, pointers):
+    count = 0
+
+    def fail_walk(exc):
+        raise exc
+
+    for directory, dirs, files in os.walk(
+        root / "snapshots", followlinks=False, onerror=fail_walk
+    ):
+        count += len(dirs) + len(files)
+        if count > storage_usage.MAX_ENTRIES:
+            raise ValueError("This cache has too many entries to check safely.")
+        for child in [*dirs, *files]:
+            other = Path(directory) / child
+            if (
+                other not in pointers
+                and other.is_symlink()
+                and (
+                    child in dirs
+                    or Path(os.path.abspath(other.parent / other.readlink())) in aliases
+                )
+            ):
+                raise ValueError("Another model version still uses this file.")
+
+
+def _shared_reclaim_estimate(store, hub, alias, target, artifact_id, rows):
+    if target.canonical is None:
+        return target
+    canonical = Path(target.canonical)
+    if _external_references(store, artifact_id, {canonical}, rows):
+        return target
+    shared = _shared_store()
+    if shared is None:
+        return target
+    expected = shared.expected_shared_blob_freed_size(
+        canonical, blob_paths_to_delete={alias}, cache_dir=hub
+    )
+    if expected and not _other_shared_aliases(shared, hub, canonical, ignore=alias):
+        return target._replace(reclaim=expected)
+    return target
+
+
+def _other_shared_aliases(shared, hub, canonical, *, ignore=None):
+    # The Hub manifest gives quick attribution, but an old or incomplete
+    # manifest must not let us delete a still-linked payload.
+    count = 0
+    for repo in hub.iterdir():
+        count += 1
+        if count > storage_usage.MAX_ENTRIES:
+            return True
+        if not repo.name.startswith(("models--", "datasets--", "spaces--")):
+            continue
+        if repo.is_symlink():
+            return True
+        blobs = repo / "blobs"
+        if blobs.is_symlink():
+            return True
+        if not blobs.is_dir():
+            continue
+        for path in blobs.iterdir():
+            count += 1
+            if count > storage_usage.MAX_ENTRIES:
+                return True
+            if path != ignore and shared.shared_blob_target(path, hub) == canonical:
+                return True
+    return False
+
+
+def _sweep_shared_payload(
+    store, shared, hub, canonical, identity, artifact_id=None, removed_rows=()
+):
+    # Coordinate with the Hub downloader's per-payload lock. Use a directory
+    # handle for unlink rather than following paths supplied by the filesystem.
+    with ExitStack() as stack:
+        fd, _ = storage_usage.open_storage_dir(
+            stack, store.root, ("models", "hf", "blobs", canonical.parent.name)
+        )
+        lock = getattr(shared, "_shared_blob_lock", None)
+        references = getattr(shared, "_read_valid_manifest_references", None)
+        if lock is None or references is None:
+            return 0
+        with lock(canonical):
+            if not os.path.samestat(os.fstat(fd), canonical.parent.lstat()):
+                return 0
+            info = os.stat(canonical.name, dir_fd=fd, follow_symlinks=False)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or storage_usage._identity(info) != identity
+                or references(canonical, hub) != set()
+                or _external_references(store, artifact_id, {canonical}, removed_rows)
+                or _other_shared_aliases(shared, hub, canonical)
+            ):
+                return 0
+            os.unlink(canonical.name, dir_fd=fd)
+            # The manifest is side metadata for the same payload and lock.
+            try:
+                os.unlink(canonical.name + ".refs", dir_fd=fd)
+            except OSError:
+                pass
+            return info.st_size
+
+
+def _remove_locked(
+    store, handles, *, weight_artifact=None, weight_rows=(), weight_files=()
+):
+    removed = size = 0
+    reclaim = {}
+    for fd, target in handles:
+        try:
+            if (
+                storage_usage._identity(
+                    os.stat(target.name, dir_fd=fd, follow_symlinks=False)
+                )
+                != target.identity
+            ):
+                continue
+            os.unlink(target.name, dir_fd=fd)
+        except OSError:
+            continue
+        removed += 1
+        if target.canonical:
+            canonical = Path(target.canonical)
+            if target in weight_files:
+                reclaim[canonical] = (
+                    target.payload_identity,
+                    weight_artifact,
+                    weight_rows,
+                )
+            else:
+                reclaim.setdefault(canonical, (target.payload_identity, None, ()))
+        else:
+            size += target.reclaim
+    if reclaim and (shared := _shared_store()):
+        hub = store.root / "models" / "hf"
+        for canonical, (identity, artifact_id, removed_rows) in reclaim.items():
+            try:
+                size += _sweep_shared_payload(
+                    store, shared, hub, canonical, identity, artifact_id, removed_rows
+                )
+            except (OSError, RuntimeError, ValueError):
+                # Safer to retain the payload than to guess at references.
+                continue
+    return {"removed": removed, "bytes": size, "skipped": len(handles) - removed}
 
 
 def plan(store, artifact):
@@ -132,59 +389,28 @@ def plan(store, artifact):
     repo, root = _root(store, artifact)
     pointers = _pointers(root, artifact, rows)
     candidates = {}
+    row_ids = {row["id"] for row in rows}
     for row in rows:
-        pointer = pointers[row["id"]]
-        blob = pointer.resolve()
-        if (
-            row["status"] != "downloaded"
-            or row.get("local_path") not in {str(pointer), str(blob)}
-            or pointer.parent.resolve() != pointer.parent
-            or not pointer.is_symlink()
-            or blob.parent != root / "blobs"
-            or not _HEX.fullmatch(blob.name)
-        ):
-            raise ValueError("Menagerie could not verify ownership of these weights.")
-        info = blob.lstat()
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_nlink != 1
-            or blob in candidates
-            or info.st_dev != store.root.stat().st_dev
-        ):
-            raise ValueError(
-                "Some weights are shared or stored outside the managed volume."
-            )
-        candidates[blob] = storage_usage._identity(info)
-    if any(
-        entry.get("data", {}).get("artifact_id") == artifact["id"]
-        for desired in store.list("desired")
-        for entry in desired.get("rows", [])
-    ):
-        raise ValueError("A pending configuration still uses this model.")
-    allowed = set(pointers.values())
-    checked = 0
-
-    def fail_walk(exc):
-        raise exc
-
-    for directory, dirs, files in os.walk(
-        root / "snapshots", followlinks=False, onerror=fail_walk
-    ):
-        checked += len(dirs) + len(files)
-        if checked > storage_usage.MAX_ENTRIES:
-            raise ValueError("This cache has too many entries to check safely.")
-        for name in [*dirs, *files]:
-            pointer = Path(directory) / name
-            if (
-                pointer not in allowed
-                and pointer.is_symlink()
-                and pointer.resolve() in candidates
-            ):
-                raise ValueError("Another snapshot still uses these weights.")
-    if _external_references(store, artifact["id"], candidates, pointers):
-        raise ValueError("Another model or configuration still uses these weights.")
+        alias, target = _target(
+            store,
+            root,
+            pointers[row["id"]],
+            row,
+            error="Menagerie could not verify these downloaded weights.",
+        )
+        if alias in candidates:
+            raise ValueError("The selected entries share a file in this model.")
+        candidates[alias] = target
+    _snapshot_references(root, set(candidates), set(pointers.values()))
+    plain = {path for path, target in candidates.items() if not target.canonical}
+    aliases = set(candidates) - plain
+    if _external_references(store, artifact["id"], plain, row_ids, aliases=aliases):
+        raise ValueError("Another model or deployment still uses these weights.")
     files = sorted(
-        (repo, path.name, signature) for path, signature in candidates.items()
+        _shared_reclaim_estimate(
+            store, root.parent, alias, target, artifact["id"], row_ids
+        )
+        for alias, target in candidates.items()
     )
     token = hashlib.sha256(
         encode([artifact["revision"], files, rows]).encode()
@@ -196,7 +422,7 @@ def plan(store, artifact):
     ]
     return (
         {
-            "bytes": sum(info[2] for _, _, info in files),
+            "bytes": sum(target.reclaim for target in files),
             "deployments": names,
             "token": token,
         },
@@ -211,8 +437,18 @@ def remove(store, artifact, token):
         raise ValueError("The file set changed. Review the removal again.")
     with ExitStack() as stack:
         handles = [
-            (storage_usage.lock_blob(stack, store.root, repo, name, info), name)
-            for repo, name, info in files
+            (
+                storage_usage.lock_blob(
+                    stack,
+                    store.root,
+                    target.repo,
+                    target.name,
+                    target.identity,
+                    link_target=target.link,
+                ),
+                target,
+            )
+            for target in files
         ]
         # Persist the restore point before any unlink, including if deletion is
         # interrupted or only some files can be reclaimed.
@@ -231,22 +467,13 @@ def remove(store, artifact, token):
                     historical=False,
                     c=conn,
                 )
-        removed = size = 0
-        for (descriptor, name), (_, _, info) in zip(handles, files):
-            try:
-                if (
-                    storage_usage._identity(
-                        os.stat(name, dir_fd=descriptor, follow_symlinks=False)
-                    )
-                    != info
-                ):
-                    continue
-                os.unlink(name, dir_fd=descriptor)
-            except OSError:
-                continue
-            removed += 1
-            size += info[2]
-    return {"removed": removed, "bytes": size, "skipped": len(files) - removed}
+        return _remove_locked(
+            store,
+            handles,
+            weight_artifact=artifact["id"],
+            weight_rows={row["id"] for row in rows},
+            weight_files=set(files),
+        )
 
 
 def companion_rows(artifact, acquired):
@@ -266,6 +493,16 @@ def companion_rows(artifact, acquired):
     ]
 
 
+class FileInUse(ValueError):
+    def __init__(self, deployments):
+        super().__init__(
+            "This file is used by a deployment."
+            if len(deployments) == 1
+            else "This file is used by multiple deployments."
+        )
+        self.deployments = deployments
+
+
 def _companion_plan(store, artifact, row):
     if not storage_usage.partial_cleanup_supported():
         raise ValueError("Managed file removal is unavailable on this host.")
@@ -281,42 +518,28 @@ def _companion_plan(store, artifact, row):
         raise ValueError("The download path could not be verified.")
     repo, root = _root(store, artifact)
     pointer = root / "snapshots" / artifact["source_revision"] / rel
-    blob = pointer.resolve()
-    if (
-        row.get("status") != "downloaded"
-        or row.get("local_path") not in {str(pointer), str(blob)}
-        or pointer.parent.resolve() != pointer.parent
-        or not pointer.is_symlink()
-        or blob.parent != root / "blobs"
-        or not _HEX.fullmatch(blob.name)
-    ):
-        raise ValueError("Menagerie could not verify ownership of this file.")
-    info = blob.lstat()
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_nlink != 1
-        or info.st_dev != store.root.stat().st_dev
-    ):
-        raise ValueError("This file is shared or stored outside the managed volume.")
-    count = 0
-
-    def fail_walk(exc):
-        raise exc
-
-    for directory, dirs, files in os.walk(
-        root / "snapshots", followlinks=False, onerror=fail_walk
-    ):
-        count += len(dirs) + len(files)
-        if count > storage_usage.MAX_ENTRIES:
-            raise ValueError("This cache has too many entries to check safely.")
-        for child in [*dirs, *files]:
-            other = Path(directory) / child
-            if other != pointer and other.is_symlink() and other.resolve() == blob:
-                raise ValueError("Another snapshot still uses this file.")
-    # Check the current artifact as well: a selected default is a reference too.
-    if _external_references(store, None, {blob}, {row["id"]}):
-        raise ValueError("A model or deployment still references this file.")
-    return (repo, blob.name, storage_usage._identity(info))
+    alias, target = _target(
+        store,
+        root,
+        pointer,
+        row,
+        error="Menagerie could not verify this downloaded file.",
+    )
+    _snapshot_references(root, {alias}, {pointer})
+    allowed = {row["id"]}
+    blobs = {alias} if target.canonical is None else set()
+    aliases = {alias} if target.canonical is not None else set()
+    uses_file = _reference_predicate(blobs, aliases)
+    dependencies = [
+        {"id": deployment["id"], "name": deployment["name"]}
+        for deployment in store.list("deployment")
+        if uses_file(deployment)
+    ]
+    if dependencies:
+        raise FileInUse(dependencies)
+    if _external_references(store, None, blobs, allowed, aliases=aliases):
+        raise ValueError("A saved model configuration still uses this file.")
+    return _shared_reclaim_estimate(store, root.parent, alias, target, None, allowed)
 
 
 def batch_plan(store, artifact, selected):
@@ -345,7 +568,11 @@ def batch_plan(store, artifact, selected):
             else:
                 raise ValueError("This file is not in the model’s managed inventory.")
             allowed.append(
-                {"id": ident, "name": name, "bytes": sum(f[2][2] for f in files)}
+                {
+                    "id": ident,
+                    "name": name,
+                    "bytes": sum(target.reclaim for target in files),
+                }
             )
             changes.append((ident, rows, files))
         except (OSError, RuntimeError, ValueError) as exc:
@@ -356,6 +583,11 @@ def batch_plan(store, artifact, selected):
                     "reason": str(exc)
                     if isinstance(exc, ValueError)
                     else "File state could not be verified.",
+                    **(
+                        {"deployments": exc.deployments}
+                        if isinstance(exc, FileInUse)
+                        else {}
+                    ),
                 }
             )
     token = hashlib.sha256(
@@ -370,9 +602,19 @@ def batch_remove(store, artifact, selected, token):
         raise ValueError("The file set changed. Review the removal again.")
     with ExitStack() as stack:
         handles = [
-            (storage_usage.lock_blob(stack, store.root, repo, name, info), name, info)
+            (
+                storage_usage.lock_blob(
+                    stack,
+                    store.root,
+                    target.repo,
+                    target.name,
+                    target.identity,
+                    link_target=target.link,
+                ),
+                target,
+            )
             for _, _, files in changes
-            for repo, name, info in files
+            for target in files
         ]
         with store.transaction() as conn:
             for ident, rows, _ in changes:
@@ -391,22 +633,17 @@ def batch_remove(store, artifact, selected, token):
                         historical=False,
                         c=conn,
                     )
-        count = size = 0
-        for fd, name, info in handles:
-            try:
-                if (
-                    storage_usage._identity(
-                        os.stat(name, dir_fd=fd, follow_symlinks=False)
-                    )
-                    != info
-                ):
-                    continue
-                os.unlink(name, dir_fd=fd)
-            except OSError:
-                continue
-            count += 1
-            size += info[2]
-    return {"removed": count, "bytes": size, "skipped": len(handles) - count}
+        weights = next(
+            ((rows, files) for ident, rows, files in changes if ident == "weights"),
+            ([], []),
+        )
+        return _remove_locked(
+            store,
+            handles,
+            weight_artifact=artifact["id"],
+            weight_rows={row["id"] for row in weights[0]},
+            weight_files=set(weights[1]),
+        )
 
 
 async def restore(jobs, ident, artifact):

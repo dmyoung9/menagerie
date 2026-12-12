@@ -20,6 +20,20 @@ from the computer that runs Menagerie. The file stays in place. A path on the
 computer where you opened the browser does not work unless Menagerie can access
 that same path.
 
+## Check for newer model files
+
+Open **Models → Installed → Check for updates**. Menagerie compares the exact
+installed variant with its recorded Hugging Face branch. A new README or a
+change to a different variant does not count as an update. Open **Review update**
+to see the changed files and any available size estimates.
+
+A variant without a recorded branch stays pinned. **Compare with main once**
+checks that branch without changing what the model tracks. If Menagerie cannot
+verify a file, it says so rather than reporting that the variant is up to date.
+
+Checking and reviewing do not download weights, change the installed revision,
+or change deployments.
+
 ## Remove a model
 
 Open **Models → Installed → Files → Remove model**. The confirmation lists

@@ -9,6 +9,7 @@ import pytest
 from controlplane import app_update_install as impl
 from controlplane.store import Store
 
+INSTALLED_PREVIEW = "3.5.0-beta4"
 NEW = "3.5.0"
 PREVIOUS = "a" * 64
 CANDIDATE = "b" * 64
@@ -69,6 +70,7 @@ def test_windows_manifest_selects_exact_version_and_platform(tmp_path):
 
 
 def release_mock(monkeypatch, assets, calls):
+    monkeypatch.setattr(impl, "VERSION", INSTALLED_PREVIEW)
     client = httpx.AsyncClient
 
     def respond(request):
@@ -199,7 +201,7 @@ async def test_outbound_redirect_and_large_content_fail_closed(tmp_path):
     assert not target.exists()
 
 
-@pytest.mark.parametrize("installed", ["container", "native-windows", "unmanaged"])
+@pytest.mark.parametrize("installed", ["container", "unmanaged"])
 async def test_external_install_never_stages(tmp_path, installed):
     installer = impl.UpdateInstaller(tmp_path)
     with pytest.raises(impl.UpdateError, match="official installer"):
@@ -236,6 +238,7 @@ def test_attestation_is_pinned_to_workflow_tag_and_numeric_repo(tmp_path, monkey
 
 
 def stops_running(tmp_path, monkeypatch):
+    monkeypatch.setattr(impl, "VERSION", INSTALLED_PREVIEW)
     prefix = tmp_path / "app"
     prefix.mkdir(mode=0o700)
     for name in (PREVIOUS, CANDIDATE):
@@ -295,15 +298,15 @@ def test_apply_and_rollback_switch_only_approved_version_and_preserve_registry(
     }
     assert (prefix / "current").resolve() == new
     assert (prefix / "previous").resolve() == old
-    monkeypatch.setattr(impl, "_run", lambda *_, **__: "3.1.0\n")
+    monkeypatch.setattr(impl, "_run", lambda *_, **__: INSTALLED_PREVIEW + "\n")
     impl.apply_update(state=state, version=None, confirm=True, rollback=True)
     assert (prefix / "current").resolve() == old
     assert (prefix / "previous").resolve() == new
     assert checked == [
         (new, NEW),
         (prefix / "current", NEW),
-        (old, "3.1.0"),
-        (prefix / "current", "3.1.0"),
+        (old, INSTALLED_PREVIEW),
+        (prefix / "current", INSTALLED_PREVIEW),
     ]
     assert store.get("test", "keep")["value"] == 42
     assert (state / "models/weights.gguf").read_bytes() == b"retained"

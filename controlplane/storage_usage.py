@@ -20,6 +20,12 @@ HF_REPO = re.compile(r"models--[A-Za-z0-9_.-]+")
 HF_PARTIAL = re.compile(r"([0-9a-f]{40}|[0-9a-f]{64})(?:\.[0-9a-f]{8})?\.incomplete")
 
 
+def impact_token(file_token, rows, stopping):
+    return hashlib.sha256(
+        json.dumps([file_token, sorted(rows), sorted(stopping)]).encode()
+    ).hexdigest()
+
+
 def _linked(info):
     return stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, "st_file_attributes", 0)
@@ -27,7 +33,7 @@ def _linked(info):
     )
 
 
-def overview(root, *, limit=MAX_ENTRIES):
+def overview(root, *, limit=MAX_ENTRIES, inventory=None):
     totals = dict.fromkeys((*CATEGORIES, "partial_downloads"), 0)
     counted = set()
     entries = 0
@@ -78,6 +84,8 @@ def overview(root, *, limit=MAX_ENTRIES):
                             else category
                         )
                         totals[target] += info.st_size
+                        if inventory is not None:
+                            inventory.add(target, relative, info.st_size)
         except (OSError, RecursionError):
             incomplete.add(category)
 
@@ -105,6 +113,7 @@ def overview(root, *, limit=MAX_ENTRIES):
             for kind, size in totals.items()
         ],
         "volume": {"total_bytes": total, "free_bytes": free},
+        **({"items": inventory.rows()} if inventory is not None else {}),
         "named_library": (
             "models/library"
             if hasattr(os, "O_NOFOLLOW") and os.symlink in os.supports_dir_fd
@@ -226,26 +235,27 @@ def partial_plan(root, blocked=()):
     }, candidates
 
 
-def lock_blob(stack, root, repo, name, prior, *, lock_key=None):
+def open_storage_dir(stack, root, parts):
+    """Open an instance-owned directory without following component symlinks."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(root, flags)
+    stack.callback(os.close, descriptor)
+    device = os.fstat(descriptor).st_dev
+    for part in parts:
+        descriptor = os.open(part, flags, dir_fd=descriptor)
+        stack.callback(os.close, descriptor)
+        if os.fstat(descriptor).st_dev != device:
+            raise OSError("Storage crosses a filesystem boundary")
+    return descriptor, device
+
+
+def lock_blob(stack, root, repo, name, prior, *, link_target=None, lock_key=None):
     """Return a managed blobs directory handle while holding the Hub file lock."""
     import fcntl
 
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-
-    def open_chain(parts):
-        descriptor = os.open(root, flags)
-        stack.callback(os.close, descriptor)
-        device = os.fstat(descriptor).st_dev
-        for part in parts:
-            descriptor = os.open(part, flags, dir_fd=descriptor)
-            stack.callback(os.close, descriptor)
-            if os.fstat(descriptor).st_dev != device:
-                raise OSError("Storage crosses a filesystem boundary")
-        return descriptor, device
-
     folders = ("models", "hf")
-    blobs, device = open_chain((*folders, repo, "blobs"))
-    locks, _ = open_chain((*folders, ".locks", repo))
+    blobs, device = open_storage_dir(stack, root, (*folders, repo, "blobs"))
+    locks, _ = open_storage_dir(stack, root, (*folders, ".locks", repo))
     lock_name = (lock_key or name.removesuffix(".incomplete")) + ".lock"
     lock = os.open(
         lock_name,
@@ -263,10 +273,15 @@ def lock_blob(stack, root, repo, name, prior, *, lock_key=None):
         raise OSError("Hub lock changed")
     info = os.stat(name, dir_fd=blobs, follow_symlinks=False)
     if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_dev != device
+        info.st_dev != device
         or info.st_nlink != 1
         or _identity(info) != prior
+        or (
+            not stat.S_ISREG(info.st_mode)
+            if link_target is None
+            else not stat.S_ISLNK(info.st_mode)
+            or os.readlink(name, dir_fd=blobs) != link_target
+        )
     ):
         raise OSError("Managed file changed")
     return blobs

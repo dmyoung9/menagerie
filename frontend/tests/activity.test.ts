@@ -56,6 +56,9 @@ test('groups correlated lifecycle steps and job result without merging concurren
   assert.equal(result.length, 2);
   assert.equal(result[0].steps.length, 3);
   assert.equal(result[0].title, 'Load Example');
+  assert.equal(result[0].action, 'Load deployment');
+  assert.equal(result[0].subject, 'Example');
+  assert.equal(result[1].action, 'Load deployment');
   assert.ok(result[0].links.some((l) => l.href.includes('run=run')));
 });
 test('pressure shows exact measurements; missing historical fields stay missing', () => {
@@ -104,6 +107,8 @@ test('download entries identify their model and link to it', () => {
     ],
   );
   assert.equal(rows[0].title, 'Download example/model · weights.gguf');
+  assert.equal(rows[0].action, 'Download model');
+  assert.equal(rows[0].subject, 'example/model · weights.gguf');
   assert.ok(rows[0].links.some((l) => l.href === '#/models/installed/model'));
 });
 test('legacy lifecycle boundaries batch steps, and legacy job IDs deduplicate', () => {
@@ -275,4 +280,180 @@ test('timeline keeps live tasks in calendar order with completed and failed work
     'download',
   ]);
   assert.equal(activityOutcome(groups[1].entries[0]), 'cancelled');
+});
+
+test('only versioned daemon events with the same operation form a clean restart', () => {
+  const daemon = (
+    seq: number,
+    data: OperationEvent['data'],
+  ): OperationEvent => ({
+    seq,
+    ts: seq * 10,
+    kind: 'daemon',
+    data,
+  });
+  const rows = activityEntries(
+    [
+      daemon(6, {
+        lifecycle_version: 1,
+        state: 'ready',
+        operation_id: 'unmatched',
+      }),
+      daemon(5, {
+        lifecycle_version: 1,
+        state: 'ready',
+        operation_id: 'lost',
+        unexpected_stop: true,
+      }),
+      daemon(3, {
+        lifecycle_version: 1,
+        state: 'stopped',
+        operation_id: 'restart',
+      }),
+      daemon(4, {
+        lifecycle_version: 1,
+        state: 'ready',
+        operation_id: 'restart',
+      }),
+      daemon(2, {
+        lifecycle_version: 1,
+        state: 'stopped',
+        operation_id: 'older',
+      }),
+      daemon(1, { state: 'ready', unexpected_stop: true }),
+    ],
+    [],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.title),
+    [
+      'Server started',
+      'Server restart',
+      'Server restart',
+      'Server stopped',
+      'Menagerie started',
+    ],
+  );
+  assert.deepEqual(
+    rows[1].steps.map((step) => step.ts),
+    [50],
+  );
+  assert.deepEqual(
+    rows[2].steps.map((step) => step.ts),
+    [30, 40],
+  );
+  assert.deepEqual(
+    rows[3].steps.map((step) => step.ts),
+    [20],
+  );
+  assert.equal(activityOutcome(rows[1]), 'failed');
+  assert.equal(activityOutcome(rows[2]), 'success');
+  assert.ok(rows.every((row) => activityType(row) === 'system'));
+});
+
+test('named removal records describe the action and distinguish a pool from its engine', () => {
+  const [pool, deployment] = activityEntries(
+    [
+      {
+        seq: 1,
+        ts: 1,
+        kind: 'deployment_removed',
+        deployment_id: 'gone',
+        data: { name: 'Example deployment', pool: 'Example shared pool' },
+      },
+      {
+        seq: 2,
+        ts: 2,
+        kind: 'pool_deleted',
+        deployment_id: 'pool',
+        data: { name: 'Example runtime pool', members: [] },
+      },
+    ],
+    [],
+  );
+  assert.equal(pool.title, 'Removed runtime pool · Example runtime pool');
+  assert.equal(pool.action, 'Removed runtime pool');
+  assert.equal(pool.subject, 'Example runtime pool');
+  assert.equal(pool.detail, 'The installed engine and model files were kept.');
+  assert.equal(deployment.title, 'Removed deployment · Example deployment');
+  assert.equal(deployment.detail, 'From Example shared pool');
+  for (const row of [deployment, pool]) {
+    assert.equal(activityType(row), 'deployment');
+    assert.equal(row.links.length, 0);
+  }
+});
+
+test('historical imports keep the event but only link to existing deployments, not generic Downloads', () => {
+  const imported: Job = {
+    id: 'import',
+    revision: 1,
+    created_at: 1,
+    state: 'SUCCEEDED',
+    name: 'Import deployment: Example',
+    operation: 'shared_deployment_import',
+    deployment_id: 'imported',
+    repo: 'fixture/example',
+  };
+  const completed: OperationEvent = {
+    seq: 1,
+    ts: 1,
+    kind: 'job',
+    deployment_id: 'imported',
+    data: {
+      id: 'import',
+      name: imported.name,
+      state: 'SUCCEEDED',
+      operation: imported.operation,
+      repo: imported.repo,
+    },
+  };
+  const live = [{ id: 'imported', name: 'Example', unit_id: 'pool' }];
+  const [existing] = activityEntries([completed], live, [imported]);
+  assert.deepEqual(
+    existing.links.map((link) => link.label),
+    ['Deployment', 'Logs'],
+  );
+  assert.equal(existing.links[0].href, '#/deployments/pool');
+  const [removed] = activityEntries([completed], [], [imported]);
+  assert.equal(removed.title, imported.name);
+  assert.deepEqual(removed.links, []);
+  assert.deepEqual(activityEntries([completed], [])[0].links, []);
+});
+
+test('changes open current details if available, but deletion always points to recorded creation', () => {
+  const creation = {
+    seq: 1,
+    ts: 1,
+    kind: 'deployment_created',
+    deployment_id: 'stable-id',
+    data: { name: 'Original', resource: 'deployment' },
+  };
+  const save = {
+    seq: 2,
+    ts: 2,
+    kind: 'deployment_configuration',
+    deployment_id: 'stable-id',
+    data: { name: 'Renamed', resource: 'deployment' },
+  };
+  const removal = {
+    seq: 3,
+    ts: 3,
+    kind: 'deployment_removed',
+    deployment_id: 'stable-id',
+    data: { name: 'Renamed' },
+  };
+  const active = [{ id: 'stable-id', name: 'Renamed' }];
+  const [current] = activityEntries([creation, save], active);
+  assert.deepEqual(
+    current.links.map((link) => link.label),
+    ['Deployment', 'Logs'],
+  );
+  const [removed] = activityEntries([creation, save, removal], active);
+  assert.deepEqual(removed.links, [
+    { label: 'View creation event', href: '#/events?event=1' },
+  ]);
+  const [, historicalSave] = activityEntries([creation, save, removal], []);
+  assert.deepEqual(historicalSave.links, [
+    { label: 'View creation event', href: '#/events?event=1' },
+  ]);
 });

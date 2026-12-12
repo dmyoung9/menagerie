@@ -21,6 +21,12 @@ def test_same_share_opens_on_recipient_selected_dashboard():
             )
 
 
+def test_handler_reports_default_browser_failure():
+    with patch("controlplane.share_handler.webbrowser.open", return_value=False):
+        with pytest.raises(RuntimeError, match="Couldn't open your default browser"):
+            open_link(MODEL, "http://127.0.0.1:18107")
+
+
 @pytest.mark.parametrize(
     "uri",
     [
