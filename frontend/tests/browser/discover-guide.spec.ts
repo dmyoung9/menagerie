@@ -126,7 +126,10 @@ test('offers manual review on missing GPU telemetry or supplier failure', async 
 
 test('distinguishes over-budget weights from incomplete manifests', async ({
   page,
+  fixture,
 }) => {
+  // Even an offload-capable runtime cannot fit 15 GiB here.
+  fixture.host.ram_available_mib = 4096;
   await page.route('**/api/catalog/hf/files?*', (route) => {
     const repo = new URL(route.request().url()).searchParams.get('repo');
     return route.fulfill({
@@ -148,6 +151,41 @@ test('distinguishes over-budget weights from incomplete manifests', async ({
   await guide.getByRole('button', { name: 'Write and summarize' }).click();
   await expect(guide.getByText('Files exceed GPU budget')).toBeVisible();
   await expect(guide.getByText('Not enough file information')).toBeVisible();
+  await expect(guide.getByText('Files within GPU budget')).toHaveCount(0);
+});
+
+test('keeps incomplete manifests distinct when a known weight could offload', async ({
+  page,
+}) => {
+  await page.route('**/api/catalog/hf/files?*', (route) => {
+    const repo = new URL(route.request().url()).searchParams.get('repo');
+    return route.fulfill({
+      json: {
+        revision,
+        files: [
+          repo?.startsWith('bartowski')
+            ? { name: 'example-F16.gguf', size: 15 * gib }
+            : { name: 'example-Q4_K_M-00001-of-00002.gguf', size: gib },
+          ...(repo?.startsWith('bartowski')
+            ? []
+            : [{ name: 'example-F16.gguf', size: 15 * gib }]),
+        ],
+      },
+    });
+  });
+  // Enter through Engines so the offload-capable engine is already in the registry.
+  await page.goto('/#/engines');
+  await expect(page.getByText('Example engine', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Models', exact: true }).click();
+  await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await guide.getByRole('button', { name: 'Write and summarize' }).click();
+  await expect(
+    guide.getByRole('listitem').filter({ hasText: 'Qwen2.5 3B' }),
+  ).toContainText('Files may fit with CPU offload');
+  await expect(
+    guide.getByRole('listitem').filter({ hasText: 'Qwen2.5 0.5B' }),
+  ).toContainText('Not enough file information');
   await expect(guide.getByText('Files within GPU budget')).toHaveCount(0);
 });
 
