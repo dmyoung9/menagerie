@@ -50,6 +50,7 @@ for (const width of [1440, 320]) {
         ...model,
         id: 'q8',
         name: 'Example-Q8_0.gguf',
+        size_bytes: undefined,
         source: 'huggingface',
         repo: longRepo,
         source_revision: revision,
@@ -95,7 +96,13 @@ for (const width of [1440, 320]) {
     const unknown = cards.filter({
       has: page.getByRole('heading', { name: 'Unknown metadata' }),
     });
-    await expect(mixed).toContainText('2 installed · Q4_K_M · Q8_0');
+    await expect(mixed).not.toContainText(/\d+ installed/);
+    await expect(mixed.getByTitle(/^Likely GPU fit/)).toHaveText(
+      /Q4_K_M.*Likely GPU fit/,
+    );
+    await expect(mixed.getByTitle(/^Fit estimate unavailable/)).toHaveText(
+      /Q8_0.*Fit estimate unavailable/,
+    );
     await expect(mixed.locator('.model-tile-icon')).toHaveAttribute(
       'data-tone',
       'vision',

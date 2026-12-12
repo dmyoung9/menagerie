@@ -1,7 +1,11 @@
 import { CodeBlock } from '@/components/ui/code-block';
 import { AppUpdates } from './AppUpdates';
 import { AppUpdateInstall } from './AppUpdateInstall';
-import type { RepositoryWeightFitOptions } from './variant-fit';
+import {
+  installedWeightFit,
+  type RepositoryWeightFitOptions,
+} from './variant-fit';
+import { RepositoryFitBadge } from '@/components/repository-fit-badge';
 import { InstalledFileInventory } from '@/components/installed-file-inventory';
 import {
   InstalledModelUpdateResults,
@@ -874,7 +878,6 @@ export function ModelLibrary({
               const missing = models.filter(
                 (item) => item.storage_missing?.length,
               ).length;
-              const variants = models.map(quantLabel).filter(Boolean);
               const unique = (values: (string | null | undefined)[]) =>
                 [...new Set(values.filter(Boolean))].join(' · ');
               const details = () => {
@@ -902,10 +905,24 @@ export function ModelLibrary({
                     {
                       label: 'Variants',
                       value: (
-                        <>
-                          {models.length} installed
-                          {variants.length > 0 && ` · ${unique(variants)}`}
-                        </>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {models.map((variant) => {
+                            const fit = installedWeightFit(
+                              variant,
+                              host,
+                              fitOptions,
+                            );
+                            return (
+                              <RepositoryFitBadge
+                                key={variant.id}
+                                quant={quantLabel(variant) || 'Unknown quant'}
+                                estimate={fit.kind}
+                                reason={fit.reason}
+                                showUnavailable
+                              />
+                            );
+                          })}
+                        </div>
                       ),
                     },
                     {
