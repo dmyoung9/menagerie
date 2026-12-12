@@ -15,6 +15,12 @@ CATEGORIES = {"models": "models", "engines": "engines", "cache": "cache"}
 MAX_ENTRIES = 50_000
 
 
+def impact_token(file_token, rows, stopping):
+    return hashlib.sha256(
+        json.dumps([file_token, sorted(rows), sorted(stopping)]).encode()
+    ).hexdigest()
+
+
 def _linked(info):
     return stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, "st_file_attributes", 0)
@@ -22,7 +28,7 @@ def _linked(info):
     )
 
 
-def overview(root, *, limit=MAX_ENTRIES):
+def overview(root, *, limit=MAX_ENTRIES, inventory=None):
     totals = dict.fromkeys((*CATEGORIES, "partial_downloads"), 0)
     counted = set()
     entries = 0
@@ -73,6 +79,8 @@ def overview(root, *, limit=MAX_ENTRIES):
                             else category
                         )
                         totals[target] += info.st_size
+                        if inventory is not None:
+                            inventory.add(target, relative, info.st_size)
         except (OSError, RecursionError):
             incomplete.add(category)
 
@@ -100,6 +108,7 @@ def overview(root, *, limit=MAX_ENTRIES):
             for kind, size in totals.items()
         ],
         "volume": {"total_bytes": total, "free_bytes": free},
+        **({"items": inventory.rows()} if inventory is not None else {}),
         "named_library": (
             "models/library"
             if hasattr(os, "O_NOFOLLOW") and os.symlink in os.supports_dir_fd
