@@ -302,7 +302,6 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
               railRight: Math.max(0, ...rails),
               chipX: chip.x,
               chipRight: chip.right,
-              sizeX: size.x,
             };
           }),
       ),
@@ -314,8 +313,23 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
         expect(Math.abs(meta.quantX - bundleMeta.quantX)).toBeLessThan(1);
       expect(Math.abs(meta.sizeRight - bundleMeta.sizeRight)).toBeLessThan(1);
       expect(meta.chipX - meta.railRight).toBeGreaterThanOrEqual(4);
-      expect(meta.chipRight).toBeLessThan(meta.quantX || meta.sizeX);
+      expect(meta.chipRight).toBeLessThan(meta.quantX || meta.sizeRight);
     }
+    const documentation = await docRow
+      .getByText('Documentation', { exact: true })
+      .evaluate((chip) => {
+        const range = document.createRange();
+        range.selectNodeContents(chip);
+        const bounds = chip.getBoundingClientRect();
+        const text = range.getBoundingClientRect();
+        return {
+          lines: range.getClientRects().length,
+          textFits: text.left > bounds.left && text.right < bounds.right,
+        };
+      });
+    expect(documentation.lines).toBe(1);
+    expect(documentation.textFits).toBe(true);
+
     const actionGeometry = await Promise.all(
       [expanded.locator('xpath=ancestor::tr'), projectorRow, docRow].map(
         (current) =>

@@ -11,6 +11,7 @@ import {
   RepositoryFitLegend,
 } from '@/components/repository-fit-badge';
 import {
+  hasFileFitBadge,
   repositoryProjectorDependencies,
   repositoryWeightFit,
 } from '@/variant-fit';
@@ -1028,7 +1029,7 @@ export function RepositoryPage({
                         }
                         quantUnavailable={
                           row.quantization === 'Unknown' &&
-                          !estimates.get(row.id)?.kind
+                          !hasFileFitBadge(estimates.get(row.id)?.kind)
                         }
                         size={row.size === null ? '—' : bytes(row.size)}
                         downloaded={downloaded(

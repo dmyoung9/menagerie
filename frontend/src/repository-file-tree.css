@@ -96,6 +96,14 @@ td:has(> .repo-tree-name) {
     grid-column: 3;
   }
 
+  /* Files without a quant can use the whole metadata line for their type. */
+  .repo-file-tree
+    tbody
+    tr:has(> [data-table-stack='meta-middle'][data-stack-empty])
+    > [data-table-stack='meta-start'] {
+    grid-column: 3 / 6;
+  }
+
   .repo-file-tree tbody [data-table-stack='meta-middle'] {
     grid-column: 4 / 6;
   }
@@ -123,6 +131,14 @@ td:has(> .repo-tree-name) {
     max-width: 100%;
     white-space: normal;
     text-align: center;
+  }
+
+  .repo-file-tree
+    tbody
+    tr:has(> [data-table-stack='meta-middle'][data-stack-empty])
+    > [data-table-stack='meta-start']
+    [data-slot='badge'] {
+    white-space: nowrap;
   }
 
   .repo-file-tree tbody [data-table-stack='status'],
