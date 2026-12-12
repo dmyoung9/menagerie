@@ -7,7 +7,6 @@ import type {
   Runtime,
 } from './types/index';
 
-export const DEFAULT_INSTANCE = 'http://127.0.0.1:8017';
 const MAX_PAYLOAD = 6000;
 const repoSegment = '[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}';
 const repoId = z
@@ -194,40 +193,6 @@ export function decodeShare(payload: string): DeploymentShare | undefined {
   } catch {
     return undefined;
   }
-}
-
-// Import/paste never navigates to a sender-controlled host.
-export function pastedSharePath(input: string): string | null {
-  if (input.length > MAX_PAYLOAD + 1000) return null;
-  try {
-    const url = new URL(input.trim(), DEFAULT_INSTANCE);
-    const local = url.protocol === 'menagerie:';
-    if (
-      local &&
-      (url.host !== 'open' || url.username || url.password || url.hash)
-    )
-      return null;
-    if (!local && !['http:', 'https:'].includes(url.protocol)) return null;
-    const route = local
-      ? url.pathname.slice(1) + url.search
-      : url.hash.startsWith('#/')
-        ? url.hash.slice(2)
-        : '';
-    const [path, query] = route.split('?');
-    const params = new URLSearchParams(query);
-    if (path === 'share') {
-      const payload = params.get('deployment') || '';
-      return decodeShare(payload) ? 'share?deployment=' + payload : null;
-    }
-    if (path.startsWith('models/repo/'))
-      return (
-        modelLinks(path.slice('models/repo/'.length), params.get('revision'))
-          ?.path ?? null
-      );
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 export function runtimeIdentity(

@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { go, repoPath } from './navigation';
-import { Dialog, Field, message, readApi } from './ui';
+import { Field, message, readApi } from './ui';
 import { job } from './contracts';
 import { useResourcePreview } from './hooks/use-resource-preview';
 import {
@@ -20,7 +20,6 @@ import {
   matchingArtifact,
   matchingBuild,
   modelLinks,
-  pastedSharePath,
   portableLink,
   type DeploymentShare,
 } from './share-links';
@@ -146,60 +145,6 @@ export function DeploymentShareButton({
   );
 }
 
-export function PasteShareButton() {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState('');
-  const [error, setError] = useState(false);
-  return (
-    <>
-      <Button type="button" variant="outline" onClick={() => setOpen(true)}>
-        <Link2 /> Open shared link
-      </Button>
-      {open && (
-        <Dialog
-          title="Open shared link"
-          close={() => setOpen(false)}
-          guardChanges={false}
-        >
-          <form
-            className="space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const path = pastedSharePath(value);
-              if (!path) return setError(true);
-              setOpen(false);
-              setError(false);
-              setValue('');
-              go(path);
-            }}
-          >
-            <p className="text-sm text-muted-foreground">
-              Paste a Menagerie model or deployment link to open it here.
-            </p>
-            <Field label="Shared Menagerie link">
-              <Input
-                value={value}
-                aria-invalid={error}
-                required
-                onChange={(event) => {
-                  setValue(event.target.value);
-                  setError(false);
-                }}
-              />
-            </Field>
-            {error && (
-              <p role="alert" className="text-sm">
-                This isn’t a supported Menagerie share link.
-              </p>
-            )}
-            <Button type="submit">Open here</Button>
-          </form>
-        </Dialog>
-      )}
-    </>
-  );
-}
-
 function systemSummary(sender: NonNullable<DeploymentShare['sender']>) {
   return [
     sender.os,
@@ -314,12 +259,9 @@ export function SharedDeploymentPage({
         <h1 className="text-lg font-semibold">Invalid deployment link</h1>
         <CardDescription>
           The link is incomplete or uses an unsupported share format. Nothing
-          was changed.
+          was changed. Ask the sender for a new link.
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        <PasteShareButton />
-      </CardContent>
     </Card>
   );
 }

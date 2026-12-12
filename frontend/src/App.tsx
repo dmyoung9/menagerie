@@ -50,7 +50,7 @@ import { ModelCatalog } from './ModelCatalog';
 import { ModelHome } from './ModelHome';
 import { OverviewLive } from './OverviewLive';
 import { useCatalogSearch } from './hooks/use-catalog-search';
-import { PasteShareButton, SharedDeploymentPage } from './Sharing';
+import { SharedDeploymentPage } from './Sharing';
 import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
@@ -1092,7 +1092,6 @@ export default function App() {
                           >
                             Compare models
                           </a>
-                          <PasteShareButton />
                           <Button
                             variant="default"
                             type="button"
