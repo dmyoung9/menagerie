@@ -9,7 +9,9 @@ test('discovery keeps the search around and links to the installed artifact', as
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
   await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Explore model' }).click();
+  await page
+    .getByRole('link', { name: 'Open fixture/model', exact: true })
+    .click();
   await expect(page.getByRole('heading', { name: 'Model card' })).toBeVisible();
   await page.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(
@@ -19,7 +21,9 @@ test('discovery keeps the search around and links to the installed artifact', as
   await expect(
     page.getByRole('textbox', { name: 'Catalog search' }),
   ).toHaveValue('fixture');
-  await page.getByRole('button', { name: 'Explore model' }).click();
+  await page
+    .getByRole('link', { name: 'Open fixture/model', exact: true })
+    .click();
   await page
     .getByRole('link', { name: fixture.registry.models[0].name, exact: true })
     .click();

@@ -159,24 +159,19 @@ for (const width of [1440, 320]) {
 
     await page.goto('/#/models/discover');
     await expect(cards).toHaveCount(2);
-    await expect(mixed.locator('.model-tile-icon')).toHaveAttribute(
-      'data-tone',
-      'vision',
-    );
-    await expect(mixed.getByText('5 likes · 12 downloads')).toBeVisible();
-    await expect(
-      mixed.getByText('Audio output', { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page
-        .getByRole('group', { name: unknownRepo, exact: true })
-        .locator('.model-tile-icon'),
-    ).toHaveAttribute('data-tone', 'neutral');
-    await expect(
-      mixed.getByRole('button', { name: 'Choose variant' }),
-    ).toBeVisible();
+    await expect(mixed.getByTitle('5 likes')).toBeVisible();
+    await expect(mixed.getByTitle('12 downloads')).toBeVisible();
+    await expect(mixed.getByText('Popularity', { exact: true })).toHaveCount(0);
+    await expect(mixed.getByRole('button')).toHaveCount(0);
+    await expect(mixed.getByRole('link')).toHaveCount(1);
     await expectUnclipped(mixed);
-    await mixed.getByRole('button', { name: 'Explore model' }).click();
+    const link = mixed.getByRole('link', {
+      name: 'Open ' + longRepo,
+      exact: true,
+    });
+    await link.focus();
+    await expect(link).toBeFocused();
+    await link.press('Enter');
     await expect(page).toHaveURL(/#\/models\/repo\/fixture\/.+view=about/);
   });
 }

@@ -6,11 +6,9 @@ import {
 import { ArrowUpRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useEffect, useEffectEvent, useState } from 'react';
-import { ModelCard } from './ModelCard';
-import { SignInRequiredBadge } from '@/components/sign-in-required-badge';
+import { DiscoverResult } from './DiscoverResult';
 import { VariantDialog } from './VariantDialog';
 import { DiscoverGuide, type StarterChoice } from './DiscoverGuide';
-import { parameterSize } from './variants';
 import './catalog.css';
 
 import type {
@@ -23,7 +21,6 @@ import type { api as request } from './ui';
 import type { HostSnapshot, HostSettings } from './types';
 import { array } from './decode';
 import { catalogModel } from './contracts';
-import { go, repoPath } from '@/navigation';
 const HF_MODEL_URL =
   /^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/i;
 const HF_MODEL_ID =
@@ -259,108 +256,18 @@ export function ModelCatalog({
                 ? 'Search again to retry.'
                 : 'Loading trending models…'}
       </p>
-      {rows.some(
-        (row) =>
-          row.capabilities?.decision_model ||
-          [
-            ...(row.capabilities?.input || []),
-            ...(row.capabilities?.output || []),
-          ].some((mode) => ['audio', 'image', 'video'].includes(mode)),
-      ) && (
-        <p className="mb-3 text-sm text-muted-foreground">
-          Capability labels come from the publisher. Check the variant for
-          compatible files.
-        </p>
-      )}
       <div className="catalog-grid">
-        {rows.map((row) => {
-          const name = row.id;
-          const [publisher, modelName] = name.split('/', 2);
-          const revision =
-            pinnedLink?.[1].toLowerCase() === name.toLowerCase()
-              ? pinnedLink[2].toLowerCase()
-              : undefined;
-          const tags: string[] = row.tags || [];
-          const formats = [
-            'GGUF',
-            'Safetensors',
-            'MLX',
-            'AWQ',
-            'GPTQ',
-            'FP8',
-          ].filter(
-            (t) =>
-              tags.some((tag) => tag.toLowerCase() === t.toLowerCase()) ||
-              new RegExp(`(?:^|[-_/])${t}(?:$|[-_/])`, 'i').test(name),
-          );
-          const params = parameterSize(name);
-          const popularity = [
-            row.likes
-              ? `${row.likes.toLocaleString()} ${row.likes === 1 ? 'like' : 'likes'}`
-              : '',
-            row.downloads != null
-              ? `${row.downloads.toLocaleString()} ${row.downloads === 1 ? 'download' : 'downloads'}`
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' · ');
-          return (
-            <ModelCard
-              key={name}
-              name={name}
-              displayName={modelName || name}
-              source={modelName ? publisher : 'Hugging Face'}
-              avatarUrl={
-                modelName && /^[a-z0-9][a-z0-9_-]*$/i.test(publisher)
-                  ? 'https://huggingface.co/api/avatars/' +
-                    encodeURIComponent(publisher)
-                  : undefined
-              }
-              url={`https://huggingface.co/${name}`}
-              hints={row.capabilities ? [row.capabilities] : []}
-              facts={[
-                {
-                  label: 'Formats',
-                  value: formats.join(' · ') || 'Not listed',
-                },
-                ...(params !== 'Unspecified'
-                  ? [{ label: 'Parameters', value: params }]
-                  : []),
-                ...(popularity
-                  ? [{ label: 'Popularity', value: popularity }]
-                  : []),
-              ]}
-              status={row.gated ? <SignInRequiredBadge /> : undefined}
-              actions={
-                <>
-                  <Button
-                    variant="default"
-                    type="button"
-                    onClick={() =>
-                      go(
-                        repoPath(name, {
-                          revision,
-                          returnTo: 'models/discover',
-                          view: 'about',
-                        }),
-                      )
-                    }
-                  >
-                    Explore model
-                  </Button>
-                  <Button
-                    variant="outline"
-                    type="button"
-                    disabled={Boolean(row.gated)}
-                    onClick={() => openModel(name, undefined, revision)}
-                  >
-                    Choose variant
-                  </Button>
-                </>
-              }
-            />
-          );
-        })}
+        {rows.map((row) => (
+          <DiscoverResult
+            key={row.id}
+            row={row}
+            revision={
+              pinnedLink?.[1].toLowerCase() === row.id.toLowerCase()
+                ? pinnedLink[2].toLowerCase()
+                : undefined
+            }
+          />
+        ))}
       </div>
       {results?.nextOffset != null && (
         <Button

@@ -1064,3 +1064,16 @@ export async function navigate(page: Page, name: string) {
   await expect(page.locator('[data-mobile="true"]')).toBeHidden();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
 }
+
+export async function chooseDiscoverVariant(page: Page) {
+  const files = page
+    .getByRole('group', { name: 'Model detail sections' })
+    .getByRole('button', { name: 'Files', exact: true });
+  if (!page.url().includes('/models/repo/')) {
+    await page.locator('.discover-result').first().click();
+    await files.click();
+  }
+  await page
+    .getByRole('button', { name: 'Choose variant', exact: true })
+    .click();
+}

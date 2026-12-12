@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, openCard } from './fixtures';
+import { test, expect, openCard, chooseDiscoverVariant } from './fixtures';
 
 async function primaryColors(page: Page) {
   return page.evaluate(() => {
@@ -53,7 +53,7 @@ for (const width of [1440, 576, 320]) {
     await page.goto('/#/models/discover');
     await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
     await page.getByRole('button', { name: 'Search catalog' }).click();
-    await page.getByRole('button', { name: 'Choose variant' }).click();
+    await chooseDiscoverVariant(page);
     const dialog = page.getByRole('dialog');
     const colors = await primaryColors(page);
     const medium = dialog.getByRole('radio', { name: /model-7B-Q4_K_M\.gguf/ });

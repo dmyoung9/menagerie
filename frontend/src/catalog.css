@@ -331,3 +331,103 @@
   margin-inline-start: auto;
   gap: 2px;
 }
+
+.discover-result {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  color: var(--card-foreground);
+  text-decoration: none;
+}
+.discover-result:hover {
+  border-color: var(--ring);
+}
+.discover-result:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.discover-result-heading {
+  row-gap: 7px;
+}
+.discover-result .model-tile-title {
+  font-family: var(--font-heading);
+  font-weight: 620;
+}
+.discover-result-meta {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: 5px 8px;
+}
+.discover-task,
+.discover-format {
+  font-size: 0.7rem;
+  line-height: 1.25;
+}
+.discover-task {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--primary) 45%, var(--card-foreground));
+}
+.discover-format {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--card-foreground);
+  padding: 2px 5px;
+  font-weight: 550;
+}
+.discover-result-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+  padding-top: 7px;
+}
+.discover-result-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.discover-result-metrics > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.discover-result svg {
+  flex-shrink: 0;
+}
+.discover-result-meta svg,
+.discover-result-metrics svg,
+.discover-result-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+.discover-result-chevron {
+  display: grid;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--primary) 16%, var(--card));
+  color: var(--primary);
+}

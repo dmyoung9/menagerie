@@ -15,10 +15,8 @@ test('labels gated models and disables download controls before queuing work', a
   await expect(
     card.getByText('Sign-in required', { exact: true }),
   ).toBeVisible();
-  await expect(
-    card.getByRole('button', { name: 'Choose variant' }),
-  ).toBeDisabled();
-  await card.getByRole('button', { name: 'Explore model' }).click();
+  await expect(card.getByRole('link')).toHaveCount(1);
+  await card.getByRole('link', { name: 'Open ' + REPO, exact: true }).click();
   await expect(page.getByRole('button', { name: 'About' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -27,6 +25,9 @@ test('labels gated models and disables download controls before queuing work', a
   await page.getByRole('button', { name: 'Files' }).click();
   await expect(chip).toBeVisible();
   await expect(page.getByText(/Downloads are disabled until/)).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Choose variant', exact: true }),
+  ).toHaveCount(0);
   await page
     .getByRole('checkbox', { name: 'Select all visible files' })
     .click();

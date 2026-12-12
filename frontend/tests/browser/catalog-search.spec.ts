@@ -37,24 +37,16 @@ test('searches by Hub trending, applies a server-side format filter, and extends
     offset: '0',
     limit: '25',
   });
-  await expect(
-    page.getByLabel('Open fixture/model-24 supplier page'),
-  ).toHaveCount(0);
+  await expect(page.getByLabel('Open fixture/model-24')).toHaveCount(0);
   await page.getByRole('button', { name: 'Load more models' }).click();
   await expect(page.getByText(/Showing 26 results/)).toBeVisible();
   expect(requests[1].get('offset')).toBe('24');
-  await expect(
-    page.getByLabel('Open fixture/model-25 supplier page'),
-  ).toBeVisible();
+  await expect(page.getByLabel('Open fixture/model-25')).toBeVisible();
   await page
     .getByRole('combobox', { name: 'Format', exact: true })
     .selectOption('gguf');
-  await expect(
-    page.getByLabel('Open fixture/model-gguf supplier page'),
-  ).toBeVisible();
-  await expect(
-    page.getByLabel('Open fixture/model-25 supplier page'),
-  ).toHaveCount(0);
+  await expect(page.getByLabel('Open fixture/model-gguf')).toBeVisible();
+  await expect(page.getByLabel('Open fixture/model-25')).toHaveCount(0);
   expect(requests[2].get('format')).toBe('gguf');
   expect(requests[2].get('offset')).toBe('0');
   await page
@@ -84,17 +76,13 @@ test('a supplier failure is not presented as zero results', async ({
   const input = page.getByRole('textbox', { name: 'Catalog search' });
   await input.fill('working');
   await input.press('Enter');
-  await expect(
-    page.getByLabel('Open fixture/working-model supplier page'),
-  ).toBeVisible();
+  await expect(page.getByLabel('Open fixture/working-model')).toBeVisible();
   await input.fill('offline');
   await input.press('Enter');
   await expect(
     page.getByRole('alert').filter({ hasText: 'Hugging Face unavailable' }),
   ).toContainText('Showing the last successful results.');
-  await expect(
-    page.getByLabel('Open fixture/working-model supplier page'),
-  ).toBeVisible();
+  await expect(page.getByLabel('Open fixture/working-model')).toBeVisible();
   await expect(page.getByText(/No matching models/)).toHaveCount(0);
 });
 
@@ -115,21 +103,15 @@ test('shows Hugging Face trending with an empty input, and typing a query can re
   await page.goto('/#/models/discover');
   const input = page.getByRole('textbox', { name: 'Catalog search' });
   await expect(input).toHaveValue('');
-  await expect(
-    page.getByLabel('Open fixture/trending supplier page'),
-  ).toBeVisible();
+  await expect(page.getByLabel('Open fixture/trending')).toBeVisible();
   await expect(
     page.getByRole('status').filter({ hasText: 'Trending on Hugging Face' }),
   ).toBeVisible();
   expect(trendingRequests).toBe(1);
   await input.fill('exact');
   await input.press('Enter');
-  await expect(
-    page.getByLabel('Open fixture/exact-model supplier page'),
-  ).toBeVisible();
-  await expect(
-    page.getByLabel('Open fixture/trending supplier page'),
-  ).toHaveCount(0);
+  await expect(page.getByLabel('Open fixture/exact-model')).toBeVisible();
+  await expect(page.getByLabel('Open fixture/trending')).toHaveCount(0);
 });
 
 test('a slow default browse response cannot replace a submitted query', async ({
@@ -161,13 +143,9 @@ test('a slow default browse response cannot replace a submitted query', async ({
   const input = page.getByRole('textbox', { name: 'Catalog search' });
   await input.fill('requested');
   await input.press('Enter');
-  await expect(
-    page.getByLabel('Open fixture/requested supplier page'),
-  ).toBeVisible();
+  await expect(page.getByLabel('Open fixture/requested')).toBeVisible();
   release();
-  await expect(
-    page.getByLabel('Open fixture/late-trending supplier page'),
-  ).toHaveCount(0);
+  await expect(page.getByLabel('Open fixture/late-trending')).toHaveCount(0);
 });
 
 test('a pasted repository URL bypasses a leftover browse format filter', async ({
@@ -192,9 +170,7 @@ test('a pasted repository URL bypasses a leftover browse format filter', async (
   const search = page.getByRole('textbox', { name: 'Catalog search' });
   await search.fill('https://huggingface.co/fixture/model-gguf/tree/main');
   await search.press('Enter');
-  await expect(
-    page.getByLabel('Open fixture/model-gguf supplier page'),
-  ).toBeVisible();
+  await expect(page.getByLabel('Open fixture/model-gguf')).toBeVisible();
   expect(calls.at(-1)?.has('format')).toBe(false);
   await expect(format).toHaveValue('safetensors');
   await search.fill('another model');
@@ -239,12 +215,17 @@ test('a pasted pinned Hub link keeps its revision in both model entry points', a
   const search = page.getByRole('textbox', { name: 'Catalog search' });
   await search.fill(catalogLink);
   await search.press('Enter');
-  await page.getByRole('button', { name: 'Choose variant' }).click();
-  await expect.poll(() => variantRevisions[0]).toBe(pinned);
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Explore model' }).click();
+  await page.getByRole('link', { name: 'Open ' + repo, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`revision=${pinned}`));
   await expect.poll(() => manifestRevisions[0]).toBe(pinned);
+  await page
+    .getByRole('group', { name: 'Model detail sections' })
+    .getByRole('button', { name: 'Files', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Choose variant', exact: true })
+    .click();
+  await expect.poll(() => variantRevisions[0]).toBe(pinned);
 });
 
 test('an exact Hub repository ID is not screened out by the browse format', async ({
@@ -267,9 +248,7 @@ test('an exact Hub repository ID is not screened out by the browse format', asyn
   const input = page.getByRole('textbox', { name: 'Catalog search' });
   await input.fill(repo);
   await input.press('Enter');
-  await expect(
-    page.getByLabel('Open ' + repo + ' supplier page'),
-  ).toBeVisible();
+  await expect(page.getByLabel('Open ' + repo + '')).toBeVisible();
   await expect(
     page.getByRole('link', { name: /Open on Hugging Face/ }),
   ).toHaveAttribute('href', 'https://huggingface.co/' + repo);
@@ -373,4 +352,59 @@ test('Discover shows the publisher avatar and keeps an icon when it is unavailab
     'border-top-width',
     '1px',
   );
+});
+
+test('Discover puts the Hub task and format above the bottom-left icon stats', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/catalog/hf?*', (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 'fixture/Vision-8B-GGUF',
+          pipeline_tag: 'image-text-to-text',
+          tags: ['gguf'],
+          likes: 1500,
+          downloads: 410000,
+          gated: 'auto',
+        },
+        { id: 'fixture/NotEnoughMetadata' },
+      ],
+    }),
+  );
+  await page.goto('/#/models/discover');
+  const card = page.getByRole('group', {
+    name: 'fixture/Vision-8B-GGUF',
+    exact: true,
+  });
+  const tile = card.getByRole('link', {
+    name: 'Open fixture/Vision-8B-GGUF',
+    exact: true,
+  });
+  await expect(tile).toHaveAccessibleDescription(
+    /Sign-in required.*Image-Text-to-Text.*GGUF.*8B parameters.*1.5K likes.*410K downloads/,
+  );
+  const meta = tile.locator('.discover-result-meta');
+  const stats = tile.locator('.discover-result-metrics');
+  await expect(meta.locator('.discover-task svg path').first()).toBeVisible();
+  await expect(meta.getByText('GGUF', { exact: true })).toBeVisible();
+  await expect(stats.locator('svg')).toHaveCount(3);
+  const layout = await tile.evaluate((element) => {
+    const box = (selector: string) =>
+      element.querySelector(selector)!.getBoundingClientRect();
+    return (
+      box('.discover-result-meta').top > box('.model-tile-title').top &&
+      box('.discover-result-metrics').top >
+        box('.discover-result-meta').bottom &&
+      box('.discover-result-metrics').left === box('.model-tile-icon').left
+    );
+  });
+  expect(layout).toBe(true);
+  const sparse = page.getByRole('group', {
+    name: 'fixture/NotEnoughMetadata',
+    exact: true,
+  });
+  await expect(sparse.locator('.discover-result-meta')).toHaveCount(0);
+  await expect(sparse.locator('.discover-result-metrics svg')).toHaveCount(0);
 });

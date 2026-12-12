@@ -73,7 +73,7 @@ const accents = [
   { tone: 'text', icon: FileText },
 ] as const;
 
-function PublisherAvatar({ url }: { url: string }) {
+export function PublisherAvatar({ url }: { url: string }) {
   const [loaded, setLoaded] = useState(false);
 
   return (

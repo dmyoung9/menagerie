@@ -54,6 +54,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { ModelShareButton } from './Sharing';
+import { VariantDialog } from './VariantDialog';
 import './repository-file-tree.css';
 import { decodeShare, sharedFileGroups } from './share-links';
 import { ModelDetailHeader } from '@/components/model-detail-header';
@@ -82,7 +83,7 @@ import {
   repositoryManifest,
   repositoryReadme,
 } from '@/contracts';
-import { message, readApi, Tabs, waitForToken } from '@/ui';
+import { api, message, readApi, Tabs, waitForToken } from '@/ui';
 import type {
   HostSettings,
   HostSnapshot,
@@ -242,6 +243,7 @@ export function RepositoryPage({
     ReadonlyMap<string, boolean>
   >(() => new Map());
   const [section, setSection] = useState(initialSection);
+  const [variantOpen, setVariantOpen] = useState(false);
   const [quantGuidanceOpen, setQuantGuidanceOpen] = useState(false);
 
   const manifestSeq = useRef(0);
@@ -702,6 +704,19 @@ export function RepositoryPage({
           </CardContent>
         </Card>
       )}
+      {variantOpen && host && manifest && !manifest.gated && (
+        <VariantDialog
+          source="hf"
+          name={repo}
+          host={host}
+          settings={settings}
+          pinnedRevision={resolvedRevision || revision || undefined}
+          api={api}
+          close={() => setVariantOpen(false)}
+          queued={() => onJobFinished?.(repo)}
+          openModel={(name) => go(repositoryRepoPath(name))}
+        />
+      )}
       {section === 'Files' && (
         <>
           {manifestError && (
@@ -722,13 +737,24 @@ export function RepositoryPage({
                   Browse the published files and choose what to download.
                 </p>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => go('models/downloads')}
-              >
-                View downloads
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {host && manifest && !manifest.gated && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setVariantOpen(true)}
+                  >
+                    Choose variant
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => go('models/downloads')}
+                >
+                  View downloads
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               <InventoryFilters

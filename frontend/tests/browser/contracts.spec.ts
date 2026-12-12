@@ -30,7 +30,7 @@ test('Discover renders public Hugging Face results with null SDK fields', async 
     0,
   );
   await expect(
-    page.getByRole('button', { name: 'Choose variant' }),
+    page.getByRole('link', { name: 'Open fixture/public-model', exact: true }),
   ).toBeEnabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });

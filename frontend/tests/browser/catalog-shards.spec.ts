@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, chooseDiscoverVariant } from './fixtures';
 
 // Preserve the split/single-variant behavior formerly checked against live
 // upstream repositories. Both the supplier listing and download are fixtures.
@@ -30,9 +30,9 @@ for (const width of [1440, 390])
         .fill('fixture');
       await page.getByRole('button', { name: 'Search catalog' }).click();
       await expect(
-        page.getByLabel('Open fixture/model supplier page', { exact: true }),
-      ).toHaveAttribute('href', 'https://huggingface.co/fixture/model');
-      await page.getByRole('button', { name: 'Choose variant' }).click();
+        page.getByLabel('Open fixture/model', { exact: true }),
+      ).toHaveAttribute('href', /#\/models\/repo\/fixture\/model/);
+      await chooseDiscoverVariant(page);
       const dialog = page.getByRole('dialog');
       await expect(
         dialog.getByRole('radio', { name: /model-7B-BF16\.gguf/ }),
@@ -109,7 +109,7 @@ test('selects the recommended multimodal companion on the first download', async
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
   await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
     projector,
@@ -130,6 +130,7 @@ test('advertises published capabilities but never guesses between matching compa
         {
           id: 'fixture/model',
           tags: ['gguf'],
+          pipeline_tag: 'image-text-to-text',
           capabilities: {
             input: ['text', 'image'],
             output: ['audio'],
@@ -162,9 +163,10 @@ test('advertises published capabilities but never guesses between matching compa
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
   await page.getByRole('button', { name: 'Search catalog' }).click();
-  await expect(page.getByText('Image input', { exact: true })).toBeVisible();
-  await expect(page.getByText('Audio output', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await expect(
+    page.getByText('Image-Text-to-Text', { exact: true }),
+  ).toBeVisible();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
   await expect(
@@ -213,7 +215,7 @@ test('a draft head is optional and can be downloaded separately from the project
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
   await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
     projector,
@@ -272,7 +274,7 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
   await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('radio')).toHaveCount(7);
   await expect(
@@ -336,7 +338,7 @@ test('recommends a build for the sampled GPU and lets you override it', async ({
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
   await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('radio').first()).toHaveAccessibleName(
     /Q4_K_M.*Recommended for this GPU/,
@@ -348,7 +350,9 @@ test('recommends a build for the sampled GPU and lets you override it', async ({
   await expect(
     dialog.getByText(/Long contexts or added companions/),
   ).toBeVisible();
-  expect(fixture.writes).toEqual([]);
+  expect(
+    fixture.writes.filter((write) => write.path !== '/api/downloads/manifest'),
+  ).toEqual([]);
   if (process.env.MENAGERIE_PICKER_CAPTURE)
     await dialog.screenshot({ path: process.env.MENAGERIE_PICKER_CAPTURE });
   await dialog.getByRole('radio', { name: /Q6_K/ }).check();
@@ -377,7 +381,7 @@ test('does not preselect a build from stale hardware readings', async ({
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
   await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('radio')).toHaveCount(2);
   await expect(dialog.locator('input[type=radio]:checked')).toHaveCount(0);
@@ -427,7 +431,7 @@ test('a projector explicitly matched to other weights is not offered for this bu
     }),
   );
   await page.goto('/#/models/discover');
-  await page.getByRole('button', { name: 'Choose variant' }).first().click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('radio', { name: /fixture-Q4_K_M/ }).check();
   await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(correct);
@@ -463,7 +467,7 @@ test('Safetensors picker uses published bundle members and refuses missing index
     }),
   );
   await page.goto('/#/models/discover');
-  await page.getByRole('button', { name: 'Choose variant' }).first().click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(
     dialog.getByRole('button', { name: 'Download', exact: true }),
@@ -473,7 +477,7 @@ test('Safetensors picker uses published bundle members and refuses missing index
   ).toBeVisible();
   await dialog.getByRole('button', { name: 'Close dialog' }).click();
   incomplete = false;
-  await page.getByRole('button', { name: 'Choose variant' }).first().click();
+  await chooseDiscoverVariant(page);
   await expect(dialog.getByText('4 files included')).toBeVisible();
   await dialog.getByText('4 files included').click();
   await expect(dialog.getByText(shards[1], { exact: true })).toBeVisible();
