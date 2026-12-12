@@ -57,6 +57,7 @@ import { ModelShareButton } from './Sharing';
 import './repository-file-tree.css';
 import { decodeShare, sharedFileGroups } from './share-links';
 import { ModelDetailHeader } from '@/components/model-detail-header';
+import { SignInRequiredBadge } from '@/components/sign-in-required-badge';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { bytes } from '@/lib/formatters';
@@ -619,6 +620,7 @@ export function RepositoryPage({
       <ModelDetailHeader
         title={repo.split('/').at(-1) || repo}
         eyebrow="Hugging Face repository"
+        status={manifest?.gated ? <SignInRequiredBadge /> : undefined}
         detail={
           <>
             {repo}
@@ -709,17 +711,6 @@ export function RepositoryPage({
               <Button variant="outline" size="sm" onClick={reload}>
                 Try again
               </Button>
-            </Alert>
-          )}
-
-          {manifest?.gated && (
-            <Alert>
-              <AlertTitle>Hugging Face access required</AlertTitle>
-              <AlertDescription>
-                This repository requires a Hugging Face account with access.
-                Downloads are disabled until Menagerie supports Hugging Face
-                sign-in.
-              </AlertDescription>
             </Alert>
           )}
 

@@ -7,6 +7,7 @@ import { ArrowUpRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { ModelCard } from './ModelCard';
+import { SignInRequiredBadge } from '@/components/sign-in-required-badge';
 import { VariantDialog } from './VariantDialog';
 import { DiscoverGuide, type StarterChoice } from './DiscoverGuide';
 import { parameterSize } from './variants';
@@ -321,7 +322,7 @@ export function ModelCatalog({
                   ? [{ label: 'Popularity', value: popularity }]
                   : []),
               ]}
-              status={row.gated ? 'Access required' : undefined}
+              status={row.gated ? <SignInRequiredBadge /> : undefined}
               actions={
                 <>
                   <Button
@@ -342,6 +343,7 @@ export function ModelCatalog({
                   <Button
                     variant="outline"
                     type="button"
+                    disabled={Boolean(row.gated)}
                     onClick={() => openModel(name, undefined, revision)}
                   >
                     Choose variant

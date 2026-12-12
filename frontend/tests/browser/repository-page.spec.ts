@@ -8,14 +8,25 @@ test('labels gated models and disables download controls before queuing work', a
   fixture,
 }) => {
   fixture.gatedRepository = 'manual';
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#/models/discover');
+  const card = page.getByRole('group', { name: REPO, exact: true });
+  const chip = page.getByText('Sign-in required', { exact: true });
   await expect(
-    page.getByText('Access required', { exact: true }),
+    card.getByText('Sign-in required', { exact: true }),
   ).toBeVisible();
-  await page.goto(`/#/models/repo/${REPO}?revision=main`);
   await expect(
-    page.getByText('Hugging Face access required', { exact: true }),
-  ).toBeVisible();
+    card.getByRole('button', { name: 'Choose variant' }),
+  ).toBeDisabled();
+  await card.getByRole('button', { name: 'Explore model' }).click();
+  await expect(page.getByRole('button', { name: 'About' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(chip).toBeVisible();
+  await page.getByRole('button', { name: 'Files' }).click();
+  await expect(chip).toBeVisible();
+  await expect(page.getByText(/Downloads are disabled until/)).toHaveCount(0);
   await page
     .getByRole('checkbox', { name: 'Select all visible files' })
     .click();
@@ -296,7 +307,11 @@ test('selects files with an indeterminate select-all and downloads them', async 
 
   // Download the selection.
   await page.getByRole('button', { name: 'Download selected' }).click();
-  await expect(page.getByText('Download queued: ' + REPO)).toBeVisible();
+  await expect(
+    page.getByRole('progressbar', {
+      name: 'Progress for Download files from ' + REPO,
+    }),
+  ).toHaveAttribute('aria-valuetext', 'Queued');
 
   const write = fixture.writes.find((w) => w.path === '/api/downloads/files');
   const payload = write?.body as {

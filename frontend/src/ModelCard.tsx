@@ -88,7 +88,7 @@ export function ModelCard({
   facts: ModelFact[];
   hints?: DiscoveredCapabilities[];
   url?: string;
-  status?: string;
+  status?: ReactNode;
   actions: ReactNode;
   shortcuts?: ReactNode;
 }) {
@@ -112,6 +112,7 @@ export function ModelCard({
         <div className="model-tile-identity">
           <div className="model-tile-source">{source}</div>
           <CardTitle className="model-tile-title">{name}</CardTitle>
+          {status && <div className="mt-1.5">{status}</div>}
         </div>
       </CardHeader>
       <CardContent className="min-w-0">
@@ -147,7 +148,6 @@ export function ModelCard({
             </dd>
           </div>
         </dl>
-        {status && <p className="model-tile-state">{status}</p>}
       </CardContent>
       <CardFooter className="model-tile-footer">
         <div className="model-tile-actions">{actions}</div>

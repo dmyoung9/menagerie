@@ -280,10 +280,12 @@ test('Cancel applies to one download and shows cancellation before the final res
     await route.fulfill({ json: a });
   });
   await page.goto('/#/models/downloads');
-  const target = page.getByRole('listitem').filter({ hasText: 'fixture/stop' });
-  const neighbor = page
-    .getByRole('listitem')
-    .filter({ hasText: 'fixture/keep' });
+  const downloadRow = (repo: string) =>
+    page.getByRole('listitem').filter({
+      has: page.getByRole('heading', { name: repo, exact: true }),
+    });
+  const target = downloadRow('fixture/stop');
+  const neighbor = downloadRow('fixture/keep');
   await target.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(
     target.getByRole('button', { name: 'Cancelling…' }),
@@ -506,7 +508,10 @@ test('Events and Models Downloads use one timeline and show only recorded file p
         'folder/d.gguf',
       ],
       result: {
-        files: [{ name: 'folder/d.gguf', status: 'failed' }],
+        files: [
+          { name: 'folder/a.gguf', status: 'downloaded' },
+          { name: 'folder/d.gguf', status: 'failed' },
+        ],
         failed: 1,
       },
     },

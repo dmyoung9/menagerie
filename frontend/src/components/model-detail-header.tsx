@@ -6,6 +6,7 @@ export function ModelDetailHeader({
   title,
   eyebrow,
   detail,
+  status,
   returnTo,
   backLabel,
   actions,
@@ -13,6 +14,7 @@ export function ModelDetailHeader({
   title: string;
   eyebrow: string;
   detail?: ReactNode;
+  status?: ReactNode;
   returnTo: string;
   backLabel: string;
   actions?: ReactNode;
@@ -41,6 +43,7 @@ export function ModelDetailHeader({
         <div className="min-w-0 grow">
           <p className="text-xs font-medium text-muted-foreground">{eyebrow}</p>
           <h1 className="my-1 break-words">{title}</h1>
+          {status && <div className="mt-1 mb-2">{status}</div>}
           {detail && (
             <div className="text-sm text-muted-foreground">{detail}</div>
           )}
