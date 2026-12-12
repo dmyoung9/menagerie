@@ -44,12 +44,21 @@ These are not ordinary test-suite prerequisites and are never run implicitly:
 | Command                                                                            | Side effects and requirements                                                                                                                                                                                                         |
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `python -m scripts.check_opencode`                                                 | Installed OpenCode V2; temporary config and fake loopback catalog; no inference. SDK dependency resolution may need internet.                                                                                                         |
-| `bash scripts/check_linux_install.sh PRIOR_INSTALL_SH CANDIDATE_BUNDLE`            | Checks upgrade and rollback in a disposable Docker container. Requires distinct versions, internet access, and the candidate bundle's adjacent `SHA256SUMS`. Does not install on the host or use the GPU.                             |
+| `bash scripts/check_linux_install.sh PRIOR_INSTALL_SH CANDIDATE_BUNDLE`            | Checks fresh install, upgrade and rollback in a disposable Docker container. Requires distinct versions, internet access and the candidate bundle’s adjacent `SHA256SUMS`. Does not install on the host or use the GPU.                             |
 | `python -m scripts.check_container IMAGE`                                          | Explicit locally built Docker image; disposable network/volume and synthetic state; verifies non-root operation, restart/replacement, shutdown and network boundaries. No GPU or inference. Also runs in CI.                          |
 | `python -m scripts.check_windows --installer PATH --worker PATH [--baseline PATH]` | Native Windows disposable account; local installer and frozen fake worker. Creates/removes installation entries and shortcuts; temporary state/model fixtures. No runtime/model downloads or real inference. Also runs in Windows CI. |
 | `python -m scripts.smoke_opencode --approve`                                       | Downloads a CPU engine and small model; performs real inference with temporary application/client state.                                                                                                                              |
 | `python -m scripts.smoke_vllm --approve`                                           | Downloads a GPU runtime/model and uses GPU capacity with temporary state.                                                                                                                                                             |
 | `python tests/live_acceptance.py --gateway-port PORT --alias ALIAS --approve`      | Targets an existing gateway. Requests may load models and evict eligible deployments under saved policy. Does not edit configuration.                                                                                                 |
+
+For Linux installer portability, pass `--image IMAGE` to select an APT, DNF,
+or pacman base image; the default remains Debian 12 slim. Pass
+`--baseline-bundle PATH` with the prior release's adjacent `SHA256SUMS` to
+use a verified local baseline instead of redownloading it. Use only a trusted
+installer, bundle and base image. Record the image digest and versions along
+with the result. A container pass verifies userspace packaging and state
+retention with synthetic data. It does not verify the host's service manager,
+desktop integration, GPU drivers, model downloads, or real inference.
 
 Run Python integration checks with the intended environment's interpreter. Review
 resource and network costs before approving live checks. They summarize outcomes;
