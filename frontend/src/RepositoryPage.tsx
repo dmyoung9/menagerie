@@ -39,7 +39,6 @@ import {
   File,
   Folder,
   FolderOpen,
-  Info,
   RefreshCw,
 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -54,11 +53,10 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { ModelShareButton } from './Sharing';
+import { RepositoryHeader } from './RepositoryHeader';
+import { VariantDialog } from './VariantDialog';
 import './repository-file-tree.css';
 import { decodeShare, sharedFileGroups } from './share-links';
-import { DownloadStop } from '@/components/download-stop';
-import { ModelDetailHeader } from '@/components/model-detail-header';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { bytes } from '@/lib/formatters';
@@ -78,7 +76,11 @@ import {
   type SortKey,
   type StatusFilter,
 } from '@/repository-model';
-import { repositoryManifest, repositoryReadme } from '@/contracts';
+import {
+  job as downloadJob,
+  repositoryManifest,
+  repositoryReadme,
+} from '@/contracts';
 import { api, message, readApi, Tabs, waitForToken } from '@/ui';
 import type {
   HostSettings,
@@ -106,7 +108,7 @@ interface RepositoryPageProps {
   partialOffloadSupported?: boolean;
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
-  refreshJobs?: () => void;
+  onDownloadAccepted?: (job: Job) => void;
   initialSection?: 'About' | 'Files';
   installed?: { id: string; name: string }[];
 }
@@ -207,7 +209,7 @@ export function RepositoryPage({
   partialOffloadSupported,
   jobs = [],
   onJobFinished,
-  refreshJobs,
+  onDownloadAccepted,
   initialSection = 'Files',
   installed = [],
 }: RepositoryPageProps) {
@@ -239,6 +241,7 @@ export function RepositoryPage({
     ReadonlyMap<string, boolean>
   >(() => new Map());
   const [section, setSection] = useState(initialSection);
+  const [variantOpen, setVariantOpen] = useState(false);
   const [quantGuidanceOpen, setQuantGuidanceOpen] = useState(false);
 
   const manifestSeq = useRef(0);
@@ -540,12 +543,13 @@ export function RepositoryPage({
   function downloadSelected(ids = selected) {
     if (
       !manifest ||
+      manifest.gated ||
       !resolvedRevision ||
       !ids.length ||
       summaryFor(manifest, ids).toDownload === 0
     )
       return;
-    api('/api/downloads/files', {
+    readApi('/api/downloads/files', downloadJob, {
       repo,
       revision: resolvedRevision,
       selected: ids,
@@ -553,7 +557,8 @@ export function RepositoryPage({
         ? { upstream_ref: 'main' }
         : {}),
     })
-      .then(() => {
+      .then((job) => {
+        onDownloadAccepted?.(job);
         onJobFinished?.(repo);
       })
       .catch((err) => {
@@ -562,8 +567,14 @@ export function RepositoryPage({
   }
 
   function retryFailed() {
-    if (!manifest || !resolvedRevision || retryIds.length === 0) return;
-    api('/api/downloads/files', {
+    if (
+      !manifest ||
+      manifest.gated ||
+      !resolvedRevision ||
+      retryIds.length === 0
+    )
+      return;
+    readApi('/api/downloads/files', downloadJob, {
       repo,
       revision: resolvedRevision,
       selected: retryIds,
@@ -571,7 +582,8 @@ export function RepositoryPage({
         ? { upstream_ref: 'main' }
         : {}),
     })
-      .then(() => {
+      .then((job) => {
+        onDownloadAccepted?.(job);
         onJobFinished?.(repo);
       })
       .catch((err) => {
@@ -603,59 +615,14 @@ export function RepositoryPage({
     }
   }
 
-  function jobTitle(job: Job) {
-    switch (job.state) {
-      case 'QUEUED':
-        return `Download queued: ${repo}`;
-      case 'RUNNING':
-        return `Downloading ${repo}`;
-      case 'SUCCEEDED':
-        return `Download complete: ${repo}`;
-      case 'STOPPING':
-        return `Cancelling download: ${repo}`;
-      case 'CANCELLED':
-        return `Download cancelled: ${repo}`;
-      default:
-        return `Download failed: ${repo}`;
-    }
-  }
-
-  function jobDesc(job: Job) {
-    if (job.state === 'FAILED') return job.error || 'Something went wrong.';
-    return job.progress || (job.state === 'RUNNING' ? 'Starting…' : '');
-  }
-
   return (
     <div className="flex flex-col gap-3">
-      <ModelDetailHeader
-        title={repo.split('/').at(-1) || repo}
-        eyebrow="Hugging Face repository"
-        detail={
-          <>
-            {repo}
-            {resolvedRevision && (
-              <span title={resolvedRevision}>
-                {' '}
-                · Revision {resolvedRevision.slice(0, 7)}
-              </span>
-            )}
-          </>
-        }
+      <RepositoryHeader
+        key={repo}
+        repo={repo}
+        revision={resolvedRevision ?? revision}
+        manifest={manifest?.repo === repo ? manifest : null}
         returnTo={returnTo || 'models'}
-        backLabel="Back to models"
-        actions={
-          <>
-            <ModelShareButton repo={repo} revision={resolvedRevision} />
-            <a
-              className={buttonVariants({ variant: 'outline' })}
-              href={`https://huggingface.co/${repo}`}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              View on Hugging Face
-            </a>
-          </>
-        }
       />
       {resumeShare && (
         <Alert>
@@ -711,6 +678,19 @@ export function RepositoryPage({
           </CardContent>
         </Card>
       )}
+      {variantOpen && host && manifest && !manifest.gated && (
+        <VariantDialog
+          source="hf"
+          name={repo}
+          host={host}
+          settings={settings}
+          pinnedRevision={resolvedRevision || revision || undefined}
+          api={api}
+          close={() => setVariantOpen(false)}
+          queued={() => onJobFinished?.(repo)}
+          openModel={(name) => go(repositoryRepoPath(name))}
+        />
+      )}
       {section === 'Files' && (
         <>
           {manifestError && (
@@ -731,13 +711,24 @@ export function RepositoryPage({
                   Browse the published files and choose what to download.
                 </p>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => go('models/downloads')}
-              >
-                View downloads
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {host && manifest && !manifest.gated && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setVariantOpen(true)}
+                  >
+                    Choose variant
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => go('models/downloads')}
+                >
+                  View downloads
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               <InventoryFilters
@@ -829,7 +820,12 @@ export function RepositoryPage({
                   onClear={clearSelection}
                 >
                   {retryIds.length > 0 && (
-                    <Button variant="outline" size="sm" onClick={retryFailed}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={Boolean(manifest?.gated)}
+                      onClick={retryFailed}
+                    >
                       <RefreshCw />
                       Retry failed files
                     </Button>
@@ -841,7 +837,9 @@ export function RepositoryPage({
                   ) : (
                     <Button
                       size="sm"
-                      disabled={summary.toDownload === 0}
+                      disabled={
+                        Boolean(manifest?.gated) || summary.toDownload === 0
+                      }
                       onClick={() => downloadSelected()}
                     >
                       <Download />
@@ -1048,6 +1046,7 @@ export function RepositoryPage({
                               variant="outline"
                               size="icon-sm"
                               aria-label={'Download ' + row.name}
+                              disabled={Boolean(manifest?.gated)}
                               title={
                                 row.available_locally
                                   ? 'Download this repository path'
@@ -1121,28 +1120,6 @@ export function RepositoryPage({
               </p>
             </CardContent>
           </Card>
-
-          {currentJob && (
-            <Alert variant="default" className="flex items-start gap-2">
-              <Info className="h-4 w-4 mt-0.5 text-primary shrink-0" />
-              <div className="flex-1">
-                <AlertTitle>{jobTitle(currentJob)}</AlertTitle>
-                {currentJob.progress ? (
-                  <AlertDescription>{currentJob.progress}</AlertDescription>
-                ) : currentJob.state !== 'QUEUED' &&
-                  currentJob.state !== 'SUCCEEDED' ? (
-                  <AlertDescription>{jobDesc(currentJob)}</AlertDescription>
-                ) : null}
-              </div>
-              {refreshJobs && (
-                <DownloadStop
-                  key={currentJob.id}
-                  job={currentJob}
-                  refresh={refreshJobs}
-                />
-              )}
-            </Alert>
-          )}
         </>
       )}
       {section === 'About' && (
@@ -1173,7 +1150,7 @@ export function RepositoryPage({
               <Alert variant="destructive" className="p-3">
                 <AlertTitle>Could not load the model card.</AlertTitle>
                 <AlertDescription>
-                  {readmeError} You can still browse and download files.
+                  {readmeError} You can still browse repository files.
                 </AlertDescription>
               </Alert>
             ) : (

@@ -46,7 +46,7 @@ test('Page head offers model setup and keeps pool management advanced', async ({
   await expect(dialog.getByLabel('Model', { exact: true })).toBeVisible();
   const engine = dialog.getByLabel('Engine', { exact: true });
   await expect(engine).toBeVisible();
-  await expect(engine).toHaveValue('engine');
+  await expect(engine).toHaveAttribute('data-value', 'engine');
   await expect(
     dialog.getByRole('button', { name: 'New pool', exact: true }),
   ).toHaveCount(0);

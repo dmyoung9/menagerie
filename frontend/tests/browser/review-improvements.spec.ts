@@ -88,7 +88,7 @@ test('installed variants show installed chips, file details and accessible capab
   }));
   await page.goto('/#/models/installed');
   await page
-    .getByRole('button', { name: 'Details', exact: true })
+    .getByRole('link', { name: 'Open example/model', exact: true })
     .first()
     .click();
   const dialog = page.getByRole('region', { name: 'Installed model details' });

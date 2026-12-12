@@ -226,6 +226,7 @@ export const artifact = d.object<T.Artifact>({
   architecture: maybeString,
   size_bytes: opt(d.number),
   quantization: maybeString,
+  quantization_label: maybeString,
   local_path: opt(d.string),
   sha256: maybeString,
   metadata: opt(metadata),
@@ -904,8 +905,13 @@ const manifestGroup = d.object<T.ManifestGroup>({
   downloading_count: d.number,
 });
 export const repositoryManifest = d.object<T.RepositoryManifest>({
+  pipeline_tag: opt(d.nullable(d.string)),
+  likes: opt(d.nullable(d.number)),
+  downloads: opt(d.nullable(d.number)),
+  tags: opt(stringArray),
   repo: d.string,
   revision: d.string,
+  gated: opt(d.nullable(d.union(d.boolean, d.string))),
   files: d.array(manifestFile),
   groups: d.array(manifestGroup),
   selected: opt(stringArray),

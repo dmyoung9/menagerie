@@ -284,6 +284,14 @@ def create_app(
                 temporary = instance_file.with_suffix(".tmp")
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
                 temporary.replace(instance_file)
+
+            async def reclaim_interrupted_downloads():
+                result = await asyncio.to_thread(storage_usage.reclaim_partials, store)
+                if result and result["removed"]:
+                    await asyncio.to_thread(store.event, "storage_cleanup", result)
+
+            if not boot_check:
+                manager.spawn(reclaim_interrupted_downloads())
             updates.start()
             # Boot-check candidates are real server runs; record them only once
             # their lifespan is ready, not when a process is merely launched.
@@ -767,6 +775,8 @@ def create_app(
 
         The dashboard reads models from the registry, while API clients use
         /api/models; both must carry the templates the pickers select from."""
+        from .companions import file_type
+
         acquired = store.list("downloaded_file")
         weight_names = {}
         for file in acquired:
@@ -787,6 +797,9 @@ def create_app(
         return [
             row
             | {
+                "quantization_label": file_type(row.get("metadata") or {})
+                if row.get("format") == "gguf"
+                else None,
                 "weight_files": sorted(
                     weight_names.get(
                         (row["id"], row.get("repo"), row.get("source_revision")), ()
@@ -3030,10 +3043,116 @@ def create_app(
             repo=artifact.get("repo"),
         )
 
+    async def storage_model_impact(ident):
+        artifact = store.get("artifact", ident)
+        files, _, _ = await asyncio.to_thread(model_storage.plan, store, artifact)
+        related = [
+            d
+            for d in store.list("deployment")
+            if (d.get("profile_snapshot") or {}).get("artifact_id") == ident
+        ]
+        repo = artifact.get("repo")
+        if any(
+            j.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+            and (
+                j.get("restore_artifact_id") == ident
+                or j.get("model_id") == ident
+                or (repo and j.get("repo") == repo)
+            )
+            for j in store.list("job")
+        ):
+            raise Conflict("A download or import still uses these files.")
+        related_ids = {d["id"] for d in related}
+        if any(
+            r.get("id") not in related_ids
+            and r.get("data", {}).get("artifact_id") == ident
+            for applied in store.list("applied")
+            for r in applied.get("rows", [])
+        ):
+            raise Conflict("An applied runtime configuration still uses these files.")
+        units = {}
+        for row in related:
+            unit = manager.unit(row["id"])
+            if any(member["state"] in ACTIVE for member in unit["members"]):
+                if len(unit["member_ids"]) != 1 or manager.unit_busy(unit):
+                    raise Conflict(
+                        "These files are in a shared runtime or serving requests. "
+                        "The running workload was left unchanged."
+                    )
+                if row["state"] not in {"READY", "DEGRADED"}:
+                    raise Conflict("This deployment is still changing state.")
+                units[unit["id"]] = row
+        guard = storage_usage.impact_token(
+            files["token"],
+            [(d["id"], d["revision"]) for d in related],
+            [(d["id"], d["revision"]) for d in units.values()],
+        )
+        return artifact, files, related, units, guard
+
+    @app.get("/api/storage/models/{ident}/removal")
+    async def storage_model_review(ident: str):
+        async with manager.lock:
+            _, files, related, units, guard = await storage_model_impact(ident)
+            return {
+                "token": guard,
+                "bytes": files["bytes"],
+                "deployments": [d["name"] for d in related],
+                "will_stop": [d["name"] for d in units.values()],
+            }
+
+    @app.post("/api/storage/models/{ident}/remove")
+    async def storage_remove_model(
+        ident: str,
+        token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+        delete_deployments: bool = False,
+    ):
+        async with manager.lock:
+            artifact, files, _, units, guard = await storage_model_impact(ident)
+            if token != guard:
+                raise Conflict(
+                    "The storage or deployment state changed. Review removal again."
+                )
+            for row in units.values():
+                await manager._stop_unit_locked(row["id"], "Removing model files")
+            cleanup = (
+                model_removal.preview(manager, ident) if delete_deployments else None
+            )
+            if cleanup and cleanup["blockers"]:
+                raise Conflict(" ".join(cleanup["blockers"]))
+            try:
+                result = await asyncio.to_thread(
+                    model_storage.remove, store, artifact, files["token"]
+                )
+            except (OSError, RuntimeError) as exc:
+                raise Conflict(
+                    "The model files are busy or changed. Review them again."
+                ) from exc
+            try:
+                await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
+            if cleanup and not result["skipped"]:
+                deleted = model_removal.remove(
+                    manager,
+                    ident,
+                    cleanup["token"],
+                    before_files_revision=artifact["revision"],
+                    removed_bytes=result["bytes"],
+                    keep_model=True,
+                )
+                result["deployments_removed"] = deleted["deployments_removed"]
+            store.event("model_storage_removed", {"artifact_id": ident, **result})
+            return result
+
     @app.get("/api/storage")
     async def storage():
         # No periodic scans: calculate once on entry or explicit refresh.
-        return await asyncio.to_thread(storage_usage.overview, store.root)
+        from .storage_details import Inventory
+
+        def inventory():
+            return storage_usage.overview(store.root, inventory=Inventory(store))
+
+        return await asyncio.to_thread(inventory)
 
     @app.get("/api/storage/partial-downloads")
     async def partial_storage_plan():

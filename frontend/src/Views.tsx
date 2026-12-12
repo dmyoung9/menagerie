@@ -1,11 +1,7 @@
 import { CodeBlock } from '@/components/ui/code-block';
 import { AppUpdates } from './AppUpdates';
 import { AppUpdateInstall } from './AppUpdateInstall';
-import {
-  installedWeightFit,
-  type RepositoryWeightFitOptions,
-} from './variant-fit';
-import { RepositoryFitBadge } from '@/components/repository-fit-badge';
+import type { RepositoryWeightFitOptions } from './variant-fit';
 import { InstalledFileInventory } from '@/components/installed-file-inventory';
 import {
   InstalledModelUpdateResults,
@@ -33,7 +29,7 @@ import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, FolderOpen, Info } from 'lucide-react';
+import { ArrowLeft, BookOpen, RefreshCw } from 'lucide-react';
 import {
   active,
   api,
@@ -50,9 +46,17 @@ import {
   templateKindLabel,
   type Registry,
 } from './ui';
-import { DeploymentShareButton, ModelShareButton } from './Sharing';
+import { DeploymentShareButton } from './Sharing';
+import { InstalledDeployAction, InstalledResult } from './InstalledResult';
+import { ModelMetrics } from './model-summary';
+import { modelLinks, portableLink } from './share-links';
 import { ModelDetailHeader } from '@/components/model-detail-header';
-import { ModelCard } from './ModelCard';
+import {
+  countInstalledDeployments,
+  installedModelGroupKey,
+  installedModelSummary,
+  savedDeploymentCounts,
+} from './installed-model-summary';
 import { ResourceHistory } from '@/components/resource-history';
 import {
   InstalledCapabilityEvidence,
@@ -273,6 +277,7 @@ export function DeploymentDetail({
   const profile = d.profile_snapshot;
   const modelArtifact =
     data.models?.find((m) => m.id === profile?.artifact_id) || undefined;
+  const filesMissing = !!modelArtifact?.storage_missing?.length;
   const [logs, setLogs] = useState(''),
     [error, setError] = useState('');
   const logRun = new URLSearchParams(window.location.hash.split('?')[1]).get(
@@ -350,11 +355,22 @@ export function DeploymentDetail({
       <div className="page-head">
         <div>
           <h1>{d.name}</h1>
-          <Status value={display.memory} />
+          {filesMissing ? (
+            <Badge variant="secondary">Files missing</Badge>
+          ) : (
+            <Status value={display.memory} />
+          )}
         </div>
         <div className="actions">
           <DeploymentShareButton row={d} data={data} host={host} />
-          {display.canLoad && (
+          {filesMissing && modelArtifact && (
+            <ModelStorageActions
+              model={modelArtifact}
+              refresh={saved}
+              restoreLabel="Restore"
+            />
+          )}
+          {!filesMissing && display.canLoad && (
             <Button
               type="button"
               onClick={() => actions.load('deployments', d)}
@@ -682,11 +698,16 @@ export function ModelLibrary({
       (!format || m.format === format) &&
       (!capability || chips(m).includes(capability)),
   );
+  const visibleGroups = new Set(rows.map(installedModelGroupKey));
   const groups = new Map<string, Artifact[]>();
-  for (const row of rows) {
-    const key = row.repo ? `${row.source}:${row.repo}` : row.id;
-    groups.set(key, [...(groups.get(key) || []), row]);
+  for (const model of data.models || []) {
+    const key = installedModelGroupKey(model);
+    if (!visibleGroups.has(key)) continue;
+    const group = groups.get(key);
+    if (group) group.push(model);
+    else groups.set(key, [model]);
   }
+  const deploymentCounts = savedDeploymentCounts(data.deployments || []);
   const current = data.models?.find((m) => m.id === selected);
   const projector = current?.metadata?.projector;
   const deploymentsUsingModel = (data.deployments || []).filter(
@@ -694,12 +715,18 @@ export function ModelLibrary({
   );
   const referenced = deploymentsUsingModel.length > 0;
   const siblings = current
-    ? (data.models || []).filter((m) =>
-        current.repo
-          ? m.repo === current.repo && m.source === current.source
-          : m.id === current.id,
+    ? (data.models || []).filter(
+        (m) => installedModelGroupKey(m) === installedModelGroupKey(current),
       )
     : [];
+  const installedHeader = siblings.length
+    ? installedModelSummary(siblings)
+    : null;
+  const installedLink =
+    current?.repo && modelLinks(current.repo, current.source_revision);
+  const checkableVariants = siblings.filter(
+    (model) => model.source === 'huggingface' && !model.storage_missing?.length,
+  );
   useEffect(
     () => {
       if (!current) return;
@@ -870,152 +897,23 @@ export function ModelLibrary({
             showName
           />
           <div className="catalog-grid">
-            {[...groups].map(([key, models]) => {
-              const m = models[0];
-              const missing = models.filter(
-                (item) => item.storage_missing?.length,
-              ).length;
-              const unique = (values: (string | null | undefined)[]) =>
-                [...new Set(values.filter(Boolean))].join(' · ');
-              const details = () => {
-                setModelSection('Overview');
-                go('models/installed/' + m.id);
-              };
-              return (
-                <ModelCard
-                  key={key}
-                  name={m.repo || m.name}
-                  source={
-                    m.source === 'huggingface' ? 'Hugging Face' : 'Local file'
-                  }
-                  url={
-                    m.source === 'huggingface' && m.repo
-                      ? `https://huggingface.co/${m.repo}`
-                      : undefined
-                  }
-                  hints={models.flatMap((model) =>
-                    model.discovered_capabilities
-                      ? [model.discovered_capabilities]
-                      : [],
-                  )}
-                  facts={[
-                    {
-                      label: 'Variants',
-                      value: (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {models.map((variant) => {
-                            const fit = installedWeightFit(
-                              variant,
-                              host,
-                              fitOptions,
-                            );
-                            return (
-                              <RepositoryFitBadge
-                                key={variant.id}
-                                quant={quantLabel(variant) || 'Unknown quant'}
-                                estimate={fit.kind}
-                                reason={fit.reason}
-                                showUnavailable
-                              />
-                            );
-                          })}
-                        </div>
-                      ),
-                    },
-                    {
-                      label: 'Formats',
-                      value: unique(
-                        models.map((model) => model.format.toUpperCase()),
-                      ),
-                    },
-                    ...(m.architecture
-                      ? [
-                          {
-                            label: 'Architecture',
-                            value: unique(
-                              models.map((model) => model.architecture),
-                            ),
-                          },
-                        ]
-                      : []),
-                    ...(models.length === 1 && m.size_bytes != null
-                      ? [{ label: 'File size', value: byteSize(m.size_bytes) }]
-                      : []),
-                  ]}
-                  status={
-                    missing
-                      ? `${missing} of ${models.length} need a download`
-                      : undefined
-                  }
-                  actions={
-                    <Button
-                      type="button"
-                      onClick={() =>
-                        models.length === 1 && !m.storage_missing?.length
-                          ? create(m.id)
-                          : details()
-                      }
-                    >
-                      {models.length === 1
-                        ? m.storage_missing?.length
-                          ? 'Download required'
-                          : 'Deploy model'
-                        : 'Choose variant'}
-                    </Button>
-                  }
-                  shortcuts={
-                    <>
-                      <Button
-                        variant="ghost"
-                        size="icon-lg"
-                        type="button"
-                        aria-label="Details"
-                        title="Details"
-                        onClick={details}
-                      >
-                        <Info aria-hidden="true" />
-                      </Button>
-                      {m.repo && (
-                        <Button
-                          variant="ghost"
-                          size="icon-lg"
-                          type="button"
-                          aria-label="Browse repository files"
-                          title="Browse repository files"
-                          onClick={() =>
-                            go(
-                              repoPath(m.repo || m.name, {
-                                revision: m.source_revision || undefined,
-                                returnTo: 'models/installed',
-                              }),
-                            )
-                          }
-                        >
-                          <FolderOpen aria-hidden="true" />
-                        </Button>
-                      )}
-                      {m.source === 'huggingface' &&
-                        m.repo &&
-                        /^[a-f0-9]{40}$/.test(m.source_revision ?? '') && (
-                          <Button
-                            variant="ghost"
-                            size="icon-lg"
-                            type="button"
-                            aria-label="Publisher model card"
-                            title="Publisher model card"
-                            onClick={() => {
-                              setModelSection('Model card');
-                              go('models/installed/' + m.id);
-                            }}
-                          >
-                            <BookOpen aria-hidden="true" />
-                          </Button>
-                        )}
-                    </>
-                  }
-                />
-              );
-            })}
+            {[...groups].map(([key, models]) => (
+              <InstalledResult
+                key={key}
+                models={models}
+                host={host}
+                fitOptions={fitOptions}
+                deploymentCount={countInstalledDeployments(
+                  models,
+                  deploymentCounts,
+                )}
+                openDetails={(id) => {
+                  setModelSection('Overview');
+                  selectVariant(id);
+                }}
+                deploy={create}
+              />
+            ))}
           </div>
           {!rows.length && <Empty title="No matching models" />}
         </>
@@ -1025,24 +923,46 @@ export function ModelLibrary({
           <a href="#/models/installed">Back to installed models</a>
         </Empty>
       )}
-      {current && (
+      {current && installedHeader && (
         <section aria-label="Installed model details" className="max-w-6xl">
           <ModelDetailHeader
-            title={current.repo?.split('/').at(-1) || current.name}
-            eyebrow="Installed model"
-            detail={current.repo && <span>{current.repo}</span>}
+            installed
+            title={installedHeader.name}
+            fullName={installedHeader.modelId}
+            publisher={installedHeader.publisherName}
+            avatar={installedHeader.avatar || undefined}
+            metadata={installedHeader.metadata}
+            status={
+              installedHeader.missing > 0 ? (
+                <Badge variant="secondary">
+                  {installedHeader.installed.length
+                    ? 'Some files missing'
+                    : 'Download required'}
+                </Badge>
+              ) : undefined
+            }
             returnTo="models/installed"
             backLabel="Installed models"
+            metrics={
+              <ModelMetrics
+                row={installedHeader.summary}
+                quantizationCount={installedHeader.quantizationCount}
+                deploymentCount={countInstalledDeployments(
+                  siblings,
+                  deploymentCounts,
+                )}
+              />
+            }
+            link={installedLink ? portableLink(installedLink.path) : undefined}
             actions={
               <>
-                <ModelShareButton
-                  repo={current.repo}
-                  revision={current.source_revision}
-                />
                 {current.repo && (
                   <Button
+                    className="model-header-utility"
                     variant="outline"
                     type="button"
+                    aria-label="Explore repository"
+                    title="Explore repository"
                     onClick={() =>
                       go(
                         repoPath(current.repo!, {
@@ -1052,34 +972,52 @@ export function ModelLibrary({
                       )
                     }
                   >
-                    Explore repository
+                    <BookOpen aria-hidden="true" />
+                    <span>Explore repository</span>
                   </Button>
                 )}
-                {current.source === 'huggingface' && (
+                {checkableVariants.length > 0 && (
                   <Button
+                    className="model-header-utility"
                     type="button"
                     variant="outline"
+                    aria-label={
+                      modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'
+                    }
+                    title={
+                      modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'
+                    }
                     disabled={modelUpdates.busy}
-                    onClick={() => void modelUpdates.check([current])}
+                    onClick={() => void modelUpdates.check(checkableVariants)}
                   >
-                    {modelUpdates.busy
-                      ? 'Checking for updates…'
-                      : 'Check for updates'}
+                    <RefreshCw aria-hidden="true" />
+                    <span>
+                      {modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'}
+                    </span>
                   </Button>
                 )}
-                {current.storage_missing?.length ? (
-                  <Badge variant="secondary">Download required</Badge>
-                ) : (
-                  <Button type="button" onClick={() => create(current.id)}>
-                    Deploy model
-                  </Button>
+                {installedHeader.installed.length > 0 && (
+                  <InstalledDeployAction
+                    models={installedHeader.installed}
+                    host={host}
+                    fitOptions={fitOptions}
+                    deploy={create}
+                    className="installed-model-deploy"
+                  />
                 )}
               </>
             }
           />
           <InstalledModelUpdateResults
-            models={[current]}
+            models={siblings}
             updates={modelUpdates}
+            showName={siblings.length > 1}
           />
           {!!current.storage_missing?.length && (
             <div className="mb-4">

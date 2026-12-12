@@ -665,7 +665,7 @@ for (const width of [1440, 576, 320]) {
     await expect(custom).toHaveCount(0);
     await expect(
       page.getByLabel('Default reasoning level', { exact: true }),
-    ).toHaveValue('');
+    ).toHaveAttribute('data-value', '');
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await openCard(page, 'variants');
     await expect(custom).toBeChecked();
@@ -714,7 +714,7 @@ test('existing mappings, order, IDs and disabled default survive unrelated saves
   );
   await expect(
     page.getByLabel('Default reasoning level', { exact: true }),
-  ).toHaveValue('private-level');
+  ).toHaveAttribute('data-value', 'private-level');
   // A resource preview can precede Save; select the saved request by endpoint.
   await expect
     .poll(() =>

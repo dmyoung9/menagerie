@@ -33,6 +33,8 @@ export type Fixture = {
   releaseSave: () => void;
   conflictSave: boolean;
   jobCounter: number;
+  gatedRepository?: boolean | string;
+  downloadFailure?: string;
 };
 
 export async function openAdvanced(page: Page) {
@@ -261,6 +263,15 @@ export const test = base.extend<{ fixture: Fixture }>({
         const request = route.request(),
           url = new URL(request.url()),
           path = url.pathname;
+        if (
+          url.origin === 'https://huggingface.co' &&
+          path.startsWith('/api/avatars/')
+        ) {
+          return route.fulfill({
+            status: 404,
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          });
+        }
         const body: unknown =
           request.method() === 'POST' ? request.postDataJSON() : null;
         const send = (value: unknown, status = 200) =>
@@ -783,7 +794,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             {
               id: 'fixture/model',
               downloads: 100,
-              gated: null,
+              gated: fixture.gatedRepository ?? null,
               tags: ['gguf'],
             },
           ]);
@@ -802,6 +813,10 @@ export const test = base.extend<{ fixture: Fixture }>({
           const manifest = {
             repo: b.repo || 'fixture/model',
             revision: rev,
+            gated: fixture.gatedRepository,
+            likes: 1150,
+            downloads: 410000,
+            pipeline_tag: 'image-text-to-text',
             files: [
               {
                 name: 'model-7B-Q4_K_M-00001-of-00002.gguf',
@@ -1005,10 +1020,13 @@ export const test = base.extend<{ fixture: Fixture }>({
             id: `job-${++fixture.jobCounter}`,
             revision: 1,
             name: 'Download files from ' + (b.repo || ''),
-            state: 'QUEUED',
+            state: fixture.downloadFailure ? 'FAILED' : 'QUEUED',
             operation: 'download_files',
             repo: b.repo,
             created_at: fixture.host.ts,
+            ...(fixture.downloadFailure
+              ? { error: fixture.downloadFailure, progress: 'Download failed' }
+              : {}),
           };
           fixture.registry.jobs.push(job);
           return send(job);
@@ -1048,4 +1066,17 @@ export async function navigate(page: Page, name: string) {
   // Wait for the Sheet's exit animation before testing the revealed page.
   await expect(page.locator('[data-mobile="true"]')).toBeHidden();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+}
+
+export async function chooseDiscoverVariant(page: Page) {
+  const files = page
+    .getByRole('group', { name: 'Model detail sections' })
+    .getByRole('button', { name: 'Files', exact: true });
+  if (!page.url().includes('/models/repo/')) {
+    await page.locator('.discover-result').first().click();
+    await files.click();
+  }
+  await page
+    .getByRole('button', { name: 'Choose variant', exact: true })
+    .click();
 }

@@ -259,27 +259,43 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
   await table.getByRole('button', { name: 'Expand UD-Q5_K_XL' }).click();
   const bundle = table.getByRole('button', { name: 'Show files in ' + name });
   await expect(bundle).toBeVisible();
-  const box = (await bundle.boundingBox())!;
-  expect(box.height).toBeGreaterThan(32);
-  const row = bundle.locator('xpath=ancestor::tr');
-  const branch = (await row.locator('[data-tree-branch]').boundingBox())!;
-  const chevron = (await bundle.locator('svg').first().boundingBox())!;
-  expect(Math.abs(branch.y - (chevron.y + chevron.height / 2))).toBeLessThan(1);
-  expect(branch.x + branch.width).toBeLessThan(chevron.x);
+  // Read related geometry in one frame. Expanding a folder can leave a
+  // scroll adjustment between separate Playwright boundingBox calls.
+  const connection = await bundle.evaluate((button) => {
+    const branch = button
+      .closest('tr')!
+      .querySelector('[data-tree-branch]')!
+      .getBoundingClientRect();
+    const chevron = button.querySelector('svg')!.getBoundingClientRect();
+    return {
+      height: button.getBoundingClientRect().height,
+      axisDelta: Math.abs(branch.top - (chevron.top + chevron.height / 2)),
+      gap: chevron.left - branch.right,
+    };
+  });
+  expect(connection.height).toBeGreaterThan(32);
+  expect(connection.axisDelta).toBeLessThan(1);
+  expect(connection.gap).toBeGreaterThan(0);
   await bundle.click();
   const expanded = table.getByRole('button', { name: 'Hide files in ' + name });
-  const stem = (await expanded
-    .locator('xpath=ancestor::tr')
-    .locator('[data-tree-guide="stem"]')
-    .boundingBox())!;
+  await expect(expanded).toBeVisible();
   const shard = table
     .getByText(parts[0], { exact: true })
     .locator('xpath=ancestor::tr');
-  const shardGuide = (await shard
-    .locator('[data-tree-guide="tee"]')
-    .boundingBox())!;
-  expect(Math.abs(stem.x - shardGuide.x)).toBeLessThan(1);
-  expect(stem.y + stem.height).toBeGreaterThanOrEqual(shardGuide.y);
+  const continuation = await shard.evaluate((row) => {
+    const stem = row
+      .previousElementSibling!.querySelector('[data-tree-guide="stem"]')!
+      .getBoundingClientRect();
+    const guide = row
+      .querySelector('[data-tree-guide="tee"]')!
+      .getBoundingClientRect();
+    return {
+      laneDelta: Math.abs(stem.left - guide.left),
+      overlap: stem.bottom - guide.top,
+    };
+  });
+  expect(continuation.laneDelta).toBeLessThan(1);
+  expect(continuation.overlap).toBeGreaterThanOrEqual(0);
 
   const docRow = table
     .getByText(docs, { exact: true })

@@ -566,7 +566,7 @@ export function DeploymentWizard({
   const identityFields = (
     <>
       <section
-        className="grid gap-x-5 gap-y-3 sm:grid-cols-2"
+        className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2"
         aria-label="Model and deployment"
       >
         <Field label="Model">

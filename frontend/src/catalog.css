@@ -196,6 +196,8 @@
 }
 
 .model-tile-icon {
+  position: relative;
+  overflow: hidden;
   display: grid;
   width: 40px;
   height: 40px;
@@ -208,6 +210,51 @@
   height: 20px;
 }
 
+.model-tile-avatar {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  visibility: hidden;
+}
+
+.model-tile-avatar[data-loaded] {
+  visibility: visible;
+}
+
+.model-tile-icon:has(.model-tile-avatar[data-loaded]) {
+  border: none;
+  background: transparent;
+}
+
+.model-tile-icon:has(.model-tile-avatar[data-loaded]) > svg {
+  visibility: hidden;
+}
+
+.model-tile-identity {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.model-tile-identity:has(> .model-tile-badge) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+}
+
+.model-tile-identity > :is(.model-tile-source, .model-tile-title) {
+  grid-column: 1;
+}
+
+.model-tile-badge {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  justify-self: end;
+  line-height: 1;
+}
+
 .model-tile-title {
   overflow-wrap: anywhere;
   font-size: 0.925rem;
@@ -215,8 +262,7 @@
 }
 
 .model-tile-source,
-.model-tile-facts dt,
-.model-tile-state {
+.model-tile-facts dt {
   color: var(--muted-foreground);
 }
 
@@ -268,10 +314,6 @@
   flex: none;
 }
 
-.model-tile-state {
-  margin: 5px 0 0;
-}
-
 .model-tile-footer {
   margin-top: auto;
   padding-top: 10px;
@@ -288,4 +330,208 @@
   flex-wrap: nowrap;
   margin-inline-start: auto;
   gap: 2px;
+}
+
+.discover-result {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  color: var(--card-foreground);
+  text-decoration: none;
+}
+.discover-result:hover {
+  border-color: var(--ring);
+}
+.discover-result:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.discover-result-heading {
+  row-gap: 7px;
+}
+.discover-result .model-tile-title {
+  font-family: var(--font-heading);
+  font-weight: 620;
+}
+.discover-result-meta {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: 5px 8px;
+}
+.discover-task,
+.discover-format {
+  font-size: 0.7rem;
+  line-height: 1.25;
+}
+.discover-task {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--primary) 45%, var(--card-foreground));
+}
+.discover-format {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--card-foreground);
+  padding: 2px 5px;
+  font-weight: 550;
+}
+.discover-result-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+  padding-top: 7px;
+}
+.discover-result-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.discover-result-metrics > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.discover-result-metrics [data-metric='parameters'] {
+  --metric-accent: #15803d;
+}
+.discover-result-metrics [data-metric='likes'] {
+  --metric-accent: #be185d;
+}
+.discover-result-metrics [data-metric='downloads'] {
+  --metric-accent: #1d4ed8;
+}
+.dark .discover-result-metrics [data-metric='parameters'] {
+  --metric-accent: #86efac;
+}
+.dark .discover-result-metrics [data-metric='likes'] {
+  --metric-accent: #f9a8d4;
+}
+.dark .discover-result-metrics [data-metric='downloads'] {
+  --metric-accent: #93c5fd;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .discover-result [data-metric] > svg {
+    transition: color 140ms ease-out;
+  }
+}
+.discover-result:is(:hover, :focus-visible, [data-touch-pressed])
+  [data-metric]
+  > svg {
+  color: var(--metric-accent);
+}
+@media (hover: none) {
+  .discover-result:focus [data-metric] > svg {
+    color: var(--metric-accent);
+  }
+}
+.discover-result svg {
+  flex-shrink: 0;
+}
+.discover-result-meta svg,
+.discover-result-metrics svg,
+.discover-result-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+.discover-result-chevron {
+  display: grid;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--primary) 16%, var(--card));
+  color: var(--primary);
+}
+
+.installed-result {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 1fr auto;
+  align-items: center;
+}
+.installed-result-link {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  grid-template-columns: subgrid;
+  grid-template-rows: subgrid;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+.installed-result-link:hover {
+  text-decoration: none;
+}
+.installed-result-link > :is(.model-tile-heading, .discover-result-metrics) {
+  position: relative;
+  z-index: 1;
+}
+.installed-result-link > .model-tile-heading {
+  grid-column: 1 / -1;
+  align-self: start;
+}
+.installed-result-link > .discover-result-metrics {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.installed-result-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.installed-result-link:focus-visible {
+  outline: none;
+}
+.installed-result-link:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.installed-result-deploy {
+  position: relative;
+  z-index: 2;
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
+}
+.discover-result-metrics [data-metric='quantizations'] {
+  --metric-accent: #1d4ed8;
+}
+.discover-result-metrics [data-metric='deployments'] {
+  --metric-accent: #6d28d9;
+}
+.dark .discover-result-metrics [data-metric='quantizations'] {
+  --metric-accent: #b5ccff;
+}
+.dark .discover-result-metrics [data-metric='deployments'] {
+  --metric-accent: #d0aef5;
+}
+.installed-result [data-metric] > svg {
+  color: var(--metric-accent);
 }

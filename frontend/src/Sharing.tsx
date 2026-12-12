@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { copyLink } from '@/lib/copy-link';
 import { Input } from '@/components/ui/input';
 import { go, repoPath } from './navigation';
 import { Field, message, readApi } from './ui';
@@ -19,7 +20,6 @@ import {
   makeDeploymentShare,
   matchingArtifact,
   matchingBuild,
-  modelLinks,
   portableLink,
   type DeploymentShare,
 } from './share-links';
@@ -36,21 +36,7 @@ function CopyShareLink({ label, value }: { label: string; value: string }) {
   const [status, setStatus] = useState<'ready' | 'copied' | 'manual'>('ready');
   async function copy() {
     try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(value);
-      } else {
-        const field = document.createElement('textarea');
-        field.value = value;
-        field.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-        document.body.append(field);
-        field.select();
-        try {
-          if (!document.execCommand('copy'))
-            throw new Error('Clipboard not available');
-        } finally {
-          field.remove();
-        }
-      }
+      await copyLink(value);
       setStatus('copied');
     } catch {
       setStatus('manual');
@@ -72,26 +58,6 @@ function CopyShareLink({ label, value }: { label: string; value: string }) {
           onFocus={(event) => event.currentTarget.select()}
         />
       )}
-    </div>
-  );
-}
-
-export function ModelShareButton({
-  repo,
-  revision,
-}: {
-  repo?: string | null;
-  revision?: string | null;
-}) {
-  const links = repo && modelLinks(repo, revision);
-  if (!links) return null;
-  return (
-    <div className="flex flex-wrap items-start gap-2">
-      <CopyShareLink label="Copy Hugging Face link" value={links.huggingFace} />
-      <CopyShareLink
-        label="Copy Menagerie link"
-        value={portableLink(links.path)}
-      />
     </div>
   );
 }

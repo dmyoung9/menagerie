@@ -192,3 +192,33 @@ def test_update_status_is_persisted_and_replaced(tmp_path):
         "version": "4.0.0",
         "message": None,
     }
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file handles")
+def test_windows_reclaims_only_unlocked_partial_files(tmp_path):
+    from filelock import FileLock
+
+    from controlplane import storage_usage
+    from controlplane.store import Store
+
+    store = Store(tmp_path)
+    repo = "models--test--model"
+    hub = store.root / "models" / "hf"
+    blobs = hub / repo / "blobs"
+    locks = hub / ".locks" / repo
+    blobs.mkdir(parents=True)
+    locks.mkdir(parents=True)
+    stale = blobs / ("a" * 64 + ".01ab23cd.incomplete")
+    held = blobs / ("b" * 64 + ".incomplete")
+    complete = blobs / ("a" * 64)
+    for path in (stale, held, complete):
+        path.write_bytes(b"fixture")
+
+    with FileLock(locks / ("b" * 64 + ".lock")):
+        assert storage_usage.reclaim_partials(store) == {
+            "removed": 1,
+            "bytes": 7,
+            "skipped": 1,
+        }
+        assert not stale.exists()
+        assert held.read_bytes() == complete.read_bytes() == b"fixture"

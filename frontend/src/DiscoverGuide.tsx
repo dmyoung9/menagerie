@@ -44,6 +44,10 @@ function sizeEvidence(
   );
   const fit = recommendVariant(variants, dependencies, budget);
   if (!fit.candidate) {
+    // Without a confirmed GPU fit, don't describe a partial manifest as
+    // over budget or offloadable based only on a different, complete variant.
+    if (fit.evaluated === 0 || fit.evaluated !== listedVariants.length)
+      return { label: 'Not enough file information' };
     const smallest = [...variants]
       .filter((variant) => variant.complete && variant.bytes !== null)
       .sort((a, b) => a.bytes! - b.bytes!)[0];
@@ -69,12 +73,7 @@ function sizeEvidence(
     if (offload && offload.kind === 'offload') {
       return { label: 'Files may fit with CPU offload', size: offload.bytes };
     }
-    return {
-      label:
-        fit.evaluated && fit.evaluated === listedVariants.length
-          ? 'Files exceed GPU budget'
-          : 'Not enough file information',
-    };
+    return { label: 'Files exceed GPU budget' };
   }
   return {
     label: 'Files within GPU budget',

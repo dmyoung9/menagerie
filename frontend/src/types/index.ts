@@ -157,6 +157,7 @@ export type Artifact = {
   architecture?: string | null;
   size_bytes?: number;
   quantization?: string | null;
+  quantization_label?: string | null;
   local_path?: string;
   sha256?: string | null;
   metadata?: ArtifactMetadata;
@@ -745,8 +746,13 @@ export type ManifestGroup = {
 };
 
 export type RepositoryManifest = {
+  pipeline_tag?: string | null;
+  likes?: number | null;
+  downloads?: number | null;
+  tags?: string[];
   repo: string;
   revision: string;
+  gated?: boolean | string | null;
   files: ManifestFile[];
   groups: ManifestGroup[];
   selected?: string[];

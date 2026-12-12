@@ -17,10 +17,46 @@ from huggingface_hub.errors import RepositoryNotFoundError
 from huggingface_hub.utils import validate_repo_id
 from tqdm.auto import tqdm
 
-from . import adapters, host, manifests, templates
+from . import adapters, host, manifests, storage_usage, templates
 from .download_worker import run_transfer
 from .manager import redact
 from .store import identity, uid
+
+GATED_DOWNLOAD = (
+    "Hugging Face access is required. Accept the repository’s terms or request "
+    "access on Hugging Face. Menagerie does not support Hugging Face sign-in yet."
+)
+
+
+def _selected_download_outcome(job):
+    """The worker returning a summary is not evidence that all files arrived."""
+    result = job.get("result")
+    if (
+        job.get("operation") != "download_files"
+        or job.get("state") != "SUCCEEDED"
+        or not isinstance(result, dict)
+        or not result.get("failed")
+    ):
+        return job
+    files = result.get("files") or []
+    completed = sum(row.get("status") == "downloaded" for row in files)
+    if any(
+        "gated repo" in (row.get("error") or "").lower()
+        or (row.get("error") or "") == GATED_DOWNLOAD
+        for row in files
+    ):
+        error = GATED_DOWNLOAD
+    else:
+        error = (
+            "Some files could not be downloaded."
+            if completed
+            else "No files could be downloaded."
+        )
+    return job | {
+        "state": "FAILED",
+        "progress": "Partial download" if completed else "Download failed",
+        "error": error,
+    }
 
 
 class _TemplateProgress(tqdm):
@@ -168,18 +204,28 @@ class Jobs:
                 **options,
                 tqdm_class=_download_progress(self, ident, report=report),
             )
-        return await run_transfer(
-            method,
-            {**options, "_menagerie_max_file_size": max_file_size},
-            report or (lambda data: self.progress(ident, "Downloading", data)),
-        )
+        try:
+            return await run_transfer(
+                method,
+                {**options, "_menagerie_max_file_size": max_file_size},
+                report or (lambda data: self.progress(ident, "Downloading", data)),
+            )
+        except (asyncio.CancelledError, Exception):
+            # run_transfer reaps the worker before returning an error. Use the
+            # same per-blob lock as the Hub to protect concurrent downloads.
+            cache = self.store.root / "models" / "hf"
+            if options.get("cache_dir") == str(cache) and options.get("repo_id"):
+                await asyncio.to_thread(
+                    storage_usage.reclaim_partials, self.store, repo=options["repo_id"]
+                )
+            raise
 
     def dashboard_jobs(self, rows, stale=False):
         by_id = {row["id"]: row for row in rows}
         if stale:
             by_id.update(self.recent_download_outcomes)
         by_id.update(self.download_views)
-        return [by_id[ident] for ident in sorted(by_id)]
+        return [_selected_download_outcome(by_id[ident]) for ident in sorted(by_id)]
 
     async def cancel_download(self, ident):
         if ident in self.download_views:
@@ -279,6 +325,7 @@ class Jobs:
                     self.store.put("job", current, historical=False)
                 result = await action(job["id"])
                 current.update(state="SUCCEEDED", result=result, progress="Complete")
+                current = _selected_download_outcome(current)
             except asyncio.CancelledError:
                 if job["id"] in self.download_stop:
                     current.update(state="CANCELLED", progress="Download cancelled")
@@ -322,7 +369,11 @@ class Jobs:
 
                     if (
                         is_download
-                        and current["state"] == "SUCCEEDED"
+                        and (
+                            current["state"] == "SUCCEEDED"
+                            or failed
+                            and result.get("downloaded")
+                        )
                         and context.get("repo")
                     ):
                         from .model_library import sync
@@ -435,6 +486,9 @@ class Jobs:
                     search=None if author or not query else query,
                     limit=offset + limit,
                     sort=sort,
+                    # The default Hub list response omits gated even when
+                    # downloads require sign-in. Fetch it in the same search.
+                    expand=["gated", "downloads", "likes", "tags", "pipeline_tag"],
                     **options,
                 )
             for model in islice(models, offset, offset + limit):
@@ -495,6 +549,10 @@ class Jobs:
                 "repo": repo,
                 "revision": info.sha,
                 "pipeline_tag": getattr(info, "pipeline_tag", None),
+                "likes": getattr(info, "likes", None),
+                "downloads": getattr(info, "downloads", None),
+                "tags": getattr(info, "tags", None) or [],
+                "gated": getattr(info, "gated", False) or False,
                 "files": [
                     {
                         "name": f.rfilename,
@@ -869,6 +927,8 @@ class Jobs:
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError("Select a resolved 40-character model revision")
         metadata = await self.hf_files(repo, revision)
+        if metadata.get("gated"):
+            raise ValueError(GATED_DOWNLOAD)
         from .companions import is_projector
 
         companion = None
@@ -914,6 +974,8 @@ class Jobs:
                 )
 
         async def attach_companions(artifact):
+            if task := metadata.get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
             if upstream_ref:
                 artifact["upstream_ref"] = upstream_ref
             if companion:
@@ -1026,6 +1088,8 @@ class Jobs:
                 source_revision=revision,
             )
             artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
+            if task := metadata.get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
             snapshot_group = (metadata.get("bundle_map") or {}).get("Model snapshot")
             if snapshot_group:
                 artifact["metadata"]["repository_files"] = snapshot_group
@@ -1191,6 +1255,8 @@ class Jobs:
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError("Select a resolved 40-character model revision")
         metadata = await self.hf_files(repo, revision)
+        if metadata.get("gated"):
+            raise ValueError(GATED_DOWNLOAD)
         resolved = metadata["revision"]
         manifest = manifests.build_manifest(
             repo,
@@ -1299,7 +1365,7 @@ class Jobs:
                     resolved,
                     name,
                     status="failed",
-                    error="Download cancelled; retry to reuse any cached bytes",
+                    error="Download cancelled; completed files are kept",
                 )
                 raise
             except Exception as exc:
@@ -1444,6 +1510,8 @@ class Jobs:
             if ref := (metadata or {}).get("upstream_ref"):
                 artifact["upstream_ref"] = ref
             artifact["metadata"]["discovery"] = (metadata or {}).get("capabilities", {})
+            if task := (metadata or {}).get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
             # Cached/embedded templates only; registration adds no transfers.
             templates.ensure_defaults(artifact)
             drafts = templates.collect_template_drafts(artifact, metadata or {})
@@ -1682,6 +1750,11 @@ class Jobs:
         result = {
             "repo": repo,
             "revision": resolved,
+            "gated": metadata.get("gated") or False,
+            "pipeline_tag": metadata.get("pipeline_tag"),
+            "likes": metadata.get("likes"),
+            "downloads": metadata.get("downloads"),
+            "tags": metadata.get("tags") or [],
             "files": file_rows,
             "groups": groups,
         }

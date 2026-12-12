@@ -6,7 +6,7 @@ import type {
 } from '../types/index.ts';
 import { requestOutcome } from './request-timeline.ts';
 import { eventsPath } from '../navigation.ts';
-import { partiallyDownloaded } from './model-downloads.ts';
+import { downloadHasFailedFiles } from './model-downloads.ts';
 
 export type ActivityEntry = {
   id: string;
@@ -563,7 +563,7 @@ export function activityOutcome(
 ): keyof typeof activityOutcomes {
   if (
     activityType(entry) === 'download' &&
-    partiallyDownloaded(entry.job, entry.steps)
+    downloadHasFailedFiles(entry.job, entry.steps)
   )
     return 'failed';
   switch (entry.state.toUpperCase()) {

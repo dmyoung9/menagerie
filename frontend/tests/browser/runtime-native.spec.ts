@@ -43,7 +43,7 @@ test('a native pool remains a pool even with one model and round-trips its polic
   await wizard.getByLabel('Name', { exact: true }).fill('Native pool');
   await pickOption(
     wizard.getByLabel('Shared installed engine', { exact: true }),
-    'Example engine',
+    'engine',
   );
   // NumberControl commits on blur/Enter, not on fill alone.
   await wizard.getByLabel('Serving port', { exact: true }).fill('8125');

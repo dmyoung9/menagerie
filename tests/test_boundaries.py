@@ -61,19 +61,28 @@ async def test_hf_search_contract_and_offline_error(tmp_path, monkeypatch):
 
     class Model:
         id, downloads, gated, tags = "org/model", 12, False, []
+        likes, pipeline_tag = 4, "text-generation"
 
     class API:
         def model_info(self, repo):
             self.__class__.exact = repo
             return Model()
 
-        def list_models(self, *, search, limit, sort, **kwargs):
+        def list_models(self, *, search, limit, sort, expand, **kwargs):
             self.__class__.last_call = (search, limit, sort, kwargs)
-            return [Model()] * limit
+            self.__class__.expanded = expand
+            model = Model()
+            model.gated = "auto" if "gated" in expand else None
+            return [model] * limit
 
     monkeypatch.setattr("controlplane.jobs.HfApi", API)
     jobs = Jobs(app.state.manager)
-    assert (await jobs.hf_search("  a   model "))[0]["id"] == "org/model"
+    [row, *_] = await jobs.hf_search("  a   model ")
+    assert row["id"] == "org/model"
+    assert row["gated"] == "auto"
+    assert row["likes"] == 4 and row["downloads"] == 12
+    assert row["pipeline_tag"] == "text-generation"
+    assert set(API.expanded) == {"gated", "likes", "downloads", "tags", "pipeline_tag"}
     assert API.last_call == ("a model", 30, "trending_score", {})
     page = await jobs.hf_search(
         "https://huggingface.co/org/model/tree/main?foo=bar",

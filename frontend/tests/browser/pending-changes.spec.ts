@@ -187,7 +187,8 @@ test('unclassified downloaded companions are selectable without losing the edito
     .getByRole('button', { name: /example\/weights\/unclassified.bin/ })
     .click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByLabel('Projector', { exact: true })).toHaveValue(
+  await expect(page.getByLabel('Projector', { exact: true })).toHaveAttribute(
+    'data-value',
     '/synthetic/unclassified.bin',
   );
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();

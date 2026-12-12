@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ArrowUpRight,
   AudioLines,
@@ -73,8 +73,32 @@ const accents = [
   { tone: 'text', icon: FileText },
 ] as const;
 
+export function PublisherAvatar({ url }: { url: string }) {
+  const [loaded, setLoaded] = useState(false);
+
+  return (
+    <img
+      alt=""
+      src={url}
+      width={40}
+      height={40}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      crossOrigin="anonymous"
+      className="model-tile-avatar"
+      aria-hidden="true"
+      data-loaded={loaded || undefined}
+      onLoad={() => setLoaded(true)}
+      onError={() => setLoaded(false)}
+    />
+  );
+}
+
 export function ModelCard({
   name,
+  displayName = name,
+  avatarUrl,
   source,
   facts,
   hints = [],
@@ -84,11 +108,13 @@ export function ModelCard({
   shortcuts,
 }: {
   name: string;
+  displayName?: string;
+  avatarUrl?: string;
   source: string;
   facts: ModelFact[];
   hints?: DiscoveredCapabilities[];
   url?: string;
-  status?: string;
+  status?: ReactNode;
   actions: ReactNode;
   shortcuts?: ReactNode;
 }) {
@@ -108,10 +134,14 @@ export function ModelCard({
       <CardHeader className="model-tile-heading">
         <span className="model-tile-icon" data-tone={accent?.tone ?? 'neutral'}>
           <Icon aria-hidden="true" />
+          {avatarUrl && <PublisherAvatar key={avatarUrl} url={avatarUrl} />}
         </span>
         <div className="model-tile-identity">
-          <div className="model-tile-source">{source}</div>
-          <CardTitle className="model-tile-title">{name}</CardTitle>
+          <div className="model-tile-source break-all">{source}</div>
+          <CardTitle className="model-tile-title" title={name}>
+            {displayName}
+          </CardTitle>
+          {status && <div className="model-tile-badge">{status}</div>}
         </div>
       </CardHeader>
       <CardContent className="min-w-0">
@@ -147,7 +177,6 @@ export function ModelCard({
             </dd>
           </div>
         </dl>
-        {status && <p className="model-tile-state">{status}</p>}
       </CardContent>
       <CardFooter className="model-tile-footer">
         <div className="model-tile-actions">{actions}</div>

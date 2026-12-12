@@ -195,7 +195,9 @@ for (const width of [1440, 576, 320]) {
               button.compareDocumentPosition(
                 button
                   .closest('[data-settings-section="model"]')!
-                  .querySelector('select[id]:not([required])')!,
+                  .querySelector(
+                    '[data-slot=option-picker-trigger][aria-label=Projector]',
+                  )!,
               ) & Node.DOCUMENT_POSITION_FOLLOWING
             ),
         ),

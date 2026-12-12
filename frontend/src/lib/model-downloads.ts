@@ -30,7 +30,10 @@ export function jobResultObject(job?: Job): Record<string, unknown> {
     : {};
 }
 
-export function partiallyDownloaded(job?: Job, steps: OperationEvent[] = []) {
+export function downloadHasFailedFiles(
+  job?: Job,
+  steps: OperationEvent[] = [],
+) {
   const failed = jobResultObject(job).failed;
   return (
     (typeof failed === 'number' && failed > 0) ||
@@ -39,6 +42,26 @@ export function partiallyDownloaded(job?: Job, steps: OperationEvent[] = []) {
       return typeof count === 'number' && count > 0;
     })
   );
+}
+
+export function partiallyDownloaded(job?: Job, steps: OperationEvent[] = []) {
+  if (!downloadHasFailedFiles(job, steps)) return false;
+  const result = jobResultObject(job);
+  if (Array.isArray(result.files))
+    return result.files.some(
+      (file: unknown) => record(file).status === 'downloaded',
+    );
+  if (typeof result.downloaded === 'number') return result.downloaded > 0;
+  return steps.some((step) => {
+    const failed = step.data?.failed_file_count;
+    const names = step.data?.file_names;
+    return (
+      typeof failed === 'number' &&
+      failed > 0 &&
+      Array.isArray(names) &&
+      names.length > failed
+    );
+  });
 }
 
 /** Repository-relative paths recorded by the downloader. Never treat opaque
