@@ -19,10 +19,9 @@ test('Connections separates direct API access from harness discovery and static 
   await expect(
     page.getByRole('button', { name: 'Copy base URL' }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Model ID', exact: true })).toHaveAttribute(
-    'data-value',
-    'ready',
-  );
+  await expect(
+    page.getByRole('button', { name: 'Model ID', exact: true }),
+  ).toHaveAttribute('data-value', 'ready');
   await page.getByText('Set up discovery', { exact: true }).click();
   await expect(
     page.getByText(/menagerie plugin install --gateway-port/),
@@ -35,10 +34,9 @@ test('Connections separates direct API access from harness discovery and static 
     .click();
   await page.getByRole('button', { name: 'Export configuration' }).click();
   await expect(page.getByText('Saved to /example/opencode.json')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Model ID', exact: true })).toHaveAttribute(
-    'data-value',
-    'ready',
-  );
+  await expect(
+    page.getByRole('button', { name: 'Model ID', exact: true }),
+  ).toHaveAttribute('data-value', 'ready');
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
