@@ -88,7 +88,7 @@ function PublisherAvatar({ url }: { url: string }) {
       crossOrigin="anonymous"
       className="model-tile-avatar"
       aria-hidden="true"
-      style={{ visibility: loaded ? 'visible' : 'hidden' }}
+      data-loaded={loaded || undefined}
       onLoad={() => setLoaded(true)}
       onError={() => setLoaded(false)}
     />

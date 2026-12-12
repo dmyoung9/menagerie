@@ -216,7 +216,20 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  background: var(--card);
+  visibility: hidden;
+}
+
+.model-tile-avatar[data-loaded] {
+  visibility: visible;
+}
+
+.model-tile-icon:has(.model-tile-avatar[data-loaded]) {
+  border: none;
+  background: transparent;
+}
+
+.model-tile-icon:has(.model-tile-avatar[data-loaded]) > svg {
+  visibility: hidden;
 }
 
 .model-tile-byline {

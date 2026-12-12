@@ -335,7 +335,7 @@ test('Discover shows the publisher avatar and keeps an icon when it is unavailab
       ? route.fulfill({
           contentType: 'image/svg+xml',
           headers: { 'Access-Control-Allow-Origin': '*' },
-          body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="blue"/></svg>',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect x="10" y="10" width="20" height="20" fill="blue"/></svg>',
         })
       : route.fulfill({
           status: 404,
@@ -353,6 +353,10 @@ test('Discover shows the publisher avatar and keeps an icon when it is unavailab
   });
   await missing.scrollIntoViewIfNeeded();
   await expect(loaded.locator('img')).toBeVisible();
+  const avatarFrame = loaded.locator('.model-tile-icon');
+  await expect(avatarFrame).toHaveCSS('border-top-width', '0px');
+  await expect(avatarFrame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(avatarFrame.locator('svg')).toBeHidden();
   await expect(loaded.locator('img')).toHaveAttribute('loading', 'lazy');
   await expect(loaded.locator('img')).toHaveAttribute(
     'referrerpolicy',
@@ -363,4 +367,8 @@ test('Discover shows the publisher avatar and keeps an icon when it is unavailab
     .toBe(true);
   await expect(missing.locator('img')).toBeHidden();
   await expect(missing.locator('.model-tile-icon svg')).toBeVisible();
+  await expect(missing.locator('.model-tile-icon')).toHaveCSS(
+    'border-top-width',
+    '1px',
+  );
 });
