@@ -172,12 +172,21 @@ test('phone Files keeps names readable and row actions inside the viewport', asy
   expect(await table.evaluate((e) => e.parentElement!.scrollWidth)).toBe(
     await table.evaluate((e) => e.parentElement!.clientWidth),
   );
-  await table
-    .getByRole('combobox', { name: 'Sort files' })
-    .selectOption('size:desc');
-  await expect(table.getByRole('combobox', { name: 'Sort files' })).toHaveValue(
-    'size:desc',
-  );
+  const sort = table.getByRole('button', { name: 'Sort files', exact: true });
+  await sort.click();
+  const picker = page.getByRole('dialog', { name: 'Sort files' });
+  await expect(picker).toHaveAttribute('data-swipe-direction', 'down');
+  await picker.getByRole('button', { name: 'Size ↓', exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(sort).toBeFocused();
+  await expect(sort).toContainText('Size ↓');
+  await sort.click();
+  await expect(
+    picker.getByRole('button', { name: 'Size ↓', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await picker.getByRole('button', { name: 'Cancel' }).click();
+  await expect(picker).toBeHidden();
+  await expect(sort).toContainText('Size ↓');
   await row.getByRole('checkbox', { name: 'Select .gitattributes' }).check();
   await expect(
     page.getByRole('button', { name: 'Download selected' }),

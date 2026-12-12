@@ -92,8 +92,11 @@ function DrawerDescription({
   );
 }
 
+const DrawerTrigger = DrawerPrimitive.Trigger;
+
 export {
   Drawer,
+  DrawerTrigger,
   DrawerContent,
   DrawerHeader,
   DrawerFooter,

@@ -45,6 +45,15 @@ function nameCell(page: Page, index: number) {
 }
 
 /** Assert the table shows exactly these group names, in this order. */
+async function pickFileOption(page: Page, label: string, choice: string) {
+  const trigger = page.getByRole('button', { name: label, exact: true });
+  await trigger.click();
+  const picker = page.getByRole('dialog', { name: label, exact: true });
+  await picker.getByRole('button', { name: choice, exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(trigger).toContainText(choice);
+}
+
 async function expectRowNames(page: Page, expected: string[]) {
   for (const [i, name] of expected.entries())
     await expect(nameCell(page, i)).toContainText(name);
@@ -309,25 +318,38 @@ test('sorts and filters the files table', async ({ page }) => {
     'model-7B-Q4_K_M',
   ]);
 
+  const status = page.getByRole('button', {
+    name: 'Local status',
+    exact: true,
+  });
+  await status.focus();
+  await status.press('Enter');
+  const picker = page.getByRole('dialog', { name: 'Local status' });
+  await expect(picker).toHaveAttribute('data-swipe-direction', 'right');
+  await expect(
+    picker.getByRole('button', { name: 'All', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await expect(status).toBeFocused();
+  await expect(rows(page)).toHaveCount(5);
+  await pickFileOption(page, 'Quantization', 'Q4_K');
+  await expectRowNames(page, ['model-7B-Q4_K_M']);
+  await pickFileOption(page, 'Quantization', 'All quants');
+
   // Filter by local status: failed -> only the safetensors bundle.
-  await page
-    .getByRole('combobox', { name: 'Local status' })
-    .selectOption({ label: 'Failed' });
+  await pickFileOption(page, 'Local status', 'Failed');
   await expect(rows(page)).toHaveCount(1);
   await expectRowNames(page, ['Model weights']);
   await expect(page.getByText('1 of 5 rows')).toBeVisible();
 
   // Filter by not-downloaded: the two not-downloaded groups.
-  await page
-    .getByRole('combobox', { name: 'Local status' })
-    .selectOption({ label: 'Not downloaded' });
+  await pickFileOption(page, 'Local status', 'Not downloaded');
   await expect(rows(page)).toHaveCount(2);
   await expectRowNames(page, ['tokenizer.model', 'model-7B-Q4_K_M']);
 
   // Search filters names and member files.
-  await page
-    .getByRole('combobox', { name: 'Local status' })
-    .selectOption({ label: 'All' });
+  await pickFileOption(page, 'Local status', 'All');
   await expect(rows(page)).toHaveCount(5);
   await page.getByLabel('Filter repository files').fill('config');
   await expect(rows(page)).toHaveCount(1);
@@ -336,9 +358,7 @@ test('sorts and filters the files table', async ({ page }) => {
   await expect(rows(page)).toHaveCount(5);
 
   // File-type filter.
-  await page.getByRole('combobox', { name: 'File type' }).selectOption({
-    label: 'Configuration',
-  });
+  await pickFileOption(page, 'File type', 'Configuration');
   await expect(rows(page)).toHaveCount(1);
   await expectRowNames(page, ['config.json']);
   await expect(
@@ -346,6 +366,68 @@ test('sorts and filters the files table', async ({ page }) => {
   ).toBeEnabled();
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(rows(page)).toHaveCount(5);
+});
+
+test('long repository quant picker supports search without changing the filter on cancel', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const names = Array.from(
+    { length: 15 },
+    (_, index) => `Fixture-Q${index + 1}.gguf`,
+  );
+  await page.route('**/api/downloads/manifest', (route) =>
+    route.fulfill({
+      json: {
+        repo: REPO,
+        revision: 'main',
+        files: names.map((name) => ({
+          name,
+          size: 2048,
+          status: 'not_downloaded',
+        })),
+        groups: names.map((name) => ({
+          id: name,
+          name,
+          kind: 'standalone',
+          required: [name],
+          complete: true,
+          local_status: { [name]: 'not_downloaded' },
+          downloaded_count: 0,
+          failed_count: 0,
+          downloading_count: 0,
+        })),
+      },
+    }),
+  );
+  await page.goto(`/#/models/repo/${REPO}?revision=main`);
+  await expect(rows(page)).toHaveCount(15);
+  const trigger = page.getByRole('button', {
+    name: 'Quantization',
+    exact: true,
+  });
+  await trigger.click();
+  const picker = page.getByRole('dialog', { name: 'Quantization' });
+  await expect(picker).toHaveAttribute('data-swipe-direction', 'down');
+  const search = picker.getByRole('searchbox', {
+    name: 'Search quantization choices',
+  });
+  await search.fill('no result');
+  await expect(picker.getByRole('status')).toHaveText('No matching choices.');
+  await picker.getByRole('button', { name: 'Cancel' }).click();
+  await expect(picker).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toContainText('All quants');
+  await expect(rows(page)).toHaveCount(15);
+
+  await trigger.click();
+  await expect(search).toHaveValue('');
+  await search.fill('Q15');
+  await picker.getByRole('button', { name: 'Q15', exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(rows(page)).toHaveCount(1);
+  await expectRowNames(page, ['Fixture-Q15.gguf']);
+  await expect(page.locator('select:visible')).toHaveCount(0);
 });
 
 test('guards revision changes when a selection is in flight', async ({
@@ -625,9 +707,7 @@ test('confirmed identical model files share a local check without hiding either 
   await expect(other.getByText(/^(Available locally|Downloaded)$/)).toHaveCount(
     0,
   );
-  await page
-    .getByRole('combobox', { name: 'Local status' })
-    .selectOption({ label: 'Downloaded' });
+  await pickFileOption(page, 'Local status', 'Downloaded');
   await expect(root).toBeVisible();
   await expect(direct).toBeVisible();
   await expect(other).toHaveCount(0);

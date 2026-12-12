@@ -2,6 +2,10 @@ import type { ComponentProps, ReactNode } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  OptionPicker,
+  type OptionPickerProps,
+} from '@/components/option-picker';
 import { Input } from '@/components/ui/input';
 import {
   NativeSelect,
@@ -54,16 +58,18 @@ export function InventoryFilters({
 }
 
 export function InventoryFilter({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: readonly (readonly [string, string])[];
-  onChange: (value: string) => void;
-}) {
+  customPicker,
+  ...props
+}: OptionPickerProps & { customPicker?: boolean }) {
+  const { label, value, options, onChange } = props;
+  if (customPicker)
+    return (
+      <div className="grid min-w-0 gap-1 text-xs">
+        <span aria-hidden="true">{label}</span>
+        <OptionPicker {...props} />
+      </div>
+    );
+
   return (
     <label className="grid gap-1 text-xs">
       {label}
@@ -116,8 +122,10 @@ export function FileEntriesTable<K extends string>({
   selection,
   children,
   containerProps,
+  customPicker,
 }: {
   label: string;
+  customPicker?: boolean;
   containerProps?: ComponentProps<typeof FileInventoryTable>['containerProps'];
   columns: ReadonlyArray<Column<K>>;
   sort: { key: K; desc: boolean };
@@ -130,6 +138,21 @@ export function FileEntriesTable<K extends string>({
   };
   children: ReactNode;
 }) {
+  const sortValue = sort.key + (sort.desc ? ':desc' : ':asc');
+  const sortOptions = columns.flatMap(([key, title]) =>
+    [false, true].map(
+      (desc) =>
+        [
+          key + (desc ? ':desc' : ':asc'),
+          `${title} ${desc ? '↓' : '↑'}`,
+        ] as const,
+    ),
+  );
+  const changeSort = (value: string) => {
+    const [key, direction] = value.split(':');
+    const column = columns.find(([id]) => id === key);
+    if (column) onSort(column[0], direction === 'desc');
+  };
   return (
     <FileInventoryTable label={label} containerProps={containerProps}>
       <TableHeader role="rowgroup">
@@ -188,26 +211,26 @@ export function FileEntriesTable<K extends string>({
             Select all
           </TableHead>
           <TableHead role="columnheader" data-table-stack="compact-sort">
-            <NativeSelect
-              aria-label="Sort files"
-              value={sort.key + (sort.desc ? ':desc' : ':asc')}
-              onChange={(event) => {
-                const [key, direction] = event.target.value.split(':');
-                const column = columns.find(([id]) => id === key);
-                if (column) onSort(column[0], direction === 'desc');
-              }}
-            >
-              {columns.flatMap(([key, title]) =>
-                [false, true].map((desc) => {
-                  const value = key + (desc ? ':desc' : ':asc');
-                  return (
-                    <NativeSelectOption key={value} value={value}>
-                      {title} {desc ? '↓' : '↑'}
-                    </NativeSelectOption>
-                  );
-                }),
-              )}
-            </NativeSelect>
+            {customPicker ? (
+              <OptionPicker
+                label="Sort files"
+                value={sortValue}
+                options={sortOptions}
+                onChange={changeSort}
+              />
+            ) : (
+              <NativeSelect
+                aria-label="Sort files"
+                value={sortValue}
+                onChange={(event) => changeSort(event.target.value)}
+              >
+                {sortOptions.map(([value, text]) => (
+                  <NativeSelectOption key={value} value={value}>
+                    {text}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            )}
           </TableHead>
           <TableHead
             role="columnheader"

@@ -759,6 +759,7 @@ export function RepositoryPage({
                 }}
               >
                 <InventoryFilter
+                  customPicker
                   label="File type"
                   value={filters.type}
                   options={typeOptions().map((o) => [
@@ -773,6 +774,7 @@ export function RepositoryPage({
                   }
                 />
                 <InventoryFilter
+                  customPicker
                   label="Quantization"
                   value={filters.quantization}
                   options={quantOptions(rows).map((o) => [
@@ -782,6 +784,7 @@ export function RepositoryPage({
                   onChange={(v) => setFilters({ ...filters, quantization: v })}
                 />
                 <InventoryFilter
+                  customPicker
                   label="Local status"
                   value={filters.status}
                   options={statusFilterOptions().map((o) => [
@@ -848,6 +851,7 @@ export function RepositoryPage({
                 </InventorySelectionBar>
               )}
               <FileEntriesTable
+                customPicker
                 label="Repository files"
                 containerProps={{
                   className: 'repo-file-tree',
