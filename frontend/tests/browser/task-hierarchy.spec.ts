@@ -178,7 +178,7 @@ test('engine install and selection stay in the model deployment flow', async ({
   await dialog.getByLabel('Deployment name').fill('Separate engine deployment');
   await expect(dialog.getByLabel('Engine', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Install another engine' }).click();
-  await expect(page).toHaveURL(/#\/settings\/engines$/);
+  await expect(page).toHaveURL(/#\/engines$/);
   // Emulate a compatible engine appearing, without installing anything.
   fixture.registry.runtimes.push(alternate);
   await page.getByRole('button', { name: 'Return to deployment' }).click();
@@ -239,7 +239,7 @@ test('model engine-installation detour returns directly to the preserved model d
   await dialog
     .getByRole('button', { name: 'Install engine', exact: true })
     .click();
-  await expect(page).toHaveURL(/#\/settings\/engines$/);
+  await expect(page).toHaveURL(/#\/engines$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   // Simulate completed installation; no installer or external service is used.
   fixture.registry.runtimes = [engine];

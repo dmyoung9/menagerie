@@ -52,6 +52,7 @@ async def test_stop_reaps_only_target_worker(tmp_path, monkeypatch, filename, me
                 {"name": "engine.gguf", "size": 4000, "sha256": None},
                 {"name": "model.safetensors", "size": 4000, "sha256": None},
             ],
+            "bundle_map": {"Model snapshot": ["model.safetensors"]},
         }
 
     pids = {}

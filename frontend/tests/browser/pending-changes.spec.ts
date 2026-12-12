@@ -199,3 +199,63 @@ test('unclassified downloaded companions are selectable without losing the edito
     )
     .toBe('/synthetic/unclassified.bin');
 });
+
+test('configuration failure keeps the mobile status and recovery actions separate', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route('**/api/deployments/ready/pending', (route) =>
+    route.fulfill({
+      json: {
+        pending: true,
+        affected: ['Alpha'],
+        loaded: true,
+        inflight: 0,
+        op: { state: 'failed', error: 'Port 8121 is already occupied' },
+      },
+    }),
+  );
+  await page.route('**/api/deployments/ready/review-apply', (route) =>
+    route.fulfill({
+      json: {
+        plan_token: 'reviewed',
+        scope_fingerprint: 'reviewed-scope',
+        affected: ['Alpha'],
+        stop_names: [],
+        errors: [],
+        loaded: true,
+        inflight: 0,
+      },
+    }),
+  );
+  await page.goto('/#/deployments/ready/configuration');
+  const status = page.getByRole('group', { name: 'Configuration application' });
+  const retry = status.getByRole('button', {
+    name: 'Apply and Reload',
+    exact: true,
+  });
+  const technical = status.getByText('Port 8121 is already occupied', {
+    exact: true,
+  });
+  await expect(status.getByRole('alert')).toContainText('They’re still saved');
+  await expect(technical).toBeHidden();
+  await expect(
+    page.getByRole('button', { name: 'Discard', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    status.getByRole('button', {
+      name: 'Discard proposed configuration',
+      exact: true,
+    }),
+  ).toBeVisible();
+  const description = (await status.getByRole('alert').boundingBox())!;
+  expect((await retry.boundingBox())!.y).toBeGreaterThan(
+    description.y + description.height,
+  );
+  await status.getByText('Technical details', { exact: true }).click();
+  await expect(technical).toBeVisible();
+  await retry.click();
+  await expect(page.getByRole('alertdialog')).toContainText(
+    'Restart the pool containing Alpha',
+  );
+});

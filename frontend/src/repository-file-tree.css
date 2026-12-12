@@ -1,0 +1,155 @@
+/* Rails and disclosure icons share the first line's center, not the row midpoint. */
+.repo-file-tree {
+  --repo-tree-indent: clamp(0.875rem, 3vw, 1.125rem);
+}
+
+td:has(> .repo-tree-name) {
+  --repo-tree-start: 0.5rem;
+  --repo-tree-axis: 1.375rem;
+  vertical-align: top;
+}
+
+.repo-tree-label {
+  display: flex;
+  min-height: 1.75rem;
+  align-items: start;
+  gap: 0.375rem;
+  padding-block: 0.25rem;
+  line-height: 1.25rem;
+}
+
+.repo-tree-decoration {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.375rem;
+}
+
+.repo-tree-label svg {
+  /* CSS centers both the 14px chevrons and 16px folder icons on the text. */
+  height: 1.25rem;
+}
+
+@container stacked-table (width >= 38rem) {
+  .repo-file-tree tbody [data-table-stack='meta-end'] {
+    padding-block-start: 0.75rem;
+    vertical-align: top;
+    line-height: 1.25rem;
+  }
+
+  .repo-file-tree tbody [data-table-stack='action'] {
+    padding-inline: 0.5rem;
+    vertical-align: top;
+  }
+
+  .repo-file-tree tbody [data-table-stack='action'] > div {
+    justify-content: end;
+  }
+}
+
+@container stacked-table (width < 38rem) {
+  [data-tree-root] .repo-tree-decoration {
+    display: none;
+  }
+
+  td:has(> .repo-tree-name) {
+    --repo-tree-start: var(--table-stack-leading);
+  }
+
+  td[data-table-stack='primary']:has(> .repo-tree-name) {
+    --repo-tree-axis: calc(var(--table-stack-row-padding) + 0.875rem);
+  }
+
+  td[data-table-stack='group']:has(> .repo-tree-name) {
+    --repo-tree-axis: 1.5rem;
+  }
+
+  [data-table-stack='primary']:has(> .repo-tree-name) {
+    align-self: start;
+  }
+
+  tr:has(> td > .repo-tree-name) > [data-table-stack='select'] {
+    min-height: 1.75rem;
+  }
+
+  .repo-file-tree
+    tbody
+    tr:has(> td[data-table-stack='primary'] > .repo-tree-name) {
+    /* Keep the furthest visible rail plus a small gap out of all metadata. */
+    --repo-meta-gutter: max(
+      0px,
+      calc((var(--repo-visible-depth) - 1) * var(--repo-tree-indent) + 0.875rem)
+    );
+    grid-template-columns:
+      var(--table-stack-leading)
+      var(--repo-meta-gutter)
+      minmax(0, 1.45fr)
+      minmax(0, 1fr)
+      minmax(3.75rem, 0.95fr)
+      calc(var(--table-stack-trailing) + 0.5rem);
+  }
+
+  .repo-file-tree tbody [data-table-stack='primary'] {
+    grid-area: 1 / 2 / 2 / 5;
+  }
+
+  .repo-file-tree tbody [data-table-stack='meta-start'] {
+    grid-column: 3;
+  }
+
+  /* Files without a quant can use the whole metadata line for their type. */
+  .repo-file-tree
+    tbody
+    tr:has(> [data-table-stack='meta-middle'][data-stack-empty])
+    > [data-table-stack='meta-start'] {
+    grid-column: 3 / 6;
+  }
+
+  .repo-file-tree tbody [data-table-stack='meta-middle'] {
+    grid-column: 4 / 6;
+  }
+
+  /* Size shares the filename's first line, not the metadata row. */
+  .repo-file-tree tbody [data-table-stack='meta-end'] {
+    grid-area: 1 / 5;
+    align-self: start;
+    margin-block-start: 0.25rem;
+    padding-inline-end: 0;
+    text-align: end;
+    line-height: 1.25rem;
+    white-space: nowrap;
+  }
+
+  .repo-file-tree
+    tbody
+    :is([data-table-stack='meta-start'], [data-table-stack='meta-middle']) {
+    align-self: center;
+  }
+
+  .repo-file-tree tbody [data-table-stack='meta-start'] [data-slot='badge'] {
+    height: auto;
+    min-height: 1.25rem;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .repo-file-tree
+    tbody
+    tr:has(> [data-table-stack='meta-middle'][data-stack-empty])
+    > [data-table-stack='meta-start']
+    [data-slot='badge'] {
+    white-space: nowrap;
+  }
+
+  .repo-file-tree tbody [data-table-stack='status'],
+  .repo-file-tree tbody [data-table-stack='action'] {
+    grid-column: 6;
+  }
+
+  /* Keep the control at the first line when the filename grows downward. */
+  .repo-file-tree tbody [data-table-stack='action'] {
+    align-self: start;
+    justify-self: end;
+    margin-inline-end: 0.125rem;
+  }
+}

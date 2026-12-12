@@ -1,5 +1,11 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, navigate, openIdentity } from './fixtures';
+import {
+  test,
+  expect,
+  navigate,
+  openIdentity,
+  chooseDiscoverVariant,
+} from './fixtures';
 import * as contracts from '../../src/contracts';
 import { recordValue } from '../../src/decode';
 
@@ -9,7 +15,7 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
 }) => {
   await page.goto('/#/overview');
   await expect(
-    page.getByText('Unload Example idle', { exact: true }),
+    page.getByRole('heading', { name: 'Unload Example idle', exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('heading', { name: '2 models available to clients' }),
@@ -330,7 +336,7 @@ for (const width of [1440, 390])
     await page.goto('/#/models/discover');
     await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
     await page.getByRole('button', { name: 'Search catalog' }).click();
-    await page.getByRole('button', { name: 'Choose variant' }).click();
+    await chooseDiscoverVariant(page);
     const dialog = page.getByRole('dialog');
     const download = dialog.getByRole('button', {
       name: 'Download',
@@ -585,7 +591,7 @@ for (const width of [1440, 390])
       'Overview',
       'Models',
       'Deployments',
-      'Activity',
+      'Events',
       'Settings',
     ]) {
       await navigate(page, name);

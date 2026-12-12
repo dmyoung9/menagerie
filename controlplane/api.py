@@ -35,12 +35,14 @@ from starlette.requests import ClientDisconnect
 from . import (
     adapters,
     deployment_sets,
+    event_origins,
     host,
     lifecycle,
     model_library,
     model_removal,
     model_setup,
     model_storage,
+    model_updates,
     native_picker,
     pool_edit,
     runtime_protocol,
@@ -271,6 +273,7 @@ def create_app(
                 )
         metadata = getattr(app.state, "instance_metadata", None)
         instance_file = store.root / "instance.json"
+        orderly_exit = False
         try:
             await jobs.recover_downloaded_models()
             try:
@@ -282,16 +285,31 @@ def create_app(
                 temporary.write_text(json.dumps(metadata), encoding="utf-8")
                 temporary.replace(instance_file)
             updates.start()
+            # Boot-check candidates are real server runs; record them only once
+            # their lifespan is ready, not when a process is merely launched.
+            store.daemon_ready()
             yield
+            orderly_exit = True
         finally:
-            await update_installer.close()
-            await updates.close()
-            for task in runtime_schema_tasks.values():
-                task.cancel()
-            await asyncio.gather(*runtime_schema_tasks.values(), return_exceptions=True)
-            await manager.close()
-            if metadata:
-                instance_file.unlink(missing_ok=True)
+            auxiliary_closed = False
+            try:
+                await update_installer.close()
+                await updates.close()
+                for task in runtime_schema_tasks.values():
+                    task.cancel()
+                await asyncio.gather(
+                    *runtime_schema_tasks.values(), return_exceptions=True
+                )
+                auxiliary_closed = True
+            finally:
+                await manager.close(
+                    record_stop=orderly_exit and auxiliary_closed,
+                    before_release=(
+                        (lambda: instance_file.unlink(missing_ok=True))
+                        if metadata
+                        else None
+                    ),
+                )
 
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
@@ -384,6 +402,29 @@ def create_app(
             rows.append(row)
         return rows
 
+    def record_deployment_created(saved, resource, c):
+        store.event(
+            "deployment_created",
+            {"name": saved["name"], "resource": resource},
+            saved["id"],
+            c,
+        )
+
+    def record_member_edit(previous, saved, c):
+        # The API can persist an unchanged body or a new volatile revision.
+        # Only a real change to the committed configuration belongs here.
+        if any(
+            previous.get(key) != saved.get(key)
+            for key in Deployment.model_fields
+            if key not in {"id", "pool", "pool_id"}
+        ):
+            store.event(
+                "deployment_configuration",
+                {"name": saved["name"], "resource": "deployment"},
+                saved["id"],
+                c,
+            )
+
     def save_set(data, expected=None, c=None):
         if data.get("id") and model_setup.desired(store, data["id"]):
             raise Conflict(
@@ -449,12 +490,19 @@ def create_app(
             # sibling must not churn every member's revision.
             if mirrored != d:
                 store.put("deployment", mirrored, c=c)
-        store.event(
-            "deployment_configuration",
-            {"name": saved["name"], "members": saved["member_ids"]},
-            ident,
-            c,
-        )
+        if previous is None:
+            record_deployment_created(saved, "pool", c)
+        else:
+            store.event(
+                "deployment_configuration",
+                {
+                    "name": saved["name"],
+                    "resource": "pool",
+                    "members": saved["member_ids"],
+                },
+                ident,
+                c,
+            )
         return saved
 
     @app.exception_handler(KeyError)
@@ -719,6 +767,8 @@ def create_app(
 
         The dashboard reads models from the registry, while API clients use
         /api/models; both must carry the templates the pickers select from."""
+        from .companions import file_type
+
         acquired = store.list("downloaded_file")
         weight_names = {}
         for file in acquired:
@@ -739,6 +789,9 @@ def create_app(
         return [
             row
             | {
+                "quantization_label": file_type(row.get("metadata") or {})
+                if row.get("format") == "gguf"
+                else None,
                 "weight_files": sorted(
                     weight_names.get(
                         (row["id"], row.get("repo"), row.get("source_revision")), ()
@@ -1009,9 +1062,24 @@ def create_app(
 
         body = await request.json()
         recipe = store.get("engine_recipe", body["recipe_id"])
+        # The receipt identifies the exact build, even after navigation or a
+        # lost response. A retry must not start a second active install.
+        active = next(
+            (
+                row
+                for row in store.list("job")
+                if row.get("engine_recipe_id") == recipe["id"]
+                and row["state"] in {"QUEUED", "RUNNING", "STOPPING"}
+            ),
+            None,
+        )
+        if active:
+            return active
         return jobs.submit(
             f"Install {recipe.get('source_name') or recipe['engine']} {recipe['version']}",
             lambda ident: install(jobs, ident, recipe["id"]),
+            operation="engine-install",
+            engine_recipe_id=recipe["id"],
         )
 
     @app.get("/api/models/{ident}/engine-recommendation")
@@ -1411,6 +1479,7 @@ def create_app(
                     {
                         "name": unit["name"],
                         "members": [m["name"] for m in members],
+                        "member_ids": [m["id"] for m in members],
                     },
                     ident,
                     c,
@@ -1622,7 +1691,9 @@ def create_app(
                         gpu=pool.get("gpu"),
                         port=None,
                     )
-                saved = save_member(data, expected, c, owner_id=pool_id)
+                saved = save_member(
+                    data, expected, c, owner_id=pool_id, record_edit=True
+                )
                 if creating and pool_id:
                     pool = store.get("deployment_set", pool_id, c)
                     save_set(
@@ -1648,6 +1719,7 @@ def create_app(
         prepare=False,
         pool_settings=None,
         cleared=(),
+        record_edit=False,
     ):
         data.setdefault("gpu", None)
         all_d = store.list("deployment", c)
@@ -1776,7 +1848,12 @@ def create_app(
             data.setdefault("id", uid())
             data["revision"] = previous["revision"] if previous else 0
             return data
-        return store.put("deployment", data, expected, c=c)
+        saved = store.put("deployment", data, expected, c=c)
+        if previous is None:
+            record_deployment_created(saved, "deployment", c)
+        elif record_edit:
+            record_member_edit(previous, saved, c)
+        return saved
 
     @app.post("/api/model-setups")
     async def model_setup_save(body: Deployment, expected: int | None = None):
@@ -1940,6 +2017,12 @@ def create_app(
                     aops.save_op(store, op, c=c)
                 else:
                     saved = store.put("deployment", prepared, expected=expected, c=c)
+                    # A completed shared import already records its own origin
+                    # against this member; don't create a duplicate timeline row.
+                    if previous is None and not imported_id:
+                        record_deployment_created(saved, "deployment", c)
+                    elif previous is not None:
+                        record_member_edit(previous, saved, c)
                     if pool:
                         if saved["id"] not in pool["member_ids"]:
                             pool["member_ids"].append(saved["id"])
@@ -2421,6 +2504,16 @@ def create_app(
     async def events(after: int = 0):
         return await asyncio.to_thread(store.events, after)
 
+    @app.get("/api/events/origins")
+    async def event_origin_lookup(
+        seq: list[int] = Query(default=[], max_length=event_origins.MAX_ORIGIN_LOOKUPS),
+    ):
+        if any(not 0 < value <= event_origins.MAX_EVENT_SEQ for value in seq):
+            raise HTTPException(
+                422, "Event sequences must be positive integers in range"
+            )
+        return {"origins": await asyncio.to_thread(event_origins.lookup, store, seq)}
+
     @app.get("/api/events/stream")
     async def stream_events(request: Request, after: int = 0):
         try:
@@ -2528,6 +2621,7 @@ def create_app(
             # A restored model is still a pool member: it is grouped with a set
             # rather than left as a standalone deployment.
             member = store.put("deployment", restored, c=c)
+            record_deployment_created(member, "deployment", c)
             value = DeploymentSet(
                 name=saved["name"] + " pool",
                 engine_pool=True,
@@ -2605,7 +2699,9 @@ def create_app(
                         reservation_active=0,
                     )
                     d["port"] = None
-                    deployments.append(store.put("deployment", d, c=c)["id"])
+                    member = store.put("deployment", d, c=c)
+                    record_deployment_created(member, "deployment", c)
+                    deployments.append(member["id"])
                 policy = saved.get(
                     "deployment_policy",
                     {
@@ -2674,7 +2770,9 @@ def create_app(
         }
 
     @app.get("/api/history/requests")
-    async def requests(deployment_id: str | None = None):
+    async def requests(
+        deployment_id: str | None = None, limit: int = Query(300, ge=1, le=300)
+    ):
         ids = manager.unit(deployment_id)["member_ids"] if deployment_id else []
         with store.connect() as c:
             return [
@@ -2686,8 +2784,8 @@ def create_app(
                         if ids
                         else ""
                     )
-                    + "ORDER BY ts DESC LIMIT 300",
-                    ids,
+                    + "ORDER BY ts DESC LIMIT ?",
+                    [*ids, limit],
                 )
             ]
 
@@ -2997,6 +3095,24 @@ def create_app(
             q, sort=sort, file_format=format, offset=offset, limit=limit
         )
 
+    @app.get("/api/models/{ident}/upstream-update")
+    async def check_model_update(
+        ident: str, response: Response, compare_main: bool = False
+    ):
+        response.headers["Cache-Control"] = "no-store"
+
+        def compare():
+            artifact = store.get("artifact", ident)
+            acquired = store.list("downloaded_file")
+            return model_updates.check(
+                artifact,
+                acquired,
+                compare_main=compare_main,
+                deployments=store.list("deployment"),
+            )
+
+        return await asyncio.to_thread(compare)
+
     @app.post("/api/models/{ident}/inspect")
     async def inspect_model(ident: str):
         artifact = store.get("artifact", ident)
@@ -3025,6 +3141,26 @@ def create_app(
     @app.get("/api/catalog/hf/files")
     async def hf_files(repo: str, revision: str = "main"):
         return await jobs.hf_files(repo, revision)
+
+    @app.get("/api/catalog/observed-fit")
+    async def catalog_observed_fit(
+        repo: str,
+        revision: str = Query(pattern=r"^[0-9a-f]{40}$"),
+        sha256: str = Query(pattern=r"^[0-9a-f]{64}$"),
+        context: int = Query(ge=1024, le=1048576),
+    ):
+        from .resource_history import discover_fit_evidence
+
+        return await asyncio.to_thread(
+            discover_fit_evidence,
+            store,
+            manager.settings(),
+            manager.host,
+            repo,
+            revision,
+            sha256,
+            context,
+        )
 
     @app.get("/api/catalog/hf/revisions")
     async def hf_revisions(repo: str):
@@ -3056,7 +3192,11 @@ def create_app(
                 selection["source_revision"],
                 filename,
                 selection.get("projector"),
-                **({"draft": selection["draft"]} if selection.get("draft") else {}),
+                **{
+                    key: selection[key]
+                    for key in ("draft", "upstream_ref")
+                    if selection.get(key)
+                },
             ),
             operation="download",
             repo=repo,
@@ -3068,6 +3208,8 @@ def create_app(
     @app.post("/api/downloads")
     async def download(body: ModelDownload):
         selection = {"source_revision": body.revision}
+        if ref := model_updates.branch(body.upstream_ref):
+            selection["upstream_ref"] = ref
         if body.projector:
             selection["projector"] = body.projector
         if body.draft:
@@ -3134,6 +3276,7 @@ def create_app(
                 400,
                 "revision must be the resolved 40-character sha from /api/downloads/manifest",
             )
+        upstream_ref = model_updates.branch(body.get("upstream_ref"))
         return await jobs.submit_download(
             "Download files from " + body["repo"],
             lambda job: jobs.download_files(
@@ -3143,6 +3286,7 @@ def create_app(
                 selected,
                 bundle_map=body.get("bundle_map"),
                 verify_local=body.get("verify_local") is True,
+                **({"upstream_ref": upstream_ref} if upstream_ref else {}),
             ),
             operation="download_files",
             repo=body["repo"],
@@ -3160,7 +3304,9 @@ def create_app(
         if not body.get("trust"):
             raise ValueError("Explicit source trust required")
         return jobs.submit(
-            "Build runtime", lambda job: jobs.install(job, body, body["token"])
+            "Build runtime",
+            lambda job: jobs.install(job, body, body["token"]),
+            operation="engine-install",
         )
 
     @app.post("/api/runtimes/pull")
@@ -3182,7 +3328,7 @@ def create_app(
             body["capabilities"] = await adapters.probe(body)
             return store.put("runtime", body)
 
-        return jobs.submit("Pull runtime image", action)
+        return jobs.submit("Pull runtime image", action, operation="engine-pull")
 
     def catalog_rows():
         rows = []

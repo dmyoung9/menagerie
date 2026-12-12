@@ -17,6 +17,29 @@ export function repoPath(
   if (parts.length) path += '?' + parts.join('&');
   return path;
 }
+/** Canonical Events URL. Older Activity paths are accepted by the app router. */
+export function eventsPath({
+  type,
+  outcome,
+  request,
+  event,
+  origin,
+}: {
+  type?: string;
+  outcome?: string;
+  request?: string;
+  event?: number;
+  origin?: number;
+} = {}) {
+  const query = new URLSearchParams();
+  if (type) query.set('type', type);
+  if (outcome) query.set('outcome', outcome);
+  if (request) query.set('request', request);
+  if (event != null) query.set('event', String(event));
+  if (origin != null) query.set('origin', String(origin));
+  return 'events' + (query.size ? '?' + query : '');
+}
+
 const navigationGuards: (() => Promise<boolean>)[] = [];
 export function setNavigationGuard(guard: () => Promise<boolean>) {
   navigationGuards.push(guard);

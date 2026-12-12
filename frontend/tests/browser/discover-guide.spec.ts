@@ -126,7 +126,10 @@ test('offers manual review on missing GPU telemetry or supplier failure', async 
 
 test('distinguishes over-budget weights from incomplete manifests', async ({
   page,
+  fixture,
 }) => {
+  // Even an offload-capable runtime cannot fit 15 GiB here.
+  fixture.host.ram_available_mib = 4096;
   await page.route('**/api/catalog/hf/files?*', (route) => {
     const repo = new URL(route.request().url()).searchParams.get('repo');
     return route.fulfill({
@@ -148,6 +151,41 @@ test('distinguishes over-budget weights from incomplete manifests', async ({
   await guide.getByRole('button', { name: 'Write and summarize' }).click();
   await expect(guide.getByText('Files exceed GPU budget')).toBeVisible();
   await expect(guide.getByText('Not enough file information')).toBeVisible();
+  await expect(guide.getByText('Files within GPU budget')).toHaveCount(0);
+});
+
+test('keeps incomplete manifests distinct when a known weight could offload', async ({
+  page,
+}) => {
+  await page.route('**/api/catalog/hf/files?*', (route) => {
+    const repo = new URL(route.request().url()).searchParams.get('repo');
+    return route.fulfill({
+      json: {
+        revision,
+        files: [
+          repo?.startsWith('bartowski')
+            ? { name: 'example-F16.gguf', size: 15 * gib }
+            : { name: 'example-Q4_K_M-00001-of-00002.gguf', size: gib },
+          ...(repo?.startsWith('bartowski')
+            ? []
+            : [{ name: 'example-F16.gguf', size: 15 * gib }]),
+        ],
+      },
+    });
+  });
+  // Enter through Engines so the offload-capable engine is already in the registry.
+  await page.goto('/#/engines');
+  await expect(page.getByText('Example engine', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Models', exact: true }).click();
+  await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await guide.getByRole('button', { name: 'Write and summarize' }).click();
+  await expect(
+    guide.getByRole('listitem').filter({ hasText: 'Qwen2.5 3B' }),
+  ).toContainText('Files may fit with CPU offload');
+  await expect(
+    guide.getByRole('listitem').filter({ hasText: 'Qwen2.5 0.5B' }),
+  ).toContainText('Not enough file information');
   await expect(guide.getByText('Files within GPU budget')).toHaveCount(0);
 });
 
@@ -194,4 +232,52 @@ test('an older task cannot reappear after the user switches tasks', async ({
     guide.getByText('Qwen2.5 Coder 3B', { exact: true }),
   ).toHaveCount(0);
   await expect(guide.getByText('Qwen2.5 3B', { exact: true })).toBeVisible();
+});
+
+test('intended context uses matching repeated runs and falls back to file sizing', async ({
+  page,
+}) => {
+  const sha256 = 'f'.repeat(64);
+  const contexts: Array<string | null> = [];
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision,
+        files: [{ name: 'example-Q4_K_M.gguf', size: 2 * gib, sha256 }],
+      },
+    }),
+  );
+  await page.route('**/api/catalog/observed-fit?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('sha256')).toBe(sha256);
+    expect(params.get('revision')).toBe(revision);
+    const context = params.get('context');
+    contexts.push(context);
+    return route.fulfill({
+      json:
+        context === '8192' && params.get('repo')?.startsWith('bartowski/')
+          ? {
+              context_tokens: 8192,
+              sample_count: 2,
+              gpu_mib: 3584,
+              deployment: 'Existing chat',
+              engine: 'llama.cpp',
+            }
+          : null,
+    });
+  });
+  await page.goto('/#/models/discover');
+  const guide = page.getByRole('region', { name: 'What can I run?' });
+  await guide.getByRole('button', { name: 'Write and summarize' }).click();
+  await expect(guide.getByText('Observed GPU use within budget')).toBeVisible();
+  await expect(
+    guide.getByText(/GPU buffers across 2 runs.*Existing chat/),
+  ).toBeVisible();
+  await expect(guide.getByText('Files within GPU budget')).toHaveCount(1);
+  await guide.getByLabel('Intended context').selectOption('32768');
+  await expect(guide.getByText('Observed GPU use within budget')).toHaveCount(
+    0,
+  );
+  await expect(guide.getByText('Files within GPU budget')).toHaveCount(2);
+  expect(contexts).toEqual(['8192', '8192', '32768', '32768']);
 });

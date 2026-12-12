@@ -1,7 +1,13 @@
+import { CodeBlock } from '@/components/ui/code-block';
 import { AppUpdates } from './AppUpdates';
 import { AppUpdateInstall } from './AppUpdateInstall';
 import type { RepositoryWeightFitOptions } from './variant-fit';
 import { InstalledFileInventory } from '@/components/installed-file-inventory';
+import {
+  InstalledModelUpdateResults,
+  InstalledModelUpdateReview,
+} from './InstalledModelUpdates';
+import { useInstalledModelUpdates } from '@/hooks/use-installed-model-updates';
 import { ModelRemoval } from './ModelRemoval';
 import { ModelStorageActions } from './ModelStorageActions';
 import { StoragePage } from './StoragePage';
@@ -25,16 +31,14 @@ import {
 } from '@/components/ui/native-select';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { ArrowLeft, BookOpen, RefreshCw } from 'lucide-react';
 import {
   active,
   api,
   CopyButton,
   Empty,
   Field,
-  Menu,
   isRecord,
   message,
   mode,
@@ -45,24 +49,33 @@ import {
   templateKindLabel,
   type Registry,
 } from './ui';
-import { DeploymentShareButton, ModelShareButton } from './Sharing';
+import { DeploymentShareButton } from './Sharing';
+import { InstalledDeployAction, InstalledResult } from './InstalledResult';
+import { ModelMetrics } from './model-summary';
+import { modelLinks, portableLink } from './share-links';
 import { ModelDetailHeader } from '@/components/model-detail-header';
-import { ModelCard } from './ModelCard';
+import {
+  countInstalledDeployments,
+  installedModelGroupKey,
+  installedModelSummary,
+  savedDeploymentCounts,
+} from './installed-model-summary';
 import { ResourceHistory } from '@/components/resource-history';
-import { InstalledModelCard } from '@/components/installed-model-card';
+import {
+  InstalledCapabilityEvidence,
+  InstalledModelCard,
+} from '@/components/installed-model-card';
 import { InstalledVariants } from '@/components/installed-variants';
 import { CapabilityBadges } from '@/components/capability-badges';
-import { EventFeed } from '@/components/event-feed';
 import { ActivityTimeline } from '@/components/activity-timeline';
 import { DeploymentConfiguration } from '@/components/deployment-configuration';
 import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { DeploymentMemoryPlacement } from '@/components/deployment-memory-placement';
 import { DeploymentLiveCards } from '@/components/deployment-live-cards';
-import { RequestHistory } from '@/components/request-history';
+import { DeploymentEvents } from '@/components/deployment-events';
 import { HistorySettings } from '@/components/history-settings';
 import { PolicyEditor } from './Operations';
-import { EngineCatalog } from './EngineCatalog';
 import { byteSize, parameterSize, quantization } from './variants';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import type {
@@ -74,7 +87,6 @@ import type {
   Job,
   MetricSample,
   OperationEvent,
-  Runtime,
   TemplateAssetPublic,
   TemplateSelection,
   TemplateSource,
@@ -97,7 +109,7 @@ function InspectModel({ id }: { id: string }) {
           try {
             await api(`/api/models/${id}/inspect`, {});
             setNotice(
-              'Inspection queued. Results refresh automatically; see Activity for progress.',
+              'Inspection queued. Results refresh automatically; see Events for progress.',
             );
           } catch (e) {
             setNotice(message(e));
@@ -120,14 +132,20 @@ export function ActivityFeed({
   deployments,
   jobs,
   limit,
+  includeRequests,
+  refresh,
 }: {
   events: OperationEvent[];
-  deployments: Pick<Deployment, 'id' | 'name'>[];
+  deployments: Pick<Deployment, 'id' | 'name' | 'unit_id'>[];
   jobs?: Job[];
   limit?: number;
+  includeRequests?: boolean;
+  refresh?: () => void;
 }) {
   return (
-    <EventFeed
+    <ActivityTimeline
+      includeRequests={includeRequests}
+      refresh={refresh}
       events={events}
       deployments={deployments}
       jobs={jobs}
@@ -241,6 +259,9 @@ export function DeploymentDetail({
   actions,
   connect,
   events,
+  focusedRequest,
+  eventFilterType,
+  eventFilterOutcome,
   saved,
 }: {
   d: Deployment;
@@ -251,6 +272,9 @@ export function DeploymentDetail({
   actions: Actions;
   connect: (alias: string) => void;
   events: OperationEvent[];
+  focusedRequest?: string;
+  eventFilterType?: string;
+  eventFilterOutcome?: string;
   saved: () => void;
 }) {
   const profile = d.profile_snapshot;
@@ -410,7 +434,7 @@ export function DeploymentDetail({
         </Alert>
       )}
       <Tabs
-        items={['Overview', 'Configuration', 'Activity', 'Requests', 'Logs']}
+        items={['Overview', 'Configuration', 'Events', 'Logs']}
         value={tab}
         onChange={(t) =>
           go(
@@ -552,32 +576,34 @@ export function DeploymentDetail({
       {tab === 'Configuration' && (
         <DeploymentConfiguration deployment={d} data={data} saved={saved} />
       )}
-      {tab === 'Requests' && (
-        <RequestHistory deploymentId={d.id} deployments={data.deployments} />
-      )}
-      {tab === 'Activity' && (
-        <Card className="mb-5 min-w-0 gap-0 p-0">
-          <CardContent className="p-0">
-            <ActivityFeed
-              events={events.filter((e) => e.deployment_id === d.id)}
-              deployments={data.deployments || []}
-            />
-          </CardContent>
-        </Card>
+      {tab === 'Events' && (
+        <DeploymentEvents
+          scopeId={d.id}
+          members={[d]}
+          data={data}
+          events={events}
+          request={focusedRequest}
+          filterType={eventFilterType}
+          filterOutcome={eventFilterOutcome}
+          refresh={saved}
+        />
       )}
       {tab === 'Logs' && (
-        <Card className="mb-5 min-w-0 gap-0 p-5">
-          <CardContent className="p-0">
-            {error && (
-              <p className="error-text" role="alert">
-                {error}
-              </p>
-            )}
-            <pre className="logs" tabIndex={0}>
-              {logs || 'Loading logs…'}
-            </pre>
-          </CardContent>
-        </Card>
+        <div className="mb-5 min-w-0 space-y-3">
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          <CodeBlock
+            key={logRun ?? 'latest'}
+            followTail
+            title="Deployment logs"
+            text={logs}
+            copyLabel="Copy deployment logs"
+            placeholder="Loading logs…"
+          />
+        </div>
       )}
     </>
   );
@@ -609,6 +635,10 @@ export function ModelLibrary({
   const [format, setFormat] = useState(''),
     [capability, setCapability] = useState('');
   const selected = selectedId || '';
+  const modelUpdates = useInstalledModelUpdates();
+  const upstreamModels = (data.models || []).filter(
+    (model) => model.source === 'huggingface',
+  );
   const selectVariant = (id: string) => go('models/installed/' + id);
   const [modelSection, setModelSection] = useState('Overview');
   const { confirm, confirmation } = useConfirmation();
@@ -625,19 +655,21 @@ export function ModelLibrary({
     [templateError, setTemplateError] = useState(''),
     [templateNotice, setTemplateNotice] = useState(''),
     [refreshingTemplates, setRefreshingTemplates] = useState(false);
+  function quantLabel(m: Artifact) {
+    const quant = quantization(m.name);
+    return quant.quant !== 'Other / default'
+      ? quant.quant + (quant.suffix !== 'None' ? '_' + quant.suffix : '')
+      : m.quantization;
+  }
   function chips(m: Artifact): string[] {
     const hints = m.discovered_capabilities || {};
     const params = parameterSize(m.repo || m.name);
-    const quant = quantization(m.name);
-    const quantLabel =
-      quant.quant !== 'Other / default'
-        ? quant.quant + (quant.suffix !== 'None' ? '_' + quant.suffix : '')
-        : m.quantization;
+    const quant = quantLabel(m);
     return [
       m.source === 'huggingface' ? 'Hugging Face' : 'Local file',
       m.format.toUpperCase(),
       params !== 'Unspecified' && params,
-      quantLabel && `Quantization: ${quantLabel}`,
+      quant && `Quantization: ${quant}`,
       m.architecture,
       byteSize(m.size_bytes ?? null),
       (typeof hints.reasoning === 'object'
@@ -657,11 +689,16 @@ export function ModelLibrary({
       (!format || m.format === format) &&
       (!capability || chips(m).includes(capability)),
   );
+  const visibleGroups = new Set(rows.map(installedModelGroupKey));
   const groups = new Map<string, Artifact[]>();
-  for (const row of rows) {
-    const key = row.repo ? `${row.source}:${row.repo}` : row.id;
-    groups.set(key, [...(groups.get(key) || []), row]);
+  for (const model of data.models || []) {
+    const key = installedModelGroupKey(model);
+    if (!visibleGroups.has(key)) continue;
+    const group = groups.get(key);
+    if (group) group.push(model);
+    else groups.set(key, [model]);
   }
+  const deploymentCounts = savedDeploymentCounts(data.deployments || []);
   const current = data.models?.find((m) => m.id === selected);
   const projector = current?.metadata?.projector;
   const deploymentsUsingModel = (data.deployments || []).filter(
@@ -669,12 +706,18 @@ export function ModelLibrary({
   );
   const referenced = deploymentsUsingModel.length > 0;
   const siblings = current
-    ? (data.models || []).filter((m) =>
-        current.repo
-          ? m.repo === current.repo && m.source === current.source
-          : m.id === current.id,
+    ? (data.models || []).filter(
+        (m) => installedModelGroupKey(m) === installedModelGroupKey(current),
       )
     : [];
+  const installedHeader = siblings.length
+    ? installedModelSummary(siblings)
+    : null;
+  const installedLink =
+    current?.repo && modelLinks(current.repo, current.source_revision);
+  const checkableVariants = siblings.filter(
+    (model) => model.source === 'huggingface' && !model.storage_missing?.length,
+  );
   useEffect(
     () => {
       if (!current) return;
@@ -792,6 +835,7 @@ export function ModelLibrary({
   return (
     <>
       {confirmation}
+      <InstalledModelUpdateReview updates={modelUpdates} />
       {!current && !selected && (
         <>
           <div className="toolbar">
@@ -825,76 +869,42 @@ export function ModelLibrary({
                 <NativeSelectOption key={c}>{c}</NativeSelectOption>
               ))}
             </NativeSelect>
+            {upstreamModels.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={modelUpdates.busy}
+                onClick={() => void modelUpdates.check(upstreamModels)}
+              >
+                {modelUpdates.busy
+                  ? 'Checking for updates…'
+                  : 'Check for updates'}
+              </Button>
+            )}
           </div>
+          <InstalledModelUpdateResults
+            models={upstreamModels}
+            updates={modelUpdates}
+            showName
+          />
           <div className="catalog-grid">
-            {[...groups].map(([key, models]) => {
-              const m = models[0];
-              const missing = models.filter(
-                (item) => item.storage_missing?.length,
-              ).length;
-              return (
-                <ModelCard
-                  key={key}
-                  name={m.repo || m.name}
-                  url={
-                    m.source === 'huggingface' && m.repo
-                      ? `https://huggingface.co/${m.repo}`
-                      : undefined
-                  }
-                  chips={
-                    models.length === 1
-                      ? chips(m)
-                      : [...new Set(models.flatMap(chips))]
-                  }
-                  footer={
-                    missing
-                      ? `${missing} of ${models.length} need a download`
-                      : `${models.length} installed variant${models.length === 1 ? '' : 's'}`
-                  }
-                >
-                  <div className="actions">
-                    <Button
-                      variant="outline"
-                      type="button"
-                      onClick={() =>
-                        models.length === 1 && !m.storage_missing?.length
-                          ? create(m.id)
-                          : go('models/installed/' + m.id)
-                      }
-                    >
-                      {models.length === 1
-                        ? m.storage_missing?.length
-                          ? 'Download required'
-                          : 'Deploy model'
-                        : 'Choose variant'}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      type="button"
-                      onClick={() => go('models/installed/' + m.id)}
-                    >
-                      Details
-                    </Button>
-                    {m.repo ? (
-                      <Button
-                        variant="ghost"
-                        type="button"
-                        onClick={() =>
-                          go(
-                            repoPath(m.repo || m.name, {
-                              revision: m.source_revision || undefined,
-                              returnTo: 'models/installed',
-                            }),
-                          )
-                        }
-                      >
-                        Browse repository files
-                      </Button>
-                    ) : null}
-                  </div>
-                </ModelCard>
-              );
-            })}
+            {[...groups].map(([key, models]) => (
+              <InstalledResult
+                key={key}
+                models={models}
+                host={host}
+                fitOptions={fitOptions}
+                deploymentCount={countInstalledDeployments(
+                  models,
+                  deploymentCounts,
+                )}
+                openDetails={(id) => {
+                  setModelSection('Overview');
+                  selectVariant(id);
+                }}
+                deploy={create}
+              />
+            ))}
           </div>
           {!rows.length && <Empty title="No matching models" />}
         </>
@@ -904,24 +914,46 @@ export function ModelLibrary({
           <a href="#/models/installed">Back to installed models</a>
         </Empty>
       )}
-      {current && (
+      {current && installedHeader && (
         <section aria-label="Installed model details" className="max-w-6xl">
           <ModelDetailHeader
-            title={current.repo?.split('/').at(-1) || current.name}
-            eyebrow="Installed model"
-            detail={current.repo && <span>{current.repo}</span>}
+            installed
+            title={installedHeader.name}
+            fullName={installedHeader.modelId}
+            publisher={installedHeader.publisherName}
+            avatar={installedHeader.avatar || undefined}
+            metadata={installedHeader.metadata}
+            status={
+              installedHeader.missing > 0 ? (
+                <Badge variant="secondary">
+                  {installedHeader.installed.length
+                    ? 'Some files missing'
+                    : 'Download required'}
+                </Badge>
+              ) : undefined
+            }
             returnTo="models/installed"
             backLabel="Installed models"
+            metrics={
+              <ModelMetrics
+                row={installedHeader.summary}
+                quantizationCount={installedHeader.quantizationCount}
+                deploymentCount={countInstalledDeployments(
+                  siblings,
+                  deploymentCounts,
+                )}
+              />
+            }
+            link={installedLink ? portableLink(installedLink.path) : undefined}
             actions={
               <>
-                <ModelShareButton
-                  repo={current.repo}
-                  revision={current.source_revision}
-                />
                 {current.repo && (
                   <Button
+                    className="model-header-utility"
                     variant="outline"
                     type="button"
+                    aria-label="Explore repository"
+                    title="Explore repository"
                     onClick={() =>
                       go(
                         repoPath(current.repo!, {
@@ -931,18 +963,52 @@ export function ModelLibrary({
                       )
                     }
                   >
-                    Explore repository
+                    <BookOpen aria-hidden="true" />
+                    <span>Explore repository</span>
                   </Button>
                 )}
-                {current.storage_missing?.length ? (
-                  <Badge variant="secondary">Download required</Badge>
-                ) : (
-                  <Button type="button" onClick={() => create(current.id)}>
-                    Deploy model
+                {checkableVariants.length > 0 && (
+                  <Button
+                    className="model-header-utility"
+                    type="button"
+                    variant="outline"
+                    aria-label={
+                      modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'
+                    }
+                    title={
+                      modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'
+                    }
+                    disabled={modelUpdates.busy}
+                    onClick={() => void modelUpdates.check(checkableVariants)}
+                  >
+                    <RefreshCw aria-hidden="true" />
+                    <span>
+                      {modelUpdates.busy
+                        ? 'Checking for updates…'
+                        : 'Check for updates'}
+                    </span>
                   </Button>
+                )}
+                {installedHeader.installed.length > 0 && (
+                  <InstalledDeployAction
+                    models={installedHeader.installed}
+                    host={host}
+                    fitOptions={fitOptions}
+                    deploy={create}
+                    className="installed-model-deploy"
+                  />
                 )}
               </>
             }
+          />
+          <InstalledModelUpdateResults
+            models={siblings}
+            updates={modelUpdates}
+            showName={siblings.length > 1}
           />
           {!!current.storage_missing?.length && (
             <div className="mb-4">
@@ -1023,6 +1089,9 @@ export function ModelLibrary({
                     </CardHeader>
                     <CardContent>
                       <CapabilityBadges
+                        hints={current.discovered_capabilities}
+                      />
+                      <InstalledCapabilityEvidence
                         hints={current.discovered_capabilities}
                       />
                       {current.discovered_capabilities?.decision_model && (
@@ -1306,89 +1375,65 @@ export function ModelLibrary({
   );
 }
 
-export function ActivityPage({
-  tab,
+export function EventsPage({
   jobs,
   events,
   deployments,
   refreshJobs,
+  filterType,
+  filterOutcome,
+  request,
+  event,
+  origin,
 }: {
-  tab: string;
   jobs: Job[];
   events: OperationEvent[];
   deployments: Deployment[];
   refreshJobs: () => void;
+  filterType?: string;
+  filterOutcome?: string;
+  request?: string;
+  event?: string;
+  origin?: string;
 }) {
   return (
-    <>
-      <Tabs
-        items={['Events', 'Requests']}
-        value={tab}
-        onChange={(t) => go('activity/' + t.toLowerCase())}
-      />
-      {tab === 'Events' && (
-        <ActivityTimeline
-          events={events}
-          deployments={deployments}
-          jobs={jobs}
-          refresh={refreshJobs}
-        />
-      )}
-      {tab === 'Requests' && <RequestHistory deployments={deployments} />}
-    </>
+    <ActivityTimeline
+      events={events}
+      filters
+      includeRequests
+      filterType={filterType}
+      filterOutcome={filterOutcome}
+      request={request}
+      event={event}
+      origin={origin}
+      deployments={deployments}
+      jobs={jobs}
+      refresh={refreshJobs}
+    />
   );
 }
 
 export function SettingsPage({
   tab,
-  data,
   status,
   refreshUpdateStatus,
-  actions,
   savePolicy,
   purge,
   backup,
-  install,
-  pull,
-  engineQueued,
 }: {
   tab: string;
-  data: Registry;
   status: AppStatus | null;
   refreshUpdateStatus: () => void;
-  actions: Actions;
   savePolicy: (value: import('./types').HostPolicyDraft) => Promise<void>;
   purge: () => void;
   backup: () => void;
-  install: () => void;
-  pull: () => void;
-  engineQueued?: (recipeId: string) => void;
 }) {
-  const { confirm, confirmation } = useConfirmation();
   const [notice, setNotice] = useState(''),
     [policyBusy, setPolicyBusy] = useState(false);
-  async function removeEngine(runtime: Runtime) {
-    if (
-      !(await confirm(
-        `Remove ${runtime.name} and its installed files? Referenced engines cannot be removed.`,
-      ))
-    )
-      return;
-    try {
-      await api(
-        `/api/registry/runtimes/${runtime.id}/delete?remove_files=true`,
-        {},
-      );
-      setNotice('Engine removed.');
-    } catch (e) {
-      setNotice(message(e));
-    }
-  }
   return (
     <>
-      {confirmation}
       <Tabs
-        items={['Engines', 'Host', 'Storage', 'History', 'Recovery', 'Updates']}
+        items={['Host', 'Storage', 'History', 'Recovery', 'Updates']}
         value={tab}
         onChange={(t) => go('settings/' + t.toLowerCase())}
       />
@@ -1411,79 +1456,6 @@ export function SettingsPage({
             />
           )}
         />
-      )}
-      {tab === 'Engines' && (
-        <>
-          <EngineCatalog
-            runtimes={data.runtimes || []}
-            installQueued={engineQueued}
-            actions={
-              <>
-                <Button
-                  variant="outline"
-                  onClick={() => actions.edit('runtimes')}
-                >
-                  <Plus data-icon="inline-start" />
-                  Register existing engine
-                </Button>
-                <Button variant="outline" onClick={install}>
-                  Build from source
-                </Button>
-                <Button variant="outline" onClick={pull}>
-                  Pull image
-                </Button>
-              </>
-            }
-          />
-          <h2>Installed engines</h2>
-          {notice && <p role="status">{notice}</p>}
-          <div className="engine-list">
-            {(data.runtimes || []).map((r) => (
-              <section className="engine-row" key={r.id}>
-                <div>
-                  <h3>{r.name}</h3>
-                  <p className="muted">{r.engine}</p>
-                </div>
-                <div>
-                  <Badge
-                    variant="secondary"
-                    className="max-w-full whitespace-normal break-words"
-                  >
-                    {r.managed ? 'Managed' : r.execution_kind}
-                  </Badge>
-                </div>
-                <div className="card-actions">
-                  <Button
-                    variant="outline"
-                    type="button"
-                    onClick={() => actions.inspect(r.name, r)}
-                  >
-                    Details
-                  </Button>
-                  <Menu label={'Actions for ' + r.name}>
-                    <DropdownMenuItem
-                      onClick={() => actions.edit('runtimes', r)}
-                    >
-                      Edit
-                    </DropdownMenuItem>
-                    {r.managed ? (
-                      <DropdownMenuItem onClick={() => removeEngine(r)}>
-                        Remove engine files
-                      </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem
-                        onClick={() => actions.edit('runtimes', r, true)}
-                      >
-                        Duplicate
-                      </DropdownMenuItem>
-                    )}
-                  </Menu>
-                </div>
-              </section>
-            ))}
-          </div>
-          {!data.runtimes?.length && <Empty title="No engines installed" />}
-        </>
       )}
       {tab === 'History' && <HistorySettings />}
       {tab === 'Host' && status && (
