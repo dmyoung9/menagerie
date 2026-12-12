@@ -1,5 +1,10 @@
 # Share a model or deployment
 
+Use the share button next to a copy action to open your system share sheet if
+your browser supports it. Copy remains available, including on a dashboard
+served over HTTP on your local network. Some receiving apps display Menagerie
+links as plain text instead of making them clickable.
+
 ## Share a model
 
 1. Open a Hugging Face model in **Discover** or in your installed models.

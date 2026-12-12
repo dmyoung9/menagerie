@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Link2 } from 'lucide-react';
+import { ArrowLeft, Check, Link2, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -77,6 +77,62 @@ function CopyShareLink({ label, value }: { label: string; value: string }) {
   );
 }
 
+function ShareLinkActions({
+  label,
+  value,
+  compact = false,
+}: {
+  label: string;
+  value: string;
+  compact?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  // The Web Share URL field does not accept our custom scheme.
+  const data: ShareData = value.startsWith('menagerie:')
+    ? { text: value }
+    : { url: value };
+  const canShare =
+    typeof navigator.share === 'function' &&
+    (typeof navigator.canShare !== 'function' || navigator.canShare(data));
+
+  async function share() {
+    setFailed(false);
+    try {
+      await navigator.share(data);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        setFailed(true);
+      }
+    }
+  }
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-start gap-1.5">
+        <CopyShareLink key={value} label={'Copy ' + label} value={value} />
+        {canShare && (
+          <Button
+            type="button"
+            variant="outline"
+            size={compact ? 'icon' : 'default'}
+            aria-label={'Share ' + label}
+            title={'Share ' + label}
+            onClick={() => void share()}
+          >
+            <Share2 aria-hidden="true" />
+            {!compact && 'Share…'}
+          </Button>
+        )}
+      </div>
+      {failed && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Sharing isn’t available here. You can still copy the link.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ModelShareButton({
   repo,
   revision,
@@ -88,9 +144,14 @@ export function ModelShareButton({
   if (!links) return null;
   return (
     <div className="flex flex-wrap items-start gap-2">
-      <CopyShareLink label="Copy Hugging Face link" value={links.huggingFace} />
-      <CopyShareLink
-        label="Copy Menagerie link"
+      <ShareLinkActions
+        label="Hugging Face link"
+        value={links.huggingFace}
+        compact
+      />
+      <ShareLinkActions
+        compact
+        label="Menagerie link"
         value={portableLink(links.path)}
       />
     </div>
@@ -131,7 +192,7 @@ export function DeploymentShareButton({
   );
   return (
     <div className="flex flex-wrap items-start gap-2">
-      <CopyShareLink label="Copy deployment link" value={link} />
+      <ShareLinkActions label="deployment link" value={link} />
       {share.sender && (
         <label className="flex min-h-8 items-center gap-1 text-xs text-muted-foreground">
           <input
