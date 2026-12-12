@@ -866,7 +866,7 @@ test('repository header keeps colored stats and both actions on one row', async 
   });
   await page.goto(`/#/models/repo/${repo}?revision=${revision}&view=about`);
   const hero = page.locator('.repository-hero');
-  const share = hero.getByRole('button', { name: 'Share', exact: true });
+  const copy = hero.getByRole('button', { name: 'Copy', exact: true });
   const hub = hero.getByRole('link', { name: 'HuggingFace' });
   await expect(hero.getByText('Image-Text-to-Text')).toBeVisible();
   await expect(hero.getByText('Sign-in required')).toBeVisible();
@@ -874,7 +874,8 @@ test('repository header keeps colored stats and both actions on one row', async 
   await expect(hub).toHaveAttribute('href', 'https://huggingface.co/' + repo);
   const icons = hero.locator('[data-metric] > svg');
   await expect(icons).toHaveCount(3);
-  await expect(share.getByText('Share')).toBeVisible();
+  await expect(copy.getByText('Copy')).toBeVisible();
+  await expect(copy.locator('svg')).toHaveClass(/lucide-copy/);
   await expect(hub.getByText('HuggingFace')).toBeVisible();
   const rest = await icons.evaluateAll((items) =>
     items.map((icon) => getComputedStyle(icon).color),
@@ -882,23 +883,23 @@ test('repository header keeps colored stats and both actions on one row', async 
   expect(new Set(rest).size).toBe(3);
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await expect(share.getByText('Share')).toBeHidden();
+    await expect(copy.getByText('Copy')).toBeHidden();
     await expect(hub.getByText('HuggingFace')).toBeHidden();
     const stats = await hero.locator('.discover-result-metrics').boundingBox();
-    const action = await share.boundingBox();
+    const action = await copy.boundingBox();
     expect(stats!.x + stats!.width).toBeLessThan(action!.x);
     expect(stats!.y).toBeLessThan(action!.y + action!.height);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width);
   }
-  await share.focus();
+  await copy.focus();
   expect(
     await icons.evaluateAll((items) =>
       items.map((icon) => getComputedStyle(icon).color),
     ),
   ).toEqual(rest);
-  await share.click();
+  await copy.click();
   await expect(hero.getByRole('status')).toHaveText('Link copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     `menagerie://open/models/repo/${repo}?revision=${revision}&view=about`,
@@ -919,9 +920,33 @@ test('repository Share hands the pinned link to the system share API', async ({
     });
   });
   await page.goto(`/#/models/repo/${REPO}?revision=${revision}&view=about`);
-  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  const share = page.getByRole('button', { name: 'Share', exact: true });
+  await expect(share.locator('svg')).toHaveClass(/lucide-share-2/);
+  await share.click();
   await expect(page.locator('body')).toHaveAttribute(
     'data-shared-text',
     `menagerie://open/models/repo/${REPO}?revision=${revision}&view=about`,
   );
+});
+
+test('repository uses Copy when the share API declines the link', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperties(navigator, {
+      canShare: { value: () => false },
+      share: {
+        value: async () => {
+          throw new Error('Share should not be called');
+        },
+      },
+    });
+  });
+  await page.goto(`/#/models/repo/${REPO}?view=about`);
+  await expect(
+    page.getByRole('button', { name: 'Copy', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Share', exact: true }),
+  ).toHaveCount(0);
 });

@@ -1,4 +1,11 @@
-import { ArrowLeft, Boxes, Check, ExternalLink, Share2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Boxes,
+  Check,
+  Copy,
+  ExternalLink,
+  Share2,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -88,20 +95,27 @@ function RepositoryHeroFooter({
 }) {
   const [status, setStatus] = useState<'ready' | 'copied' | 'manual'>('ready');
 
-  async function share() {
+  const [shareFailed, setShareFailed] = useState(false);
+  // Web Share does not accept a custom protocol in the URL field.
+  const data = { text: link };
+  const canShare =
+    !shareFailed &&
+    typeof navigator.share === 'function' &&
+    (typeof navigator.canShare !== 'function' || navigator.canShare(data));
+  const label = canShare ? 'Share' : 'Copy';
+  const ActionIcon = canShare ? Share2 : Copy;
+
+  async function shareOrCopy() {
     setStatus('ready');
-    // Web Share does not accept a custom protocol in the URL field.
-    const data = { text: link };
-    try {
-      if (
-        typeof navigator.share === 'function' &&
-        (!navigator.canShare || navigator.canShare(data))
-      ) {
+    if (canShare) {
+      try {
         await navigator.share(data);
         return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError')
+          return;
+        setShareFailed(true);
       }
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
     }
     try {
       await copyLink(link);
@@ -118,17 +132,17 @@ function RepositoryHeroFooter({
         <div className="repository-hero-actions">
           <Button
             type="button"
-            aria-label="Share"
-            title="Share"
+            aria-label={label}
+            title={canShare ? label : 'Copy Menagerie link'}
             variant="secondary"
-            onClick={() => void share()}
+            onClick={() => void shareOrCopy()}
           >
             {status === 'copied' ? (
               <Check aria-hidden="true" />
             ) : (
-              <Share2 aria-hidden="true" />
+              <ActionIcon aria-hidden="true" />
             )}
-            <span>Share</span>
+            <span>{label}</span>
           </Button>
           <a
             className={buttonVariants({ variant: 'outline' })}
