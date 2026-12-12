@@ -90,9 +90,7 @@ for (const width of [1440, 320]) {
 
     await page.goto('/#/models/installed');
     const cards = page.locator('[data-model-card]');
-    const mixed = cards.filter({
-      has: page.getByRole('heading', { name: longRepo }),
-    });
+    const mixed = page.getByRole('group', { name: longRepo, exact: true });
     const unknown = cards.filter({
       has: page.getByRole('heading', { name: 'Unknown metadata' }),
     });
@@ -170,8 +168,8 @@ for (const width of [1440, 320]) {
       mixed.getByText('Audio output', { exact: true }),
     ).toBeVisible();
     await expect(
-      cards
-        .filter({ has: page.getByRole('heading', { name: unknownRepo }) })
+      page
+        .getByRole('group', { name: unknownRepo, exact: true })
         .locator('.model-tile-icon'),
     ).toHaveAttribute('data-tone', 'neutral');
     await expect(

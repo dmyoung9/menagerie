@@ -318,3 +318,49 @@ test('Discover keeps the sign-in chip pinned as model titles wrap', async ({
     noOverflow: true,
   });
 });
+
+test('Discover shows the publisher avatar and keeps an icon when it is unavailable', async ({
+  page,
+}) => {
+  await page.route('**/api/catalog/hf?*', (route) =>
+    route.fulfill({
+      json: [{ id: 'PrismML/Example' }, { id: 'MissingPublisher/Fallback' }],
+    }),
+  );
+  const requestUrls: string[] = [];
+  await page.route('https://huggingface.co/api/avatars/**', (route) => {
+    const url = route.request().url();
+    requestUrls.push(url);
+    return url.endsWith('/PrismML')
+      ? route.fulfill({
+          contentType: 'image/svg+xml',
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="blue"/></svg>',
+        })
+      : route.fulfill({
+          status: 404,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+        });
+  });
+  await page.goto('/#/models/discover');
+  const loaded = page.getByRole('group', {
+    name: 'PrismML/Example',
+    exact: true,
+  });
+  const missing = page.getByRole('group', {
+    name: 'MissingPublisher/Fallback',
+    exact: true,
+  });
+  await missing.scrollIntoViewIfNeeded();
+  await expect(loaded.locator('img')).toBeVisible();
+  await expect(loaded.locator('img')).toHaveAttribute('loading', 'lazy');
+  await expect(loaded.locator('img')).toHaveAttribute(
+    'referrerpolicy',
+    'no-referrer',
+  );
+  await expect
+    .poll(() => requestUrls.some((url) => url.endsWith('/MissingPublisher')))
+    .toBe(true);
+  await expect(missing.locator('img')).toBeHidden();
+  await expect(missing.locator('.model-tile-icon svg')).toBeVisible();
+});

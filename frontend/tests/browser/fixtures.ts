@@ -263,6 +263,15 @@ export const test = base.extend<{ fixture: Fixture }>({
         const request = route.request(),
           url = new URL(request.url()),
           path = url.pathname;
+        if (
+          url.origin === 'https://huggingface.co' &&
+          path.startsWith('/api/avatars/')
+        ) {
+          return route.fulfill({
+            status: 404,
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          });
+        }
         const body: unknown =
           request.method() === 'POST' ? request.postDataJSON() : null;
         const send = (value: unknown, status = 200) =>

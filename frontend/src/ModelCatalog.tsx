@@ -310,6 +310,12 @@ export function ModelCatalog({
               name={name}
               displayName={modelName || name}
               source={modelName ? publisher : 'Hugging Face'}
+              avatarUrl={
+                modelName && /^[a-z0-9][a-z0-9_-]*$/i.test(publisher)
+                  ? 'https://huggingface.co/api/avatars/' +
+                    encodeURIComponent(publisher)
+                  : undefined
+              }
               url={`https://huggingface.co/${name}`}
               hints={row.capabilities ? [row.capabilities] : []}
               facts={[

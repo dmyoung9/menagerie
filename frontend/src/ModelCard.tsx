@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ArrowUpRight,
   AudioLines,
@@ -73,9 +73,32 @@ const accents = [
   { tone: 'text', icon: FileText },
 ] as const;
 
+function PublisherAvatar({ url }: { url: string }) {
+  const [loaded, setLoaded] = useState(false);
+
+  return (
+    <img
+      alt=""
+      src={url}
+      width={40}
+      height={40}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      crossOrigin="anonymous"
+      className="model-tile-avatar"
+      aria-hidden="true"
+      style={{ visibility: loaded ? 'visible' : 'hidden' }}
+      onLoad={() => setLoaded(true)}
+      onError={() => setLoaded(false)}
+    />
+  );
+}
+
 export function ModelCard({
   name,
   displayName = name,
+  avatarUrl,
   source,
   facts,
   hints = [],
@@ -86,6 +109,7 @@ export function ModelCard({
 }: {
   name: string;
   displayName?: string;
+  avatarUrl?: string;
   source: string;
   facts: ModelFact[];
   hints?: DiscoveredCapabilities[];
@@ -110,6 +134,7 @@ export function ModelCard({
       <CardHeader className="model-tile-heading">
         <span className="model-tile-icon" data-tone={accent?.tone ?? 'neutral'}>
           <Icon aria-hidden="true" />
+          {avatarUrl && <PublisherAvatar key={avatarUrl} url={avatarUrl} />}
         </span>
         <div className="model-tile-identity">
           <div className="model-tile-byline">
