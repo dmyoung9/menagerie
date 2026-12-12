@@ -136,19 +136,28 @@ export function DiscoverResult({
         <div className="discover-result-footer">
           <div className="discover-result-metrics" id={id + '-metrics'}>
             {params !== 'Unspecified' && (
-              <span title={params + ' parameters (from model name)'}>
+              <span
+                data-metric="parameters"
+                title={params + ' parameters (from model name)'}
+              >
                 <ParameterIcon /> {params}
                 <span className="sr-only"> parameters</span>
               </span>
             )}
             {row.likes != null && (
-              <span title={fullNumber.format(row.likes) + ' likes'}>
+              <span
+                data-metric="likes"
+                title={fullNumber.format(row.likes) + ' likes'}
+              >
                 <Heart aria-hidden="true" /> {compact.format(row.likes)}{' '}
                 <span className="sr-only">likes</span>
               </span>
             )}
             {row.downloads != null && (
-              <span title={fullNumber.format(row.downloads) + ' downloads'}>
+              <span
+                data-metric="downloads"
+                title={fullNumber.format(row.downloads) + ' downloads'}
+              >
                 <Download aria-hidden="true" /> {compact.format(row.downloads)}{' '}
                 <span className="sr-only">downloads</span>
               </span>

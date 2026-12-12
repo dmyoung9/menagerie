@@ -416,3 +416,47 @@ test('Discover puts the Hub task and format above the bottom-left icon stats', a
   await expect(sparse.locator('.discover-result-meta')).toHaveCount(0);
   await expect(sparse.locator('.discover-result-metrics svg')).toHaveCount(0);
 });
+
+test('hover and keyboard focus color only Discover metric icons', async ({
+  page,
+}) => {
+  await page.route('**/api/catalog/hf?*', (route) =>
+    route.fulfill({
+      json: [{ id: 'fixture/Color-8B-GGUF', likes: 7, downloads: 32 }],
+    }),
+  );
+  await page.goto('/#/models/discover');
+  const tile = page.getByRole('link', {
+    name: 'Open fixture/Color-8B-GGUF',
+    exact: true,
+  });
+  const metrics = tile.locator('[data-metric]');
+  await expect(metrics).toHaveCount(3);
+  const colors = () =>
+    metrics.evaluateAll((nodes) =>
+      nodes.map((node) => ({
+        text: getComputedStyle(node).color,
+        icon: getComputedStyle(node.querySelector('svg')!).color,
+      })),
+    );
+  const rest = await colors();
+  expect(rest.every((entry) => entry.text === entry.icon)).toBe(true);
+  const dark = await page
+    .locator('html')
+    .evaluate((node) => node.classList.contains('dark'));
+  const expected = dark
+    ? ['rgb(134, 239, 172)', 'rgb(249, 168, 212)', 'rgb(147, 197, 253)']
+    : ['rgb(21, 128, 61)', 'rgb(190, 24, 93)', 'rgb(29, 78, 216)'];
+  await tile.locator('.model-tile-title').hover();
+  const hovering = await colors();
+  expect(hovering.map((entry) => entry.icon)).toEqual(expected);
+  expect(hovering.map((entry) => entry.text)).toEqual(
+    rest.map((entry) => entry.text),
+  );
+  await page.mouse.move(0, 0);
+  expect(await colors()).toEqual(rest);
+  await page.keyboard.press('Tab');
+  await tile.focus();
+  const keyboard = await colors();
+  expect(keyboard).toEqual(hovering);
+});
