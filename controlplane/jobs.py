@@ -476,6 +476,9 @@ class Jobs:
                     search=None if author or not query else query,
                     limit=offset + limit,
                     sort=sort,
+                    # The default Hub list response omits gated even when
+                    # downloads require sign-in. Fetch it in the same search.
+                    expand=["gated", "downloads", "likes", "tags", "pipeline_tag"],
                     **options,
                 )
             for model in islice(models, offset, offset + limit):
