@@ -512,6 +512,7 @@ async def test_safetensors_bundle_is_registered_only_when_complete(
         return {
             "repo": repo,
             "revision": revision,
+            "pipeline_tag": "text-generation",
             "files": [hf_file(n, verified=False) for n in names],
             "contents": {"chat_template.jinja": "synthetic published template"},
         }
@@ -541,6 +542,7 @@ async def test_safetensors_bundle_is_registered_only_when_complete(
     assert artifact["format"] == "safetensors"
     assert artifact["architecture"] == "synthetic"
     assert artifact["name"] == REPO
+    assert artifact["metadata"]["pipeline_tag"] == "text-generation"
     assert store.list("template")
     published = next(t for t in store.list("template") if t["kind"] == "published")
     assert (
@@ -611,7 +613,8 @@ async def test_installed_companions_come_from_pinned_inventory(tmp_path):
             "source": "huggingface",
             "repo": REPO,
             "source_revision": SHA,
-            "metadata": {},
+            "metadata": {"general.file_type": 2},
+            "quantization": "2",
         },
     )
     jobs = Jobs(SimpleNamespace(store=store))
@@ -638,6 +641,8 @@ async def test_installed_companions_come_from_pinned_inventory(tmp_path):
     ) as client:
         for endpoint in ["/api/models", "/api/registry/models"]:
             (model,) = (await client.get(endpoint)).json()
+            assert model["quantization_label"] == "Q4_0"
+            assert model["quantization"] == "2"
             companions = {f["name"]: f for f in model["companion_files"]}
             assert set(companions) == {"vision.mmproj", "missing-mmproj.gguf"}
             assert companions["vision.mmproj"]["status"] == "downloaded"
@@ -773,6 +778,7 @@ async def test_direct_safetensors_download_uses_only_the_resolved_bundle(tmp_pat
         return {
             "repo": repo,
             "revision": revision,
+            "pipeline_tag": "text-generation",
             "files": [
                 {
                     "name": name,
@@ -798,6 +804,7 @@ async def test_direct_safetensors_download_uses_only_the_resolved_bundle(tmp_pat
     job = store.put("job", {"id": "snapshot", "state": "RUNNING"})
     artifact = await jobs.download(job["id"], REPO, SHA, "__safetensors__")
     assert calls == [names]
+    assert artifact["metadata"]["pipeline_tag"] == "text-generation"
     assert set(artifact["metadata"]["file_sha256"]) == set(names)
     assert artifact["size_bytes"] == sum(len(contents[name]) for name in names)
 

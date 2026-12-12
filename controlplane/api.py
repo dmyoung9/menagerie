@@ -767,6 +767,8 @@ def create_app(
 
         The dashboard reads models from the registry, while API clients use
         /api/models; both must carry the templates the pickers select from."""
+        from .companions import file_type
+
         acquired = store.list("downloaded_file")
         weight_names = {}
         for file in acquired:
@@ -787,6 +789,9 @@ def create_app(
         return [
             row
             | {
+                "quantization_label": file_type(row.get("metadata") or {})
+                if row.get("format") == "gguf"
+                else None,
                 "weight_files": sorted(
                     weight_names.get(
                         (row["id"], row.get("repo"), row.get("source_revision")), ()

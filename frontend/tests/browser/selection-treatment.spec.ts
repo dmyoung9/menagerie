@@ -219,7 +219,7 @@ for (const width of [1440, 576, 320]) {
     }));
     await page.goto('/#/models/installed');
     await page
-      .getByRole('button', { name: 'Details', exact: true })
+      .getByRole('link', { name: 'Open example/model', exact: true })
       .first()
       .click();
     // The detail page can put a variant underneath the previous Details button.

@@ -964,6 +964,8 @@ class Jobs:
                 )
 
         async def attach_companions(artifact):
+            if task := metadata.get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
             if upstream_ref:
                 artifact["upstream_ref"] = upstream_ref
             if companion:
@@ -1076,6 +1078,8 @@ class Jobs:
                 source_revision=revision,
             )
             artifact["metadata"]["discovery"] = metadata.get("capabilities", {})
+            if task := metadata.get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
             snapshot_group = (metadata.get("bundle_map") or {}).get("Model snapshot")
             if snapshot_group:
                 artifact["metadata"]["repository_files"] = snapshot_group
@@ -1496,6 +1500,8 @@ class Jobs:
             if ref := (metadata or {}).get("upstream_ref"):
                 artifact["upstream_ref"] = ref
             artifact["metadata"]["discovery"] = (metadata or {}).get("capabilities", {})
+            if task := (metadata or {}).get("pipeline_tag"):
+                artifact["metadata"]["pipeline_tag"] = task
             # Cached/embedded templates only; registration adds no transfers.
             templates.ensure_defaults(artifact)
             drafts = templates.collect_template_drafts(artifact, metadata or {})

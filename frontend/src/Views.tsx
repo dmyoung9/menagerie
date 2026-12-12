@@ -1,11 +1,7 @@
 import { CodeBlock } from '@/components/ui/code-block';
 import { AppUpdates } from './AppUpdates';
 import { AppUpdateInstall } from './AppUpdateInstall';
-import {
-  installedWeightFit,
-  type RepositoryWeightFitOptions,
-} from './variant-fit';
-import { RepositoryFitBadge } from '@/components/repository-fit-badge';
+import type { RepositoryWeightFitOptions } from './variant-fit';
 import { InstalledFileInventory } from '@/components/installed-file-inventory';
 import {
   InstalledModelUpdateResults,
@@ -36,7 +32,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, FolderOpen, Info } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import {
   active,
   api,
@@ -55,7 +51,12 @@ import {
 } from './ui';
 import { DeploymentShareButton, ModelShareButton } from './Sharing';
 import { ModelDetailHeader } from '@/components/model-detail-header';
-import { ModelCard } from './ModelCard';
+import { InstalledResult } from './InstalledResult';
+import {
+  countInstalledDeployments,
+  installedModelGroupKey,
+  savedDeploymentCounts,
+} from './installed-model-summary';
 import { ResourceHistory } from '@/components/resource-history';
 import {
   InstalledCapabilityEvidence,
@@ -685,11 +686,16 @@ export function ModelLibrary({
       (!format || m.format === format) &&
       (!capability || chips(m).includes(capability)),
   );
+  const visibleGroups = new Set(rows.map(installedModelGroupKey));
   const groups = new Map<string, Artifact[]>();
-  for (const row of rows) {
-    const key = row.repo ? `${row.source}:${row.repo}` : row.id;
-    groups.set(key, [...(groups.get(key) || []), row]);
+  for (const model of data.models || []) {
+    const key = installedModelGroupKey(model);
+    if (!visibleGroups.has(key)) continue;
+    const group = groups.get(key);
+    if (group) group.push(model);
+    else groups.set(key, [model]);
   }
+  const deploymentCounts = savedDeploymentCounts(data.deployments || []);
   const current = data.models?.find((m) => m.id === selected);
   const projector = current?.metadata?.projector;
   const deploymentsUsingModel = (data.deployments || []).filter(
@@ -873,152 +879,23 @@ export function ModelLibrary({
             showName
           />
           <div className="catalog-grid">
-            {[...groups].map(([key, models]) => {
-              const m = models[0];
-              const missing = models.filter(
-                (item) => item.storage_missing?.length,
-              ).length;
-              const unique = (values: (string | null | undefined)[]) =>
-                [...new Set(values.filter(Boolean))].join(' · ');
-              const details = () => {
-                setModelSection('Overview');
-                go('models/installed/' + m.id);
-              };
-              return (
-                <ModelCard
-                  key={key}
-                  name={m.repo || m.name}
-                  source={
-                    m.source === 'huggingface' ? 'Hugging Face' : 'Local file'
-                  }
-                  url={
-                    m.source === 'huggingface' && m.repo
-                      ? `https://huggingface.co/${m.repo}`
-                      : undefined
-                  }
-                  hints={models.flatMap((model) =>
-                    model.discovered_capabilities
-                      ? [model.discovered_capabilities]
-                      : [],
-                  )}
-                  facts={[
-                    {
-                      label: 'Variants',
-                      value: (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {models.map((variant) => {
-                            const fit = installedWeightFit(
-                              variant,
-                              host,
-                              fitOptions,
-                            );
-                            return (
-                              <RepositoryFitBadge
-                                key={variant.id}
-                                quant={quantLabel(variant) || 'Unknown quant'}
-                                estimate={fit.kind}
-                                reason={fit.reason}
-                                showUnavailable
-                              />
-                            );
-                          })}
-                        </div>
-                      ),
-                    },
-                    {
-                      label: 'Formats',
-                      value: unique(
-                        models.map((model) => model.format.toUpperCase()),
-                      ),
-                    },
-                    ...(m.architecture
-                      ? [
-                          {
-                            label: 'Architecture',
-                            value: unique(
-                              models.map((model) => model.architecture),
-                            ),
-                          },
-                        ]
-                      : []),
-                    ...(models.length === 1 && m.size_bytes != null
-                      ? [{ label: 'File size', value: byteSize(m.size_bytes) }]
-                      : []),
-                  ]}
-                  status={
-                    missing
-                      ? `${missing} of ${models.length} need a download`
-                      : undefined
-                  }
-                  actions={
-                    <Button
-                      type="button"
-                      onClick={() =>
-                        models.length === 1 && !m.storage_missing?.length
-                          ? create(m.id)
-                          : details()
-                      }
-                    >
-                      {models.length === 1
-                        ? m.storage_missing?.length
-                          ? 'Download required'
-                          : 'Deploy model'
-                        : 'Choose variant'}
-                    </Button>
-                  }
-                  shortcuts={
-                    <>
-                      <Button
-                        variant="ghost"
-                        size="icon-lg"
-                        type="button"
-                        aria-label="Details"
-                        title="Details"
-                        onClick={details}
-                      >
-                        <Info aria-hidden="true" />
-                      </Button>
-                      {m.repo && (
-                        <Button
-                          variant="ghost"
-                          size="icon-lg"
-                          type="button"
-                          aria-label="Browse repository files"
-                          title="Browse repository files"
-                          onClick={() =>
-                            go(
-                              repoPath(m.repo || m.name, {
-                                revision: m.source_revision || undefined,
-                                returnTo: 'models/installed',
-                              }),
-                            )
-                          }
-                        >
-                          <FolderOpen aria-hidden="true" />
-                        </Button>
-                      )}
-                      {m.source === 'huggingface' &&
-                        m.repo &&
-                        /^[a-f0-9]{40}$/.test(m.source_revision ?? '') && (
-                          <Button
-                            variant="ghost"
-                            size="icon-lg"
-                            type="button"
-                            aria-label="Publisher model card"
-                            title="Publisher model card"
-                            onClick={() => {
-                              setModelSection('Model card');
-                              go('models/installed/' + m.id);
-                            }}
-                          >
-                            <BookOpen aria-hidden="true" />
-                          </Button>
-                        )}
-                    </>
-                  }
-                />
-              );
-            })}
+            {[...groups].map(([key, models]) => (
+              <InstalledResult
+                key={key}
+                models={models}
+                host={host}
+                fitOptions={fitOptions}
+                deploymentCount={countInstalledDeployments(
+                  models,
+                  deploymentCounts,
+                )}
+                openDetails={(id) => {
+                  setModelSection('Overview');
+                  selectVariant(id);
+                }}
+                deploy={create}
+              />
+            ))}
           </div>
           {!rows.length && <Empty title="No matching models" />}
         </>

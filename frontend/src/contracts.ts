@@ -226,6 +226,7 @@ export const artifact = d.object<T.Artifact>({
   architecture: maybeString,
   size_bytes: opt(d.number),
   quantization: maybeString,
+  quantization_label: maybeString,
   local_path: opt(d.string),
   sha256: maybeString,
   metadata: opt(metadata),

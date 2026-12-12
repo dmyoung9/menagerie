@@ -157,6 +157,7 @@ export type Artifact = {
   architecture?: string | null;
   size_bytes?: number;
   quantization?: string | null;
+  quantization_label?: string | null;
   local_path?: string;
   sha256?: string | null;
   metadata?: ArtifactMetadata;

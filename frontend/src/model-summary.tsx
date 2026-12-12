@@ -1,4 +1,4 @@
-import { Download, Heart, Workflow } from 'lucide-react';
+import { Download, Heart, Layers, Server, Workflow } from 'lucide-react';
 import { carbonTaskPaths } from './discover-task-data';
 import type { modelMetadata, ModelSummary } from './model-summary-data';
 import { parameterSize } from './variants';
@@ -69,7 +69,17 @@ export function ModelMetadata({
   );
 }
 
-export function ModelMetrics({ row, id }: { row: ModelSummary; id?: string }) {
+export function ModelMetrics({
+  row,
+  id,
+  quantizationCount,
+  deploymentCount,
+}: {
+  row: ModelSummary;
+  id?: string;
+  quantizationCount?: number;
+  deploymentCount?: number;
+}) {
   const params = parameterSize(row.id.split('/').at(-1) || row.id);
   return (
     <div className="discover-result-metrics" id={id}>
@@ -80,6 +90,38 @@ export function ModelMetrics({ row, id }: { row: ModelSummary; id?: string }) {
         >
           <ParameterIcon /> {params}
           <span className="sr-only"> parameters</span>
+        </span>
+      )}
+      {quantizationCount != null && (
+        <span
+          data-metric="quantizations"
+          title={
+            quantizationCount +
+            (quantizationCount === 1
+              ? ' installed quantization'
+              : ' installed quantizations')
+          }
+        >
+          <Layers aria-hidden="true" /> {fullNumber.format(quantizationCount)}
+          <span className="sr-only">
+            {quantizationCount === 1
+              ? ' installed quantization'
+              : ' installed quantizations'}
+          </span>
+        </span>
+      )}
+      {deploymentCount != null && (
+        <span
+          data-metric="deployments"
+          title={
+            deploymentCount +
+            (deploymentCount === 1 ? ' deployment' : ' deployments')
+          }
+        >
+          <Server aria-hidden="true" /> {fullNumber.format(deploymentCount)}
+          <span className="sr-only">
+            {deploymentCount === 1 ? ' deployment' : ' deployments'}
+          </span>
         </span>
       )}
       {row.likes != null && (

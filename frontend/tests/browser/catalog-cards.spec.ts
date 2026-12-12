@@ -15,46 +15,50 @@ const capabilities = {
 async function expectUnclipped(card: Locator) {
   await expect(card).toBeVisible();
   expect(
-    await card.evaluate(
-      (element) =>
-        Array.from(
-          element.querySelectorAll(
-            'h2, dl, [data-slot=card-footer], button, a',
-          ),
-        ).every((child) => {
-          const bounds = child.getBoundingClientRect();
-          const tile = element.getBoundingClientRect();
-          return bounds.left >= tile.left && bounds.right <= tile.right + 1;
-        }) && element.clientWidth >= element.scrollWidth,
-    ),
+    await card.evaluate((element) => {
+      const tile = element.getBoundingClientRect();
+      return (
+        Array.from(element.querySelectorAll('h2, button, [data-metric]')).every(
+          (child) => {
+            const bounds = child.getBoundingClientRect();
+            return bounds.left >= tile.left && bounds.right <= tile.right + 1;
+          },
+        ) && element.clientWidth >= element.scrollWidth
+      );
+    }),
   ).toBe(true);
 }
 
 for (const width of [1440, 320]) {
-  test(`Installed and Discover cards keep facts and actions readable at ${width}px`, async ({
+  test(`Installed and Discover cards keep stats and actions readable at ${width}px`, async ({
     page,
     fixture,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     const model = fixture.registry.models[0];
+    const acquired = {
+      ...model,
+      source: 'huggingface',
+      repo: longRepo,
+      source_revision: revision,
+      metadata: { pipeline_tag: 'image-text-to-text' },
+      discovered_capabilities: capabilities,
+    };
     fixture.registry.models = [
+      { ...acquired, name: 'Example-Q4_K_M.gguf' },
       {
-        ...model,
-        name: 'Example-Q4_K_M.gguf',
-        source: 'huggingface',
-        repo: longRepo,
-        source_revision: revision,
-        discovered_capabilities: capabilities,
+        ...acquired,
+        id: 'q4-other',
+        name: 'AlternateWeights.gguf',
+        quantization: '15',
+        quantization_label: 'Q4_K_M',
       },
+      { ...acquired, id: 'q8', name: 'Example-Q8_0.gguf', quantization: '7' },
       {
-        ...model,
-        id: 'q8',
-        name: 'Example-Q8_0.gguf',
-        size_bytes: undefined,
-        source: 'huggingface',
-        repo: longRepo,
-        source_revision: revision,
-        discovered_capabilities: { input: ['text'], output: ['audio'] },
+        ...acquired,
+        id: 'missing',
+        name: 'Example-Q6_K.gguf',
+        storage_missing: ['Example-Q6_K.gguf'],
       },
       {
         ...model,
@@ -63,8 +67,25 @@ for (const width of [1440, 320]) {
         discovered_capabilities: undefined,
       },
     ];
-    await page.route('**/api/catalog/hf?*', (route) =>
-      route.fulfill({
+    const [ready, idle] = fixture.registry.deployments;
+    fixture.registry.deployments = [
+      ready,
+      {
+        ...idle,
+        artifact_id: 'q8',
+        profile_snapshot: { ...idle.profile_snapshot!, artifact_id: 'q8' },
+      },
+      {
+        ...idle,
+        id: 'missing-weights',
+        artifact_id: 'missing',
+        profile_snapshot: { ...idle.profile_snapshot!, artifact_id: 'missing' },
+      },
+    ];
+    let catalogRequests = 0;
+    await page.route('**/api/catalog/hf?*', (route) => {
+      catalogRequests += 1;
+      return route.fulfill({
         json: [
           {
             id: longRepo,
@@ -75,87 +96,96 @@ for (const width of [1440, 320]) {
           },
           { id: unknownRepo },
         ],
-      }),
-    );
-    await page.route('**/api/catalog/hf/readme?*', (route) => {
-      const params = new URL(route.request().url()).searchParams;
-      return route.fulfill({
-        json: {
-          repo: params.get('repo'),
-          revision: params.get('revision'),
-          content: '# Pinned publisher documentation',
-        },
       });
     });
 
     await page.goto('/#/models/installed');
     const cards = page.locator('[data-model-card]');
+    await expect(cards).toHaveCount(2);
     const mixed = page.getByRole('group', { name: longRepo, exact: true });
     const unknown = cards.filter({
       has: page.getByRole('heading', { name: 'Unknown metadata' }),
     });
-    await expect(mixed).not.toContainText(/\d+ installed/);
-    await expect(mixed.getByTitle(/^Likely GPU fit/)).toHaveText(
-      /Q4_K_M.*Likely GPU fit/,
-    );
-    await expect(mixed.getByTitle(/^Fit estimate unavailable/)).toHaveText(
-      /Q8_0.*Fit estimate unavailable/,
-    );
-    await expect(mixed.locator('.model-tile-icon')).toHaveAttribute(
-      'data-tone',
-      'vision',
-    );
-    await expect(mixed.getByText('Image input', { exact: true })).toBeVisible();
     await expect(
-      mixed.getByText('Audio output', { exact: true }),
+      mixed.getByText('Image-Text-to-Text', { exact: true }),
     ).toBeVisible();
+    await expect(mixed.getByText('GGUF', { exact: true })).toBeVisible();
+    await expect(mixed.getByTitle('2 installed quantizations')).toBeVisible();
+    await expect(mixed.getByTitle('2 deployments')).toBeVisible();
     await expect(
-      mixed.getByText('Typed decisions', { exact: true }),
+      mixed.getByTitle('27B parameters (from model name)'),
     ).toBeVisible();
-    await expect(unknown.locator('.model-tile-icon')).toHaveAttribute(
-      'data-tone',
-      'neutral',
+    await expect(mixed.getByText(/Q[468]_/)).toHaveCount(0);
+    await expect(mixed.getByText('Architecture', { exact: true })).toHaveCount(
+      0,
     );
-    await expect(unknown.getByText('Not listed')).toBeVisible();
-    await expect(
-      unknown.getByRole('button', { name: 'Publisher model card' }),
-    ).toHaveCount(0);
+    await expect(mixed.getByRole('button')).toHaveCount(1);
+    await expect(mixed.getByRole('link')).toHaveCount(1);
+    expect(catalogRequests).toBe(0);
     await expectUnclipped(mixed);
     await expectUnclipped(unknown);
 
-    const shortcuts = mixed.locator('.model-tile-shortcuts');
-    const details = shortcuts.getByRole('button', {
-      name: 'Details',
+    const details = mixed.getByRole('link', {
+      name: 'Open ' + longRepo,
       exact: true,
     });
-    await mixed.getByRole('button', { name: 'Choose variant' }).focus();
+    const deploy = mixed.getByRole('button', {
+      name: 'Deploy model',
+      exact: true,
+    });
+    await details.focus();
     await page.keyboard.press('Tab');
-    await expect(details).toBeFocused();
-    const bounds = await shortcuts.boundingBox();
-    const lastAction = await mixed
-      .getByRole('link', { name: /supplier page/ })
-      .boundingBox();
-    expect(lastAction?.y).toBe(bounds?.y);
-    const footer = await mixed.locator('[data-slot=card-footer]').boundingBox();
-    expect(
-      footer!.x + footer!.width - (bounds!.x + bounds!.width),
-    ).toBeLessThan(20);
+    await expect(deploy).toBeFocused();
     const results = await new AxeBuilder({ page })
       .include('[data-model-card]')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
       .analyze();
     expect(results.violations).toEqual([]);
+
+    await deploy.click();
+    const picker = page.getByRole('dialog', {
+      name: 'Choose installed weights',
+    });
     await expect(
-      mixed.getByRole('link', { name: /supplier page/ }),
-    ).toHaveAttribute('href', `https://huggingface.co/${longRepo}`);
-    await shortcuts
-      .getByRole('button', { name: 'Publisher model card' })
-      .click();
+      picker.getByRole('button', { name: /Example-Q6_K/ }),
+    ).toHaveCount(0);
+    await expect(
+      picker.getByRole('button', { name: /Example-Q4_K_M/ }),
+    ).toBeVisible();
+    await expect(
+      picker.getByRole('button', { name: /AlternateWeights/ }),
+    ).toBeVisible();
+    await expect(
+      picker.getByRole('button', { name: /Example-Q8_0/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('dialog', { name: 'Deploy model', exact: true }),
+    ).toHaveCount(0);
+    await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(picker).toBeHidden();
+    await expect(deploy).toBeFocused();
+    await deploy.click();
+    await picker.getByRole('button', { name: /Example-Q8_0/ }).click();
+    const setup = page.getByRole('dialog', {
+      name: 'Deploy model',
+      exact: true,
+    });
+    await expect(setup).toBeVisible();
+    await expect(
+      setup.getByRole('textbox', { name: 'Deployment name' }),
+    ).toHaveValue('Example-Q8_0');
+    expect(
+      fixture.writes.filter((write) => write.path === '/api/model-setups'),
+    ).toEqual([]);
+
+    await setup.getByRole('button', { name: 'Close deployment panel' }).click();
+    await expect(setup).toBeHidden();
+    // Any spot on the card except the CTA opens the local detail view.
+    await mixed.locator('[data-metric="deployments"]').click();
     await expect(page).toHaveURL(/#\/models\/installed\/model$/);
     await expect(
-      page.getByRole('heading', { name: 'Pinned publisher documentation' }),
+      page.getByRole('region', { name: 'Installed model details' }),
     ).toBeVisible();
-    await expect(page.getByText(revision, { exact: true })).toBeVisible();
 
     await page.goto('/#/models/discover');
     await expect(cards).toHaveCount(2);
@@ -169,9 +199,45 @@ for (const width of [1440, 320]) {
       name: 'Open ' + longRepo,
       exact: true,
     });
-    await link.focus();
-    await expect(link).toBeFocused();
     await link.press('Enter');
     await expect(page).toHaveURL(/#\/models\/repo\/fixture\/.+view=about/);
   });
 }
+
+test('Installed card bypasses the picker only when one set of weights is available', async ({
+  page,
+  fixture,
+}) => {
+  const model = fixture.registry.models[0];
+  const repo = 'fixture/Sparrow-7B';
+  fixture.registry.models = [
+    {
+      ...model,
+      source: 'huggingface',
+      repo,
+      name: 'Sparrow-Q4_K_M.gguf',
+      quantization: '15',
+    },
+    {
+      ...model,
+      id: 'missing',
+      source: 'huggingface',
+      repo,
+      name: 'Sparrow-Q8_0.gguf',
+      storage_missing: ['Sparrow-Q8_0.gguf'],
+    },
+  ];
+  await page.goto('/#/models/installed');
+  const card = page.getByRole('group', { name: repo, exact: true });
+  await expect(card.getByTitle('1 installed quantization')).toBeVisible();
+  await expect(card.getByText('Some files missing')).toBeVisible();
+  await card.getByRole('button', { name: 'Deploy model', exact: true }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Choose installed weights' }),
+  ).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('dialog', { name: 'Deploy model', exact: true })
+      .getByRole('textbox', { name: 'Deployment name' }),
+  ).toHaveValue('Sparrow-Q4_K_M');
+});
