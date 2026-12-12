@@ -1,5 +1,5 @@
 import { Boxes, ChevronRight, Download, Heart, Workflow } from 'lucide-react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { PublisherAvatar } from './ModelCard';
 import { SignInRequiredBadge } from '@/components/sign-in-required-badge';
 import { carbonTaskPaths, hubTaskLabels } from './discover-task-data';
@@ -60,6 +60,7 @@ export function DiscoverResult({
   revision?: string;
 }) {
   const id = useId();
+  const [touchPressed, setTouchPressed] = useState(false);
   const [publisher, modelName] = row.id.split('/', 2);
   const avatar =
     modelName && /^[a-z0-9][a-z0-9_-]*$/i.test(publisher)
@@ -93,6 +94,20 @@ export function DiscoverResult({
         href={href}
         aria-label={'Open ' + row.id}
         aria-describedby={describedBy}
+        data-touch-pressed={touchPressed || undefined}
+        onPointerDown={(event) => {
+          if (event.pointerType === 'touch') setTouchPressed(true);
+        }}
+        onPointerUp={() => setTouchPressed(false)}
+        onPointerCancel={() => setTouchPressed(false)}
+        onBlur={() => setTouchPressed(false)}
+        onContextMenu={(event) => {
+          if (window.matchMedia('(hover: none)').matches) {
+            // Keep the feedback when the native long-press menu opens.
+            // Do not prevent the menu or turn the hold into navigation.
+            event.currentTarget.focus({ preventScroll: true });
+          }
+        }}
       >
         <div className="model-tile-heading discover-result-heading">
           <span className="model-tile-icon" aria-hidden="true">

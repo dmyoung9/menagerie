@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { devices } from '@playwright/test';
 
 test('searches by Hub trending, applies a server-side format filter, and extends results in order', async ({
   page,
@@ -448,15 +449,84 @@ test('hover and keyboard focus color only Discover metric icons', async ({
     ? ['rgb(134, 239, 172)', 'rgb(249, 168, 212)', 'rgb(147, 197, 253)']
     : ['rgb(21, 128, 61)', 'rgb(190, 24, 93)', 'rgb(29, 78, 216)'];
   await tile.locator('.model-tile-title').hover();
+  await expect
+    .poll(async () => (await colors()).map((entry) => entry.icon))
+    .toEqual(expected);
   const hovering = await colors();
-  expect(hovering.map((entry) => entry.icon)).toEqual(expected);
   expect(hovering.map((entry) => entry.text)).toEqual(
     rest.map((entry) => entry.text),
   );
   await page.mouse.move(0, 0);
-  expect(await colors()).toEqual(rest);
+  await expect.poll(colors).toEqual(rest);
   await page.keyboard.press('Tab');
   await tile.focus();
-  const keyboard = await colors();
-  expect(keyboard).toEqual(hovering);
+  await expect.poll(colors).toEqual(hovering);
+  await expect(metrics.first().locator('svg')).toHaveCSS(
+    'transition-duration',
+    '0.14s',
+  );
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(metrics.first().locator('svg')).toHaveCSS(
+    'transition-duration',
+    '0s',
+  );
+});
+
+test.describe('touch Discover cards', () => {
+  test.use({
+    viewport: devices['Pixel 7'].viewport,
+    isMobile: true,
+    hasTouch: true,
+  });
+  test('a touch hold highlights only the icons without navigating', async ({
+    page,
+  }) => {
+    await page.route('**/api/catalog/hf?*', (route) =>
+      route.fulfill({
+        json: [{ id: 'fixture/Touch-8B-GGUF', likes: 7, downloads: 32 }],
+      }),
+    );
+    await page.goto('/#/models/discover');
+    const tile = page.getByRole('link', {
+      name: 'Open fixture/Touch-8B-GGUF',
+      exact: true,
+    });
+    await tile.scrollIntoViewIfNeeded();
+    const title = await tile.locator('h2').boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    const colors = () =>
+      tile
+        .locator('[data-metric]')
+        .evaluateAll((metrics) =>
+          metrics.map((metric) => [
+            getComputedStyle(metric).color,
+            getComputedStyle(metric.querySelector('svg')!).color,
+          ]),
+        );
+    const resting = await colors();
+    expect(resting).toHaveLength(3);
+    expect(resting.every(([text, icon]) => text === icon)).toBe(true);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: title!.x + title!.width / 2, y: title!.y + title!.height / 2 },
+      ],
+    });
+    await expect(tile).toHaveAttribute('data-touch-pressed', 'true');
+    await expect
+      .poll(async () => new Set((await colors()).map(([, icon]) => icon)).size)
+      .toBe(3);
+    expect((await colors()).map(([color]) => color)).toEqual(
+      resting.map(([color]) => color),
+    );
+    await expect(page).toHaveURL(/#\/models\/discover$/);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchCancel',
+      touchPoints: [],
+    });
+    await expect(tile).not.toHaveAttribute('data-touch-pressed', 'true');
+    await expect.poll(colors).toEqual(resting);
+    await tile.tap();
+    await expect(page).toHaveURL(/#\/models\/repo\/fixture\/Touch-8B-GGUF/);
+  });
 });

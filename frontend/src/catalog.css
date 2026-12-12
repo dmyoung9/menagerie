@@ -430,11 +430,18 @@
 .dark .discover-result [data-metric='downloads'] {
   --metric-accent: #93c5fd;
 }
-.discover-result:focus-visible [data-metric] > svg {
+@media (prefers-reduced-motion: no-preference) {
+  .discover-result [data-metric] > svg {
+    transition: color 140ms ease-out;
+  }
+}
+.discover-result:is(:hover, :focus-visible, [data-touch-pressed])
+  [data-metric]
+  > svg {
   color: var(--metric-accent);
 }
-@media (hover: hover) {
-  .discover-result:hover [data-metric] > svg {
+@media (hover: none) {
+  .discover-result:focus [data-metric] > svg {
     color: var(--metric-accent);
   }
 }
