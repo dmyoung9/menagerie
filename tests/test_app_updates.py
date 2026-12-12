@@ -192,7 +192,41 @@ async def test_coalesces_checks_and_keeps_cached_result_on_error(tmp_path):
     assert persisted["last_success_at"] == stale["last_success_at"]
     assert persisted["retry_at"] == stale["retry_at"]
     assert persisted["channel"] == "preview"
+    reloaded.request_check()
+    assert reloaded.task is None  # An explicit GitHub rate limit still applies.
     assert "Untrusted Markdown" not in (tmp_path / "app-updates.json").read_text()
+
+
+async def test_manual_retry_does_not_wait_for_automatic_backoff(tmp_path):
+    now = 10_000
+    calls = 0
+
+    async def fetch():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("temporarily offline")
+        return app_updates.normalize_releases([raw_release("3.5.0")])
+
+    updates = app_updates.AppUpdates(
+        tmp_path, identity=LINUX, fetch=fetch, clock=lambda: now
+    )
+    updates.request_check()
+    await updates.task
+    assert updates.snapshot()["status"] == "check_failed"
+    assert updates.snapshot()["retry_at"] == now + 60
+
+    # The backoff survives a restart, but only limits automatic checks.
+    updates = app_updates.AppUpdates(
+        tmp_path, identity=LINUX, fetch=fetch, clock=lambda: now
+    )
+    updates.request_check(automatic=True)
+    assert updates.task is None
+    updates.request_check()
+    await updates.task
+    assert calls == 2
+    assert updates.snapshot()["status"] == "update_available"
+    assert updates.snapshot()["retry_at"] is None
 
 
 async def test_auto_check_defaults_on_and_refreshes_only_when_due(tmp_path):

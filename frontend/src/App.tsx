@@ -234,6 +234,8 @@ const affectedSlices = (kind?: string): SliceKey[] => {
 const BUSY_STATES: ReadonlyArray<string> = ['QUEUED', 'RUNNING', 'STOPPING'];
 
 const completedJobSlices = (job: Job): SliceKey[] => {
+  if (job.operation === 'shared_deployment_import')
+    return ['status', 'runtimes', 'models'];
   if (
     job.operation === 'download' ||
     job.operation === 'local-model' ||
@@ -555,6 +557,9 @@ export default function App() {
     },
     [fetchSlice],
   );
+  const refreshUpdateStatus = useCallback(() => {
+    void refreshSlices(['status']);
+  }, [refreshSlices]);
   const completed = (text = '', invalidates?: SliceKey[]) => {
     open(null);
     if (text) setNotice(text);
@@ -661,7 +666,9 @@ export default function App() {
           ? 'Reconnecting automatically'
           : hardwareStale
             ? 'Hardware readings are catching up'
-            : 'Up to date';
+            : status?.version
+              ? `Connected to server (${status.version})`
+              : 'Connecting to server…';
   const syncTone =
     reconnecting || hardwareStale
       ? 'caution'
@@ -1091,12 +1098,18 @@ export default function App() {
                       payload={hashQuery.deployment || ''}
                       data={data}
                       host={host}
-                      onCreated={(row) => {
+                      onQueued={(row) => {
                         completed(
-                          'Shared deployment saved',
-                          affectedSlices('deployments'),
+                          row.state === 'SUCCEEDED'
+                            ? 'Deployment already imported'
+                            : 'Import queued',
+                          ['jobs', 'status'],
                         );
-                        go('deployments/' + row.id);
+                        go(
+                          row.state === 'SUCCEEDED' && row.deployment_id
+                            ? 'deployments/' + row.deployment_id
+                            : 'activity/events',
+                        );
                       }}
                     />
                   )}
@@ -1520,6 +1533,7 @@ export default function App() {
                       tab={settingsTab}
                       data={data}
                       status={status}
+                      refreshUpdateStatus={refreshUpdateStatus}
                       actions={actions}
                       savePolicy={async (value) => {
                         await api('/api/settings', value);

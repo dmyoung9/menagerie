@@ -184,6 +184,7 @@ const metadata: d.Decoder<T.ArtifactMetadata> = (value, path) => {
     result.draft_head = d.object({
       name: d.string,
       path: d.string,
+      sha256: opt(d.string),
     })(result.draft_head, `${path}.draft_head`);
   if (result.projector !== undefined && result.projector !== null)
     result.projector = d.object({

@@ -7,7 +7,7 @@ prefix="${XDG_DATA_HOME:-$HOME/.local/share}/menagerie/app"
 bin_dir="$HOME/.local/bin"
 version=3.1.0
 bundle='' wheel='' constraints=''
-service=ask plugin=ask open=ask
+service=ask plugin=ask open=ask links=auto
 unattended=false rollback=false stage_only=false expected_bundle_sha256=''
 usage() {
   cat <<'EOF'
@@ -21,10 +21,11 @@ Usage: bash install.sh [options]
   --service | --no-service   Enable/start the systemd user service
   --plugin | --no-plugin     Install the bundled OpenCode plugin
   --open | --no-open         Open the local dashboard
+  --links | --no-links       Enable or skip Menagerie link registration (desktop default: on)
   --stage-only          Prepare a verified bundle without changing the active version
   --expected-bundle-sha256 SHA256  Required with --stage-only (from trusted provenance)
   --rollback            Switch back to the previously installed application
-  --yes                 Noninteractive; unspecified optional actions are skipped
+  --yes                 Noninteractive; skips service, plugin, and open prompts
 Existing models and state are preserved. Updates keep the previous application.
 EOF
 }
@@ -36,6 +37,7 @@ while (($#)); do
     --service) service=yes; shift ;; --no-service) service=no; shift ;;
     --plugin) plugin=yes; shift ;; --no-plugin) plugin=no; shift ;;
     --open) open=yes; shift ;; --no-open) open=no; shift ;;
+    --links) links=yes; shift ;; --no-links) links=no; shift ;;
     --rollback) rollback=true; shift ;;
     --stage-only) stage_only=true; shift ;;
     --yes) unattended=true; shift ;;
@@ -263,6 +265,20 @@ if choose "$service" 'Run Menagerie in the background at login?'; then
   else
     echo 'Service setup did not complete; the application itself is installed.' >&2
     echo 'Resolve the message above, then run: menagerie service install' >&2
+  fi
+fi
+# A desktop install can open shares without requiring service setup. Honor an
+# installer opt-out on later installs; updates staged above do not edit XDG.
+links_choice="$prefix/.desktop-links-opt-out"
+if [[ "$links" == no ]]; then
+  : >"$work/desktop-links-opt-out"
+  mv -Tf -- "$work/desktop-links-opt-out" "$links_choice"
+elif [[ "$links" == yes ]] || { [[ ! -e "$links_choice" && ! -L "$links_choice" ]] &&
+  [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && -z "${SSH_CONNECTION:-}" ]]; }; then
+  if command -v xdg-mime >/dev/null && "$launcher" register-links --keep-existing; then
+    if [[ "$links" == yes ]]; then rm -f -- "$links_choice"; fi
+  else
+    echo 'Desktop link registration did not complete. You can still paste links under Deployments.' >&2
   fi
 fi
 if choose "$plugin" 'Install the OpenCode discovery plugin?'; then "$launcher" plugin install; fi

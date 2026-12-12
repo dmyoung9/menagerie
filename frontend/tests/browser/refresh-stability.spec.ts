@@ -56,7 +56,7 @@ test('loading, true empty, and automatic recovery are distinct', async ({
   await expect(
     page.getByRole('heading', { name: 'No models yet' }),
   ).toBeVisible();
-  await expect(freshness).toContainText('Up to date');
+  await expect(freshness).toContainText('Connected to server (2.0.0)');
   await expect(
     page.locator('main').getByRole('status', { name: 'Data freshness' }),
   ).toHaveCount(0);
@@ -70,7 +70,7 @@ test('loading, true empty, and automatic recovery are distinct', async ({
     page.getByRole('heading', { name: 'No models yet' }),
   ).toBeVisible();
   reply = 'empty';
-  await expect(freshness).toContainText('Up to date');
+  await expect(freshness).toContainText('Connected to server (2.0.0)');
 });
 
 test('a telemetry refresh leaves the model workspace in place', async ({
@@ -106,7 +106,7 @@ test('on mobile freshness is in the navigation drawer without a second page bann
   await page.getByRole('button', { name: 'Toggle Sidebar' }).click();
   await expect(
     page.getByRole('status', { name: 'Data freshness' }),
-  ).toContainText('Up to date');
+  ).toContainText('Connected to server (2.0.0)');
   await expect(
     page.locator('main').getByRole('status', { name: 'Data freshness' }),
   ).toHaveCount(0);

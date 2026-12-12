@@ -1,4 +1,4 @@
-import { ArrowUpRight, PackageCheck, PackagePlus } from 'lucide-react';
+import { ArrowUpRight, PackagePlus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -18,35 +18,27 @@ function candidate(status: Props['status']) {
 export function AppUpdateFooter({ status }: Props) {
   const { setOpenMobile } = useSidebar();
   const release = candidate(status);
-  const label = updateStatusLabel[status?.app_update ?? 'not_checked'];
-  const Icon = release ? PackagePlus : PackageCheck;
+  if (!release) return null;
+  const label = updateStatusLabel.update_available;
 
   return (
     <a
       href={updatesHref}
       onClick={() => setOpenMobile(false)}
-      aria-label={
-        release
-          ? `App updates · ${label} · ${release.version}`
-          : `App updates · ${label}`
-      }
-      className={
-        release
-          ? 'flex min-h-11 min-w-0 items-center gap-2 rounded-md border border-primary/25 bg-primary/10 px-2 py-1.5 text-foreground transition-colors hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring'
-          : 'flex min-h-10 min-w-0 items-center gap-2 rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-ring'
-      }
+      aria-label={`App updates · ${label} · ${release.version}`}
+      className="flex min-h-11 min-w-0 items-center gap-2 rounded-md border border-primary/25 bg-primary/10 px-2 py-1.5 text-foreground transition-colors hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <Icon
+      <PackagePlus
         aria-hidden="true"
-        className={release ? 'size-4 shrink-0 text-primary' : 'size-4 shrink-0'}
+        className="size-4 shrink-0 text-primary"
       />
       <span className="grid min-w-0">
-        <span className="truncate text-sm font-medium" title={release?.version}>
-          {release ? release.version : 'App updates'}
+        <span className="truncate text-sm font-medium" title={release.version}>
+          {release.version}
         </span>
         <span className="truncate text-xs text-muted-foreground">
           {label}
-          {release?.prerelease ? ' · Preview' : ''}
+          {release.prerelease ? ' · Preview' : ''}
         </span>
       </span>
     </a>

@@ -251,3 +251,126 @@ test('pinned manifest selects complete split weights and rejects ambiguous compa
     null,
   );
 });
+
+test('a new portable managed build keeps the source but never serializes an install URL', () => {
+  const source = {
+    ...runtime,
+    managed: { ...runtime.managed, source: 'prism' },
+  };
+  const link = makeDeploymentShare(row, model, source, {})!;
+  assert.equal(link.v, 2);
+  assert.equal(link.runtime.source, 'prism');
+  assert.deepEqual(
+    decodeShare(encodeShare(link)),
+    JSON.parse(JSON.stringify(link)),
+  );
+  assert.equal(
+    matchingBuild(link.runtime, {
+      ...source,
+      capabilities: { flags: ['models-preset'], sha256: 'f'.repeat(64) },
+      managed: {
+        source: 'prism',
+        backend: 'cuda',
+        recipe_id: 'windows-fingerprint',
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    matchingBuild(link.runtime, {
+      ...source,
+      capabilities: { flags: ['models-preset'] },
+      managed: { source: 'llama.cpp', backend: 'cuda' },
+    }),
+    false,
+  );
+});
+
+test('same-repository pinned MTP head round trips without its sender path', () => {
+  const digest = 'e'.repeat(64);
+  const relative = 'speculation/draft.gguf';
+  const path = '/private/sender/head.gguf';
+  const link = makeDeploymentShare(
+    {
+      ...row,
+      config: { ...row.config, 'spec-draft-model': path, 'draft-max': 4 },
+    },
+    {
+      ...model,
+      metadata: {
+        ...model.metadata,
+        draft_head: { name: relative, path, sha256: digest },
+      },
+    },
+    runtime,
+    {},
+  )!;
+  assert.equal(link.v, 2);
+  assert.deepEqual(link.model.draft, {
+    path: relative,
+    sha256: digest,
+    flag: 'spec-draft-model',
+  });
+  assert.equal(link.config['spec-type'], 'draft-mtp');
+  assert.equal(link.config['draft-max'], 4);
+  assert.equal(JSON.stringify(link).includes(path), false);
+  assert.equal(decodeShare(encodeShare(link))?.model.draft?.sha256, digest);
+  const group = (
+    id: string,
+    kind: 'gguf_split' | 'companion',
+    required: string[],
+  ) => ({
+    id,
+    name: id,
+    kind,
+    required,
+    complete: true,
+    local_status: {},
+    downloaded_count: 0,
+    failed_count: 0,
+    downloading_count: 0,
+  });
+  const manifest: RepositoryManifest = {
+    repo: link.model.repo,
+    revision,
+    files: [
+      { name: 'first.gguf', sha256: sha, size: 10, status: 'not_downloaded' },
+    ],
+    groups: [
+      group('quant-q4', 'gguf_split', ['first.gguf', 'second.gguf']),
+      group('vision', 'companion', ['vision/mmproj.gguf']),
+    ],
+  };
+  manifest.files.push({
+    name: relative,
+    size: 10,
+    sha256: digest,
+    status: 'not_downloaded',
+  });
+  manifest.groups.push({
+    ...manifest.groups[1],
+    id: 'draft',
+    required: [relative],
+  });
+  assert.deepEqual(sharedFileGroups(link.model, manifest), [
+    'quant-q4',
+    'vision',
+    'draft',
+  ]);
+  assert.equal(
+    sharedFileGroups(
+      { ...link.model, draft: { ...link.model.draft!, sha256: sha } },
+      manifest,
+    ),
+    null,
+  );
+  const omitted = makeDeploymentShare(
+    { ...row, config: { ...row.config, 'model-draft': path } },
+    model,
+    runtime,
+    {},
+  )!;
+  assert.equal(omitted.model.draft, undefined);
+  assert.equal(omitted.config['spec-type'], undefined);
+  assert.equal(omitted.omitted, true);
+});
