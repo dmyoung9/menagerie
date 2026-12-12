@@ -17,7 +17,7 @@ from huggingface_hub.errors import RepositoryNotFoundError
 from huggingface_hub.utils import validate_repo_id
 from tqdm.auto import tqdm
 
-from . import adapters, host, manifests, templates
+from . import adapters, host, manifests, storage_usage, templates
 from .download_worker import run_transfer
 from .manager import redact
 from .store import identity, uid
@@ -204,11 +204,21 @@ class Jobs:
                 **options,
                 tqdm_class=_download_progress(self, ident, report=report),
             )
-        return await run_transfer(
-            method,
-            {**options, "_menagerie_max_file_size": max_file_size},
-            report or (lambda data: self.progress(ident, "Downloading", data)),
-        )
+        try:
+            return await run_transfer(
+                method,
+                {**options, "_menagerie_max_file_size": max_file_size},
+                report or (lambda data: self.progress(ident, "Downloading", data)),
+            )
+        except (asyncio.CancelledError, Exception):
+            # run_transfer reaps the worker before returning an error. Use the
+            # same per-blob lock as the Hub to protect concurrent downloads.
+            cache = self.store.root / "models" / "hf"
+            if options.get("cache_dir") == str(cache) and options.get("repo_id"):
+                await asyncio.to_thread(
+                    storage_usage.reclaim_partials, self.store, repo=options["repo_id"]
+                )
+            raise
 
     def dashboard_jobs(self, rows, stale=False):
         by_id = {row["id"]: row for row in rows}
@@ -1355,7 +1365,7 @@ class Jobs:
                     resolved,
                     name,
                     status="failed",
-                    error="Download cancelled; retry to reuse any cached bytes",
+                    error="Download cancelled; completed files are kept",
                 )
                 raise
             except Exception as exc:
