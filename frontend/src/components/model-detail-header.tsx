@@ -1,8 +1,8 @@
 import { ArrowLeft, Boxes, Check, Copy, Share2 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { copyLink } from '@/lib/copy-link';
+import { usePortableLinkAction } from '@/hooks/use-portable-link-action';
 import { PublisherAvatar } from '@/ModelCard';
 import { ModelMetadata } from '@/model-summary';
 import type { modelMetadata } from '@/model-summary-data';
@@ -77,38 +77,9 @@ function ModelDetailFooter({
   link?: string;
   actions?: ReactNode;
 }) {
-  const [status, setStatus] = useState<'ready' | 'copied' | 'manual'>('ready');
-  const [shareFailed, setShareFailed] = useState(false);
-  // Web Share does not accept a custom protocol in the URL field.
-  const data = { text: link };
-  const canShare =
-    !!link &&
-    !shareFailed &&
-    typeof navigator.share === 'function' &&
-    (typeof navigator.canShare !== 'function' || navigator.canShare(data));
+  const { canShare, shareOrCopy, status } = usePortableLinkAction(link);
   const label = canShare ? 'Share' : 'Copy';
   const ActionIcon = canShare ? Share2 : Copy;
-
-  async function shareOrCopy() {
-    if (!link) return;
-    setStatus('ready');
-    if (canShare) {
-      try {
-        await navigator.share(data);
-        return;
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError')
-          return;
-        setShareFailed(true);
-      }
-    }
-    try {
-      await copyLink(link);
-      setStatus('copied');
-    } catch {
-      setStatus('manual');
-    }
-  }
 
   return (
     <>

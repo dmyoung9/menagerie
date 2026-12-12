@@ -1,10 +1,16 @@
 # Share a model or deployment
 
+Menagerie shows a **Share** action when your browser can open the system share
+sheet. Otherwise it shows **Copy**, including when you open a dashboard over
+plain HTTP on your local network. Some messaging apps display Menagerie links
+as plain text instead of making them clickable.
+
 ## Share a model
 
 1. Open a Hugging Face model in **Discover** or in your installed models.
-2. Choose **Copy Hugging Face link** to share the repository in any browser.
-   Choose **Copy Menagerie link** to share a link that opens it in Menagerie.
+2. Choose **Share** or **Copy** to send a link that opens in Menagerie. To send a
+   regular browser link instead, open **HuggingFace** from the repository page
+   and share that address.
 3. The recipient opens the link on a device with the Menagerie link handler
    installed. The handler opens the recipient's configured dashboard.
 
@@ -21,9 +27,10 @@ desktop that can reach it. On Linux, use
 ## Share one deployment
 
 For an eligible Hugging Face GGUF model running with native llama.cpp, choose
-**Copy deployment link**. The link contains the model revision and portable
-settings, not the whole runtime pool. Leave **Include hardware summary** off
-unless you want to share it: anyone with the link can read what you include.
+**Share deployment link** or **Copy deployment link**. The link contains the
+model revision and portable settings, not the whole runtime pool. Leave
+**Include hardware summary** off unless you want to share it: anyone with the
+link can read what you include.
 Menagerie leaves out local paths, credentials, network settings, raw flags,
 and custom templates.
 

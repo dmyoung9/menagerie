@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Link2 } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -8,7 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { copyLink } from '@/lib/copy-link';
+import { usePortableLinkAction } from '@/hooks/use-portable-link-action';
 import { Input } from '@/components/ui/input';
 import { go, repoPath } from './navigation';
 import { Field, message, readApi } from './ui';
@@ -32,20 +32,18 @@ import type {
   ResourcePreview,
 } from './types';
 
-function CopyShareLink({ label, value }: { label: string; value: string }) {
-  const [status, setStatus] = useState<'ready' | 'copied' | 'manual'>('ready');
-  async function copy() {
-    try {
-      await copyLink(value);
-      setStatus('copied');
-    } catch {
-      setStatus('manual');
-    }
-  }
+function DeploymentLinkAction({ value }: { value: string }) {
+  const { canShare, shareOrCopy, status } = usePortableLinkAction(value);
+  const Icon = status === 'copied' ? Check : canShare ? Share2 : Copy;
   return (
     <div className="inline-flex flex-col gap-2">
-      <Button type="button" variant="outline" onClick={() => void copy()}>
-        {status === 'copied' ? <Check /> : <Link2 />} {label}
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => void shareOrCopy()}
+      >
+        <Icon aria-hidden="true" /> {canShare ? 'Share' : 'Copy'} deployment
+        link
       </Button>
       <span className="sr-only" role="status">
         {status === 'copied' ? 'Link copied' : ''}
@@ -96,7 +94,7 @@ export function DeploymentShareButton({
   );
   return (
     <div className="flex flex-wrap items-start gap-2">
-      <CopyShareLink label="Copy deployment link" value={link} />
+      <DeploymentLinkAction key={link} value={link} />
       {share.sender && (
         <label className="flex min-h-8 items-center gap-1 text-xs text-muted-foreground">
           <input
