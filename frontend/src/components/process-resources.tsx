@@ -15,10 +15,7 @@ import {
   TableCell,
 } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { memory } from '@/lib/formatters';
 import type { HostSnapshot, Deployment } from '@/types';
 
@@ -60,17 +57,17 @@ export function ProcessResources({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <NativeSelect
+          <ChoicePicker
             aria-label="Process ownership"
             value={owner}
-            onChange={(e) => setOwner(e.target.value)}
+            onValueChange={(pickedValue) => setOwner(pickedValue)}
           >
-            <NativeSelectOption value="all">All processes</NativeSelectOption>
-            <NativeSelectOption value="menagerie">Menagerie</NativeSelectOption>
-            <NativeSelectOption value="external">
+            <PickerOption value="all">All processes</PickerOption>
+            <PickerOption value="menagerie">Menagerie</PickerOption>
+            <PickerOption value="external">
               External / unattributed
-            </NativeSelectOption>
-          </NativeSelect>
+            </PickerOption>
+          </ChoicePicker>
         </div>
         <div className="table-wrap">
           <Table

@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import type { ComponentProps } from 'react';
 import { Check, ChevronsUpDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,10 +14,20 @@ import { Input } from '@/components/ui/input';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 
-export type OptionPickerProps = {
+export type OptionPickerProps = Pick<
+  ComponentProps<'button'>,
+  'id' | 'className' | 'disabled' | 'aria-invalid' | 'aria-describedby'
+> & {
+  fullWidth?: boolean;
+  size?: 'sm' | 'default';
   label: string;
   value: string;
-  options: readonly (readonly [key: string, label: string])[];
+  options: readonly (readonly [
+    key: string,
+    label: string,
+    disabled?: boolean,
+    reason?: string,
+  ])[];
   onChange: (value: string) => void;
 };
 
@@ -25,6 +36,12 @@ export function OptionPicker({
   value,
   options,
   onChange,
+  fullWidth,
+  size,
+  className,
+  disabled,
+  'aria-describedby': describedBy,
+  ...trigger
 }: OptionPickerProps) {
   const mobile = useIsMobile();
   const id = useId();
@@ -33,7 +50,7 @@ export function OptionPicker({
   const current = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const searchable = options.length > 12;
-  const selected = options.find(([key]) => key === value)?.[1];
+  const selected = options.find(([key]) => key === value);
   const needle = query.trim().toLowerCase();
   const visible = searchable
     ? options.filter(([, text]) => text.toLowerCase().includes(needle))
@@ -53,23 +70,37 @@ export function OptionPicker({
       <DrawerTrigger
         render={
           <Button
+            {...trigger}
             type="button"
             variant="outline"
-            className="max-w-full justify-between"
+            size={size}
+            data-slot="option-picker-trigger"
+            data-value={value}
+            className={cn(
+              'min-w-0 max-w-full justify-between',
+              fullWidth && 'w-full shrink',
+              className,
+            )}
             aria-label={label}
-            aria-describedby={id}
-            disabled={!options.length}
+            aria-describedby={[id, describedBy].filter(Boolean).join(' ')}
+            disabled={
+              disabled || !options.some(([, , unavailable]) => !unavailable)
+            }
           />
         }
       >
         <span id={id} className="min-w-0 truncate">
-          {selected ?? 'Choose…'}
+          {selected?.[1] ?? 'Choose…'}
         </span>
         <ChevronsUpDown aria-hidden="true" />
       </DrawerTrigger>
       <DrawerContent
         initialFocus={
-          searchable && !mobile ? search : selected ? current : undefined
+          searchable && !mobile
+            ? search
+            : selected && !selected[2]
+              ? current
+              : undefined
         }
       >
         <DrawerHeader>
@@ -85,14 +116,43 @@ export function OptionPicker({
             />
           )}
         </DrawerHeader>
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3">
-          {visible.map(([key, text]) => (
+        <div
+          className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3"
+          onKeyDown={(event) => {
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key))
+              return;
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                'button:not(:disabled)',
+              ),
+            );
+            const index = buttons.indexOf(event.target as HTMLButtonElement);
+            if (index < 0) return;
+            const target =
+              event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                  ? buttons.length - 1
+                  : Math.min(
+                      buttons.length - 1,
+                      Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)),
+                    );
+            event.preventDefault();
+            buttons[target]?.focus();
+          }}
+        >
+          {visible.map(([key, text, unavailable, reason], index) => (
             <Button
               key={key}
               ref={key === value ? current : undefined}
               type="button"
               variant={key === value ? 'secondary' : 'ghost'}
               aria-pressed={key === value}
+              aria-label={text}
+              aria-describedby={reason ? `${id}-reason-${index}` : undefined}
+              disabled={unavailable}
+              data-slot="option-picker-choice"
+              data-option-value={key}
               className="h-auto min-h-11 w-full justify-between gap-3 whitespace-normal px-3 py-2 text-start"
               onClick={() => {
                 if (key !== value) onChange(key);
@@ -106,6 +166,14 @@ export function OptionPicker({
                 )}
               >
                 {text}
+                {reason && (
+                  <small
+                    id={`${id}-reason-${index}`}
+                    className="block font-normal text-muted-foreground"
+                  >
+                    {reason}
+                  </small>
+                )}
               </span>
               {key === value && <Check aria-hidden="true" />}
             </Button>

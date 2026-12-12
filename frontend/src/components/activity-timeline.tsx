@@ -19,10 +19,7 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { DownloadStop } from '@/components/download-stop';
 import {
   jobResultObject,
@@ -387,17 +384,20 @@ function Timeline({
             </div>
             <label className="min-w-32 grow sm:ms-auto sm:grow-0">
               <span className="sr-only">Outcome</span>
-              <NativeSelect
+              <ChoicePicker
+                label="Outcome"
                 value={outcome}
-                onChange={(e) => changeFilters(types, e.target.value)}
+                onValueChange={(pickedValue) =>
+                  changeFilters(types, pickedValue)
+                }
               >
-                <NativeSelectOption value="">All outcomes</NativeSelectOption>
+                <PickerOption value="">All outcomes</PickerOption>
                 {Object.entries(activityOutcomes).map(([key, label]) => (
-                  <NativeSelectOption key={key} value={key}>
+                  <PickerOption key={key} value={key}>
                     {label}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-              </NativeSelect>
+              </ChoicePicker>
             </label>
             {filtersOn && (
               <Button

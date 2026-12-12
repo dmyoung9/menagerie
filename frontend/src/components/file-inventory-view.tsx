@@ -7,10 +7,7 @@ import {
   type OptionPickerProps,
 } from '@/components/option-picker';
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import {
   TableBody,
   TableCell,
@@ -73,17 +70,17 @@ export function InventoryFilter({
   return (
     <label className="grid gap-1 text-xs">
       {label}
-      <NativeSelect
+      <ChoicePicker
         aria-label={label}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onValueChange={(pickedValue) => onChange(pickedValue)}
       >
         {options.map(([key, text]) => (
-          <NativeSelectOption key={key} value={key}>
+          <PickerOption key={key} value={key}>
             {text}
-          </NativeSelectOption>
+          </PickerOption>
         ))}
-      </NativeSelect>
+      </ChoicePicker>
     </label>
   );
 }
@@ -219,17 +216,17 @@ export function FileEntriesTable<K extends string>({
                 onChange={changeSort}
               />
             ) : (
-              <NativeSelect
+              <ChoicePicker
                 aria-label="Sort files"
                 value={sortValue}
-                onChange={(event) => changeSort(event.target.value)}
+                onValueChange={(pickedValue) => changeSort(pickedValue)}
               >
                 {sortOptions.map(([value, text]) => (
-                  <NativeSelectOption key={value} value={value}>
+                  <PickerOption key={value} value={value}>
                     {text}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-              </NativeSelect>
+              </ChoicePicker>
             )}
           </TableHead>
           <TableHead

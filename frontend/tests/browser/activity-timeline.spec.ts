@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { expect, test } from './fixtures';
 
 test('grouped activity keeps task details and filters usable on a narrow screen', async ({
@@ -88,8 +89,8 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   await expect(
     timeline.getByRole('link', { name: 'Review download' }),
   ).toHaveAttribute('href', '#/models/downloads');
-  const outcome = timeline.getByRole('combobox', { name: 'Outcome' });
-  await outcome.selectOption('failed');
+  const outcome = timeline.getByRole('button', { name: 'Outcome' });
+  await pickOption(outcome, 'failed');
   await expect(
     timeline.getByRole('heading', { name: failedTitle }),
   ).toBeVisible();

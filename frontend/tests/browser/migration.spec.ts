@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import AxeBuilder from '@axe-core/playwright';
 import {
   test,
@@ -226,7 +227,7 @@ test('deployment form keeps edits after a failed save and shares a selected runt
 
   await dialog.getByLabel('Deployment name', { exact: true }).fill('Pair');
   const pick = dialog.getByLabel('Runtime', { exact: true });
-  if (await pick.count()) await pick.selectOption('pool:buffered-pair');
+  if (await pick.count()) await pickOption(pick, 'pool:buffered-pair');
   await dialog.getByLabel('Context per request').fill('32768');
   await dialog.getByRole('button', { name: 'Customize deployment' }).click();
   const editor = page.getByRole('region', { name: 'Configure deployment' });
@@ -277,8 +278,7 @@ test('deployment form keeps edits after a failed save and shares a selected runt
     .getByLabel('Deployment name', { exact: true })
     .fill('Second member');
   const secondPick = wizard.getByLabel('Runtime', { exact: true });
-  if (await secondPick.count())
-    await secondPick.selectOption('pool:' + pool.id);
+  if (await secondPick.count()) await pickOption(secondPick, 'pool:' + pool.id);
   await wizard
     .getByRole('button', {
       name: 'Deploy model',
@@ -429,17 +429,17 @@ test('engine-reset confirmation is cancellable and recovery retains its existing
   await page.goto('/#/deployments/pool/configuration');
   const engine = page.getByLabel('Shared installed engine', { exact: true });
   const confirm = page.getByRole('alertdialog');
-  await engine.selectOption('engine-two');
+  await pickOption(engine, 'engine-two');
   await expect(confirm).toContainText('Engine-specific options');
   await page.keyboard.press('Escape');
   await expect(confirm).toBeHidden();
-  await expect(engine).toHaveValue('engine');
-  await engine.selectOption('engine-two');
+  await expect(engine).toHaveAttribute('data-value', 'engine');
+  await pickOption(engine, 'engine-two');
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(engine).toHaveValue('engine');
-  await engine.selectOption('engine-two');
+  await expect(engine).toHaveAttribute('data-value', 'engine');
+  await pickOption(engine, 'engine-two');
   await confirm.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(engine).toHaveValue('engine-two');
+  await expect(engine).toHaveAttribute('data-value', 'engine-two');
   await page
     .getByRole('button', { name: 'Apply and Reload', exact: true })
     .click();
@@ -681,27 +681,30 @@ test('an automatically suggested runtime can be changed and the selected downloa
   await expect(dialog).toContainText(
     'Image input is on with mmproj-fixture-Q8_0.gguf',
   );
-  await dialog.getByLabel('Engine', { exact: true }).selectOption('mainline');
+  await pickOption(dialog.getByLabel('Engine', { exact: true }), 'mainline');
   await dialog.getByRole('button', { name: 'Customize deployment' }).click();
   const editor = page.getByRole('region', { name: 'Configure deployment' });
-  await expect(editor.getByLabel('Runtime', { exact: true })).toHaveValue(
+  await expect(editor.getByLabel('Runtime', { exact: true })).toHaveAttribute(
+    'data-value',
     'new',
   );
-  await expect(editor.getByLabel('Engine', { exact: true })).toHaveValue(
+  await expect(editor.getByLabel('Engine', { exact: true })).toHaveAttribute(
+    'data-value',
     'mainline',
   );
   await editor
     .getByRole('button', { name: 'Compatibility', exact: true })
     .click();
-  await expect(editor.getByLabel('Projector', { exact: true })).toHaveValue(
+  await expect(editor.getByLabel('Projector', { exact: true })).toHaveAttribute(
+    'data-value',
     '/models/mmproj-fixture.gguf',
   );
   const images = editor.getByRole('button', { name: 'Images', exact: true });
   await expect(images).toHaveAttribute('aria-pressed', 'true');
   const projector = editor.getByLabel('Projector', { exact: true });
-  await projector.selectOption('');
+  await pickOption(projector, '');
   await expect(images).toHaveAttribute('aria-pressed', 'false');
-  await projector.selectOption('/models/mmproj-fixture.gguf');
+  await pickOption(projector, '/models/mmproj-fixture.gguf');
   await expect(images).toHaveAttribute('aria-pressed', 'true');
   await editor
     .getByRole('button', { name: 'Deploy model', exact: true })

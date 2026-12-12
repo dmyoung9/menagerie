@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { expect, test } from './fixtures';
 
 for (const width of [1440, 360]) {
@@ -88,9 +89,10 @@ for (const width of [1440, 360]) {
     await expect(focused).toBeInViewport();
     await expect(focused).toBeFocused();
 
-    await timeline
-      .getByRole('combobox', { name: 'Outcome' })
-      .selectOption('cancelled');
+    await pickOption(
+      timeline.getByRole('button', { name: 'Outcome' }),
+      'cancelled',
+    );
     await expect(
       timeline.getByRole('heading', { name: 'Request · fixture/main' }),
     ).toHaveCount(0);
@@ -116,8 +118,8 @@ for (const width of [1440, 360]) {
       filters.getByRole('button', { name: 'Requests', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(
-      timeline.getByRole('combobox', { name: 'Outcome' }),
-    ).toHaveValue('failed');
+      timeline.getByRole('button', { name: 'Outcome' }),
+    ).toHaveAttribute('data-value', 'failed');
     await expect(
       timeline.getByRole('heading', { name: 'Request · fixture/main' }),
     ).toHaveCount(1);

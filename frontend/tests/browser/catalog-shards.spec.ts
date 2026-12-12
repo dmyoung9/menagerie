@@ -1,3 +1,4 @@
+import { openPicker, pickOption } from './pick-option';
 import { test, expect, chooseDiscoverVariant } from './fixtures';
 
 // Preserve the split/single-variant behavior formerly checked against live
@@ -111,9 +112,9 @@ test('selects the recommended multimodal companion on the first download', async
   await page.getByRole('button', { name: 'Search catalog' }).click();
   await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
-    projector,
-  );
+  await expect(
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+  ).toHaveAttribute('data-value', projector);
   await dialog.getByRole('button', { name: 'Download', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(
@@ -168,7 +169,9 @@ test('advertises published capabilities but never guesses between matching compa
   ).toBeVisible();
   await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
+  await expect(
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+  ).toHaveAttribute('data-value', '');
   await expect(
     dialog.getByText(/Several files match this variant/),
   ).toBeVisible();
@@ -217,13 +220,16 @@ test('a draft head is optional and can be downloaded separately from the project
   await page.getByRole('button', { name: 'Search catalog' }).click();
   await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
-    projector,
-  );
+  await expect(
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+  ).toHaveAttribute('data-value', projector);
   const draft = dialog.getByLabel('MTP draft head (optional)');
-  await expect(draft).toHaveValue('');
-  await draft.selectOption(head);
-  await dialog.getByLabel('Multimodal projector').selectOption('');
+  await expect(draft).toHaveAttribute('data-value', '');
+  await pickOption(draft, head);
+  await pickOption(
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+    '',
+  );
   await dialog.getByRole('button', { name: 'Download', exact: true }).click();
   await expect(dialog).toBeHidden();
   const body = fixture.writes.find(
@@ -287,15 +293,17 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
     name: /custom-artifact.*Quant not identified/,
   });
   await unknown.check();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveCount(0);
+  await expect(
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+  ).toHaveCount(0);
   await dialog
     .getByRole('textbox', { name: 'Filter builds' })
     .fill('silver IQ4-XS');
   await expect(dialog.getByRole('radio')).toHaveCount(1);
   await dialog.getByRole('radio', { name: /silver-build/ }).check();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
-    files[3].name,
-  );
+  await expect(
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+  ).toHaveAttribute('data-value', files[3].name);
   expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
     true,
   );
@@ -344,9 +352,9 @@ test('recommends a build for the sampled GPU and lets you override it', async ({
     /Q4_K_M.*Recommended for this GPU/,
   );
   await expect(dialog.getByRole('radio', { name: /Q4_K_M/ })).toBeChecked();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
-    projector,
-  );
+  await expect(
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+  ).toHaveAttribute('data-value', projector);
   await expect(
     dialog.getByText(/Long contexts or added companions/),
   ).toBeVisible();
@@ -434,14 +442,37 @@ test('a projector explicitly matched to other weights is not offered for this bu
   await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('radio', { name: /fixture-Q4_K_M/ }).check();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(correct);
   await expect(
-    dialog.getByRole('option', { name: /mmproj-other-model/ }),
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+  ).toHaveAttribute('data-value', correct);
+  await expect(
+    (
+      await openPicker(
+        dialog.getByRole('button', {
+          name: 'Multimodal projector',
+          exact: true,
+        }),
+      )
+    ).filter({
+      hasText: /mmproj-other-model/,
+    }),
   ).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await dialog.getByRole('radio', { name: /fixture-Q8_0/ }).check();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(wrong);
   await expect(
-    dialog.getByRole('option', { name: /mmproj-this-model/ }),
+    dialog.getByRole('button', { name: 'Multimodal projector', exact: true }),
+  ).toHaveAttribute('data-value', wrong);
+  await expect(
+    (
+      await openPicker(
+        dialog.getByRole('button', {
+          name: 'Multimodal projector',
+          exact: true,
+        }),
+      )
+    ).filter({
+      hasText: /mmproj-this-model/,
+    }),
   ).toHaveCount(0);
 });
 

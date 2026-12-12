@@ -4,10 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import {
   Item,
   ItemGroup,
@@ -42,24 +39,22 @@ export function DefaultReasoning({
       label="Default reasoning level"
       hint="What a request gets unless it asks for a specific level."
     >
-      <NativeSelect
+      <ChoicePicker
         aria-label="Default reasoning level"
         value={catalog.reasoning?.default_mode || ''}
-        onChange={(e) => {
+        onValueChange={(pickedValue) => {
           const next = setReasoningOptions(catalog, reasoningLevels(catalog));
-          next.reasoning.default_mode = e.target.value || null;
+          next.reasoning.default_mode = pickedValue || null;
           change(next);
         }}
       >
-        <NativeSelectOption value="">
-          Model default (no overrides)
-        </NativeSelectOption>
+        <PickerOption value="">Model default (no overrides)</PickerOption>
         {saved.map((mode) => (
-          <NativeSelectOption key={mode.id} value={mode.id}>
+          <PickerOption key={mode.id} value={mode.id}>
             {modeLabel(mode)}
-          </NativeSelectOption>
+          </PickerOption>
         ))}
-      </NativeSelect>
+      </ChoicePicker>
     </Field>
   );
 }

@@ -1,3 +1,4 @@
+import { ChoicePicker, PickerOption } from './choice-picker';
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -225,18 +226,18 @@ export function DeploymentExpertActivity({
                   <h3 className="font-heading font-semibold">
                     Most selected in layer {selected.layer}
                   </h3>
-                  <select
+                  <ChoicePicker
                     className="max-w-full rounded border bg-background px-2 py-1 text-xs"
                     aria-label="Layer"
                     value={selected.layer}
-                    onChange={(e) => selectLayer(Number(e.target.value))}
+                    onValueChange={(value) => selectLayer(Number(value))}
                   >
                     {sample.layers.map(({ layer }) => (
-                      <option value={layer} key={layer}>
+                      <PickerOption value={layer} key={layer}>
                         Layer {layer}
-                      </option>
+                      </PickerOption>
                     ))}
-                  </select>
+                  </ChoicePicker>
                 </div>
                 <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
                   {top.map(([expert, count]) => (

@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect } from './fixtures';
 
 const repo = 'fixture/publisher-card';
@@ -204,9 +205,10 @@ test('pool logs use the same unframed viewer and retain model switching', async 
   await expect(
     content.locator('xpath=ancestor::*[@data-slot="card"]'),
   ).toHaveCount(0);
-  await page
-    .getByRole('combobox', { name: 'Model', exact: true })
-    .selectOption('idle');
+  await pickOption(
+    page.getByRole('button', { name: 'Model', exact: true }),
+    'idle',
+  );
   await expect(content).toContainText('idle log');
   await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
   await expect(

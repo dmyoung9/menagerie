@@ -1,3 +1,4 @@
+import { openPicker, pickOption } from './pick-option';
 import { expect, test } from './fixtures';
 
 test('expert activity shows the compact heatmap and exact counts for the selected layer', async ({
@@ -40,7 +41,7 @@ test('expert activity shows the compact heatmap and exact counts for the selecte
   ).toBeVisible();
   await expect(card).toContainText('Last recorded sample');
   await expect(card).not.toContainText('Live samples');
-  await card.getByLabel('Layer', { exact: true }).selectOption('20');
+  await pickOption(card.getByLabel('Layer', { exact: true }), '20');
   await expect(
     card.getByRole('heading', { name: 'Most selected in layer 20' }),
   ).toBeVisible();
@@ -117,10 +118,13 @@ test('a hybrid model omits its leading dense layers without renumbering routing'
   await expect(card).toContainText('22 routed layers observed');
   await expect(card).toContainText('2 leading dense layers omitted');
   const picker = card.getByLabel('Layer', { exact: true });
-  await expect(picker).toHaveValue('2');
+  await expect(picker).toHaveAttribute('data-value', '2');
   await expect(
-    picker.getByRole('option', { name: 'Layer 0', exact: true }),
+    (await openPicker(picker)).and(
+      page.getByRole('button', { name: 'Layer 0', exact: true }),
+    ),
   ).toHaveCount(0);
-  await picker.selectOption('23');
+  await page.keyboard.press('Escape');
+  await pickOption(picker, '23');
   await expect(card.getByText('Most selected in layer 23')).toBeVisible();
 });

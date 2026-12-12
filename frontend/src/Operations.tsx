@@ -9,10 +9,7 @@ import {
 } from '@/components/ui/table';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { FieldGroup, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useEffect, useState } from 'react';
@@ -381,18 +378,19 @@ export function SourceBuild({
       >
         <FieldSet disabled={busy}>
           <Field label="Engine">
-            <NativeSelect
+            <ChoicePicker
+              label="Engine"
               value={value.engine}
-              onChange={(e) => {
-                if (e.target.value !== 'llama.cpp') return;
-                setValue({ ...value, engine: e.target.value });
+              onValueChange={(pickedValue) => {
+                if (pickedValue !== 'llama.cpp') return;
+                setValue({ ...value, engine: pickedValue });
                 setPlan(null);
               }}
             >
               {['llama.cpp'].map((v) => (
-                <NativeSelectOption key={v}>{v}</NativeSelectOption>
+                <PickerOption key={v}>{v}</PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </Field>
           <Field label="Repository URL">
             <Input

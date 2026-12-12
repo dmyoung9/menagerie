@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect } from './fixtures';
 
 const revision = 'd'.repeat(40);
@@ -274,7 +275,7 @@ test('intended context uses matching repeated runs and falls back to file sizing
     guide.getByText(/GPU buffers across 2 runs.*Existing chat/),
   ).toBeVisible();
   await expect(guide.getByText('Files within GPU budget')).toHaveCount(1);
-  await guide.getByLabel('Intended context').selectOption('32768');
+  await pickOption(guide.getByLabel('Intended context'), '32768');
   await expect(guide.getByText('Observed GPU use within budget')).toHaveCount(
     0,
   );

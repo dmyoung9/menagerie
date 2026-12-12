@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { expect, test } from './fixtures';
 import type { AppUpdateSnapshot } from '../../src/types';
 
@@ -93,8 +94,13 @@ test('no update tile before a check, preferences persist, and manual checks do n
   await page.reload();
   await expect(automaticChecks).toBeVisible();
   await expect(automaticChecks).not.toBeChecked();
-  await page.getByLabel('Release channel').selectOption('preview');
-  await expect(page.getByLabel('Release channel')).toHaveValue('preview');
+  await pickOption(
+    page.getByRole('button', { name: 'Release channel', exact: true }),
+    'preview',
+  );
+  await expect(
+    page.getByRole('button', { name: 'Release channel', exact: true }),
+  ).toHaveAttribute('data-value', 'preview');
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(page.getByText('Checking for updates…')).toBeVisible();
   expect(writeCount).toBe(3);

@@ -22,7 +22,7 @@ test('advanced memory controls are quiet by default, explain themselves and pres
     page.getByLabel('Free device memory target', { exact: true }),
   ).toBeHidden();
   await expect(
-    page.getByRole('combobox', { name: 'Device split mode', exact: true }),
+    page.getByRole('button', { name: 'Device split mode', exact: true }),
   ).toBeHidden();
   await page.getByText('Advanced placement & memory', { exact: true }).click();
   await openIdentity(page);

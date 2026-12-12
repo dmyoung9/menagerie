@@ -23,10 +23,7 @@ import {
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { FieldSet, FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Card,
@@ -65,14 +62,7 @@ import { editable } from './editor-state';
 import { Duration, Placement } from './FormControls';
 import { NumberControl } from './NumberControl';
 import { useConfirmation } from '@/hooks/use-confirmation';
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-} from '@/components/ui/select';
+
 import { Switch } from '@/components/ui/switch';
 import { SettingsSection } from '@/components/settings-section';
 import { CardAdvanced } from '@/components/card-advanced';
@@ -647,10 +637,11 @@ export function DeploymentSetEditor({
                     editing.
                   </p>
                   <Field label="Shared installed engine">
-                    <NativeSelect
+                    <ChoicePicker
+                      label="Shared installed engine"
                       value={value.runtime_id ?? ''}
-                      onChange={async (e) => {
-                        const runtimeId = e.target.value;
+                      onValueChange={async (pickedValue) => {
+                        const runtimeId = pickedValue;
                         if (
                           !(await confirm(
                             'Change the shared engine? Engine-specific options for every pool member will be reset.',
@@ -681,14 +672,11 @@ export function DeploymentSetEditor({
                               )),
                         )
                         .map((runtime) => (
-                          <NativeSelectOption
-                            key={runtime.id}
-                            value={runtime.id}
-                          >
+                          <PickerOption key={runtime.id} value={runtime.id}>
                             {runtime.name}
-                          </NativeSelectOption>
+                          </PickerOption>
                         ))}
-                    </NativeSelect>
+                    </ChoicePicker>
                   </Field>
                   <Field label="Shared device">
                     <Placement
@@ -742,29 +730,16 @@ export function DeploymentSetEditor({
                 </Field>
               )}
               <Field label="Mode">
-                <Select
+                <ChoicePicker
+                  label="Mode"
                   disabled={busy || value.engine_pool}
-                  items={[
-                    { value: 'on-demand', label: 'On demand' },
-                    { value: 'pinned', label: 'Pinned' },
-                    { value: 'evictable', label: 'Evictable' },
-                  ]}
                   value={value.residency}
-                  onValueChange={(next) => {
-                    if (next) set('residency', next);
-                  }}
+                  onValueChange={(next) => set('residency', next)}
                 >
-                  <SelectTrigger aria-label="Mode" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="on-demand">On demand</SelectItem>
-                      <SelectItem value="pinned">Pinned</SelectItem>
-                      <SelectItem value="evictable">Evictable</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+                  <PickerOption value="on-demand">On demand</PickerOption>
+                  <PickerOption value="pinned">Pinned</PickerOption>
+                  <PickerOption value="evictable">Evictable</PickerOption>
+                </ChoicePicker>
               </Field>
               {value.residency === 'on-demand' && (
                 <Duration
@@ -1234,19 +1209,20 @@ export function MultiDeploymentDetail({
       {tab === 'Logs' && (
         <div className="mb-5 min-w-0 space-y-3">
           <Field label="Model">
-            <NativeSelect
+            <ChoicePicker
+              label="Model"
               value={requestedMember || logMember}
-              onChange={(e) => {
-                setLogMember(e.target.value);
+              onValueChange={(pickedValue) => {
+                setLogMember(pickedValue);
                 go(`deployments/${d.id}/logs`);
               }}
             >
               {d.members.map((m) => (
-                <NativeSelectOption key={m.id} value={m.id}>
+                <PickerOption key={m.id} value={m.id}>
                   {m.name}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </Field>
           <CodeBlock
             key={JSON.stringify([requestedMember || logMember, logRun])}
