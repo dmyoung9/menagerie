@@ -390,6 +390,14 @@ test('Discover puts the Hub task and format above the bottom-left icon stats', a
   await expect(meta.locator('.discover-task svg path').first()).toBeVisible();
   await expect(meta.getByText('GGUF', { exact: true })).toBeVisible();
   await expect(stats.locator('svg')).toHaveCount(3);
+  expect(
+    await stats
+      .locator(':scope > span')
+      .evaluateAll((metrics) =>
+        metrics.map((metric) => metric.firstChild?.nodeName.toLowerCase()),
+      ),
+  ).toEqual(['svg', 'svg', 'svg']);
+
   const layout = await tile.evaluate((element) => {
     const box = (selector: string) =>
       element.querySelector(selector)!.getBoundingClientRect();

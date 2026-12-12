@@ -143,13 +143,13 @@ export function DiscoverResult({
             )}
             {row.likes != null && (
               <span title={fullNumber.format(row.likes) + ' likes'}>
-                {compact.format(row.likes)} <Heart aria-hidden="true" />{' '}
+                <Heart aria-hidden="true" /> {compact.format(row.likes)}{' '}
                 <span className="sr-only">likes</span>
               </span>
             )}
             {row.downloads != null && (
               <span title={fullNumber.format(row.downloads) + ' downloads'}>
-                {compact.format(row.downloads)} <Download aria-hidden="true" />{' '}
+                <Download aria-hidden="true" /> {compact.format(row.downloads)}{' '}
                 <span className="sr-only">downloads</span>
               </span>
             )}
