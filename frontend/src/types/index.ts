@@ -254,6 +254,9 @@ export type DeploymentLifecycle = {
   last_stop_reason?: string | null;
 };
 export type Deployment = {
+  icon?: string | null;
+  icon_color?: string | null;
+  appearance_revision?: number;
   unit_name?: string;
   member_availability?: boolean;
   changes_pending?: boolean;

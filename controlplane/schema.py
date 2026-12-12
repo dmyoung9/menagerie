@@ -178,6 +178,51 @@ class DeploymentPolicy(Record):
     queue_timeout: int = Field(default=300, ge=1, le=1800)
 
 
+DeploymentIcon = Literal[
+    "deployment",
+    "code",
+    "conversation",
+    "vision",
+    "audio",
+    "pen",
+    "book",
+    "research",
+    "compass",
+    "robot",
+    "puzzle",
+    "orbit",  # Legacy previews map this option to Terminal.
+    "sparkles",
+]
+DeploymentIconColor = Literal[
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "blue",
+    "purple",
+    "dark-gray",
+    "dark-red",
+    "dark-orange",
+    "dark-yellow",
+    "dark-green",
+    "dark-blue",
+    "dark-purple",
+    # Kept for previously saved preview appearances.
+    "teal",
+    "lime",
+    "amber",
+    "rose",
+    "violet",
+]
+
+
+class DeploymentAppearance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    icon: DeploymentIcon | None
+    icon_color: DeploymentIconColor | None = None
+    revision: int = Field(ge=0)
+
+
 class Deployment(DeploymentPolicy):
     name: str
     artifact_id: str
