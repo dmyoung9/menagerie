@@ -1,61 +1,75 @@
 import { expect, test } from './fixtures';
 
 for (const width of [1440, 375]) {
-  test(`choose and reset a deployment icon by keyboard at ${width}px`, async ({
+  test(`preview, save and reset a deployment appearance at ${width}px`, async ({
     page,
     fixture,
   }) => {
-    await page.setViewportSize({ width, height: 1000 });
+    await page.setViewportSize({ width, height: width === 375 ? 680 : 1000 });
     await page.goto('/#/deployments/ready/configuration');
     const heading = page.getByRole('heading', {
       name: 'Example ready',
       exact: true,
     });
-    const picker = () =>
-      page.locator('summary').filter({ hasText: 'Deployment icon' });
-    const icon = () => heading.locator('[data-deployment-icon]');
-    await expect(heading).toBeVisible();
-    await expect(icon()).toHaveCount(0);
-    await picker().focus();
+    const trigger = page.getByRole('button', { name: 'Edit appearance' });
+    const dialog = page.getByRole('dialog', { name: 'Appearance' });
+    const icons = dialog.getByRole('group', { name: 'Icon', exact: true });
+    const colors = dialog.getByRole('group', { name: 'Color', exact: true });
+    const save = dialog.getByRole('button', { name: 'Save appearance' });
+    await trigger.focus();
     await page.keyboard.press('Enter');
-    const choices = page.getByRole('group', { name: 'Choose deployment icon' });
-    const defaultIcon = choices.getByRole('button', { name: 'Default' });
-    const code = choices.getByRole('button', { name: 'Code', exact: true });
-    await expect(defaultIcon).toHaveAttribute('aria-pressed', 'true');
-    await defaultIcon.focus();
-    await page.keyboard.press('Tab');
-    await expect(code).toBeFocused();
-    await page.keyboard.press('Space');
-    await expect(code).toHaveAttribute('aria-pressed', 'true');
-    await expect(icon()).toHaveAttribute('data-deployment-icon', 'code');
-    await page.reload();
-    await expect(icon()).toHaveAttribute('data-deployment-icon', 'code');
-    await page
-      .getByRole('link', { name: 'Deployments', exact: true })
-      .last()
-      .click();
-    const deploymentLink = page.getByRole('link', {
-      name: 'Example ready',
-      exact: true,
+    await expect(dialog).toHaveAttribute(
+      'data-swipe-direction',
+      width === 375 ? 'down' : 'right',
+    );
+    await expect(icons.getByRole('button')).toHaveCount(12);
+    await expect(colors.getByRole('button')).toHaveCount(6);
+    await expect(icons.getByRole('button', { name: 'Orbit' })).toHaveText('');
+    const grid = await icons.getByRole('button').evaluateAll((buttons) => {
+      const rows = new Map<number, number>();
+      for (const b of buttons) {
+        const y = b.getBoundingClientRect().y;
+        rows.set(y, 1 + (rows.get(y) || 0));
+      }
+      return [...rows.values()];
     });
+    expect(grid).toEqual([4, 4, 4]);
+    await colors.getByRole('button', { name: 'Teal' }).click();
+    await expect(save).toBeDisabled();
+    const orbit = icons.getByRole('button', { name: 'Orbit' });
+    await orbit.focus();
+    await page.keyboard.press('Space');
+    await expect(orbit).toHaveAttribute('aria-pressed', 'true');
     await expect(
-      deploymentLink.locator('[data-deployment-icon]'),
-    ).toHaveAttribute('data-deployment-icon', 'code');
-    await page.goto('/#/deployments/ready/configuration');
-    await picker().click();
-    await defaultIcon.click();
-    await expect(icon()).toHaveCount(0);
-    await expect(defaultIcon).toHaveAttribute('aria-pressed', 'true');
+      dialog.locator(
+        '[data-deployment-icon="orbit"][data-deployment-icon-color="teal"]',
+      ),
+    ).toBeVisible();
+    await expect(heading.locator('[data-deployment-icon]')).toHaveCount(0);
+    await save.click();
+    await expect(dialog).not.toBeVisible();
+    await expect(
+      heading.locator('[data-deployment-icon-color="teal"]'),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+      heading.locator('[data-deployment-icon-color="teal"]'),
+    ).toBeVisible();
+    await trigger.click();
+    await dialog.getByRole('button', { name: 'Use default' }).click();
+    await expect(dialog.locator('[data-deployment-icon-color]')).toHaveCount(0);
+    await save.click();
+    await expect(heading.locator('[data-deployment-icon]')).toHaveCount(0);
     expect(
-      fixture.writes.filter(({ path }) => !path.endsWith('/preview')),
+      fixture.writes.filter(({ path }) => path.endsWith('/appearance')),
     ).toEqual([
       {
         path: '/api/deployments/ready/appearance',
-        body: { icon: 'code', revision: 0 },
+        body: { icon: 'orbit', icon_color: 'teal', revision: 0 },
       },
       {
         path: '/api/deployments/ready/appearance',
-        body: { icon: null, revision: 1 },
+        body: { icon: null, icon_color: null, revision: 1 },
       },
     ]);
   });

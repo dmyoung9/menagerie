@@ -178,12 +178,17 @@ class DeploymentPolicy(Record):
     queue_timeout: int = Field(default=300, ge=1, le=1800)
 
 
-DeploymentIcon = Literal["code", "conversation", "vision", "audio", "research"]
+DeploymentIcon = Literal[
+    "code", "conversation", "vision", "audio", "pen", "book", "research",
+    "compass", "robot", "puzzle", "orbit", "sparkles",
+]
+DeploymentIconColor = Literal["blue", "teal", "lime", "amber", "rose", "violet"]
 
 
 class DeploymentAppearance(BaseModel):
     model_config = ConfigDict(extra="forbid")
     icon: DeploymentIcon | None
+    icon_color: DeploymentIconColor | None = None
     revision: int = Field(ge=0)
 
 

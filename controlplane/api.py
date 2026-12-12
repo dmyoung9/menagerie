@@ -359,6 +359,7 @@ def create_app(
                     model_setup.projection(store, d)
                     | {
                         "icon": appearance.get("icon"),
+                        "icon_color": appearance.get("icon_color"),
                         "appearance_revision": appearance.get("revision", 0),
                         "unit_id": unit["id"],
                         "unit_name": unit["name"],
@@ -422,6 +423,7 @@ def create_app(
                 member
                 | {
                     "icon": appearances.get(member["id"], {}).get("icon"),
+                    "icon_color": appearances.get(member["id"], {}).get("icon_color"),
                     "appearance_revision": appearances.get(member["id"], {}).get(
                         "revision", 0
                     ),
@@ -431,6 +433,7 @@ def create_app(
             # A standalone serving row also presents the single member's name.
             if not unit["multi_model"]:
                 row["icon"] = row["members"][0]["icon"]
+                row["icon_color"] = row["members"][0]["icon_color"]
                 row["appearance_revision"] = row["members"][0]["appearance_revision"]
             rows.append(row)
         return rows
@@ -2185,7 +2188,11 @@ def create_app(
                 store.get("deployment", ident, c)
                 return store.put(
                     "deployment_appearance",
-                    {"id": ident, "icon": body.icon},
+                    {
+                        "id": ident,
+                        "icon": body.icon,
+                        "icon_color": body.icon_color if body.icon else None,
+                    },
                     expected=body.revision,
                     c=c,
                 )

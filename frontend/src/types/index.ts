@@ -255,6 +255,7 @@ export type DeploymentLifecycle = {
 };
 export type Deployment = {
   icon?: string | null;
+  icon_color?: string | null;
   appearance_revision?: number;
   unit_name?: string;
   member_availability?: boolean;
