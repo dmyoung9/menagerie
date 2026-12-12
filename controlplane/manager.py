@@ -571,12 +571,16 @@ class Manager:
         return result | {"profile_hash": fingerprint}
 
     def _active_serving_ports(self):
-        return {
-            unit["id"]: unit["port"]
-            for unit in deployment_sets.units(self.store)
-            if unit["port"] is not None
-            and any(member["state"] in ACTIVE for member in unit["members"])
-        }
+        ports = {}
+        for unit in deployment_sets.units(self.store):
+            pooled = unit.get("engine_pool")
+            for member in unit["members"]:
+                if member["state"] not in ACTIVE:
+                    continue
+                owner = unit if pooled else member
+                if (port := owner.get("port")) is not None:
+                    ports[owner["id"]] = port
+        return ports
 
     def validate(self, ids, authorized_stops=None):
         duplicates = len(set(ids)) != len(ids)
@@ -664,10 +668,11 @@ class Manager:
                     and not Path(p["config"][key]).expanduser().is_file()
                 ):
                     errors.append(f"Missing auxiliary artifact for {d['alias']}: {key}")
+            owner = unit if unit.get("engine_pool") else d
             if (
                 port is not None
                 and port not in checked_ports
-                and active_ports.get(unit["id"]) != port
+                and active_ports.get(owner["id"]) != port
             ):
                 checked_ports.add(port)
                 with socket.socket() as sock:
