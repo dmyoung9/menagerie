@@ -145,8 +145,11 @@ test('long deployment logs append in one plain text node without grammar loading
   await page.goto('/#/deployments/ready/logs');
   const content = page.getByRole('region', { name: 'Deployment logs' });
   await expect(content).toBeVisible();
+  await expect(
+    content.locator('xpath=ancestor::*[@data-slot="card"]'),
+  ).toHaveCount(0);
   const code = content.locator('code');
-  expect(await code.textContent()).toBe(log);
+  await expect.poll(() => code.textContent()).toBe(log);
   expect(
     await code.evaluate((el) => Array.from(el.childNodes, (n) => n.nodeType)),
   ).toEqual([3]);
@@ -164,4 +167,30 @@ test('long deployment logs append in one plain text node without grammar loading
     page.getByRole('status').filter({ hasText: 'Copied' }),
   ).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(log);
+});
+
+test('pool logs use the same unframed viewer and retain model switching', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.route('**/api/deployments/*/logs', (route) =>
+    route.fulfill({
+      json: {
+        text: new URL(route.request().url()).pathname.split('/')[3] + ' log',
+      },
+    }),
+  );
+  await page.goto('/#/deployments/pool/logs');
+  const content = page.getByRole('region', { name: 'Deployment logs' });
+  await expect(content).toContainText('ready log');
+  await expect(
+    content.locator('xpath=ancestor::*[@data-slot="card"]'),
+  ).toHaveCount(0);
+  await page
+    .getByRole('combobox', { name: 'Model', exact: true })
+    .selectOption('idle');
+  await expect(content).toContainText('idle log');
+  await expect(
+    page.getByRole('button', { name: 'Copy deployment logs' }),
+  ).toBeVisible();
 });

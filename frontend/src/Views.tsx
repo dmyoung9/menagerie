@@ -585,21 +585,19 @@ export function DeploymentDetail({
         />
       )}
       {tab === 'Logs' && (
-        <Card className="mb-5 min-w-0 gap-0 p-5">
-          <CardContent className="p-0">
-            {error && (
-              <p className="error-text" role="alert">
-                {error}
-              </p>
-            )}
-            <CodeBlock
-              title="Deployment logs"
-              text={logs}
-              copyLabel="Copy deployment logs"
-              placeholder="Loading logs…"
-            />
-          </CardContent>
-        </Card>
+        <div className="mb-5 min-w-0 space-y-3">
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          <CodeBlock
+            title="Deployment logs"
+            text={logs}
+            copyLabel="Copy deployment logs"
+            placeholder="Loading logs…"
+          />
+        </div>
       )}
     </>
   );

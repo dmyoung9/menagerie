@@ -1228,32 +1228,29 @@ export function MultiDeploymentDetail({
         />
       )}
       {tab === 'Logs' && (
-        <Card className="mb-5 min-w-0 gap-0 p-5">
-          <CardContent className="p-0">
-            <Field label="Model">
-              <NativeSelect
-                value={requestedMember || logMember}
-                onChange={(e) => {
-                  setLogMember(e.target.value);
-                  go(`deployments/${d.id}/logs`);
-                }}
-              >
-                {d.members.map((m) => (
-                  <NativeSelectOption key={m.id} value={m.id}>
-                    {m.name}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </Field>
-            <CodeBlock
-              className="mt-3"
-              title="Deployment logs"
-              text={logs}
-              copyLabel="Copy deployment logs"
-              placeholder="Loading logs…"
-            />
-          </CardContent>
-        </Card>
+        <div className="mb-5 min-w-0 space-y-3">
+          <Field label="Model">
+            <NativeSelect
+              value={requestedMember || logMember}
+              onChange={(e) => {
+                setLogMember(e.target.value);
+                go(`deployments/${d.id}/logs`);
+              }}
+            >
+              {d.members.map((m) => (
+                <NativeSelectOption key={m.id} value={m.id}>
+                  {m.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </Field>
+          <CodeBlock
+            title="Deployment logs"
+            text={logs}
+            copyLabel="Copy deployment logs"
+            placeholder="Loading logs…"
+          />
+        </div>
       )}
     </>
   );
