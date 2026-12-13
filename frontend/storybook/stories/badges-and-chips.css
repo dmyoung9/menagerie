@@ -9,16 +9,17 @@
   --proposal-stroke: color-mix(in oklab, var(--proposal-ink) 35%, transparent);
   display: inline-flex;
   width: fit-content;
-  min-height: 1.375rem;
+  height: auto;
+  min-height: 1.625rem;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.125rem 0.5rem;
+  padding: 0.25rem 0.5rem;
   color: var(--proposal-ink);
   background-color: var(--proposal-tint);
   border: 1px solid var(--proposal-stroke);
   font-size: 0.75rem;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .proposal-label svg {
@@ -33,8 +34,7 @@
   border-radius: 999px;
 }
 .proposal-filter {
-  min-height: 1.875rem;
-  padding-inline: 0.65rem;
+  cursor: pointer;
 }
 .proposal-filter[aria-pressed='false'] {
   color: var(--muted-foreground);

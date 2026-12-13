@@ -152,7 +152,43 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
     'border-radius',
     '4px',
   );
-  await expect(badges.locator('svg')).toHaveCount(0);
+  for (const [label, icon] of [
+    ['In progress', 'clock-fading'],
+    ['Ready', 'check'],
+    ['Cancelled', 'triangle-alert'],
+    ['Needs attention', 'octagon-alert'],
+    ['Stopped', 'ban'],
+  ]) {
+    await expect(
+      badges.getByText(label, { exact: true }).locator(`.lucide-${icon}`),
+    ).toBeVisible();
+  }
+  const labels = page.locator('.proposal-label');
+  expect(await labels.count()).toBe(9);
+  const dimensions = await labels.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const css = getComputedStyle(node);
+      return [
+        css.fontSize,
+        css.paddingTop,
+        css.paddingRight,
+        css.paddingBottom,
+        css.paddingLeft,
+        css.height,
+      ];
+    }),
+  );
+  expect(new Set(dimensions.map((value) => value.join(' ')))).toEqual(
+    new Set(['12px 4px 8px 4px 8px 26px']),
+  );
+  const icons = await labels.locator('svg').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const css = getComputedStyle(node);
+      return `${css.width} x ${css.height}`;
+    }),
+  );
+  expect(icons).toHaveLength(8);
+  expect(new Set(icons)).toEqual(new Set(['14px x 14px']));
   await expect(info.getByText('GGUF')).toHaveCSS('border-radius', '999px');
   await expect(info.getByText('GGUF').locator('svg')).toHaveCount(0);
   await expect(

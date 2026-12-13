@@ -1,5 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Download, Eye, MessageSquare } from 'lucide-react';
+import {
+  Ban,
+  Check,
+  ClockFading,
+  Download,
+  Eye,
+  MessageSquare,
+  OctagonAlert,
+  TriangleAlert,
+} from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { activityTone } from '@/activity-tokens';
 import {
@@ -57,11 +66,11 @@ function Comparison({
 }
 
 const statuses = [
-  ['active', 'In progress'],
-  ['success', 'Ready'],
-  ['cancelled', 'Cancelled'],
-  ['failed', 'Needs attention'],
-  ['stopped', 'Stopped'],
+  ['active', 'In progress', ClockFading],
+  ['success', 'Ready', Check],
+  ['cancelled', 'Cancelled', TriangleAlert],
+  ['failed', 'Needs attention', OctagonAlert],
+  ['stopped', 'Stopped', Ban],
 ] as const;
 
 const filters = [
@@ -88,23 +97,24 @@ function LabelComparison() {
         <p className="text-muted-foreground">
           A rectangle tells you the state. A pill tells you the category or
           filter. Both use colored ink, a tinted background, and a quiet border.
+          Proposed labels share the same text size, icon size, and padding.
         </p>
       </header>
       <Comparison
         title="Status badges"
-        rule="Rectangular and text-only. Stopped stays neutral; Ready stays green."
+        rule="Rectangular, with a consistent icon for each status. Stopped stays neutral; Ready stays green."
         current={statuses.map(([outcome, label]) => (
           <ActivityOutcomeBadge key={outcome} outcome={outcome}>
             {label}
           </ActivityOutcomeBadge>
         ))}
-        proposed={statuses.map(([outcome, label]) => (
+        proposed={statuses.map(([outcome, label, Icon]) => (
           <span
             className="proposal-label proposal-badge"
             data-tone={outcome}
             key={outcome}
           >
-            {label}
+            <Icon aria-hidden="true" /> {label}
           </span>
         ))}
       />
