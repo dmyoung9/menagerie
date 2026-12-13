@@ -78,17 +78,38 @@ group and use DropdownMenuItem, not nested Buttons. Select items belong inside
 SelectGroup. Dialogs always have a title. Portals own positioning, collision
 handling, modal focus, scroll locking, and dismissal.
 
-Local source customizations: NativeSelect wrappers fill their field; Slider
+Local source customizations: Slider
 forwards accessible names/value text to thumbs; Sonner receives its theme from
 the caller without a Next.js theme dependency; CardTitle retains native heading
 semantics; FieldSet allows shrinking below native fieldset min-content width so
 long model names do not force mobile editors wider than their viewport.
 RSC-only `use client` directives
 are removed from owned source in this Vite SPA. Retain these when updating.
-NativeSelect is deliberately used for large model/engine option lists and
-native required-form validation; Base Select is used for the small residency
-policy list. Route selectors use ToggleGroup, not incomplete ARIA tabs without
-panels. They preserve browser Back and existing hash URLs.
+Use the shared inline `ChoicePicker` or `OptionPicker` for a single selection.
+Short lists use the Base UI Select. Lists with more than twelve choices use an
+anchored combobox with search. Keep sheets and panels for forms, detail, and
+review tasks, not for a single choice. Disabled choices retain their reason.
+Route selectors use ToggleGroup, not incomplete ARIA tabs without panels.
+They preserve browser Back and existing hash URLs.
+
+Use `MakeRoom` for keyed card grids and event timelines. Existing items slide
+into their new positions and new items fade in over a 500 ms transition. Card
+grids add a short, capped stagger. Timelines do not stagger. Keep stable keys
+across polling so text changes alone do not move items. Respect reduced motion
+and keep focused items and deep-linked events still.
+
+Use the shared `StatusBadge` for a read-only operational state and
+`InfoChip` for read-only metadata. Both use a border, tinted fill, and matching
+ink, with the same text size, icon size, and padding. State badges are
+rectangular and use state icons. Metadata chips are pill-shaped and only need
+an icon when it helps identify the capability or category.
+
+Use `SegmentedPill` for short groups of related visible selections. Single
+selection uses native radios; independent filters use toggle buttons.
+Whole groups wrap. A selected segment uses accent ink, tint, and an accent
+stroke around each contiguous selected run. Adjacent selected fills touch with
+no divider. At a selected/unselected boundary, the selected side draws one stroke. Keep action
+buttons separate. Use dropdowns for lists that do not fit a short group.
 
 Use semantic tokens and built-in component variants. There are no legacy global
 button/input/table/dialog skin rules. Plain CSS in `style.css`, `catalog.css`,

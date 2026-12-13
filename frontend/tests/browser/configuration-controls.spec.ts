@@ -64,11 +64,8 @@ test('projectors and MTP heads use matching inventory and None clears both draft
     extension: 'keep',
   });
   await page.goto('/#/deployments/idle/configuration');
-  const head = page.getByRole('button', { name: 'MTP head', exact: true });
-  const projector = page.getByRole('button', {
-    name: 'Projector',
-    exact: true,
-  });
+  const head = page.getByLabel('MTP head', { exact: true });
+  const projector = page.getByLabel('Projector', { exact: true });
   await expect(head).toHaveAttribute('data-value', '/old/custom.gguf');
   await expect(await openPicker(head)).toHaveText([
     'None',
@@ -126,9 +123,7 @@ test('a model name containing MTP does not offer Embedded without GGUF evidence'
   });
   await page.goto('/#/deployments/idle/configuration');
   await expect(
-    await openPicker(
-      page.getByRole('button', { name: 'MTP head', exact: true }),
-    ),
+    await openPicker(page.getByLabel('MTP head', { exact: true })),
   ).toHaveText(['None']);
 });
 
@@ -341,10 +336,7 @@ for (const width of [1440, 576, 320]) {
     await expect(
       page.getByRole('button', { name: 'Discard', exact: true }),
     ).toBeDisabled();
-    await pickOption(
-      page.getByRole('button', { name: 'MTP head', exact: true }),
-      'embedded',
-    );
+    await pickOption(page.getByLabel('MTP head', { exact: true }), 'embedded');
     await minimum.focus();
     await page.keyboard.press('ArrowRight');
     await expect(minInput).toHaveValue('1');
@@ -412,10 +404,7 @@ for (const width of [1440, 576, 320]) {
     ).config;
     expect(saved).toMatchObject({ [keys[0]]: 1, [keys[1]]: 8 });
     await openCard(page, 'model');
-    await pickOption(
-      page.getByRole('button', { name: 'MTP head', exact: true }),
-      '',
-    );
+    await pickOption(page.getByLabel('MTP head', { exact: true }), '');
     await expect(minimum).toBeDisabled();
     await expect(maximum).toBeDisabled();
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
@@ -451,10 +440,7 @@ test('only advertises the installed speculative modes and switching to lookup re
     'spec-draft-model': '/models/head.gguf',
   });
   await page.goto('/#/deployments/idle/configuration');
-  const mode = page.getByRole('button', {
-    name: 'Speculative decoding method',
-    exact: true,
-  });
+  const mode = page.getByLabel('Speculative decoding method', { exact: true });
   await expect(mode).toHaveAttribute('data-value', 'draft-mtp');
   await expect(page.getByLabel('MTP head source')).toHaveAttribute(
     'data-value',

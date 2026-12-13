@@ -519,16 +519,22 @@ const requestThroughputFields = {
 export const requestThroughput = d.object<T.RequestThroughput>(
   requestThroughputFields,
 );
+const decodeSample = d.object<T.DecodeSample>({
+  ts: d.number,
+  rate: d.number,
+  segment: d.number,
+});
 const modelRequestThroughput = d.object<T.ModelRequestThroughput>({
   ...requestThroughputFields,
   deployment_id: d.string,
+  trend: opt(d.array(decodeSample)),
 });
 export const deploymentThroughput = d.object<T.DeploymentThroughput>({
   inflight: d.number,
   current: d.nullable(modelRequestThroughput),
   last: d.nullable(modelRequestThroughput),
   sampled_at: d.number,
-  trend: d.array(d.object({ ts: d.number, rate: d.number, segment: d.number })),
+  trend: d.array(decodeSample),
 });
 export const deploymentLive = d.object<T.DeploymentLive>({
   deployment_id: d.string,
@@ -605,6 +611,7 @@ export const status = d.object<T.AppStatus>({
   latest_request_throughput: opt(d.nullable(modelRequestThroughput)),
   current_request_throughput: opt(d.nullable(modelRequestThroughput)),
   model_request_throughput: opt(d.array(modelRequestThroughput)),
+  model_request_queue: opt(d.record(d.number)),
   collector: opt(
     d.object<T.CollectorHealth>({
       consecutive_errors: d.number,

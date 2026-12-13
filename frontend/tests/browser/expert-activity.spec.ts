@@ -121,7 +121,7 @@ test('a hybrid model omits its leading dense layers without renumbering routing'
   await expect(picker).toHaveAttribute('data-value', '2');
   await expect(
     (await openPicker(picker)).and(
-      page.getByRole('button', { name: 'Layer 0', exact: true }),
+      page.getByRole('option', { name: 'Layer 0', exact: true }),
     ),
   ).toHaveCount(0);
   await page.keyboard.press('Escape');

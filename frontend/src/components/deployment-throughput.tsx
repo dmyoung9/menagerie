@@ -1,5 +1,5 @@
 import { ArrowUpRight } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { StatusBadge } from '@/components/label-patterns';
 import {
   Card,
   CardContent,
@@ -145,7 +145,15 @@ export function DeploymentThroughputCard({
                 This deployment only
               </CardDescription>
             </div>
-            <Badge variant={active ? 'secondary' : 'outline'}>{state}</Badge>
+            <StatusBadge
+              tone={
+                active || snapshot === undefined || delayed
+                  ? 'active'
+                  : 'neutral'
+              }
+            >
+              {state}
+            </StatusBadge>
           </div>
           <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
             <div className="min-h-[6.5rem] min-w-0">

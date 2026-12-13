@@ -8,7 +8,7 @@ test('discovery keeps the search around and links to the installed artifact', as
   fixture.registry.models[0].repo = 'fixture/model';
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await page
     .getByRole('link', { name: 'Open fixture/model', exact: true })
     .click();

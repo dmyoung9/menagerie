@@ -19,7 +19,7 @@ test('Discover renders public Hugging Face results with null SDK fields', async 
   );
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('qwen');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(
     page
       .getByRole('group', { name: 'fixture/public-model', exact: true })

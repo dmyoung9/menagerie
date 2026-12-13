@@ -52,7 +52,7 @@ for (const width of [1440, 576, 320]) {
     );
     await page.goto('/#/models/discover');
     await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-    await page.getByRole('button', { name: 'Search catalog' }).click();
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
     await chooseDiscoverVariant(page);
     const dialog = page.getByRole('dialog');
     const colors = await primaryColors(page);

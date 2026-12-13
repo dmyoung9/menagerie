@@ -841,6 +841,14 @@ export default function App() {
             : kind,
         row,
       }),
+    unloadModel: (row: import('./types').Deployment) =>
+      void api(`/api/deployments/${row.id}/unload-model`, {}).then(
+        () => {
+          setNotice('Model unload queued');
+          void refreshSlices(['status', 'jobs']);
+        },
+        (error: unknown) => setNotice(message(error)),
+      ),
     enable: (row: import('./types').LaunchTarget, enabled: boolean) =>
       open({ type: 'enable', row, enabled }),
   };
@@ -1096,7 +1104,7 @@ export default function App() {
                     target: 'model',
                   });
                   close();
-                  go('engines');
+                  go('engines/discover');
                 }}
                 created={(row) => {
                   setSuspendedWizard(null);
@@ -1554,6 +1562,8 @@ export default function App() {
                                 .includes(query.toLowerCase()),
                             )}
                             pools={pools}
+                            status={status}
+                            metricsDelayed={Boolean(slices.status.error)}
                             connect={connect}
                             actions={actions}
                           />
@@ -1628,6 +1638,20 @@ export default function App() {
                   {page === 'engines' && (
                     <EnginesPage
                       data={data}
+                      status={status}
+                      statusDelayed={Boolean(slices.status.error)}
+                      view={
+                        route[1] === 'discover'
+                          ? 'Discover'
+                          : route[1] === 'details'
+                            ? 'Details'
+                            : 'Installed'
+                      }
+                      buildId={hashQuery.build}
+                      recipeId={hashQuery.recipe}
+                      newRuntime={(engineId) =>
+                        open({ type: 'pool-wizard', engineId })
+                      }
                       edit={actions.edit}
                       inspect={actions.inspect}
                       refresh={() => void refreshSlices(['runtimes'])}
@@ -1762,13 +1786,16 @@ export default function App() {
         (engineDetour && engineDetour.target !== 'model')) && (
         <PoolWizard
           data={data}
+          initialEngineId={
+            modal?.type === 'pool-wizard' ? modal.engineId : undefined
+          }
           suspended={modal?.type !== 'pool-wizard'}
           installEngine={() => {
             setEngineDetour({
               returnTo: window.location.hash.slice(2) || 'deployments',
             });
             close();
-            go('engines');
+            go('engines/discover');
           }}
           close={() => {
             if (suspendedWizard) {
@@ -1783,8 +1810,12 @@ export default function App() {
               setSuspendedWizard(null);
               setNotice('Pool created');
             } else {
-              completed('Pool created', affectedSlices('deployment_set'));
-              go('deployments/' + id);
+              const engineId = modal?.type === 'pool-wizard' && modal.engineId;
+              completed(
+                engineId ? 'Runtime created' : 'Pool created',
+                affectedSlices('deployment_set'),
+              );
+              if (!engineId) go('deployments/' + id);
             }
           }}
         />

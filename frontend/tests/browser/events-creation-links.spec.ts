@@ -213,9 +213,10 @@ for (const width of [360, 1440]) {
         name: 'Created runtime pool · Example pool',
       }),
     ).toBeVisible();
-    await expect(
-      timeline.getByRole('button', { name: 'All activity' }),
-    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(timeline.getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await page.goto('/#/events?event=999999');
     await expect(
       page

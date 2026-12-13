@@ -22,7 +22,7 @@
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
-.repository-hero-name h1 {
+.repository-hero-name :is(h1, h2) {
   margin: 2px 0 0;
   font: 620 clamp(1.1rem, 4cqi, 1.65rem)/1.1 var(--font-heading);
   overflow-wrap: anywhere;

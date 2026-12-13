@@ -130,7 +130,7 @@ for (const width of [1440, 576, 320]) {
     ).toHaveCount(0);
     const model = config.locator('[data-settings-section="model"]');
     const engineField = model.locator('[data-slot="field"]').filter({
-      has: page.getByRole('button', { name: 'Engine', exact: true }),
+      has: page.getByLabel('Engine', { exact: true }),
     });
     await expect(
       engineField.getByRole('button', {
@@ -144,14 +144,12 @@ for (const width of [1440, 576, 320]) {
     });
     const mtp = model.getByRole('group', { name: 'MTP', exact: true });
     await expect(
-      multimodal.getByRole('button', { name: 'Projector', exact: true }),
+      multimodal.getByLabel('Projector', { exact: true }),
     ).toBeVisible();
     await expect(
       multimodal.getByLabel('Speculative decoding type (MTP)', { exact: true }),
     ).toHaveCount(0);
-    await expect(
-      mtp.getByRole('button', { name: 'MTP head', exact: true }),
-    ).toBeVisible();
+    await expect(mtp.getByLabel('MTP head', { exact: true })).toBeVisible();
     await expect(
       mtp.getByLabel('Multimodal projector path', { exact: true }),
     ).toHaveCount(0);
@@ -162,15 +160,16 @@ for (const width of [1440, 576, 320]) {
       }),
     ).toBeVisible();
     await pickOption(
-      multimodal.getByRole('button', { name: 'Projector', exact: true }),
+      multimodal.getByLabel('Projector', { exact: true }),
       '/models/example-mmproj.gguf',
     );
     await expect(
-      multimodal.getByRole('button', { name: 'Projector', exact: true }),
+      multimodal.getByLabel('Projector', { exact: true }),
     ).toHaveAttribute('data-value', '/models/example-mmproj.gguf');
-    await expect(
-      mtp.getByRole('button', { name: 'MTP head', exact: true }),
-    ).toHaveAttribute('data-value', '');
+    await expect(mtp.getByLabel('MTP head', { exact: true })).toHaveAttribute(
+      'data-value',
+      '',
+    );
     await expect(
       model.getByLabel('Maximum draft tokens', { exact: true }),
     ).toHaveValue('3');
@@ -293,7 +292,7 @@ for (const width of [1440, 576, 320]) {
       await config.getByLabel(key, { exact: true }).fill(value);
     }
     await pickOption(
-      config.getByRole('button', { name: 'MTP head', exact: true }),
+      config.getByLabel('MTP head', { exact: true }),
       'embedded',
     );
     await expect(
@@ -392,7 +391,7 @@ test('template defaults stay quiet while missing selected templates remain actio
     .filter({ hasText: 'Selected template is unavailable.' });
   await expect(warning).toBeVisible();
   await pickOption(
-    page.getByRole('button', { name: 'Chat template', exact: true }),
+    page.getByLabel('Chat template', { exact: true }),
     'inherit-model',
   );
   await expect(warning).toHaveCount(0);
@@ -458,14 +457,10 @@ test('model rows show availability and keep settings and failure logs accessible
   idle.state = 'FAILED';
   idle.inflight = 2;
   await page.goto('/#/deployments');
-  await expect(
-    page.getByRole('columnheader', { name: 'Client access', exact: true }),
-  ).toBeVisible();
-  const row = page.getByRole('row').filter({
-    has: page.getByRole('link', { name: 'Example idle', exact: true }),
-  });
-  await expect(row.getByRole('cell').nth(1)).toContainText('Listed');
-  await expect(row.getByRole('cell').nth(2)).toHaveText('Load failed');
+  await expect(page.getByLabel('Configured deployments')).toBeVisible();
+  const row = page.getByRole('article', { name: 'Example idle', exact: true });
+  await expect(row.getByLabel('Client access')).toContainText('Available');
+  await expect(row.getByLabel('Model memory')).toHaveText('Load failed');
   // The failure log link now lives inside the member's Actions menu.
   await row.getByRole('button', { name: 'Actions for Example idle' }).click();
   const menu = page.getByRole('menu');

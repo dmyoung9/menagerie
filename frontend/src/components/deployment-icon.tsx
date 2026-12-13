@@ -109,6 +109,20 @@ function DeploymentGlyph({
   );
 }
 
+/** Card identity: keep the existing neutral icon when no appearance is set. */
+export function DeploymentCardGlyph({
+  deployment,
+}: {
+  deployment: Appearance;
+}) {
+  if (
+    selectedIcon(deployment.icon).id === 'deployment' &&
+    !deployment.icon_color
+  )
+    return <Server aria-hidden="true" />;
+  return <DeploymentGlyph deployment={deployment} preview />;
+}
+
 export function DeploymentName({ deployment }: { deployment: Appearance }) {
   if (
     selectedIcon(deployment.icon).id === 'deployment' &&

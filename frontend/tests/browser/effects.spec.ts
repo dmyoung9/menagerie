@@ -44,11 +44,9 @@ test('catalog effects switch API clients and ignore the old in-flight response',
   await page.getByText('1 file included', { exact: true }).click();
   await expect(page.getByText('Pinned commit: replacement')).toBeVisible();
   await expect(
-    (
-      await openPicker(
-        page.getByRole('button', { name: 'Revision', exact: true }),
-      )
-    ).filter({ hasText: 'replacement · branch' }),
+    (await openPicker(page.getByLabel('Revision', { exact: true }))).filter({
+      hasText: 'replacement · branch',
+    }),
   ).toHaveCount(1);
   await expect(page.getByLabel('API calls')).toHaveText(
     'original:files,original:revisions,replacement:files,replacement:revisions',

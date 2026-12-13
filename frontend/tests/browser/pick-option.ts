@@ -1,11 +1,11 @@
-import type { Locator } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 
 export async function openPicker(trigger: Locator) {
   await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   return trigger
     .page()
-    .locator('[data-slot="drawer-popup"]')
-    .last()
+    .locator('[data-slot="option-picker-list"]:visible')
     .locator('[data-slot="option-picker-choice"]');
 }
 
@@ -27,7 +27,7 @@ export async function pickOption(
           .and(
             trigger
               .page()
-              .getByRole('button', { name: choice.label, exact: true }),
+              .getByRole('option', { name: choice.label, exact: true }),
           )
           .first();
   await option.click();

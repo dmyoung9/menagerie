@@ -1,4 +1,3 @@
-import { pickOption } from './pick-option';
 import { expect, test } from './fixtures';
 
 for (const width of [360, 1440]) {
@@ -94,10 +93,10 @@ for (const width of [360, 1440]) {
       timeline.getByRole('heading', { name: 'Menagerie started', exact: true }),
     ).toHaveCount(1);
     await expect(timeline.getByText('Stopped unexpectedly')).toHaveCount(1);
-    await pickOption(
-      timeline.getByRole('button', { name: 'Outcome' }),
-      'failed',
-    );
+    await timeline
+      .getByRole('group', { name: 'Outcome', exact: true })
+      .getByRole('button', { name: 'Failed or warning' })
+      .click();
     await expect(restarts).toHaveCount(1);
     await expect(timeline.getByText('Stopped unexpectedly')).toBeVisible();
     expect(

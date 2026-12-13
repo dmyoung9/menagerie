@@ -368,7 +368,14 @@ test('engine rows expose all source actions in the toolbar and downloads identif
     }),
   );
   await page.goto('/#/engines');
-  await expect(page.locator('.engine-row')).toHaveCount(2);
+  await expect(
+    page.getByRole('article', { name: 'Example engine installed' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await expect(
+    page.getByRole('region', { name: 'Install engines' }).getByRole('article'),
+  ).toHaveCount(1);
+  await page.getByText('Advanced install options', { exact: true }).click();
   await expect(
     page.getByRole('button', { name: 'Register existing engine', exact: true }),
   ).toBeVisible();

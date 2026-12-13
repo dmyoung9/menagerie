@@ -1,4 +1,4 @@
-import { Badge } from '@/components/ui/badge';
+import { StatusBadge } from '@/components/label-patterns';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -63,13 +63,11 @@ export function InstalledModelUpdateResults({
                     {model.quantization ? ` · ${model.quantization}` : ''}
                   </span>
                 )}
-                <Badge
-                  variant={
-                    result.status === 'available' ? 'default' : 'secondary'
-                  }
+                <StatusBadge
+                  tone={result.status === 'available' ? 'success' : 'neutral'}
                 >
                   {labels[result.status]}
-                </Badge>
+                </StatusBadge>
               </div>
               {result.reason && (
                 <p className="mt-1 text-sm text-muted-foreground">

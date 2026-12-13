@@ -35,7 +35,12 @@ export function DiscoverResult({
     .join(' ');
 
   return (
-    <div role="group" aria-label={row.id} data-model-card="">
+    <div
+      role="group"
+      aria-label={row.id}
+      data-model-card=""
+      data-make-room-item={row.id}
+    >
       <a
         className="discover-result"
         href={href}

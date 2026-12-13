@@ -1,4 +1,3 @@
-import { pickOption } from './pick-option';
 import { test, expect } from './fixtures';
 import { devices } from '@playwright/test';
 
@@ -31,7 +30,7 @@ test('searches by Hub trending, applies a server-side format filter, and extends
   await page
     .getByRole('textbox', { name: 'Catalog search' })
     .fill('new family');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByText(/Showing 24 results/)).toBeVisible();
   expect(Object.fromEntries(requests[0])).toEqual({
     q: 'new family',
@@ -44,18 +43,14 @@ test('searches by Hub trending, applies a server-side format filter, and extends
   await expect(page.getByText(/Showing 26 results/)).toBeVisible();
   expect(requests[1].get('offset')).toBe('24');
   await expect(page.getByLabel('Open fixture/model-25')).toBeVisible();
-  await pickOption(
-    page.getByRole('button', { name: 'Format', exact: true }),
-    'gguf',
-  );
+  await page.getByRole('radio', { name: 'GGUF', exact: true }).check();
   await expect(page.getByLabel('Open fixture/model-gguf')).toBeVisible();
   await expect(page.getByLabel('Open fixture/model-25')).toHaveCount(0);
   expect(requests[2].get('format')).toBe('gguf');
   expect(requests[2].get('offset')).toBe('0');
-  await pickOption(
-    page.getByRole('button', { name: 'Sort by', exact: true }),
-    'downloads',
-  );
+  await page
+    .getByRole('radio', { name: 'Most downloaded', exact: true })
+    .check();
   await expect.poll(() => requests[3]?.get('sort')).toBe('downloads');
   expect(
     await page
@@ -168,15 +163,15 @@ test('a pasted repository URL bypasses a leftover browse format filter', async (
     await route.fulfill({ json: [{ id: 'fixture/browse-result' }] });
   });
   await page.goto('/#/models/discover');
-  const format = page.getByRole('button', { name: 'Format', exact: true });
-  await pickOption(format, 'safetensors');
+  const format = page.getByRole('radio', { name: 'Safetensors', exact: true });
+  await format.check();
   await expect.poll(() => calls.at(-1)?.get('format')).toBe('safetensors');
   const search = page.getByRole('textbox', { name: 'Catalog search' });
   await search.fill('https://huggingface.co/fixture/model-gguf/tree/main');
   await search.press('Enter');
   await expect(page.getByLabel('Open fixture/model-gguf')).toBeVisible();
   expect(calls.at(-1)?.has('format')).toBe(false);
-  await expect(format).toHaveAttribute('data-value', 'safetensors');
+  await expect(format).toBeChecked();
   await search.fill('another model');
   await search.press('Enter');
   await expect.poll(() => calls.at(-1)?.get('q')).toBe('another model');
@@ -246,10 +241,7 @@ test('an exact Hub repository ID is not screened out by the browse format', asyn
     });
   });
   await page.goto('/#/models/discover');
-  await pickOption(
-    page.getByRole('button', { name: 'Format', exact: true }),
-    'safetensors',
-  );
+  await page.getByRole('radio', { name: 'Safetensors', exact: true }).check();
   const input = page.getByRole('textbox', { name: 'Catalog search' });
   await input.fill(repo);
   await input.press('Enter');
@@ -259,32 +251,59 @@ test('an exact Hub repository ID is not screened out by the browse format', asyn
   ).toHaveAttribute('href', 'https://huggingface.co/' + repo);
 });
 
-for (const [width, direction] of [
-  [390, 'down'],
-  [1280, 'right'],
-] as const) {
-  test(`Discover uses a ${direction} picker and preserves the filter when dismissed`, async ({
+for (const width of [320, 1280]) {
+  test(`Discover keeps visible single-choice format and sort groups at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/#/models/discover');
-    const trigger = page.getByRole('button', { name: 'Format', exact: true });
-    await trigger.focus();
-    await page.keyboard.press('Enter');
-    const picker = page.getByRole('dialog', { name: 'Format' });
-    await expect(picker).toHaveAttribute('data-swipe-direction', direction);
+    const format = page.getByRole('radiogroup', { name: 'Format' });
     await expect(
-      picker.getByRole('button', { name: 'All formats' }),
-    ).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(picker.getByRole('button', { name: 'GGUF' })).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(picker).not.toBeVisible();
-    await expect(trigger).toBeFocused();
-    await expect(trigger).toHaveAttribute('data-value', '');
-    await pickOption(trigger, 'gguf');
-    await expect(trigger).toHaveAttribute('data-value', 'gguf');
-    await expect(page.locator('select:visible')).toHaveCount(0);
+      format.locator('[data-filter-icon="gguf"].lucide-box'),
+    ).toBeVisible();
+    await expect(
+      format.locator('[data-filter-icon="safetensors"].lucide-boxes'),
+    ).toBeVisible();
+    const all = format.getByRole('radio', { name: 'All formats' });
+    await all.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(format.getByRole('radio', { name: 'GGUF' })).toBeChecked();
+    await expect(all).not.toBeChecked();
+    await expect(all).toBeEnabled();
+    const sort = page.getByRole('radiogroup', { name: 'Sort', exact: true });
+    const trending = sort.getByRole('radio', { name: 'Trending' });
+    await expect(trending).toBeChecked();
+    await trending.focus();
+    await page.keyboard.press('ArrowRight');
+    const popular = sort.getByRole('radio', { name: 'Most downloaded' });
+    await expect(popular).toBeChecked();
+    await expect(trending).not.toBeChecked();
+    await expect(format.getByRole('radio', { name: 'GGUF' })).toBeChecked();
+    for (const [label, group] of [
+      ['Sort', sort],
+      ['Format', format],
+    ] as const) {
+      const heading = page.getByText(label, { exact: true });
+      const h = (await heading.boundingBox())!;
+      const g = (await group.boundingBox())!;
+      expect(h.y + h.height).toBeLessThanOrEqual(g.y);
+      expect(h.x).toBeCloseTo(g.x);
+      expect(
+        await group.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true);
+    }
+    await expect(
+      page.getByRole('button', { name: 'Search', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('link', { name: 'Search on Hugging Face' }),
+    ).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Sort by' })).toHaveCount(
+      0,
+    );
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
   });
 }
 
@@ -421,8 +440,12 @@ test('Discover puts the Hub task and format above the bottom-left icon stats', a
   );
   const meta = tile.locator('.discover-result-meta');
   const stats = tile.locator('.discover-result-metrics');
-  await expect(meta.locator('.discover-task svg path').first()).toBeVisible();
-  await expect(meta.getByText('GGUF', { exact: true })).toBeVisible();
+  await expect(
+    meta.locator('.pattern-chip[title] svg path').first(),
+  ).toBeVisible();
+  await expect(
+    meta.getByText('GGUF', { exact: true }).locator('.lucide-box'),
+  ).toBeVisible();
   await expect(stats.locator('svg')).toHaveCount(3);
   expect(
     await stats

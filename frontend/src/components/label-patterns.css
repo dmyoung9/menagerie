@@ -1,0 +1,164 @@
+/* Badges report status, chips describe metadata, pills group selections. */
+.pattern-label {
+  --pattern-ink: var(--event-ink, var(--muted-foreground));
+  --pattern-base: var(--pattern-ink);
+  --pattern-tint: var(
+    --event-tint,
+    color-mix(in oklab, var(--pattern-base) 15%, transparent)
+  );
+  --pattern-stroke: color-mix(in oklab, var(--pattern-ink) 35%, transparent);
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 1.625rem;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  color: var(--pattern-ink);
+  background-color: var(--pattern-tint);
+  border: 1px solid var(--pattern-stroke);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.pattern-label svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+}
+.pattern-badge {
+  border-radius: 0.25rem;
+}
+.pattern-chip {
+  border-radius: 999px;
+}
+
+.pattern-pill {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, max-content);
+  align-items: stretch;
+  width: max-content;
+  max-width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--background);
+}
+.pattern-segment {
+  --segment-outline: var(--border);
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 0;
+  border-color: var(--segment-outline) transparent;
+  border-inline-width: 0;
+  color: var(--pattern-ink);
+  background: var(--pattern-tint);
+  overflow-wrap: anywhere;
+}
+/* Trace the outside of each contiguous selected run. Draw a shared edge
+   on the selected side only, without adding space or moving its label. */
+.pattern-segment[data-selected='false']
+  + .pattern-segment[data-selected='true']::before,
+.pattern-segment[data-selected='true']:has(
+    + .pattern-segment[data-selected='false']
+  )::after {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 1px;
+  background: var(--segment-outline);
+  content: '';
+  pointer-events: none;
+}
+.pattern-segment[data-selected='false']
+  + .pattern-segment[data-selected='true']::before {
+  inset-inline-start: 0;
+}
+.pattern-segment[data-selected='true']:has(
+    + .pattern-segment[data-selected='false']
+  )::after {
+  inset-inline-end: 0;
+}
+.pattern-segment[data-selected='true'] {
+  --segment-outline: var(--pattern-stroke);
+}
+.pattern-segment:first-child {
+  border-inline-start: 1px solid var(--segment-outline);
+  border-start-start-radius: 999px;
+  border-end-start-radius: 999px;
+}
+.pattern-segment:last-child {
+  border-inline-end: 1px solid var(--segment-outline);
+  border-start-end-radius: 999px;
+  border-end-end-radius: 999px;
+}
+.pattern-segment:disabled,
+.pattern-segment:has(input:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+.pattern-segment[data-selected='false'] {
+  color: var(--muted-foreground);
+  background: var(--background);
+}
+.pattern-segment[data-selected='false']:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+.pattern-segment:focus-visible,
+.pattern-segment:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.pattern-label[data-tone='active'] {
+  --pattern-base: var(--color-sky-500);
+  --pattern-ink: light-dark(var(--color-sky-800), var(--color-sky-300));
+}
+.pattern-label[data-tone='success'] {
+  --pattern-base: var(--color-emerald-500);
+  --pattern-ink: light-dark(var(--color-emerald-800), var(--color-emerald-300));
+}
+.pattern-label[data-tone='cancelled'],
+.pattern-label[data-tone='warning'] {
+  --pattern-base: var(--color-amber-500);
+  --pattern-ink: light-dark(var(--color-amber-800), var(--color-amber-300));
+}
+.pattern-label[data-tone='failed'] {
+  --pattern-base: var(--color-red-500);
+  --pattern-ink: light-dark(var(--color-red-800), var(--color-red-300));
+}
+.pattern-label[data-tone='vision'] {
+  --pattern-base: var(--color-teal-500);
+  --pattern-ink: light-dark(#176f68, #77d3c8);
+}
+
+.pattern-label[data-tone='audio'] {
+  --pattern-base: var(--color-blue-500);
+  --pattern-ink: light-dark(#325c99, #8dbdf8);
+}
+.pattern-label[data-tone='text'] {
+  --pattern-base: var(--color-violet-500);
+  --pattern-ink: light-dark(#6743a5, #bc9ef5);
+}
+
+.pattern-pill-groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0.75rem 1rem;
+}
+.pattern-pill-groups > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pattern-pill-groups--compact {
+  column-gap: 0.5rem;
+}

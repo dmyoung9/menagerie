@@ -1,3 +1,4 @@
+import { MakeRoom } from './components/make-room';
 import {
   DeploymentIconSettings,
   DeploymentName,
@@ -31,7 +32,7 @@ import {
 } from '@/components/ui/card';
 import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
+import { InfoChip, StatusBadge } from '@/components/label-patterns';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, RefreshCw } from 'lucide-react';
 import {
@@ -362,7 +363,7 @@ export function DeploymentDetail({
             <DeploymentName deployment={d} />
           </h1>
           {filesMissing ? (
-            <Badge variant="secondary">Files missing</Badge>
+            <StatusBadge tone="warning">Files missing</StatusBadge>
           ) : (
             <Status value={display.memory} />
           )}
@@ -384,6 +385,15 @@ export function DeploymentDetail({
               Review and load
             </Button>
           )}
+          {display.canUnloadModel && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => actions.unloadModel(d)}
+            >
+              Unload model
+            </Button>
+          )}
           {owner && ownerActive && (
             <Button
               variant="outline"
@@ -393,15 +403,18 @@ export function DeploymentDetail({
               Unload shared runtime
             </Button>
           )}
-          {!display.shared && active(d) && d.state !== 'STOPPING' && (
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => actions.stop('deployments', d)}
-            >
-              Unload
-            </Button>
-          )}
+          {!display.shared &&
+            !d.engine_pool &&
+            active(d) &&
+            d.state !== 'STOPPING' && (
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => actions.stop('deployments', d)}
+              >
+                Unload
+              </Button>
+            )}
           {display.canToggle && (
             <Button
               variant={d.enabled ? 'outline' : 'default'}
@@ -905,10 +918,15 @@ export function ModelLibrary({
             updates={modelUpdates}
             showName
           />
-          <div className="catalog-grid">
+          <MakeRoom
+            className="catalog-grid"
+            surface="grid"
+            order={[...groups.keys()]}
+          >
             {[...groups].map(([key, models]) => (
               <InstalledResult
                 key={key}
+                motionKey={key}
                 models={models}
                 host={host}
                 fitOptions={fitOptions}
@@ -923,7 +941,7 @@ export function ModelLibrary({
                 deploy={create}
               />
             ))}
-          </div>
+          </MakeRoom>
           {!rows.length && <Empty title="No matching models" />}
         </>
       )}
@@ -943,11 +961,11 @@ export function ModelLibrary({
             metadata={installedHeader.metadata}
             status={
               installedHeader.missing > 0 ? (
-                <Badge variant="secondary">
+                <StatusBadge tone="warning">
                   {installedHeader.installed.length
                     ? 'Some files missing'
                     : 'Download required'}
-                </Badge>
+                </StatusBadge>
               ) : undefined
             }
             returnTo="models/installed"
@@ -1085,13 +1103,7 @@ export function ModelLibrary({
                             ].includes(c),
                         )
                         .map((c) => (
-                          <Badge
-                            variant="secondary"
-                            className="max-w-full whitespace-normal break-words"
-                            key={c}
-                          >
-                            {c}
-                          </Badge>
+                          <InfoChip key={c}>{c}</InfoChip>
                         ))}
                     </div>
                   </CardContent>

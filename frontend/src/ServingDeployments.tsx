@@ -1,10 +1,7 @@
+import { MakeRoom } from './components/make-room';
 import { DeploymentName } from '@/components/deployment-icon';
 import { CodeBlock } from '@/components/ui/code-block';
-import {
-  clientModelId,
-  deploymentPresentation,
-  runtimeOwner,
-} from './deployment-presentation';
+import { deploymentPresentation } from './deployment-presentation';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -217,7 +214,7 @@ export function PoolSection({
                 <TableRow>
                   <TableHead>Status</TableHead>
                   <TableHead>Model</TableHead>
-                  <TableHead>Availability</TableHead>
+                  <TableHead>Model memory</TableHead>
                   <TableHead className="numeric">
                     VRAM (GiB)
                     {stale && (
@@ -256,18 +253,7 @@ export function PoolSection({
                     <TableCell>
                       {member.member_availability === false
                         ? 'Unavailable'
-                        : !member.enabled
-                          ? 'Disabled'
-                          : member.runtime_observation?.residency ===
-                                'resident' || member.state === 'READY'
-                            ? 'Loaded'
-                            : ['STARTING', 'LOADING', 'QUEUED'].includes(
-                                  member.state,
-                                )
-                              ? 'Loading'
-                              : member.state === 'STOPPING'
-                                ? 'Unloading'
-                                : 'Not loaded'}
+                        : deploymentPresentation(member, d).memory}
                     </TableCell>
                     <TableCell className="numeric">
                       {gib(host.deployments?.[member.id]?.gpu_mib)}
@@ -336,125 +322,7 @@ export function PoolSection({
   );
 }
 
-/** Model tasks first; process-wide controls live in the runtime-pool disclosure. */
-export function ConfiguredModels({
-  rows,
-  pools,
-  actions,
-  connect,
-}: {
-  rows: Deployment[];
-  pools: DeploymentSet[];
-  connect: (alias: string) => void;
-  actions: DeploymentActions;
-}) {
-  return (
-    <div className="table-wrap">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Model</TableHead>
-            <TableHead>Client access</TableHead>
-            <TableHead>Model memory</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((model) => {
-            const owner = runtimeOwner(model, pools);
-            const display = deploymentPresentation(model, owner);
-            const alias = clientModelId(model);
-            return (
-              <TableRow key={model.id}>
-                <TableCell>
-                  <a href={`#/deployments/${model.id}`}>
-                    <DeploymentName deployment={model} />
-                  </a>
-                  <small className="muted">
-                    <code>{alias}</code>
-                  </small>
-                  {model.changes_pending && (
-                    <p className="muted">Changes pending</p>
-                  )}
-                </TableCell>
-                <TableCell>
-                  {display.clientLabel}
-                  {display.clientHint && (
-                    <small className="block muted">{display.clientHint}</small>
-                  )}
-                </TableCell>
-                <TableCell>
-                  <Status value={display.memory} />
-                </TableCell>
-                <TableCell>
-                  <div className="actions">
-                    {!model.enabled && display.canToggle ? (
-                      <Button
-                        variant="outline"
-                        onClick={() => actions.enable(model, true)}
-                      >
-                        Enable
-                      </Button>
-                    ) : display.canLoad ? (
-                      <Button
-                        variant="outline"
-                        onClick={() => actions.load('deployments', model)}
-                      >
-                        Load model
-                      </Button>
-                    ) : display.published ? (
-                      <Button variant="outline" onClick={() => connect(alias)}>
-                        Connect
-                      </Button>
-                    ) : null}
-                    <Menu label={'Actions for ' + model.name}>
-                      <DropdownMenuItem
-                        render={
-                          <a href={`#/deployments/${model.id}/configuration`} />
-                        }
-                      >
-                        Edit settings
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        render={<a href={`#/deployments/${model.id}/logs`} />}
-                      >
-                        Logs
-                      </DropdownMenuItem>
-                      {model.enabled && (
-                        <DropdownMenuItem
-                          disabled={!display.canToggle}
-                          onClick={() => actions.enable(model, false)}
-                        >
-                          Disable for clients
-                        </DropdownMenuItem>
-                      )}
-                      {owner &&
-                        !display.published &&
-                        owner.enabled === false && (
-                          <DropdownMenuItem
-                            render={<a href={`#/deployments/${owner.id}`} />}
-                          >
-                            Manage shared runtime
-                          </DropdownMenuItem>
-                        )}
-                      {display.published && display.canLoad && (
-                        <DropdownMenuItem onClick={() => connect(alias)}>
-                          Connect client
-                        </DropdownMenuItem>
-                      )}
-                    </Menu>
-                  </div>
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
+export { ConfiguredModels } from './DeploymentCards';
 
 export function DeploymentSetEditor({
   initial,
@@ -1052,11 +920,15 @@ export function MultiDeploymentDetail({
           <div className="stats">
             <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
               <CardHeader className="p-0 pb-3">
-                <CardDescription>Models ready</CardDescription>
+                <CardDescription>Models loaded</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3 p-0">
                 <strong>
-                  {d.members.filter((m) => m.state === 'READY').length}{' '}
+                  {
+                    d.members.filter(
+                      (m) => deploymentPresentation(m, d).memory === 'Loaded',
+                    ).length
+                  }{' '}
                   <small>/ {d.members.length}</small>
                 </strong>
               </CardContent>
@@ -1070,7 +942,11 @@ export function MultiDeploymentDetail({
               </CardContent>
             </Card>
           </div>
-          <div className="model-grid">
+          <MakeRoom
+            className="model-grid"
+            surface="grid"
+            order={d.members.map(({ id }) => id)}
+          >
             {d.members.map((m) => {
               const artifact =
                 data.models?.find(
@@ -1080,9 +956,10 @@ export function MultiDeploymentDetail({
                 <Card
                   className="mb-5 min-w-0 gap-0 p-0 library-card"
                   key={m.id}
+                  data-make-room-item={m.id}
                 >
                   <CardContent className="p-0">
-                    <Status value={state(m)} />
+                    <Status value={deploymentPresentation(m, d).memory} />
                     <h2>
                       <DeploymentName deployment={m} />
                     </h2>
@@ -1155,7 +1032,7 @@ export function MultiDeploymentDetail({
                 </Card>
               );
             })}
-          </div>
+          </MakeRoom>
         </>
       )}
       {tab === 'Models' &&

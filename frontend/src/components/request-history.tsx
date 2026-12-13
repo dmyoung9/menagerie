@@ -11,7 +11,7 @@ import {
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
+import { StatusBadge } from '@/components/label-patterns';
 import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Empty, number } from '@/ui';
 import { timestamp } from '@/lib/formatters';
@@ -30,17 +30,17 @@ import type { HistoryRequest, Deployment } from '@/types';
 function RequestOutcome({ row }: { row: HistoryRequest }) {
   const value = requestOutcome(row);
   return (
-    <Badge
-      variant={
+    <StatusBadge
+      tone={
         value === 'failed'
-          ? 'destructive'
+          ? 'failed'
           : value === 'complete'
-            ? 'default'
-            : 'secondary'
+            ? 'success'
+            : 'cancelled'
       }
     >
       {requestOutcomes[value]}
-    </Badge>
+    </StatusBadge>
   );
 }
 

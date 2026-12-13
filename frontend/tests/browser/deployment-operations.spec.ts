@@ -19,9 +19,12 @@ test('listed, resident, and disabled are independent; load and connection use th
   });
   idle.member_availability = true;
   await page.goto('/#/deployments');
-  const readyRow = page.getByRole('row').filter({ hasText: 'Example ready' });
-  await expect(readyRow.getByRole('cell').nth(1)).toContainText('Listed');
-  await expect(readyRow.getByRole('cell').nth(2)).toHaveText('Unloaded');
+  const readyRow = page.getByRole('article', {
+    name: 'Example ready',
+    exact: true,
+  });
+  await expect(readyRow.getByLabel('Client access')).toContainText('Available');
+  await expect(readyRow.getByLabel('Model memory')).toHaveText('Unloaded');
   await expect(
     readyRow.getByRole('button', { name: 'Load model' }),
   ).toHaveCount(0);
@@ -29,19 +32,21 @@ test('listed, resident, and disabled are independent; load and connection use th
   await expect(
     page.getByRole('heading', { name: 'Connections' }),
   ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Model ID', exact: true }),
-  ).toHaveAttribute('data-value', 'served-ready');
+  await expect(page.getByLabel('Model ID', { exact: true })).toHaveAttribute(
+    'data-value',
+    'served-ready',
+  );
   await page.getByText('Example request', { exact: true }).click();
   await expect(page.getByText(/"model":"served-ready"/)).toBeVisible();
   await page.goBack();
 
   await page.getByRole('button', { name: 'Disabled (1)' }).click();
-  const inactiveRow = page
-    .getByRole('row')
-    .filter({ hasText: 'Example inactive' });
-  await expect(inactiveRow.getByRole('cell').nth(1)).toHaveText('Disabled');
-  await expect(inactiveRow.getByRole('cell').nth(2)).toHaveText('Loaded');
+  const inactiveRow = page.getByRole('article', {
+    name: 'Example inactive',
+    exact: true,
+  });
+  await expect(inactiveRow.getByLabel('Client access')).toHaveText('Disabled');
+  await expect(inactiveRow.getByLabel('Model memory')).toHaveText('Loaded');
   await inactiveRow
     .getByRole('button', { name: 'Enable', exact: true })
     .click();
@@ -53,8 +58,13 @@ test('listed, resident, and disabled are independent; load and connection use th
   fixture.sets[0].enabled = false;
   await page.goto('/#/deployments');
   await page.reload();
-  const idleRow = page.getByRole('row').filter({ hasText: 'Example idle' });
-  await expect(idleRow.getByRole('cell').nth(1)).toHaveText('Runtime disabled');
+  const idleRow = page.getByRole('article', {
+    name: 'Example idle',
+    exact: true,
+  });
+  await expect(idleRow.getByLabel('Client access')).toHaveText(
+    'Runtime disabled',
+  );
   await expect(idleRow.getByRole('button', { name: 'Load model' })).toHaveCount(
     0,
   );
@@ -84,4 +94,31 @@ test('unload from a model names the shared scope before any write', async ({
   expect(fixture.writes.some((write) => write.path.endsWith('/stop'))).toBe(
     false,
   );
+});
+
+test('model unload uses the member endpoint and leaves the shared action separate', async ({
+  page,
+  fixture,
+}) => {
+  fixture.sets[0].state = 'READY';
+  fixture.sets[0].engine_pool = true;
+  const ready = fixture.registry.deployments[0];
+  ready.engine_pool = true;
+  ready.runtime_observation = { residency: 'resident', source: 'fixture' };
+  await page.goto('/#/deployments/ready');
+  await expect(
+    page.getByRole('button', { name: 'Unload shared runtime', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Unload model', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        fixture.writes.filter(({ path }) => path.includes('unload-model'))
+          .length,
+    )
+    .toBe(1);
+  expect(fixture.writes.at(-1)?.path).toBe(
+    '/api/deployments/ready/unload-model',
+  );
+  expect(fixture.writes.some(({ path }) => path.endsWith('/stop'))).toBe(false);
 });

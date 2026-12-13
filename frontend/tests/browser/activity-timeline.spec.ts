@@ -1,4 +1,3 @@
-import { pickOption } from './pick-option';
 import { expect, test } from './fixtures';
 
 test('grouped activity keeps task details and filters usable on a narrow screen', async ({
@@ -89,24 +88,44 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
   await expect(
     timeline.getByRole('link', { name: 'Review download' }),
   ).toHaveAttribute('href', '#/models/downloads');
-  const outcome = timeline.getByRole('button', { name: 'Outcome' });
-  await pickOption(outcome, 'failed');
+  await expect(
+    timeline.getByRole('button', { name: 'Clear filters' }),
+  ).toHaveCount(0);
+
+  const allActivity = timeline.getByRole('button', {
+    name: 'All',
+    exact: true,
+  });
+  const allPill = timeline.getByRole('group', { name: 'All activity' });
+  await expect(allPill).toHaveCSS('border-radius', '999px');
+  await expect(allActivity.locator('.lucide-list-filter')).toBeVisible();
+  await expect(allActivity).toHaveAttribute('aria-pressed', 'true');
+  const operationsPill = timeline.getByRole('group', { name: 'Operations' });
+  const allBounds = (await allPill.boundingBox())!;
+  const operationBounds = (await operationsPill.boundingBox())!;
+  expect(allBounds.y).toBeCloseTo(operationBounds.y);
+  expect(allBounds.x).toBeLessThan(operationBounds.x);
+  const outcome = timeline.getByRole('group', { name: 'Outcome', exact: true });
+  await outcome.getByRole('button', { name: 'Failed or warning' }).click();
+  await expect(allActivity).toHaveAttribute('aria-pressed', 'false');
   await expect(
     timeline.getByRole('heading', { name: failedTitle }),
   ).toBeVisible();
   await expect(
     today.getByRole('heading', { name: 'Install Prism fixture' }),
   ).toHaveCount(0);
-  await timeline.getByRole('button', { name: 'Clear filters' }).click();
+  await allActivity.click();
+  await expect(allActivity).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    outcome.getByRole('button', { name: 'Failed or warning' }),
+  ).toHaveAttribute('aria-pressed', 'false');
   await timeline
     .getByRole('button', { name: 'Deployments', exact: true })
     .click();
   await expect(
     today.getByRole('heading', { name: 'Menagerie started' }),
   ).toHaveCount(0);
-  await timeline
-    .getByRole('button', { name: 'All activity', exact: true })
-    .click();
+  await timeline.getByRole('button', { name: 'All', exact: true }).click();
   const startup = today
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: 'Menagerie started' }) });
@@ -323,6 +342,67 @@ test('Overview and Events share request rows, and filters hide runs of events wi
   await expect(page).toHaveURL(/events\?type=request%2Cdownload$/);
   await expect(requests).toHaveAttribute('aria-pressed', 'true');
   await expect(downloads).toHaveAttribute('aria-pressed', 'true');
+  await expect(type.getByRole('group', { name: 'Operations' })).toHaveCSS(
+    'border-radius',
+    '999px',
+  );
+  await expect(requests).toHaveCSS(
+    'border-inline-end-color',
+    'rgba(0, 0, 0, 0)',
+  );
+  await expect(downloads).toHaveCSS(
+    'border-inline-start-color',
+    'rgba(0, 0, 0, 0)',
+  );
+  const exterior = await requests.evaluate((el) => {
+    const css = getComputedStyle(el);
+    return [css.borderBlockStartColor, css.borderInlineStartColor];
+  });
+  const neighboringEdge = await downloads.evaluate(
+    (el) => getComputedStyle(el).borderBlockStartColor,
+  );
+  expect(exterior[0]).toBe(exterior[1]);
+  expect(exterior[0]).not.toBe(neighboringEdge);
+  await expect(requests).toHaveCSS('border-inline-end-width', '0px');
+  await expect(downloads).toHaveCSS('border-inline-start-width', '0px');
+  expect(
+    await downloads.evaluate((el) => getComputedStyle(el, '::before').content),
+  ).toBe('none');
+  expect(
+    await requests.evaluate((el) => getComputedStyle(el, '::after').content),
+  ).toBe('none');
+  expect(
+    await downloads.evaluate(
+      (el) => getComputedStyle(el, '::after').backgroundColor,
+    ),
+  ).toBe(neighboringEdge);
+  const left = (await requests.boundingBox())!;
+  const right = (await downloads.boundingBox())!;
+  expect(left.x + left.width).toBeCloseTo(right.x);
+  await page.setViewportSize({ width: 320, height: 844 });
+  const positions = await type
+    .getByRole('group', { name: /Operations|Resources/ })
+    .evaluateAll((groups) =>
+      groups.map((group) => ({
+        y: group.getBoundingClientRect().y,
+        rows: new Set(
+          Array.from(
+            group.children,
+            (child) => child.getBoundingClientRect().y,
+          ),
+        ).size,
+        noOverflow: group.scrollWidth <= group.clientWidth,
+      })),
+    );
+  expect(positions).toHaveLength(2);
+  expect(positions[0].y).toBeLessThan(positions[1].y);
+  expect(
+    positions.every(({ rows, noOverflow }) => rows === 1 && noOverflow),
+  ).toBe(true);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(requests.locator('[data-filter-icon=request]')).toHaveClass(
     /lucide-message-square/,
   );
@@ -438,6 +518,6 @@ test('filtered timeline keeps empty days and the leading gap before a match', as
     timeline.getByText('No activity matches these filters.'),
   ).toBeVisible();
   await expect(timeline.getByText('Filtered events omitted')).toHaveCount(4);
-  await timeline.getByRole('button', { name: 'Clear filters' }).click();
+  await timeline.getByRole('button', { name: 'All', exact: true }).click();
   await expect(timeline.getByText('Filtered events omitted')).toHaveCount(0);
 });

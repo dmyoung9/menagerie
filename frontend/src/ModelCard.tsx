@@ -1,3 +1,4 @@
+import { InfoChip } from '@/components/label-patterns';
 import { useState, type ReactNode } from 'react';
 import {
   ArrowUpRight,
@@ -161,13 +162,10 @@ export function ModelCard({
                   aria-label="Model capabilities"
                 >
                   {capabilities.map(({ label, icon: CapabilityIcon, tone }) => (
-                    <li
-                      className="model-tile-chip"
-                      data-tone={tone}
-                      key={label}
-                    >
-                      <CapabilityIcon aria-hidden="true" />
-                      {label}
+                    <li key={label}>
+                      <InfoChip tone={tone}>
+                        <CapabilityIcon aria-hidden="true" /> {label}
+                      </InfoChip>
                     </li>
                   ))}
                 </ul>

@@ -347,6 +347,8 @@ def mount_benchmarks(app, manager):
                         spec = next(
                             entry for entry in current if entry.target == target
                         )
+                        if spec.deployment["id"] in manager.member_unloading:
+                            raise ComparisonInterrupted("A model is unloading.")
                         deployment = manager.reserve_request(spec.deployment)
                         held = deployment["id"]
                         request_sequence = manager.request_sequence
