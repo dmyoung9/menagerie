@@ -1,4 +1,4 @@
-import { MakeRoom } from './make-room';
+import { PagedCardGrid } from './paged-card-grid';
 import {
   Box,
   MessageSquare,
@@ -154,11 +154,7 @@ export function EngineRuntimeCards({
     );
   }
   return (
-    <MakeRoom
-      className="catalog-grid"
-      surface="grid"
-      order={units.map(({ id }) => id)}
-    >
+    <PagedCardGrid className="catalog-grid">
       {units.map((unit) => {
         const available = unit.inflight ?? 0;
         const owner = unit.multi_model ? unit : undefined;
@@ -258,6 +254,6 @@ export function EngineRuntimeCards({
           </article>
         );
       })}
-    </MakeRoom>
+    </PagedCardGrid>
   );
 }

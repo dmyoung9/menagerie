@@ -1,3 +1,4 @@
+import { InfiniteFooter } from '@/components/infinite-footer';
 import { FileTypeChip } from '@/components/file-inventory';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -420,15 +421,12 @@ export function VariantDialog({
                   {visible.length === 0 && (
                     <p>No available builds match this filter.</p>
                   )}
-                  {visible.length > limit && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setLimit((count) => count + 8)}
-                    >
-                      Show more builds ({visible.length - limit} remaining)
-                    </Button>
-                  )}
+                  <InfiniteFooter
+                    more={visible.length > limit}
+                    progress={limit}
+                    load={() => setLimit((count) => count + 8)}
+                    label="more builds"
+                  />
                 </FieldSet>
               )}
               {source === 'hf' &&

@@ -1,4 +1,4 @@
-import { MakeRoom } from './components/make-room';
+import { PagedCardGrid } from './components/paged-card-grid';
 import { DeploymentName } from '@/components/deployment-icon';
 import { CodeBlock } from '@/components/ui/code-block';
 import { deploymentPresentation } from './deployment-presentation';
@@ -942,11 +942,7 @@ export function MultiDeploymentDetail({
               </CardContent>
             </Card>
           </div>
-          <MakeRoom
-            className="model-grid"
-            surface="grid"
-            order={d.members.map(({ id }) => id)}
-          >
+          <PagedCardGrid className="model-grid">
             {d.members.map((m) => {
               const artifact =
                 data.models?.find(
@@ -1032,7 +1028,7 @@ export function MultiDeploymentDetail({
                 </Card>
               );
             })}
-          </MakeRoom>
+          </PagedCardGrid>
         </>
       )}
       {tab === 'Models' &&

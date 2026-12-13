@@ -1,3 +1,5 @@
+import { InfiniteFooter } from './infinite-footer';
+import { useActivityPages } from '@/hooks/use-activity-pages';
 import { MakeRoom } from './make-room';
 import type { ReactNode } from 'react';
 import { activityTone as typeColors } from '@/activity-tokens';
@@ -144,11 +146,15 @@ type ActivityProps = {
   origin?: string;
   scopeLabel?: string;
   renderDownloadActions?: (job: Job) => ReactNode;
+  prepareHistory?: (events: OperationEvent[]) => {
+    events: OperationEvent[];
+    jobs: Job[];
+  };
 };
 
 const noJobs: Job[] = [];
 export function ActivityTimeline(props: ActivityProps) {
-  return props.includeRequests ? (
+  return props.includeRequests || props.prepareHistory ? (
     <ActivityWithRequests {...props} />
   ) : (
     <Timeline {...props} />
@@ -156,21 +162,69 @@ export function ActivityTimeline(props: ActivityProps) {
 }
 
 function ActivityWithRequests(props: ActivityProps) {
+  const { events: liveEvents, event: focusedEvent, prepareHistory } = props;
+  const history = useActivityPages(
+    !props.limit,
+    props.requestDeploymentId,
+    props.event,
+    props.request,
+  );
+  const through = history.pages.at(-1)?.through;
+  const retainedEvents = useMemo(() => {
+    const bySeq = new Map(
+      history.pages
+        .flatMap((page) => page.events)
+        .map((event) => [event.seq, event]),
+    );
+    for (const event of liveEvents)
+      if (
+        through == null ||
+        event.ts >= through ||
+        String(event.seq) === focusedEvent
+      )
+        bySeq.set(event.seq, event);
+    return [...bySeq.values()];
+  }, [history.pages, liveEvents, focusedEvent, through]);
+  const scoped = useMemo(
+    () => prepareHistory?.(retainedEvents),
+    [prepareHistory, retainedEvents],
+  );
   const { rows, error, loaded } = useRequestHistory(
     props.requestDeploymentId,
     Boolean(props.limit),
+    !props.limit,
   );
   const members = props.requestMemberIds;
+  const requests = useMemo(() => {
+    const retained = new Map(
+      history.pages
+        .flatMap((page) => page.requests)
+        .map((row) => [row.id, row]),
+    );
+    for (const row of rows)
+      if (
+        through == null ||
+        (row.ts ?? 0) >= through ||
+        row.id === props.request
+      )
+        retained.set(row.id, row);
+    return [...retained.values()].filter(
+      (row) =>
+        !members || (row.deployment_id && members.includes(row.deployment_id)),
+    );
+  }, [history.pages, members, props.request, rows, through]);
   return (
     <Timeline
       {...props}
-      requests={
-        members
-          ? rows.filter(
-              (row) => row.deployment_id && members.includes(row.deployment_id),
-            )
-          : rows
-      }
+      events={scoped?.events ?? retainedEvents}
+      jobs={(scoped?.jobs ?? props.jobs)?.filter(
+        (job) =>
+          through == null ||
+          (job.ended_at ?? job.created_at) >= through ||
+          ['QUEUED', 'RUNNING', 'STOPPING', 'CANCELLING'].includes(job.state),
+      )}
+      requests={requests}
+      history={history}
       requestError={error}
       requestsLoaded={loaded}
     />
@@ -196,11 +250,13 @@ function Timeline({
   requests,
   requestError,
   requestsLoaded,
+  history,
   request,
 }: ActivityProps & {
   requests?: ReturnType<typeof useRequestHistory>['rows'];
   requestError?: string;
   requestsLoaded?: boolean;
+  history?: ReturnType<typeof useActivityPages>;
 }) {
   const positiveSeq = (value?: string) => {
     const n = value && /^[1-9]\d*$/.test(value) ? Number(value) : null;
@@ -296,7 +352,9 @@ function Timeline({
         : originResult === 'unavailable'
           ? 'Creation history is unavailable.'
           : 'No recorded creation event was found.';
-  const [rowLimit, setRowLimit] = useState(50);
+  const [pageSize, setPageSize] = useState({ filters: '', rows: 50 });
+  const filterKey = types.join(',') + '/' + outcome;
+  const rowLimit = pageSize.filters === filterKey ? pageSize.rows : 50;
   const filtersOn = Boolean(types.length || outcome);
   const visible = filtersOn
     ? activityWithGaps(
@@ -325,6 +383,7 @@ function Timeline({
   const displayed = visible.slice(0, displayLimit);
   const sections = activitySections(displayed);
   const hasMatch = visible.some((entry) => !entry.omitted);
+  const localMore = visible.length > displayLimit;
 
   return (
     <section
@@ -420,12 +479,12 @@ function Timeline({
       )}
       {request && focusIndex < 0 && !requestError && (
         <p role="status" className="mb-2 text-sm text-muted-foreground">
-          {requestsLoaded
+          {requestsLoaded && !history?.busy
             ? 'This request is no longer in recent history.'
             : 'Loading request details…'}
         </p>
       )}
-      {focusSeq !== null && focusIndex < 0 && (
+      {focusSeq !== null && focusIndex < 0 && !history?.busy && (
         <p role="status" className="mb-2 text-sm text-muted-foreground">
           The linked event is not in the recent timeline.
         </p>
@@ -437,7 +496,7 @@ function Timeline({
           paused={focusMode || Boolean(request)}
           order={displayed.map(({ id }) => id)}
         >
-          {!hasMatch && (
+          {!hasMatch && !history?.more && !history?.busy && (
             <p className="text-sm text-muted-foreground">
               {filtersOn
                 ? 'No activity matches these filters.'
@@ -495,16 +554,19 @@ function Timeline({
             </section>
           ))}
         </MakeRoom>
-        {visible.length > displayLimit && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="mt-4"
-            onClick={() => setRowLimit(displayLimit + 50)}
-          >
-            Show more activity
-          </Button>
+        {!limit && (
+          <InfiniteFooter
+            more={localMore || Boolean(history?.more)}
+            busy={!localMore && history?.busy}
+            error={localMore ? undefined : history?.error}
+            progress={rowLimit + (history?.pages.length ?? 0)}
+            load={() => {
+              if (localMore)
+                setPageSize({ filters: filterKey, rows: displayLimit + 50 });
+              else history?.load();
+            }}
+            label="older activity"
+          />
         )}
       </div>
     </section>
@@ -636,6 +698,7 @@ function TimelineRow({
       </span>
       <div
         data-event-row="card"
+        data-deferred-result=""
         className={`min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4${focusKey !== null ? ' ring-2 ring-primary' : ''}`}
       >
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 sm:gap-x-3">

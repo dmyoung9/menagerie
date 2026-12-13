@@ -38,7 +38,7 @@ test('grouped activity keeps task details and filters usable on a narrow screen'
       created_at: ts - 3 * 60 * 60,
     },
   ];
-  await page.route('**/api/events/stream', async (route) => {
+  await page.route('**/api/events/stream?*', async (route) => {
     const stream = [
       {
         seq: 1,
@@ -310,7 +310,7 @@ test('Overview and Events share request rows, and filters hide runs of events wi
     limits.push(new URL(route.request().url()).searchParams.get('limit'));
     return route.fulfill({ json: [request, request2] });
   });
-  await page.route('**/api/events/stream', (route) =>
+  await page.route('**/api/events/stream?*', (route) =>
     route.fulfill({ contentType: 'text/event-stream', body: '' }),
   );
   await page.goto('/#/overview');

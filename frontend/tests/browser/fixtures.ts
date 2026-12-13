@@ -342,6 +342,10 @@ export const test = base.extend<{ fixture: Fixture }>({
           return send({ endpoint: 'http://127.0.0.1:8001/v1' });
         if (/^\/api\/deployments\/[^/]+\/live$/.test(path))
           return send({ error: 'Push unavailable in baseline fixture' }, 503);
+        if (path === '/api/events/history')
+          return route.fulfill({
+            json: { events: [], requests: [], next: null },
+          });
         if (path === '/api/events/origins')
           return route.fulfill({ json: { origins: {} } });
         if (path === '/api/events/stream')

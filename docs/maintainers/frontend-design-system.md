@@ -98,6 +98,13 @@ grids add a short, capped stagger. Timelines do not stagger. Keep stable keys
 across polling so text changes alone do not move items. Respect reduced motion
 and keep focused items and deep-linked events still.
 
+Use `InfiniteFooter` to fetch the next result batch near the end of scroll.
+Keep successful pages visible on a refresh or failure, and retry only the failed
+page. Use cursor pagination for chronological history. For results already held
+in memory for filters or selection, render a batch at a time with
+`PagedCardGrid` or an equivalent bounded slice. Defer off-screen layout without
+removing focused items or breaking links to a particular event.
+
 Use the shared `StatusBadge` for a read-only operational state and
 `InfoChip` for read-only metadata. Both use a border, tinted fill, and matching
 ink, with the same text size, icon size, and padding. State badges are

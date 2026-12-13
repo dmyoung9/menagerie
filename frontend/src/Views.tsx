@@ -1,4 +1,4 @@
-import { MakeRoom } from './components/make-room';
+import { PagedCardGrid } from './components/paged-card-grid';
 import {
   DeploymentIconSettings,
   DeploymentName,
@@ -918,10 +918,9 @@ export function ModelLibrary({
             updates={modelUpdates}
             showName
           />
-          <MakeRoom
+          <PagedCardGrid
             className="catalog-grid"
-            surface="grid"
-            order={[...groups.keys()]}
+            filterKey={JSON.stringify([query, format, capability])}
           >
             {[...groups].map(([key, models]) => (
               <InstalledResult
@@ -941,7 +940,7 @@ export function ModelLibrary({
                 deploy={create}
               />
             ))}
-          </MakeRoom>
+          </PagedCardGrid>
           {!rows.length && <Empty title="No matching models" />}
         </>
       )}

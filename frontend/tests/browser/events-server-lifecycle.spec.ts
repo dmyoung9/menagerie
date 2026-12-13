@@ -39,7 +39,7 @@ for (const width of [360, 1440]) {
         },
       },
     ].map((event) => ({ ...event, kind: 'daemon' }));
-    await page.route('**/api/events/stream', (route) =>
+    await page.route('**/api/events/stream?*', (route) =>
       route.fulfill({
         contentType: 'text/event-stream',
         body: history

@@ -43,7 +43,7 @@ test('requests are scoped to deployment; unloaded process usage is not reported'
   fixture,
 }) => {
   fixture.sets = [];
-  await page.route('**/api/history/requests?deployment_id=idle', (route) =>
+  await page.route('**/api/history/requests?deployment_id=idle*', (route) =>
     route.fulfill({
       json: [
         {
@@ -275,7 +275,7 @@ test('events consolidate jobs and show lifecycle steps with resource links', asy
       deployment_id: 'idle',
     },
   ];
-  await page.route('**/api/events/stream', (route) =>
+  await page.route('**/api/events/stream?*', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
       body: [

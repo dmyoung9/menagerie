@@ -51,7 +51,7 @@ test('looks up only missing origins in bounded batches and opens a historical cr
       data: { name: 'Removed ' + (101 - index) },
     })),
   ];
-  await page.route('**/api/events/stream', (route) =>
+  await page.route('**/api/events/stream?*', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
       body: rows

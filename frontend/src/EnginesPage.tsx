@@ -1,4 +1,4 @@
-import { MakeRoom } from './components/make-room';
+import { PagedCardGrid } from './components/paged-card-grid';
 import { ModelFormatChip } from '@/components/model-format-chip';
 import { useState } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
@@ -286,11 +286,7 @@ export function EnginesPage({
               Discover engines
             </a>
           </div>
-          <MakeRoom
-            className="catalog-grid"
-            surface="grid"
-            order={installed.map(({ id }) => id)}
-          >
+          <PagedCardGrid className="catalog-grid" filterKey={search}>
             {installed.map((r) => {
               const units = unitsForEngine(status, r.id);
               const members = units.reduce(
@@ -347,7 +343,7 @@ export function EnginesPage({
                 </article>
               );
             })}
-          </MakeRoom>
+          </PagedCardGrid>
           {!installed.length && (
             <Empty
               title={

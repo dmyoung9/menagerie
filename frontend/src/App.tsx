@@ -482,7 +482,7 @@ export default function App() {
     const controllers = inFlight.current;
     const retryIds = retries.current;
     const failureCounts = failures.current;
-    const stream = new EventSource('/api/events/stream');
+    const stream = new EventSource('/api/events/stream?recent=true');
     stream.onopen = () => due('status', 1800);
     stream.addEventListener('telemetry', (e) => {
       try {

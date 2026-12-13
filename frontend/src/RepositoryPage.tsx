@@ -1,3 +1,4 @@
+import { InfiniteFooter } from '@/components/infinite-footer';
 import {
   FileEntriesTable,
   FileEntryRow,
@@ -476,6 +477,9 @@ export function RepositoryPage({
     () => flattenRepositoryFileTree(tree, expandedPaths),
     [tree, expandedPaths],
   );
+  const [filePage, setFilePage] = useState({ scope: '', count: 60 });
+  const fileScope = JSON.stringify([repo, revision, filters, sortKey, sortDir]);
+  const fileLimit = filePage.scope === fileScope ? filePage.count : 60;
   const visibleTreeDepth = Math.min(
     MAX_TREE_INDENT,
     visibleNodes.reduce(
@@ -880,7 +884,7 @@ export function RepositoryPage({
                     </TableCell>
                   </TableRow>
                 )}
-                {visibleNodes.map(({ node, guides }) => {
+                {visibleNodes.slice(0, fileLimit).map(({ node, guides }) => {
                   if (node.kind === 'folder') {
                     const open = expandedPaths.has(node.path);
                     return (
@@ -1115,6 +1119,14 @@ export function RepositoryPage({
                   </TableRow>
                 )}
               </FileEntriesTable>
+              <InfiniteFooter
+                more={visibleNodes.length > fileLimit}
+                progress={fileLimit}
+                load={() =>
+                  setFilePage({ scope: fileScope, count: fileLimit + 60 })
+                }
+                label="more files"
+              />
               <p className="text-xs text-muted-foreground">
                 {sorted.length} of {rows.length} rows
               </p>

@@ -1,4 +1,4 @@
-import { MakeRoom } from './components/make-room';
+import { PagedCardGrid } from './components/paged-card-grid';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { InfoChip } from '@/components/label-patterns';
@@ -183,11 +183,7 @@ export function EngineCatalog({
               : 'No downloadable engines available'}
           </p>
         )}
-        <MakeRoom
-          className="catalog-grid"
-          surface="grid"
-          order={visible.map(({ id }) => id)}
-        >
+        <PagedCardGrid className="catalog-grid" filterKey={search}>
           {visible.map((engine) => {
             const available = engine.releases.filter(
               (recipe) => !installed(recipe),
@@ -245,7 +241,7 @@ export function EngineCatalog({
               </article>
             );
           })}
-        </MakeRoom>
+        </PagedCardGrid>
         {actions && (
           <details className="mt-5">
             <summary>Advanced install options</summary>

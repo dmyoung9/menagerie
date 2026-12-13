@@ -6,7 +6,7 @@ for (const width of [1440, 360]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     const now = Date.now() / 1000;
-    await page.route('**/api/history/requests', (route) =>
+    await page.route('**/api/history/requests?*', (route) =>
       route.fulfill({
         json: [
           {
@@ -176,7 +176,7 @@ test('deployment Events includes only the selected deployment’s requests and r
       revision: 1,
     },
   ];
-  await page.route('**/api/history/requests?deployment_id=idle', (route) =>
+  await page.route('**/api/history/requests?deployment_id=idle*', (route) =>
     route.fulfill({
       json: [
         {
@@ -267,7 +267,7 @@ test('deployment activity shares event cards and distinguishes ready and stopped
 }) => {
   fixture.sets = [];
   const ts = Date.now() / 1000;
-  await page.route('**/api/events/stream', (route) =>
+  await page.route('**/api/events/stream?*', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
       body: [

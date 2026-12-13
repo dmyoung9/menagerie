@@ -31,7 +31,9 @@ test('searches by Hub trending, applies a server-side format filter, and extends
     .getByRole('textbox', { name: 'Catalog search' })
     .fill('new family');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(page.getByText(/Showing 24 results/)).toBeVisible();
+  await expect(
+    page.getByText('Showing 24 models', { exact: true }),
+  ).toBeVisible();
   expect(Object.fromEntries(requests[0])).toEqual({
     q: 'new family',
     sort: 'trending_score',
@@ -39,8 +41,12 @@ test('searches by Hub trending, applies a server-side format filter, and extends
     limit: '25',
   });
   await expect(page.getByLabel('Open fixture/model-24')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Load more models' }).click();
-  await expect(page.getByText(/Showing 26 results/)).toBeVisible();
+  await page
+    .locator('[data-infinite-footer="more models"]')
+    .scrollIntoViewIfNeeded();
+  await expect(
+    page.getByText('Showing 26 out of 26 models', { exact: true }),
+  ).toBeVisible();
   expect(requests[1].get('offset')).toBe('24');
   await expect(page.getByLabel('Open fixture/model-25')).toBeVisible();
   await page.getByRole('radio', { name: 'GGUF', exact: true }).check();
@@ -48,6 +54,9 @@ test('searches by Hub trending, applies a server-side format filter, and extends
   await expect(page.getByLabel('Open fixture/model-25')).toHaveCount(0);
   expect(requests[2].get('format')).toBe('gguf');
   expect(requests[2].get('offset')).toBe('0');
+  await expect(
+    page.getByText('Showing 1 out of 1 model', { exact: true }),
+  ).toBeVisible();
   await page
     .getByRole('radio', { name: 'Most downloaded', exact: true })
     .check();
@@ -82,7 +91,9 @@ test('a supplier failure is not presented as zero results', async ({
     page.getByRole('alert').filter({ hasText: 'Hugging Face unavailable' }),
   ).toContainText('Showing the last successful results.');
   await expect(page.getByLabel('Open fixture/working-model')).toBeVisible();
-  await expect(page.getByText(/No matching models/)).toHaveCount(0);
+  await expect(
+    page.getByText('Showing 0 out of 0 models', { exact: true }),
+  ).toHaveCount(0);
 });
 
 test('shows Hugging Face trending with an empty input, and typing a query can replace it', async ({
@@ -104,13 +115,39 @@ test('shows Hugging Face trending with an empty input, and typing a query can re
   await expect(input).toHaveValue('');
   await expect(page.getByLabel('Open fixture/trending')).toBeVisible();
   await expect(
-    page.getByRole('status').filter({ hasText: 'Trending on Hugging Face' }),
+    page.getByRole('status').filter({ hasText: /^Showing 1 out of 1 model$/ }),
   ).toBeVisible();
   expect(trendingRequests).toBe(1);
   await input.fill('exact');
   await input.press('Enter');
   await expect(page.getByLabel('Open fixture/exact-model')).toBeVisible();
   await expect(page.getByLabel('Open fixture/trending')).toHaveCount(0);
+});
+
+test('keeps the Search label while the request is pending', async ({
+  page,
+}) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/catalog/hf?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('q')) await pending;
+    await route.fulfill({ json: [{ id: 'fixture/result' }] });
+  });
+  await page.goto('/#/models/discover');
+  await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
+  const search = page.getByRole('button', { name: 'Search', exact: true });
+  await search.click();
+  await expect(search).toBeDisabled();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Searching Hugging Face' }),
+  ).toBeVisible();
+  release();
+  await expect(search).toBeEnabled();
+  await expect(
+    page.getByRole('link', { name: 'Open fixture/result' }),
+  ).toBeVisible();
 });
 
 test('a slow default browse response cannot replace a submitted query', async ({

@@ -1,3 +1,4 @@
+import { InfiniteFooter } from '@/components/infinite-footer';
 import { MakeRoom } from './components/make-room';
 import { CatalogSearchFilters } from '@/components/catalog-search-filters';
 import { Input } from '@/components/ui/input';
@@ -63,6 +64,7 @@ export function ModelCatalog({
     setPending,
     request,
   } = catalog;
+  const [moreError, setMoreError] = useState('');
   const [model, setModel] = useState<string | null>(null);
   const [starter, setStarter] = useState<StarterChoice>();
   const [pinnedRevision, setPinnedRevision] = useState<string>();
@@ -72,11 +74,14 @@ export function ModelCatalog({
     setModel(repo);
   }
   const rows = results?.rows ?? [];
-  const resultQuery = results?.query ?? query.trim();
-  const repoLink = exactModelRepo(resultQuery);
+  const repoLink = exactModelRepo(results?.query ?? query.trim());
+  const count =
+    results?.total === undefined
+      ? `${rows.length}`
+      : `${rows.length} out of ${results.total}`;
+  const modelNoun = (results?.total ?? rows.length) === 1 ? 'model' : 'models';
   const pinnedLink = results?.query.match(HF_PINNED_MODEL_URL);
-  const label = repoLink ?? resultQuery;
-  const controlsBusy = pending === 'search' || pending === 'more';
+  const controlsBusy = pending === 'search';
   async function search(
     selection: CatalogSelection,
     offset = 0,
@@ -86,6 +91,7 @@ export function ModelCatalog({
     const controller = new AbortController();
     request.current = controller;
     setError('');
+    setMoreError('');
     setPending(initial ? 'browse' : offset ? 'more' : 'search');
     const params = new URLSearchParams({
       q: selection.query,
@@ -112,11 +118,19 @@ export function ModelCatalog({
         for (const row of visible) {
           if (!values.has(row.id)) values.set(row.id, row);
         }
-        return { ...selection, rows: [...values.values()], nextOffset };
+        return {
+          ...selection,
+          rows: [...values.values()],
+          nextOffset,
+          // An extra result at the offset ceiling doesn't tell us the total.
+          total: page.length <= PAGE_SIZE ? values.size : undefined,
+        };
       });
     } catch (e) {
-      if (request.current === controller)
-        setError((e as Error).message || String(e));
+      if (request.current === controller) {
+        if (offset) setMoreError('More models could not load.');
+        else setError((e as Error).message || String(e));
+      }
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -132,7 +146,6 @@ export function ModelCatalog({
   useEffect(() => {
     loadTrending();
   }, []);
-  const isTrending = results?.query === '' && results.sort === 'trending_score';
   return (
     <section
       role="region"
@@ -163,7 +176,7 @@ export function ModelCatalog({
           />
           <Button variant="default" disabled={controlsBusy} type="submit">
             <Search aria-hidden="true" />
-            {pending === 'search' ? 'Searching…' : 'Search'}
+            Search
           </Button>
         </div>
         <CatalogSearchFilters
@@ -205,9 +218,7 @@ export function ModelCatalog({
           : pending === 'search'
             ? 'Searching Hugging Face…'
             : results
-              ? rows.length
-                ? `${isTrending ? 'Trending on Hugging Face · ' : ''}Showing ${rows.length} ${rows.length === 1 ? 'result' : 'results'}${resultQuery ? ` for “${label}”` : ''}${results.format && !repoLink ? ` · ${results.format === 'gguf' ? 'GGUF' : 'Safetensors'}` : ''}`
-                : `No matching models${resultQuery ? ` for “${label}”` : ''}. ${repoLink ? 'Check the link and whether you can access the repository.' : 'Try another name or choose All formats.'}`
+              ? `Showing ${count} ${modelNoun}`
               : error
                 ? 'Search again to retry.'
                 : 'Loading trending models…'}
@@ -229,16 +240,17 @@ export function ModelCatalog({
           />
         ))}
       </MakeRoom>
-      {results?.nextOffset != null && (
-        <Button
-          className="mt-4"
-          variant="outline"
-          disabled={!!pending}
-          onClick={() => void search(results, results.nextOffset ?? 0)}
-        >
-          {pending === 'more' ? 'Loading more…' : 'Load more models'}
-        </Button>
-      )}
+      <InfiniteFooter
+        more={results?.nextOffset != null && !error}
+        busy={pending !== null && results?.nextOffset != null}
+        error={moreError}
+        load={() => {
+          if (!request.current && results?.nextOffset != null)
+            void search(results, results.nextOffset);
+        }}
+        progress={results?.nextOffset ?? 0}
+        label="more models"
+      />
       {model && (
         <VariantDialog
           key={model}

@@ -1,4 +1,4 @@
-import { MakeRoom } from './components/make-room';
+import { PagedCardGrid } from './components/paged-card-grid';
 import { Activity, Cpu, MemoryStick, Play, Square } from 'lucide-react';
 import { DeploymentCardGlyph } from '@/components/deployment-icon';
 import { StatusBadge } from '@/components/label-patterns';
@@ -160,10 +160,9 @@ export function ConfiguredModels({
   );
   const delayed = metricsDelayed || status?.host.stale === true;
   return (
-    <MakeRoom
+    <PagedCardGrid
       className="catalog-grid"
-      surface="grid"
-      order={rows.map(({ id }) => id)}
+
       aria-label="Configured deployments"
     >
       {rows.map((model) => {
@@ -305,6 +304,6 @@ export function ConfiguredModels({
           </article>
         );
       })}
-    </MakeRoom>
+    </PagedCardGrid>
   );
 }
