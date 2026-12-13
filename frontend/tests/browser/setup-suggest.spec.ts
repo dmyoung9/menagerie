@@ -188,9 +188,10 @@ test('quick deployment keeps manual values when opened in the full setup draft',
   await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
   const quick = page.getByRole('dialog', { name: 'Deploy model', exact: true });
   await quick.getByRole('button', { name: 'Suggest', exact: true }).click();
-  const context = quick.getByLabel('Context per request');
+  const context = quick.getByLabel('Context per request', { exact: true });
   await expect(context).toHaveValue('4096');
   await context.fill('2048');
+  await expect(context).toHaveValue('2048');
   await quick.getByRole('button', { name: 'Suggest', exact: true }).click();
   await expect(context).toHaveValue('2048');
   await expect(
@@ -210,7 +211,9 @@ test('quick deployment keeps manual values when opened in the full setup draft',
   await editor
     .getByRole('button', { name: 'Hardware & context', exact: true })
     .click();
-  await expect(editor.getByLabel('Context per request')).toHaveValue('2048');
+  await expect(
+    editor.getByLabel('Context per request', { exact: true }),
+  ).toHaveValue('2048');
   expect(
     fixture.writes.some(
       (w) =>

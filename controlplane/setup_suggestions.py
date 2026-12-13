@@ -21,7 +21,7 @@ ALIASES = {
     "top-p": r"top[-_ ]p",
     "top-k": r"top[-_ ]k",
     "min-p": r"min[-_ ]p",
-    "context": r"context (?:size|length)",
+    "context": r"context (?:size|length)|ctx[-_]size",
 }
 QUANT = r"\b(?:I?Q[2-8](?:_[A-Z0-9]+){1,4}|F(?:16|32)|BF16)\b"
 RECOMMEND = re.compile(
@@ -39,7 +39,7 @@ class Hint:
 def _numbers(key, quote):
     pattern = ALIASES[key]
     matches = re.finditer(
-        rf"(?i)(?<![\w-]){pattern}(?![\w-])[`*]*\s*(?:[:=|]|\bis\b|\bof\b|\bto\b)?\s*[`*]*\s*(\d+(?:[.,]\d+)?)\s*(k\b)?(?!\w|\.\d)",
+        rf"(?i)(?<![\w-])(?:--)?(?:{pattern})(?![\w-])[`*\"]*\s*(?:[:=|]|\bis\b|\bof\b|\bto\b)?\s*[`*]*\s*(\d+(?:[.,]\d+)?)\s*(k\b)?(?!\w|\.\d)",
         quote,
     )
     lo, hi = LIMITS[key]

@@ -79,7 +79,7 @@ test('icon search, responsive selection, keyboard dismissal, and code controls',
     '/iframe.html?id=menagerie-shared-patterns--pickers&viewMode=story',
   );
   const picker = page.getByRole('combobox', {
-    name: 'Choose engine',
+    name: 'Engine',
     exact: true,
   });
   await picker.click();

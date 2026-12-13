@@ -90,7 +90,9 @@ export function useDraftSuggestions(
   const field = (key: SetupKey) => {
     const hint = active[key],
       binding = bindings[key];
-    const basic = { edit: () => mark(key) };
+    // Defer visual updates until the control's own React change handler
+    // has received the native input event and preserved the typed value.
+    const basic = { edit: () => queueMicrotask(() => mark(key)) };
     if (!hint || !binding) return basic;
     const show = binding.display ?? String;
     if (hint.state === 'applied' && binding.current !== hint.value)

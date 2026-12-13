@@ -830,7 +830,7 @@ export function DeploymentWizard({
         </label>
       )}
       {!workspace && schema[ctx] && (
-        <SetupField {...setup.field('context')}>
+        <SetupField {...setup.field('context')} edit={undefined}>
           <Field
             label="Context per request"
             hint="Leave blank to use the engine default."
@@ -842,7 +842,10 @@ export function DeploymentWizard({
               placeholder="Engine default"
               value={context}
               aria-invalid={invalidContext}
-              onChange={(e) => setContext(e.target.value)}
+              onChange={(e) => {
+                setup.mark('context');
+                setContext(e.target.value);
+              }}
             />
           </Field>
         </SetupField>
@@ -924,7 +927,10 @@ export function DeploymentWizard({
                   >
                     <div className="grid gap-x-5 sm:grid-cols-2">
                       {schema[ctx] && (
-                        <SetupField {...setup.field('context')}>
+                        <SetupField
+                          {...setup.field('context')}
+                          edit={undefined}
+                        >
                           <Field
                             label="Context per request"
                             hint="Tokens per request. Blank uses the engine default."
@@ -936,7 +942,10 @@ export function DeploymentWizard({
                               placeholder="Engine default"
                               value={context}
                               aria-invalid={invalidContext}
-                              onChange={(e) => setContext(e.target.value)}
+                              onChange={(e) => {
+                                setup.mark('context');
+                                setContext(e.target.value);
+                              }}
                             />
                           </Field>
                         </SetupField>

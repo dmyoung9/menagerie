@@ -116,9 +116,7 @@ class SetupHelper:
                 try:
                     async with (
                         asyncio.timeout(180),
-                        httpx.AsyncClient(
-                            follow_redirects=True, timeout=20, trust_env=False
-                        ) as client,
+                        httpx.AsyncClient(follow_redirects=True, timeout=20) as client,
                         client.stream("GET", URL) as response,
                     ):
                         response.raise_for_status()
@@ -138,7 +136,7 @@ class SetupHelper:
                     staged.replace(self.weight)
                     self._checked = None
                     self._corrupt = None
-                except (httpx.HTTPError, TimeoutError, OSError) as error:
+                except (httpx.HTTPError, TimeoutError, OSError, ImportError) as error:
                     raise ValueError(
                         "The local helper download failed. Try again, or use Suggest without it."
                     ) from error

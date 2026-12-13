@@ -17,7 +17,7 @@ def card(content):
 def test_rules_only_offer_bounded_unambiguous_values():
     model = card(
         "Recommended Q4_K_M for local use.\n"
-        "Recommended temperature: 0.6 and top_p=0.95.\n"
+        'Recommended --temp 0.6 and "top_p": 0.95.\n'
         "Recommended context length: 8K.\n"
         "Maximum context length: 65536.\n"
         "Do not use top-k=25.\n"
