@@ -230,39 +230,89 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
   expect(errors).toEqual([]);
 });
 
-test('the full segmented rail scrolls on phone and independently tints selections', async ({
+test('the segmented filter uses one neutral outline at phone and desktop sizes', async ({
   page,
 }) => {
   const errors = await ensureIsolated(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(
-    '/iframe.html?id=foundations-design-proposals--segmented-filters&viewMode=story',
-  );
-  const rail = page.getByRole('group', { name: 'Event filters' });
-  const scroll = page.locator('[data-filter-scroll]');
-  await expect(rail).toBeVisible();
-  expect(await scroll.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
-    true,
-  );
-  const request = rail.getByRole('button', { name: 'Requests', exact: true });
-  const download = rail.getByRole('button', {
-    name: 'Model downloads',
-    exact: true,
-  });
-  await expect(request).toHaveAttribute('aria-pressed', 'true');
-  await expect(download).toHaveAttribute('aria-pressed', 'true');
-  const ink = (el: HTMLElement) => getComputedStyle(el).color;
-  expect(await request.evaluate(ink)).not.toBe(await download.evaluate(ink));
-  await rail.getByRole('button', { name: 'System', exact: true }).focus();
-  await page.keyboard.press('Space');
-  await expect(page.getByRole('status')).toContainText('System');
-  await expect(request).toHaveAttribute('aria-pressed', 'true');
-  await rail.getByRole('button', { name: 'All', exact: true }).click();
-  await expect(request).toHaveAttribute('aria-pressed', 'false');
-  await expect(download).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByRole('status')).toHaveText('Showing all event types');
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth),
-  ).toBeLessThanOrEqual(390);
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      '/iframe.html?id=foundations-design-proposals--segmented-filters&viewMode=story',
+    );
+    const rail = page.getByRole('group', { name: 'Event filters' });
+    const buttons = rail.getByRole('button');
+    const request = rail.getByRole('button', { name: 'Requests', exact: true });
+    const download = rail.getByRole('button', {
+      name: 'Downloads',
+      exact: true,
+    });
+    await expect(buttons).toHaveCount(7);
+    await expect(rail).toHaveCSS(
+      'border-radius',
+      width < 600 ? '14px' : '999px',
+    );
+    const bounds = (await rail.boundingBox())!;
+    const segments = await buttons.evaluateAll((elements) =>
+      elements.map((element) => {
+        const { x, y, width } = element.getBoundingClientRect();
+        return { x, y, width };
+      }),
+    );
+    const rows = new Set(segments.map(({ y }) => y));
+    expect(rows.size).toBe(width === 320 ? 4 : width === 390 ? 3 : 1);
+    expect(
+      segments.every(({ x, width }) => x + width <= bounds.x + bounds.width),
+    ).toBe(true);
+    await expect(request).toHaveAttribute('aria-pressed', 'true');
+    await expect(download).toHaveAttribute('aria-pressed', 'true');
+    const grouped = page.getByRole('region', {
+      name: 'Option B: grouped pills',
+    });
+    const operations = grouped.getByRole('group', { name: 'Operations' });
+    const resources = grouped.getByRole('group', { name: 'Resources' });
+    const a = (await operations.boundingBox())!;
+    const b = (await resources.boundingBox())!;
+    expect(Math.abs(a.y - b.y) > 10).toBe(width < 600);
+    await expect(operations.getByRole('button')).toHaveCount(3);
+    await expect(resources.getByRole('button')).toHaveCount(3);
+    for (const pill of [operations, resources]) {
+      const layout = await pill.evaluate((el) => ({
+        width: el.clientWidth,
+        content: el.scrollWidth,
+        positions: Array.from(el.querySelectorAll('button')).map(
+          (btn) => btn.getBoundingClientRect().y,
+        ),
+      }));
+      expect(layout.content).toBeLessThanOrEqual(layout.width);
+      expect(new Set(layout.positions).size).toBe(1);
+    }
+    await resources.getByRole('button', { name: 'Models' }).click();
+    await expect(rail.getByRole('button', { name: 'Models' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    for (const segment of [request, download]) {
+      await expect(segment).toHaveCSS(
+        'border-inline-start-color',
+        'rgba(0, 0, 0, 0)',
+      );
+      await expect(segment).toHaveCSS('box-shadow', 'none');
+    }
+    const ink = (el: HTMLElement) => getComputedStyle(el).color;
+    expect(await request.evaluate(ink)).not.toBe(await download.evaluate(ink));
+    await rail.getByRole('button', { name: 'System', exact: true }).focus();
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('status')).toContainText('System');
+    await expect(request).toHaveAttribute('aria-pressed', 'true');
+    await rail.getByRole('button', { name: 'All', exact: true }).click();
+    await expect(request).toHaveAttribute('aria-pressed', 'false');
+    await expect(download).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('status')).toHaveText(
+      'Showing all event types',
+    );
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
   expect(errors).toEqual([]);
 });

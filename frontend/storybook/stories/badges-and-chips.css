@@ -34,44 +34,72 @@
   border-radius: 999px;
 }
 
-.proposal-filter-scroll {
-  max-width: 100%;
+.proposal-filter-layout {
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  max-width: 100%;
+}
+.proposal-filter-layout--full {
+  container: event-filter-layout / inline-size;
 }
 .proposal-filter-rail {
-  display: inline-flex;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
   align-items: stretch;
   width: max-content;
+  max-width: 100%;
+  gap: 1px;
   border: 1px solid var(--border);
   border-radius: 999px;
   overflow: hidden;
-  background: var(--background);
+  background: var(--border);
 }
 .proposal-segment {
-  flex: none;
+  min-width: 0;
+  width: 100%;
+  justify-content: center;
   cursor: pointer;
   border-radius: 0;
   border-color: transparent;
+  background:
+    linear-gradient(var(--proposal-tint), var(--proposal-tint)),
+    var(--background);
   white-space: nowrap;
-}
-.proposal-segment + .proposal-segment {
-  border-inline-start-color: var(--border);
 }
 .proposal-segment[aria-pressed='false'] {
   color: var(--muted-foreground);
-  background-color: transparent;
+  background: var(--background);
 }
-.proposal-segment[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 1px var(--proposal-stroke);
-}
-.proposal-segment:hover {
-  box-shadow: inset 0 0 0 1px var(--proposal-ink);
+.proposal-segment[aria-pressed='false']:hover {
+  color: var(--foreground);
+  background: var(--muted);
 }
 .proposal-segment:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+
+@container event-filter-layout (max-width: 38rem) {
+  .proposal-filter-rail--full {
+    display: grid;
+    width: 100%;
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: 0.875rem;
+  }
+  .proposal-filter-rail--full .proposal-segment--all {
+    grid-column: 1 / -1;
+  }
+  .proposal-filter-rail--full .proposal-segment {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@container event-filter-layout (max-width: 20rem) {
+  .proposal-filter-rail--full {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .proposal-label[data-tone='active'] {
@@ -96,4 +124,15 @@
 .proposal-label[data-tone='vision'] {
   --proposal-base: var(--color-teal-500);
   --proposal-ink: light-dark(#176f68, #77d3c8);
+}
+
+.proposal-filter-groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0.75rem 1rem;
+}
+.proposal-filter-groups > div {
+  min-width: 0;
+  max-width: 100%;
 }

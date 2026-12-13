@@ -84,7 +84,8 @@ const filters = [
 ] as const;
 
 const completeFilters = [
-  ...filters,
+  filters[0],
+  ['download', 'Downloads', Download],
   ['model', 'Models', Box],
   ['engine', 'Engines', Cpu],
   ['deployment', 'Deployments', Server],
@@ -95,17 +96,32 @@ function SegmentedRail({
   selected,
   toggle,
   full = false,
+  entries,
+  label,
 }: {
   selected: readonly string[];
   toggle: (type: string) => void;
   full?: boolean;
+  entries?: readonly (typeof completeFilters)[number][];
+  label?: string;
 }) {
   return (
-    <div className="proposal-filter-scroll" data-filter-scroll>
+    <div
+      className={
+        full
+          ? 'proposal-filter-layout proposal-filter-layout--full'
+          : 'proposal-filter-layout'
+      }
+      data-filter-layout
+    >
       <div
-        className="proposal-filter-rail"
+        className={
+          full
+            ? 'proposal-filter-rail proposal-filter-rail--full'
+            : 'proposal-filter-rail'
+        }
         role="group"
-        aria-label={full ? 'Event filters' : 'Segmented filters'}
+        aria-label={label ?? (full ? 'Event filters' : 'Segmented filters')}
         data-filter-rail
       >
         {full && (
@@ -114,25 +130,27 @@ function SegmentedRail({
             variant="ghost"
             size="sm"
             aria-pressed={selected.length === 0}
-            className="proposal-label proposal-segment"
+            className="proposal-label proposal-segment proposal-segment--all"
             onClick={() => toggle('')}
           >
             <ListFilter aria-hidden="true" /> All
           </Button>
         )}
-        {(full ? completeFilters : filters).map(([type, label, Icon]) => (
-          <Button
-            type="button"
-            key={type}
-            variant="ghost"
-            size="sm"
-            aria-pressed={selected.includes(type)}
-            className={`proposal-label proposal-segment ${activityTone[type]}`}
-            onClick={() => toggle(type)}
-          >
-            <Icon aria-hidden="true" /> {label}
-          </Button>
-        ))}
+        {(entries ?? (full ? completeFilters : filters)).map(
+          ([type, label, Icon]) => (
+            <Button
+              type="button"
+              key={type}
+              variant="ghost"
+              size="sm"
+              aria-pressed={selected.includes(type)}
+              className={`proposal-label proposal-segment ${activityTone[type]}`}
+              onClick={() => toggle(type)}
+            >
+              <Icon aria-hidden="true" /> {label}
+            </Button>
+          ),
+        )}
       </div>
     </div>
   );
@@ -248,7 +266,7 @@ function LabelComparison() {
       />
       <Comparison
         title="Filter chips"
-        rule="One shared pill. Each filter keeps its icon and lights up in its own color when selected. Tap either side to compare the same selection."
+        rule="One shared outline with neutral dividers. Selected filters get their own ink and tint, not their own border."
         current={filters.map(([type, label]) => (
           <ActivityTypeButton
             key={type}
@@ -267,9 +285,91 @@ function LabelComparison() {
 
 export const BadgesAndChips: Story = { render: () => <LabelComparison /> };
 
+const operationFilters = completeFilters.filter(
+  ([type]) => type === 'request' || type === 'download' || type === 'system',
+);
+const resourceFilters = completeFilters.filter(
+  ([type]) => type === 'model' || type === 'engine' || type === 'deployment',
+);
+
+function ModelFilterExample() {
+  const [formats, setFormats] = useState(['gguf']);
+  const [availability, setAvailability] = useState('any');
+  return (
+    <section
+      className="min-w-0 space-y-3 rounded-lg border bg-card p-3 sm:p-4"
+      aria-label="Example model filter groups"
+    >
+      <h2>How grouped pills could work for Models</h2>
+      <p className="text-sm text-muted-foreground">
+        Pick one or both formats. Choose availability separately.
+      </p>
+      <div className="proposal-filter-groups">
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">Format</p>
+          <div
+            className="proposal-filter-rail"
+            role="group"
+            aria-label="Model formats"
+          >
+            {(
+              [
+                ['gguf', 'GGUF'],
+                ['safetensors', 'Safetensors'],
+              ] as const
+            ).map(([id, name]) => (
+              <Button
+                type="button"
+                variant="ghost"
+                key={id}
+                aria-pressed={formats.includes(id)}
+                className={`proposal-label proposal-segment ${activityTone.model}`}
+                onClick={() =>
+                  setFormats((previous) => toggleFilter(previous, id))
+                }
+              >
+                {name}
+              </Button>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">Availability</p>
+          <div
+            className="proposal-filter-rail"
+            role="group"
+            aria-label="Model availability"
+          >
+            {(
+              [
+                ['any', 'Any'],
+                ['installed', 'Installed'],
+                ['missing', 'Not installed'],
+              ] as const
+            ).map(([id, name]) => (
+              <Button
+                type="button"
+                variant="ghost"
+                key={id}
+                aria-pressed={availability === id}
+                className={`proposal-label proposal-segment ${activityTone.download}`}
+                onClick={() => setAvailability(id)}
+              >
+                {name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function SegmentedFiltersExample() {
   const [selected, setSelected] = useState<string[]>(['request', 'download']);
   const [action, setAction] = useState(false);
+  const toggle = (type: string) =>
+    setSelected((previous) => toggleFilter(previous, type));
   return (
     <article className="space-y-4">
       <header className="max-w-2xl space-y-2">
@@ -278,44 +378,92 @@ function SegmentedFiltersExample() {
         </p>
         <h1>Segmented pill filters</h1>
         <p className="text-muted-foreground">
-          One connected control for event types. Toggle several at once, or pick
-          All to clear the selection. The full bar scrolls on narrow screens.
+          Two layouts, one selection. Toggle a filter in either example and
+          watch the other update.
         </p>
       </header>
       <section
-        className="min-w-0 space-y-4 rounded-lg border bg-card p-3 sm:p-4"
-        aria-label="Example Events controls"
+        className="min-w-0 space-y-3 rounded-lg border bg-card p-3 sm:p-4"
+        aria-label="Option A: single grid"
       >
-        <SegmentedRail
-          full
-          selected={selected}
-          toggle={(type) =>
-            setSelected((previous) => toggleFilter(previous, type))
-          }
-        />
-        <p role="status" className="text-sm text-muted-foreground">
-          {selected.length
-            ? 'Showing: ' +
-              completeFilters
-                .filter(([type]) => selected.includes(type))
-                .map(([, label]) => label)
-                .join(', ')
-            : 'Showing all event types'}
-        </p>
-        <div className="flex flex-wrap items-center gap-3 border-t pt-3">
-          <span className="proposal-label proposal-badge" data-tone="success">
-            <Check aria-hidden="true" /> Ready
-          </span>
-          <Button type="button" size="lg" onClick={() => setAction(true)}>
-            <Download aria-hidden="true" /> Download model
-          </Button>
-          {action && (
-            <p className="text-xs text-muted-foreground">
-              Demo only: no download started.
+        <div className="space-y-1">
+          <h2>A · One grid</h2>
+          <p className="text-sm text-muted-foreground">
+            All event types share one outline. The desktop bar turns into a grid
+            on phones.
+          </p>
+        </div>
+        <SegmentedRail full selected={selected} toggle={toggle} />
+      </section>
+      <section
+        className="min-w-0 space-y-3 rounded-lg border bg-card p-2 sm:p-4"
+        aria-label="Option B: grouped pills"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-1">
+            <h2>B · Grouped pills</h2>
+            <p className="text-sm text-muted-foreground">
+              Each group stays one row tall. Whole pills wrap when space runs
+              out.
             </p>
-          )}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Clear all event filters"
+            disabled={!selected.length}
+            onClick={() => toggle('')}
+          >
+            Clear filters
+          </Button>
+        </div>
+        <div className="proposal-filter-groups" data-filter-groups>
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Operations</p>
+            <SegmentedRail
+              label="Operations"
+              entries={operationFilters}
+              selected={selected}
+              toggle={toggle}
+            />
+          </div>
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Resources</p>
+            <SegmentedRail
+              label="Resources"
+              entries={resourceFilters}
+              selected={selected}
+              toggle={toggle}
+            />
+          </div>
         </div>
       </section>
+      <p role="status" className="text-sm text-muted-foreground">
+        {selected.length
+          ? 'Showing: ' +
+            completeFilters
+              .filter(([type]) => selected.includes(type))
+              .map(([, label]) => label)
+              .join(', ')
+          : 'Showing all event types'}
+      </p>
+      <section
+        className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3 sm:p-4"
+        aria-label="Status and action for comparison"
+      >
+        <span className="proposal-label proposal-badge" data-tone="success">
+          <Check aria-hidden="true" /> Ready
+        </span>
+        <Button type="button" size="lg" onClick={() => setAction(true)}>
+          <Download aria-hidden="true" /> Download model
+        </Button>
+        {action && (
+          <p className="text-xs text-muted-foreground">
+            Demo only: no download started.
+          </p>
+        )}
+      </section>
+      <ModelFilterExample />
     </article>
   );
 }
