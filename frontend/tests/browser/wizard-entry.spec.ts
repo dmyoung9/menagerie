@@ -137,7 +137,8 @@ for (const width of [390, 1280]) {
     await expect(draft).toHaveValue('My unsaved deployment');
     await picker.click();
     await expect(search).toHaveValue('');
-    await page.keyboard.press('Escape');
+    await expect(search).toBeFocused();
+    await search.press('Escape');
     await expect(popup).toBeHidden();
     await expect(form).toBeVisible();
     await expect(picker).toBeFocused();
