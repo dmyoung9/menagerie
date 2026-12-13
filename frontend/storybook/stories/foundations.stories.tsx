@@ -74,14 +74,14 @@ export const Overview: Story = {
             'See the accent, tint, border, and icon together in real app patterns.',
           ],
           [
-            'Badges and chips proposal',
+            'Badges and chips',
             'design-proposals--badges-and-chips',
-            'Compare rectangular status badges and pill-shaped chips with the current UI.',
+            'See rectangular status badges, pill-shaped information chips, and actions.',
           ],
           [
             'Segmented pill filters',
             'design-proposals--segmented-filters',
-            'Try a shared, multi-select pill with a different accent for each filter.',
+            'Try wrapping groups with multi-select toggles or single-select radios.',
           ],
           [
             'Typography',

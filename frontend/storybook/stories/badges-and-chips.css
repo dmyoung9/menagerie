@@ -1,12 +1,12 @@
-/* Prototype only. These styles are not used by the dashboard. */
-.proposal-label {
-  --proposal-ink: var(--event-ink, var(--muted-foreground));
-  --proposal-base: var(--proposal-ink);
-  --proposal-tint: var(
+/* Approved design patterns. These Storybook examples do not change the dashboard. */
+.pattern-label {
+  --pattern-ink: var(--event-ink, var(--muted-foreground));
+  --pattern-base: var(--pattern-ink);
+  --pattern-tint: var(
     --event-tint,
-    color-mix(in oklab, var(--proposal-base) 15%, transparent)
+    color-mix(in oklab, var(--pattern-base) 15%, transparent)
   );
-  --proposal-stroke: color-mix(in oklab, var(--proposal-ink) 35%, transparent);
+  --pattern-stroke: color-mix(in oklab, var(--pattern-ink) 35%, transparent);
   display: inline-flex;
   width: fit-content;
   height: auto;
@@ -14,37 +14,30 @@
   align-items: center;
   gap: 0.25rem;
   padding: 0.25rem 0.5rem;
-  color: var(--proposal-ink);
-  background-color: var(--proposal-tint);
-  border: 1px solid var(--proposal-stroke);
+  color: var(--pattern-ink);
+  background-color: var(--pattern-tint);
+  border: 1px solid var(--pattern-stroke);
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.25;
 }
 
-.proposal-label svg {
+.pattern-label svg {
   width: 0.875rem;
   height: 0.875rem;
   flex-shrink: 0;
 }
-.proposal-badge {
+.pattern-badge {
   border-radius: 0.25rem;
 }
-.proposal-chip {
+.pattern-chip {
   border-radius: 999px;
 }
 
-.proposal-filter-layout {
-  min-width: 0;
-  max-width: 100%;
-}
-.proposal-filter-layout--full {
-  container: event-filter-layout / inline-size;
-}
-.proposal-filter-rail {
+.pattern-pill {
   display: inline-grid;
   grid-auto-flow: column;
-  grid-auto-columns: max-content;
+  grid-auto-columns: minmax(0, max-content);
   align-items: stretch;
   width: max-content;
   max-width: 100%;
@@ -54,7 +47,7 @@
   overflow: hidden;
   background: var(--border);
 }
-.proposal-segment {
+.pattern-segment {
   min-width: 0;
   width: 100%;
   justify-content: center;
@@ -62,77 +55,51 @@
   border-radius: 0;
   border-color: transparent;
   background:
-    linear-gradient(var(--proposal-tint), var(--proposal-tint)),
-    var(--background);
-  white-space: nowrap;
+    linear-gradient(var(--pattern-tint), var(--pattern-tint)), var(--background);
+  overflow-wrap: anywhere;
 }
-.proposal-segment[aria-pressed='false'] {
+.pattern-segment[data-selected='false'] {
   color: var(--muted-foreground);
   background: var(--background);
 }
-.proposal-segment[aria-pressed='false']:hover {
+.pattern-segment[data-selected='false']:hover {
   color: var(--foreground);
   background: var(--muted);
 }
-.proposal-segment:focus-visible {
+.pattern-segment:focus-visible,
+.pattern-segment:has(input:focus-visible) {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
 
-@container event-filter-layout (max-width: 38rem) {
-  .proposal-filter-rail--full {
-    display: grid;
-    width: 100%;
-    grid-auto-flow: row;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-radius: 0.875rem;
-  }
-  .proposal-filter-rail--full .proposal-segment--all {
-    grid-column: 1 / -1;
-  }
-  .proposal-filter-rail--full .proposal-segment {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+.pattern-label[data-tone='active'] {
+  --pattern-base: var(--color-sky-500);
+  --pattern-ink: light-dark(var(--color-sky-800), var(--color-sky-300));
+}
+.pattern-label[data-tone='success'] {
+  --pattern-base: var(--color-emerald-500);
+  --pattern-ink: light-dark(var(--color-emerald-800), var(--color-emerald-300));
+}
+.pattern-label[data-tone='cancelled'] {
+  --pattern-base: var(--color-amber-500);
+  --pattern-ink: light-dark(var(--color-amber-800), var(--color-amber-300));
+}
+.pattern-label[data-tone='failed'] {
+  --pattern-base: var(--color-red-500);
+  --pattern-ink: light-dark(var(--color-red-800), var(--color-red-300));
+}
+.pattern-label[data-tone='vision'] {
+  --pattern-base: var(--color-teal-500);
+  --pattern-ink: light-dark(#176f68, #77d3c8);
 }
 
-@container event-filter-layout (max-width: 20rem) {
-  .proposal-filter-rail--full {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.proposal-label[data-tone='active'] {
-  --proposal-base: var(--color-sky-500);
-  --proposal-ink: light-dark(var(--color-sky-800), var(--color-sky-300));
-}
-.proposal-label[data-tone='success'] {
-  --proposal-base: var(--color-emerald-500);
-  --proposal-ink: light-dark(
-    var(--color-emerald-800),
-    var(--color-emerald-300)
-  );
-}
-.proposal-label[data-tone='cancelled'] {
-  --proposal-base: var(--color-amber-500);
-  --proposal-ink: light-dark(var(--color-amber-800), var(--color-amber-300));
-}
-.proposal-label[data-tone='failed'] {
-  --proposal-base: var(--color-red-500);
-  --proposal-ink: light-dark(var(--color-red-800), var(--color-red-300));
-}
-.proposal-label[data-tone='vision'] {
-  --proposal-base: var(--color-teal-500);
-  --proposal-ink: light-dark(#176f68, #77d3c8);
-}
-
-.proposal-filter-groups {
+.pattern-pill-groups {
   display: flex;
   flex-wrap: wrap;
   align-items: start;
   gap: 0.75rem 1rem;
 }
-.proposal-filter-groups > div {
+.pattern-pill-groups > div {
   min-width: 0;
   max-width: 100%;
 }

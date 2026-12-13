@@ -95,7 +95,7 @@ test('icon search, responsive selection, keyboard dismissal, and code controls',
   expect(errors).toEqual([]);
 });
 
-test('event palettes match the real timeline icon and selected filter in both themes', async ({
+test('event palette swatches still match timeline glyphs in both themes', async ({
   page,
 }) => {
   const errors = await ensureIsolated(page);
@@ -104,50 +104,37 @@ test('event palettes match the real timeline icon and selected filter in both th
       `/iframe.html?id=foundations-palettes-in-use--events&viewMode=story&globals=theme:${theme}`,
     );
     const request = page.locator('[data-palette="request"]');
-    const filter = request.getByRole('button', {
-      name: 'Requests',
-      exact: true,
-    });
     const mark = request.locator('[data-event-icon="request"]');
-    await expect(filter.locator('.lucide-message-square')).toBeVisible();
     await expect(mark.locator('.lucide-message-square')).toBeVisible();
-    const ink = await request
-      .locator('[data-swatch="ink"]')
-      .evaluate((el) => getComputedStyle(el).backgroundColor);
-    const tint = await request
-      .locator('[data-swatch="tint"]')
-      .evaluate((el) => getComputedStyle(el).backgroundColor);
-    const border = await request
-      .locator('[data-swatch="border"]')
-      .evaluate((el) => getComputedStyle(el).borderTopColor);
-    await expect(filter).toHaveCSS('color', ink);
-    await expect(filter).toHaveCSS('background-color', tint);
-    await expect(filter).toHaveCSS('border-top-color', border);
-    await expect(mark).toHaveCSS('color', ink);
+    const color = (swatch: string) =>
+      request
+        .locator(`[data-swatch="${swatch}"]`)
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect(mark).toHaveCSS('color', await color('ink'));
     expect(
       await mark.evaluate(
         (el) => getComputedStyle(el, '::after').backgroundColor,
       ),
-    ).toBe(tint);
-    await filter.click();
-    await expect(filter).toHaveAttribute('aria-pressed', 'false');
-    await expect(filter).not.toHaveCSS('background-color', tint);
+    ).toBe(await color('tint'));
+    await expect(request.locator('[data-swatch="border"]')).toBeVisible();
+    await expect(request.getByRole('button')).toHaveCount(0);
   }
   expect(errors).toEqual([]);
 });
 
-test('badge and chip proposal distinguishes shape, icons, and keyboard selection', async ({
+test('approved badges and chips have consistent sizing and are distinct from actions', async ({
   page,
 }) => {
   const errors = await ensureIsolated(page);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 320, height: 844 });
   await page.goto(
     '/iframe.html?id=foundations-design-proposals--badges-and-chips&viewMode=story',
   );
-  const badges = page.getByRole('group', { name: 'Status badges, proposed' });
-  const info = page.getByRole('group', { name: 'Information chips, proposed' });
-  const next = page.getByRole('group', { name: 'Filter chips, proposed' });
-  const current = page.getByRole('group', { name: 'Filter chips, current' });
+  const badges = page.getByRole('region', { name: 'Status badges' });
+  const info = page.getByRole('region', { name: 'Information chips' });
+  const together = page.getByRole('region', {
+    name: 'Labels, filters, and actions together',
+  });
   await expect(badges.getByText('Ready', { exact: true })).toHaveCSS(
     'border-radius',
     '4px',
@@ -163,8 +150,7 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
       badges.getByText(label, { exact: true }).locator(`.lucide-${icon}`),
     ).toBeVisible();
   }
-  const labels = badges.or(info).or(next).locator('.proposal-label');
-  expect(await labels.count()).toBe(9);
+  const labels = badges.or(info).or(together).locator('.pattern-label');
   const dimensions = await labels.evaluateAll((nodes) =>
     nodes.map((node) => {
       const css = getComputedStyle(node);
@@ -175,46 +161,32 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
         css.paddingBottom,
         css.paddingLeft,
         css.height,
-      ];
+      ].join(' ');
     }),
   );
-  expect(new Set(dimensions.map((value) => value.join(' ')))).toEqual(
-    new Set(['12px 4px 8px 4px 8px 26px']),
-  );
+  expect(dimensions).toHaveLength(11);
+  expect(new Set(dimensions)).toEqual(new Set(['12px 4px 8px 4px 8px 26px']));
   const icons = await labels.locator('svg').evaluateAll((nodes) =>
     nodes.map((node) => {
       const css = getComputedStyle(node);
       return `${css.width} x ${css.height}`;
     }),
   );
-  expect(icons).toHaveLength(8);
   expect(new Set(icons)).toEqual(new Set(['14px x 14px']));
-  await expect(info.getByText('GGUF')).toHaveCSS('border-radius', '999px');
-  await expect(info.getByText('GGUF').locator('svg')).toHaveCount(0);
+  await expect(info.getByText('GGUF', { exact: true })).toHaveCSS(
+    'border-radius',
+    '999px',
+  );
+  await expect(
+    info.getByText('GGUF', { exact: true }).locator('svg'),
+  ).toHaveCount(0);
   await expect(
     info.getByText('Image input').locator('.lucide-eye'),
   ).toBeVisible();
-  const downloads = next.getByRole('button', { name: 'Model downloads' });
-  await expect(
-    next.getByRole('group', { name: 'Segmented filters' }),
-  ).toHaveCSS('border-radius', '999px');
-  await expect(downloads).toHaveAttribute('aria-pressed', 'true');
-  await downloads.focus();
-  await page.keyboard.press('Space');
-  await expect(downloads).toHaveAttribute('aria-pressed', 'false');
-  await expect(next.getByRole('button', { name: 'Requests' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(
-    current.getByRole('button', { name: 'Model downloads' }),
-  ).toHaveAttribute('aria-pressed', 'false');
-  await expect(downloads.locator('.lucide-download')).toBeVisible();
-  const together = page.getByRole('region', {
-    name: 'Proposed components together',
-  });
+  await expect(badges.or(info).getByRole('button')).toHaveCount(0);
+  await expect(page.getByText('Proposed', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Current', { exact: true })).toHaveCount(0);
   const action = together.getByRole('button', { name: 'Download model' });
-  await expect(together.getByRole('button', { name: 'Ready' })).toHaveCount(0);
   expect(
     Number.parseFloat(
       await action.evaluate((el) => getComputedStyle(el).height),
@@ -226,11 +198,17 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
   );
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
-  ).toBeLessThanOrEqual(390);
+  ).toBeLessThanOrEqual(320);
+  await page.goto(
+    '/iframe.html?id=foundations-palettes-in-use--outcomes&viewMode=story',
+  );
+  await expect(
+    page.getByText('Stopped', { exact: true }).locator('.lucide-ban'),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test('the segmented filter uses one neutral outline at phone and desktop sizes', async ({
+test('grouped pills wrap intact and keep toggle and radio behavior at phone and desktop sizes', async ({
   page,
 }) => {
   const errors = await ensureIsolated(page);
@@ -239,59 +217,35 @@ test('the segmented filter uses one neutral outline at phone and desktop sizes',
     await page.goto(
       '/iframe.html?id=foundations-design-proposals--segmented-filters&viewMode=story',
     );
-    const rail = page.getByRole('group', { name: 'Event filters' });
-    const buttons = rail.getByRole('button');
-    const request = rail.getByRole('button', { name: 'Requests', exact: true });
-    const download = rail.getByRole('button', {
-      name: 'Downloads',
-      exact: true,
-    });
-    await expect(buttons).toHaveCount(7);
-    await expect(rail).toHaveCSS(
-      'border-radius',
-      width < 600 ? '14px' : '999px',
+    await expect(page.getByText('A · One grid', { exact: true })).toHaveCount(
+      0,
     );
-    const bounds = (await rail.boundingBox())!;
-    const segments = await buttons.evaluateAll((elements) =>
-      elements.map((element) => {
-        const { x, y, width } = element.getBoundingClientRect();
-        return { x, y, width };
-      }),
-    );
-    const rows = new Set(segments.map(({ y }) => y));
-    expect(rows.size).toBe(width === 320 ? 4 : width === 390 ? 3 : 1);
-    expect(
-      segments.every(({ x, width }) => x + width <= bounds.x + bounds.width),
-    ).toBe(true);
-    await expect(request).toHaveAttribute('aria-pressed', 'true');
-    await expect(download).toHaveAttribute('aria-pressed', 'true');
-    const grouped = page.getByRole('region', {
-      name: 'Option B: grouped pills',
+    const events = page.getByRole('region', { name: 'Event filter groups' });
+    const operations = events.getByRole('group', { name: 'Operations' });
+    const resources = events.getByRole('group', { name: 'Resources' });
+    const formats = page.getByRole('group', { name: 'Model formats' });
+    const availability = page.getByRole('radiogroup', {
+      name: 'Model availability',
     });
-    const operations = grouped.getByRole('group', { name: 'Operations' });
-    const resources = grouped.getByRole('group', { name: 'Resources' });
     const a = (await operations.boundingBox())!;
     const b = (await resources.boundingBox())!;
     expect(Math.abs(a.y - b.y) > 10).toBe(width < 600);
-    await expect(operations.getByRole('button')).toHaveCount(3);
-    await expect(resources.getByRole('button')).toHaveCount(3);
-    for (const pill of [operations, resources]) {
+    for (const pill of [operations, resources, formats, availability]) {
+      await expect(pill).toHaveCSS('border-radius', '999px');
       const layout = await pill.evaluate((el) => ({
         width: el.clientWidth,
         content: el.scrollWidth,
-        positions: Array.from(el.querySelectorAll('button')).map(
-          (btn) => btn.getBoundingClientRect().y,
+        positions: Array.from(el.children).map(
+          (segment) => segment.getBoundingClientRect().y,
         ),
       }));
       expect(layout.content).toBeLessThanOrEqual(layout.width);
       expect(new Set(layout.positions).size).toBe(1);
     }
-    await resources.getByRole('button', { name: 'Models' }).click();
-    await expect(rail.getByRole('button', { name: 'Models' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    const request = operations.getByRole('button', { name: 'Requests' });
+    const download = operations.getByRole('button', { name: 'Downloads' });
     for (const segment of [request, download]) {
+      await expect(segment).toHaveAttribute('aria-pressed', 'true');
       await expect(segment).toHaveCSS(
         'border-inline-start-color',
         'rgba(0, 0, 0, 0)',
@@ -300,16 +254,35 @@ test('the segmented filter uses one neutral outline at phone and desktop sizes',
     }
     const ink = (el: HTMLElement) => getComputedStyle(el).color;
     expect(await request.evaluate(ink)).not.toBe(await download.evaluate(ink));
-    await rail.getByRole('button', { name: 'System', exact: true }).focus();
+    await resources.getByRole('button', { name: 'Models' }).focus();
     await page.keyboard.press('Space');
-    await expect(page.getByRole('status')).toContainText('System');
-    await expect(request).toHaveAttribute('aria-pressed', 'true');
-    await rail.getByRole('button', { name: 'All', exact: true }).click();
-    await expect(request).toHaveAttribute('aria-pressed', 'false');
-    await expect(download).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByRole('status')).toHaveText(
+    await expect(events.getByRole('status')).toContainText(
+      'Requests, Downloads, Models',
+    );
+    await events
+      .getByRole('button', { name: 'Clear all event filters' })
+      .click();
+    await expect(events.getByRole('status')).toHaveText(
       'Showing all event types',
     );
+    await formats.getByRole('button', { name: 'Safetensors' }).click();
+    for (const name of ['GGUF', 'Safetensors']) {
+      await expect(formats.getByRole('button', { name })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    }
+    const any = availability.getByRole('radio', { name: 'Any' });
+    await expect(any).toBeChecked();
+    await any.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(
+      availability.getByRole('radio', { name: 'Installed', exact: true }),
+    ).toBeChecked();
+    await expect(any).not.toBeChecked();
+    await expect(
+      formats.getByRole('button', { name: 'Safetensors' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);

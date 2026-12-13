@@ -1,11 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState, type ReactNode } from 'react';
 import { activityTone } from '@/activity-tokens';
-import {
-  ActivityEventMark,
-  ActivityOutcomeBadge,
-  ActivityTypeButton,
-} from '@/components/activity-appearance';
+import { ActivityEventMark } from '@/components/activity-appearance';
+import { StatusBadge, statuses } from './label-patterns';
 import { CapabilityBadges } from '@/components/capability-badges';
 import {
   RepositoryFitBadge,
@@ -48,18 +45,14 @@ function Swatch({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function EventPaletteExample() {
-  const [selected, setSelected] = useState<string[]>(
-    eventRecipes.map(([id]) => id),
-  );
   return (
     <article className="space-y-4">
       <header className="max-w-2xl space-y-2">
         <h1>Events palettes</h1>
         <p className="text-muted-foreground">
           An event’s type is separate from its outcome. The same glyph and
-          accent identify it in the timeline and the selected filter. Toggle a
-          filter below to see its neutral state. Switch theme in the toolbar to
-          see how the ink changes.
+          accent identify it in the timeline and in grouped filters. Switch
+          theme in the toolbar to see how the ink changes.
         </p>
       </header>
       <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17.5rem),1fr))] gap-3">
@@ -77,19 +70,6 @@ function EventPaletteExample() {
               <div className="self-center [&_[data-event-icon]]:mt-0">
                 <ActivityEventMark type={type} />
               </div>
-              <ActivityTypeButton
-                type={type}
-                selected={selected.includes(type)}
-                onClick={() =>
-                  setSelected((previous) =>
-                    previous.includes(type)
-                      ? previous.filter((value) => value !== type)
-                      : [...previous, type],
-                  )
-                }
-              >
-                {title}
-              </ActivityTypeButton>
             </div>
             <div
               className={`${activityTone[type]} flex flex-wrap gap-x-3 gap-y-1.5 border-t pt-2`}
@@ -136,29 +116,17 @@ export const Outcomes: Story = {
     <section className="max-w-2xl space-y-3">
       <h1>Event outcomes</h1>
       <p className="text-muted-foreground">
-        Solid chips show how an operation ended. They don’t borrow the
-        event-type tint. Stopped stays neutral so it doesn’t look like Ready.
+        Rectangular badges show event status. They use the outcome palette, not
+        the event-type tint. Stopped stays neutral so it doesn’t look like
+        Ready.
       </p>
       <ul className="grid gap-2 sm:grid-cols-2">
-        {[
-          ['active', 'In progress', 'Sky · activity underway'],
-          ['success', 'Ready', 'Emerald · successful or ready'],
-          ['cancelled', 'Cancelled', 'Amber · stopped by choice'],
-          ['failed', 'Needs attention', 'Red · failed or partial'],
-          ['stopped', 'Stopped', 'Neutral · runtime stopped'],
-        ].map(([outcome, label, usage]) => (
+        {statuses.map(([outcome, , , usage]) => (
           <li
             key={outcome}
             className="flex flex-wrap items-center gap-2 rounded-md border bg-card p-3"
           >
-            <ActivityOutcomeBadge
-              outcome={
-                outcome as
-                  'active' | 'success' | 'cancelled' | 'failed' | 'stopped'
-              }
-            >
-              {label}
-            </ActivityOutcomeBadge>
+            <StatusBadge tone={outcome} />
             <span className="text-xs text-muted-foreground">{usage}</span>
           </li>
         ))}
