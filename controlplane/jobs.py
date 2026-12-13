@@ -885,7 +885,7 @@ class Jobs:
                 "Quantization catalog unavailable: " + redact(str(exc))[:500]
             ) from exc
 
-    async def hf_readme(self, repo, revision="main"):
+    async def hf_readme(self, repo, revision="main", *, with_origin=False):
         """Fetch only the README for a pinned revision; resolve mutable refs first."""
         validate_repo_id(repo)
         resolved = revision
@@ -908,7 +908,8 @@ class Jobs:
 
         for filename in ("README.md", "README", "readme.md"):
             try:
-                return await fetch(filename)
+                content = await fetch(filename)
+                return (filename, content) if with_origin else content
             except (ValueError, OSError, httpx.HTTPError):
                 continue
         return None

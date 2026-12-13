@@ -1,3 +1,4 @@
+import { SetupWhy, type SetupEvidence } from '@/components/setup-suggest';
 import type { useOverrideDrawer } from '@/hooks/use-override-drawer';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, Minus, Pencil, Plus, Search } from 'lucide-react';
@@ -143,6 +144,7 @@ function EffectiveSetting({
   observation,
   edit,
   remove,
+  suggestion,
 }: {
   name: string;
   schema: Record<string, RuntimeField>;
@@ -151,6 +153,7 @@ function EffectiveSetting({
   observation?: SettingObservation;
   edit: (button: HTMLButtonElement) => void;
   remove: () => void;
+  suggestion?: { item?: SetupEvidence; applied?: boolean; use?: () => void };
 }) {
   const spec = schema[name];
   if (!spec) return null;
@@ -173,6 +176,7 @@ function EffectiveSetting({
     <div
       className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,max-content)] items-center gap-2 py-2"
       data-setting={name}
+      data-setup-applied={suggestion?.applied || undefined}
     >
       <dt className="min-w-0 break-words text-sm font-medium">{title}</dt>
       <dd className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
@@ -231,6 +235,15 @@ function EffectiveSetting({
           </Button>
         )}
       </dd>
+      {suggestion?.item && (
+        <dd className="col-span-2 flex justify-end">
+          <SetupWhy
+            item={suggestion.item}
+            applied={suggestion.applied}
+            use={suggestion.use}
+          />
+        </dd>
+      )}
     </div>
   );
 }
@@ -570,6 +583,7 @@ export function EffectiveSettingGroup({
   set,
   observation,
   drawer,
+  suggestion,
 }: {
   title: string;
   common: string[];
@@ -579,6 +593,12 @@ export function EffectiveSettingGroup({
   set: (name: string, value: JsonValue | undefined) => void;
   observation?: SettingObservation;
   drawer: ReturnType<typeof useOverrideDrawer>;
+  suggestion?: (key: string) => {
+    item?: SetupEvidence;
+    applied?: boolean;
+    use?: () => void;
+    edit?: () => void;
+  };
 }) {
   const mobile = useIsMobile();
   const group = useRef<HTMLDivElement>(null);
@@ -586,7 +606,10 @@ export function EffectiveSettingGroup({
     (key) => schema[key],
   );
   const listed = supported.filter(
-    (key) => common.includes(key) || config[key] !== undefined,
+    (key) =>
+      common.includes(key) ||
+      config[key] !== undefined ||
+      suggestion?.(key).item !== undefined,
   );
   const available = supported.filter((key) => config[key] === undefined);
   const { panel, setPanel, trigger, add } = drawer;
@@ -609,6 +632,7 @@ export function EffectiveSettingGroup({
               schema={schema}
               config={config}
               set={(value) => set(key, value)}
+              suggestion={suggestion?.(key)}
               observation={key === 'ctx-size' ? observation : undefined}
               edit={(button) => drawer.edit(key, button)}
               remove={() => {

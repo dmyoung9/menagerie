@@ -53,3 +53,22 @@ Clearing a partial download means those bytes must be downloaded again on retry.
 It does not remove installed models or deployments.
 
 Next: [create a deployment](forms.md) or [check which features a model supports](model-capabilities.md).
+
+### Suggest a starting setup
+
+On a pinned Hugging Face model's Files page, select **Suggest** to highlight a
+GGUF variant. Menagerie checks the model card and the current memory estimates.
+Nothing downloads until you select **Download selected**. If you already
+picked files, Menagerie keeps them and shows an alternative when it has one.
+
+For a deployment made from an installed model with a pinned model card,
+**Suggest** can fill supported settings you haven't set. Violet fields are
+suggested values. Select **Suggested** or **Why this suggestion?** to see the
+publisher's wording or the hardware estimate. Editing a value protects it
+from later suggestions. Saving uses the ordinary deployment save and review
+flow. Menagerie leaves unsupported or unclear settings alone.
+
+The optional local helper is a 106 MB download and uses the standard
+llama.cpp CPU build. It reads short model-card excerpts, not request history.
+You can use Suggest without it. Memory recommendations are estimates, not
+proof that a model or context size will run.

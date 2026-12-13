@@ -1,3 +1,17 @@
+import { SuggestAction, SetupField } from '@/components/setup-suggest';
+import {
+  useDraftSuggestions,
+  type SetupBindings,
+} from '@/hooks/use-draft-suggestions';
+import {
+  allowedNumber,
+  samplingKeys,
+  setupLabels,
+  suggestedEngine,
+  type SetupKey,
+} from '@/setup-suggestions';
+import { reasoningOptions, setReasoningOptions } from './capabilityOptions';
+import { artifactLimits } from './artifact-metadata';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, Cpu, Settings2, X } from 'lucide-react';
 import {
@@ -17,7 +31,7 @@ import { FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Capabilities } from './Capabilities';
-import { Variants } from './ReasoningVariants';
+import { DefaultReasoning, Variants } from './ReasoningVariants';
 import { defaultReasoningOptions } from './capabilityOptions';
 import { useResourcePreview } from './hooks/use-resource-preview';
 import { DraftResources } from './Resources';
@@ -330,7 +344,92 @@ export function DeploymentWizard({
     delete model.capabilities;
     setManualCatalog({ ...next, model });
   };
+  const source = { repo: artifact?.repo, revision: artifact?.source_revision };
+  const scope = JSON.stringify([artifact?.id, source.revision, choice]);
+  const bindings: SetupBindings = {};
+  const contextMax = artifactLimits(artifact).context;
+  const availableContext =
+    resources.data?.members?.[0]?.recommendation?.context_recommended_max;
+  if (schema[ctx]) {
+    bindings.context = {
+      label: 'Context per request',
+      current: context ? Number(context) : undefined,
+      resolve: (next) => {
+        if (typeof next !== 'number') return;
+        const slots = schema.parallel ? concurrency : 1;
+        const bound =
+          typeof availableContext === 'number' && availableContext > 0
+            ? Math.floor(availableContext / slots)
+            : next;
+        const candidate = Math.min(next, contextMax ?? next, bound);
+        const total = candidate * slots;
+        return Number.isSafeInteger(total) &&
+          total > 0 &&
+          allowedNumber(total, schema[ctx])
+          ? candidate
+          : undefined;
+      },
+      reason: availableContext
+        ? 'This value accounts for the current resource estimate and configured concurrency.'
+        : undefined,
+    };
+  }
+  if (choice === 'new' && !owner) {
+    bindings.engine = {
+      label: 'Engine',
+      current: runtime?.id,
+      resolve: (value) =>
+        suggestedEngine(value, artifact?.format, options.engines),
+      display: (id) =>
+        options.engines.find((engine) => engine.id === id)?.name ?? String(id),
+      advisory: !!runtime,
+      reason: runtime
+        ? 'Use the engine picker to review engine changes. Switching can reset engine-specific settings.'
+        : undefined,
+    };
+  }
+  if (workspace) {
+    for (const key of samplingKeys) {
+      const current = draft.config[key];
+      if (schema[key])
+        bindings[key] = {
+          label: setupLabels[key],
+          current: typeof current === 'number' ? current : undefined,
+          resolve: (next) =>
+            allowedNumber(next, schema[key]) ? next : undefined,
+        };
+    }
+    bindings.reasoning = {
+      label: 'Default reasoning level',
+      current: catalog.reasoning?.default_mode,
+      resolve: (next) =>
+        reasoningOptions(catalog).some(
+          (mode) => mode.id === next && mode.enabled,
+        )
+          ? next
+          : undefined,
+    };
+  }
+  const setup = useDraftSuggestions(scope, bindings, (patch) => {
+    const next = { ...draft.config };
+    for (const key of samplingKeys)
+      if (patch[key] !== undefined) next[key] = patch[key];
+    if (samplingKeys.some((key) => patch[key] !== undefined)) setConfig(next);
+    if (typeof patch.context === 'number') setContext(String(patch.context));
+    if (typeof patch.engine === 'string') setRuntimeId(patch.engine);
+    if (typeof patch.reasoning === 'string') {
+      const next = setReasoningOptions(catalog, reasoningOptions(catalog));
+      next.reasoning.default_mode = patch.reasoning;
+      changeCatalog(next);
+    }
+  });
+  const editSampling = (config: DeploymentDraft['config']) => {
+    for (const key of samplingKeys)
+      if (config[key] !== draft.config[key]) setup.mark(key);
+    setConfig(config);
+  };
   const resetEngine = () => {
+    setup.reset();
     setConfig({});
     setContext('');
     setParallel('');
@@ -662,37 +761,40 @@ export function DeploymentWizard({
       )}
       {artifact && options.engines.length > 0 && (
         <div className="space-y-2">
-          <Field
-            label="Engine"
-            hint={
-              owner
-                ? 'Choose another engine to create a separate runtime.'
-                : options.running.length
-                  ? 'A compatible runtime is running. Choose an engine to create a separate runtime without unloading it.'
-                  : 'Menagerie will create a separate runtime for this deployment.'
-            }
-          >
-            <ChoicePicker
+          <SetupField {...setup.field('engine')}>
+            <Field
               label="Engine"
-              value={runtime?.id ?? ''}
-              onValueChange={(pickedValue) => {
-                setPlacement('new');
-                setRuntimeId(pickedValue);
-                resetEngine();
-              }}
+              hint={
+                owner
+                  ? 'Choose another engine to create a separate runtime.'
+                  : options.running.length
+                    ? 'A compatible runtime is running. Choose an engine to create a separate runtime without unloading it.'
+                    : 'Menagerie will create a separate runtime for this deployment.'
+              }
             >
-              {(!runtime || options.engines.length > 1) && (
-                <PickerOption value="" disabled>
-                  Choose an installed engine
-                </PickerOption>
-              )}
-              {options.engines.map((r) => (
-                <PickerOption key={r.id} value={r.id}>
-                  {r.name}
-                </PickerOption>
-              ))}
-            </ChoicePicker>
-          </Field>
+              <ChoicePicker
+                label="Engine"
+                value={runtime?.id ?? ''}
+                onValueChange={(pickedValue) => {
+                  setPlacement('new');
+                  setRuntimeId(pickedValue);
+                  resetEngine();
+                  setup.mark('engine');
+                }}
+              >
+                {(!runtime || options.engines.length > 1) && (
+                  <PickerOption value="" disabled>
+                    Choose an installed engine
+                  </PickerOption>
+                )}
+                {options.engines.map((r) => (
+                  <PickerOption key={r.id} value={r.id}>
+                    {r.name}
+                  </PickerOption>
+                ))}
+              </ChoicePicker>
+            </Field>
+          </SetupField>
           <Button
             type="button"
             variant="outline"
@@ -728,25 +830,33 @@ export function DeploymentWizard({
         </label>
       )}
       {!workspace && schema[ctx] && (
-        <Field
-          label="Context per request"
-          hint="Leave blank to use the engine default."
-        >
-          <Input
-            type="number"
-            min={1}
-            step={1}
-            placeholder="Engine default"
-            value={context}
-            aria-invalid={invalidContext}
-            onChange={(e) => setContext(e.target.value)}
-          />
-        </Field>
+        <SetupField {...setup.field('context')}>
+          <Field
+            label="Context per request"
+            hint="Leave blank to use the engine default."
+          >
+            <Input
+              type="number"
+              min={1}
+              step={1}
+              placeholder="Engine default"
+              value={context}
+              aria-invalid={invalidContext}
+              onChange={(e) => setContext(e.target.value)}
+            />
+          </Field>
+        </SetupField>
       )}
     </>
   );
   const content = (
     <>
+      <SuggestAction
+        source={source}
+        requestScope={scope}
+        onHints={setup.apply}
+        disabled={busy || suspended}
+      />
       {error && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>{error}</AlertDescription>
@@ -814,20 +924,22 @@ export function DeploymentWizard({
                   >
                     <div className="grid gap-x-5 sm:grid-cols-2">
                       {schema[ctx] && (
-                        <Field
-                          label="Context per request"
-                          hint="Tokens per request. Blank uses the engine default."
-                        >
-                          <Input
-                            type="number"
-                            min={1}
-                            step={1}
-                            placeholder="Engine default"
-                            value={context}
-                            aria-invalid={invalidContext}
-                            onChange={(e) => setContext(e.target.value)}
-                          />
-                        </Field>
+                        <SetupField {...setup.field('context')}>
+                          <Field
+                            label="Context per request"
+                            hint="Tokens per request. Blank uses the engine default."
+                          >
+                            <Input
+                              type="number"
+                              min={1}
+                              step={1}
+                              placeholder="Engine default"
+                              value={context}
+                              aria-invalid={invalidContext}
+                              onChange={(e) => setContext(e.target.value)}
+                            />
+                          </Field>
+                        </SetupField>
                       )}
                       {schema.parallel && (
                         <Field
@@ -926,14 +1038,15 @@ export function DeploymentWizard({
                   {generation.length ? (
                     <div className="grid items-start gap-4 sm:grid-cols-2">
                       {generation.map((key) => (
-                        <RuntimeControl
-                          key={key}
-                          configKey={key}
-                          schema={schema}
-                          value={draft.config}
-                          change={setConfig}
-                          compact
-                        />
+                        <SetupField key={key} {...setup.field(key as SetupKey)}>
+                          <RuntimeControl
+                            configKey={key}
+                            schema={schema}
+                            value={draft.config}
+                            change={editSampling}
+                            compact
+                          />
+                        </SetupField>
                       ))}
                     </div>
                   ) : (
@@ -951,7 +1064,20 @@ export function DeploymentWizard({
                     />
                   )}
                 </SettingsSection>
-                <Variants catalog={catalog} change={changeCatalog} />
+                <SetupField {...setup.field('reasoning')}>
+                  <DefaultReasoning
+                    catalog={catalog}
+                    change={(next) => {
+                      setup.mark('reasoning');
+                      changeCatalog(next);
+                    }}
+                  />
+                </SetupField>
+                <Variants
+                  catalog={catalog}
+                  change={changeCatalog}
+                  showDefault={false}
+                />
                 {(schema['spec-type'] ||
                   schema['spec-draft-model'] ||
                   schema['model-draft']) && (

@@ -124,12 +124,10 @@ for (const width of [1440, 360]) {
         };
         const filename = textBox('.repo-tree-label strong');
         const size = textBox('[data-table-stack="meta-end"]');
-        const action = element
-          .querySelector('[data-table-stack="action"] button')!
-          .getBoundingClientRect();
+        const row = element.getBoundingClientRect();
         return {
           lineOffset: size.top - filename.top,
-          sizeGap: action.left - size.right,
+          sizeGap: row.right - size.right,
         };
       });
       expect(Math.abs(desktop.lineOffset)).toBeLessThan(2);
@@ -142,7 +140,7 @@ for (const width of [1440, 360]) {
   });
 }
 
-test('phone Files keeps names readable and row actions inside the viewport', async ({
+test('phone Files keeps filenames, metadata and selection readable', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 800 });
@@ -153,11 +151,11 @@ test('phone Files keeps names readable and row actions inside the viewport', asy
     .getByRole('row')
     .filter({ has: page.getByText('.gitattributes', { exact: true }) });
   const chip = row.getByText('Other', { exact: true });
-  const download = row.getByRole('button', { name: 'Download .gitattributes' });
-  await expect(download).toBeVisible();
+  const select = row.getByRole('checkbox', { name: 'Select .gitattributes' });
+  await expect(select).toBeVisible();
   const nameBox = (await name.boundingBox())!;
   const chipBox = (await chip.boundingBox())!;
-  const actionBox = (await download.boundingBox())!;
+  const selectionBox = (await select.boundingBox())!;
   expect(nameBox.width).toBeGreaterThan(75);
   expect(nameBox.height).toBeLessThan(26);
   const rowBox = (await row.boundingBox())!;
@@ -167,8 +165,7 @@ test('phone Files keeps names readable and row actions inside the viewport', asy
   expect(
     rowBox.y + rowBox.height - (chipBox.y + chipBox.height),
   ).toBeGreaterThanOrEqual(10);
-  expect(actionBox.x + actionBox.width).toBeLessThan(360);
-  expect(actionBox.width).toBeGreaterThanOrEqual(44);
+  expect(selectionBox.x + selectionBox.width).toBeLessThan(nameBox.x);
   expect(await table.evaluate((e) => e.parentElement!.scrollWidth)).toBe(
     await table.evaluate((e) => e.parentElement!.clientWidth),
   );
@@ -356,14 +353,11 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
     expect(documentation.lines).toBe(1);
     expect(documentation.textFits).toBe(true);
 
-    const actionGeometry = await Promise.all(
+    const metadataGeometry = await Promise.all(
       [expanded.locator('xpath=ancestor::tr'), projectorRow, docRow].map(
         (current) =>
           current.evaluate((element) => {
             const row = element.getBoundingClientRect();
-            const action = element
-              .querySelector('[data-table-stack="action"] button')!
-              .getBoundingClientRect();
             const title = element
               .querySelector('.repo-tree-label')!
               .getBoundingClientRect();
@@ -371,9 +365,7 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
               .querySelector('[data-table-stack="meta-end"]')!
               .getBoundingClientRect();
             return {
-              top: action.top - row.top,
-              right: row.right - action.right,
-              sizeGap: action.left - size.right,
+              sizeGap: row.right - size.right,
               titleGap: size.left - title.right,
               sizeTop: size.top - title.top,
               sizeHeight: size.height,
@@ -381,13 +373,11 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
           }),
       ),
     );
-    for (const action of actionGeometry) {
-      expect(action.top).toBeCloseTo(12, 0);
-      expect(action.right).toBeCloseTo(actionGeometry[0].right, 0);
-      expect(action.sizeGap).toBeGreaterThanOrEqual(8);
-      expect(action.titleGap).toBeGreaterThanOrEqual(8);
-      expect(action.sizeTop).toBeCloseTo(4, 0);
-      expect(action.sizeHeight).toBeCloseTo(20, 0);
+    for (const metadata of metadataGeometry) {
+      expect(metadata.sizeGap).toBeGreaterThanOrEqual(8);
+      expect(metadata.titleGap).toBeGreaterThanOrEqual(8);
+      expect(metadata.sizeTop).toBeCloseTo(4, 0);
+      expect(metadata.sizeHeight).toBeCloseTo(20, 0);
     }
 
     expect(await table.evaluate((e) => e.parentElement!.scrollWidth)).toBe(
