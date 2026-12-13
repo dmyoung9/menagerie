@@ -63,6 +63,11 @@ test('model grids stagger their 500 ms entrance and moves, and respect reduced m
     [500, 0, 'grid'],
     [500, 12, 'grid'],
   ]);
+  expect(
+    entrance.every(({ frames }) =>
+      frames.every(({ opacity }) => opacity === undefined),
+    ),
+  ).toBe(true);
 
   await page.getByRole('radio', { name: 'Most downloaded' }).check();
   await expect(cards.first()).toHaveAttribute('aria-label', 'fixture/beta');
@@ -148,7 +153,14 @@ test('timeline insertion moves existing rows together, without replaying on a co
         duration === 500 && delay === 0 && surface === 'timeline',
     ),
   ).toBe(true);
-  expect(moves.some(({ frames }) => frames[0].opacity === 0)).toBe(true);
+  expect(
+    moves.some(({ frames }) => frames[0].transform === 'translateY(-7px)'),
+  ).toBe(true);
+  expect(
+    moves.every(({ frames }) =>
+      frames.every(({ opacity }) => opacity === undefined),
+    ),
+  ).toBe(true);
   expect(
     moves.some(({ frames }) =>
       String(frames[0].transform).startsWith('translate('),
