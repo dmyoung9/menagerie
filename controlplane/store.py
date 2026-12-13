@@ -70,6 +70,8 @@ class Store:
               id TEXT PRIMARY KEY,ts REAL NOT NULL,deployment_id TEXT NOT NULL,
               data TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS requests_time ON requests(ts);
+            CREATE INDEX IF NOT EXISTS requests_history ON requests(ts,id);
+            CREATE INDEX IF NOT EXISTS requests_deployment_history ON requests(deployment_id,ts,id);
             CREATE INDEX IF NOT EXISTS events_time ON events(ts);
             CREATE INDEX IF NOT EXISTS events_origin_identity ON events(deployment_id,seq)
               WHERE kind IN ('deployment_created', 'deployment_removed', 'pool_deleted')
@@ -230,6 +232,13 @@ class Store:
                 "SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?", (after, limit)
             ).fetchall()
         return [dict(r) | {"data": json.loads(r["data"])} for r in rows]
+
+    def recent_event_cursor(self, count=100):
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT seq FROM events ORDER BY seq DESC LIMIT ?", (count,)
+            ).fetchall()
+        return max(0, rows[-1][0] - 1) if rows else 0
 
     def history(self, kind, ident):
         with self.connect() as c:

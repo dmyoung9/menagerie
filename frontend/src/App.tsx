@@ -33,19 +33,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Activity,
-  ArrowUpRight,
-  CpuAi,
-  CircuitBoard,
-  Cog,
-  Server,
-  Plug,
-  Plus,
-  RefreshCw,
-  Settings,
-  X,
-} from 'lucide-react';
+import { ArrowUpRight, Plus, X } from 'lucide-react';
 import { ModelCatalog } from './ModelCatalog';
 import { ModelHome } from './ModelHome';
 import { OverviewLive } from './OverviewLive';
@@ -89,6 +77,7 @@ import {
   SettingsPage,
 } from './Views';
 import { go, canNavigate, eventsPath } from './navigation';
+import { navigation, navigationGroups } from './navigation-appearance';
 import { api, Dialog, Empty, Field, Json, message, number, Tabs } from './ui';
 import brandLogo from './assets/logo-mono.png';
 import type {
@@ -106,27 +95,6 @@ import type {
   ServingDeployment,
 } from './types';
 
-const navigationGroups = [
-  { links: [{ id: 'overview', label: 'Overview', icon: Activity }] },
-  {
-    label: 'Run',
-    links: [
-      { id: 'models', label: 'Models', icon: CpuAi },
-      { id: 'engines', label: 'Engines', icon: Cog },
-      { id: 'deployments', label: 'Deployments', icon: Server },
-      { id: 'connections', label: 'Connections', icon: Plug },
-    ],
-  },
-  {
-    label: 'Operate',
-    links: [
-      { id: 'events', label: 'Events', icon: RefreshCw },
-      { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
-      { id: 'settings', label: 'Settings', icon: Settings },
-    ],
-  },
-];
-const navigation = navigationGroups.flatMap((group) => group.links);
 function MainNavigation({
   page,
   busyCount,
@@ -482,7 +450,7 @@ export default function App() {
     const controllers = inFlight.current;
     const retryIds = retries.current;
     const failureCounts = failures.current;
-    const stream = new EventSource('/api/events/stream');
+    const stream = new EventSource('/api/events/stream?recent=true');
     stream.onopen = () => due('status', 1800);
     stream.addEventListener('telemetry', (e) => {
       try {
@@ -841,6 +809,14 @@ export default function App() {
             : kind,
         row,
       }),
+    unloadModel: (row: import('./types').Deployment) =>
+      void api(`/api/deployments/${row.id}/unload-model`, {}).then(
+        () => {
+          setNotice('Model unload queued');
+          void refreshSlices(['status', 'jobs']);
+        },
+        (error: unknown) => setNotice(message(error)),
+      ),
     enable: (row: import('./types').LaunchTarget, enabled: boolean) =>
       open({ type: 'enable', row, enabled }),
   };
@@ -1096,7 +1072,7 @@ export default function App() {
                     target: 'model',
                   });
                   close();
-                  go('engines');
+                  go('engines/discover');
                 }}
                 created={(row) => {
                   setSuspendedWizard(null);
@@ -1554,6 +1530,8 @@ export default function App() {
                                 .includes(query.toLowerCase()),
                             )}
                             pools={pools}
+                            status={status}
+                            metricsDelayed={Boolean(slices.status.error)}
                             connect={connect}
                             actions={actions}
                           />
@@ -1628,6 +1606,20 @@ export default function App() {
                   {page === 'engines' && (
                     <EnginesPage
                       data={data}
+                      status={status}
+                      statusDelayed={Boolean(slices.status.error)}
+                      view={
+                        route[1] === 'discover'
+                          ? 'Discover'
+                          : route[1] === 'details'
+                            ? 'Details'
+                            : 'Installed'
+                      }
+                      buildId={hashQuery.build}
+                      recipeId={hashQuery.recipe}
+                      newRuntime={(engineId) =>
+                        open({ type: 'pool-wizard', engineId })
+                      }
                       edit={actions.edit}
                       inspect={actions.inspect}
                       refresh={() => void refreshSlices(['runtimes'])}
@@ -1762,13 +1754,16 @@ export default function App() {
         (engineDetour && engineDetour.target !== 'model')) && (
         <PoolWizard
           data={data}
+          initialEngineId={
+            modal?.type === 'pool-wizard' ? modal.engineId : undefined
+          }
           suspended={modal?.type !== 'pool-wizard'}
           installEngine={() => {
             setEngineDetour({
               returnTo: window.location.hash.slice(2) || 'deployments',
             });
             close();
-            go('engines');
+            go('engines/discover');
           }}
           close={() => {
             if (suspendedWizard) {
@@ -1783,8 +1778,12 @@ export default function App() {
               setSuspendedWizard(null);
               setNotice('Pool created');
             } else {
-              completed('Pool created', affectedSlices('deployment_set'));
-              go('deployments/' + id);
+              const engineId = modal?.type === 'pool-wizard' && modal.engineId;
+              completed(
+                engineId ? 'Runtime created' : 'Pool created',
+                affectedSlices('deployment_set'),
+              );
+              if (!engineId) go('deployments/' + id);
             }
           }}
         />

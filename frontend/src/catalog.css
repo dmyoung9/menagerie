@@ -188,8 +188,7 @@
   --model-tone: #bc9ef5;
 }
 
-.model-tile-icon,
-.model-tile-chip {
+.model-tile-icon {
   color: var(--model-tone, var(--muted-foreground));
   background: color-mix(in srgb, currentColor 10%, var(--card));
   border: 1px solid color-mix(in srgb, currentColor 22%, var(--card));
@@ -299,21 +298,6 @@
   list-style: none;
 }
 
-.model-tile-chip {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  gap: 4px;
-  border-radius: 9999px;
-  padding: 1px 6px;
-}
-
-.model-tile-chip svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-
 .model-tile-footer {
   margin-top: auto;
   padding-top: 10px;
@@ -366,27 +350,6 @@
   min-width: 0;
   align-items: center;
   gap: 5px 8px;
-}
-.discover-task,
-.discover-format {
-  font-size: 0.7rem;
-  line-height: 1.25;
-}
-.discover-task {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  gap: 5px;
-  overflow-wrap: anywhere;
-  color: color-mix(in srgb, var(--primary) 45%, var(--card-foreground));
-}
-.discover-format {
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--muted);
-  color: var(--card-foreground);
-  padding: 2px 5px;
-  font-weight: 550;
 }
 .discover-result-footer {
   display: flex;
@@ -533,5 +496,24 @@
   --metric-accent: #d0aef5;
 }
 .installed-result [data-metric] > svg {
+  color: var(--metric-accent);
+}
+
+.engine-metrics [data-metric='runtimes'] {
+  --metric-accent: var(--muted-foreground);
+}
+.engine-metrics [data-metric='loaded-models'] {
+  --metric-accent: light-dark(
+    var(--color-emerald-800),
+    var(--color-emerald-300)
+  );
+}
+.engine-metrics [data-metric='parallel-requests'] {
+  --metric-accent: light-dark(
+    var(--color-fuchsia-800),
+    var(--color-fuchsia-300)
+  );
+}
+.engine-metrics [data-metric] > svg {
   color: var(--metric-accent);
 }

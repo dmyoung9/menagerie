@@ -19,9 +19,10 @@ test('Connections separates direct API access from harness discovery and static 
   await expect(
     page.getByRole('button', { name: 'Copy base URL' }),
   ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Model ID', exact: true }),
-  ).toHaveAttribute('data-value', 'ready');
+  await expect(page.getByLabel('Model ID', { exact: true })).toHaveAttribute(
+    'data-value',
+    'ready',
+  );
   await page.getByText('Set up discovery', { exact: true }).click();
   await expect(
     page.getByText(/menagerie plugin install --gateway-port/),
@@ -34,9 +35,10 @@ test('Connections separates direct API access from harness discovery and static 
     .click();
   await page.getByRole('button', { name: 'Export configuration' }).click();
   await expect(page.getByText('Saved to /example/opencode.json')).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Model ID', exact: true }),
-  ).toHaveAttribute('data-value', 'ready');
+  await expect(page.getByLabel('Model ID', { exact: true })).toHaveAttribute(
+    'data-value',
+    'ready',
+  );
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -57,7 +59,7 @@ test('an unavailable model shortcut does not silently substitute another model',
   page,
 }) => {
   await page.goto('/#/connections?model=missing-model');
-  const select = page.getByRole('button', { name: 'Model ID', exact: true });
+  const select = page.getByLabel('Model ID', { exact: true });
   await expect(select).toHaveAttribute('data-value', '');
   await expect(
     page.getByText('The requested model ID is no longer available.'),

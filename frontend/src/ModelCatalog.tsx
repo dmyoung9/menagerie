@@ -1,5 +1,7 @@
+import { InfiniteFooter } from '@/components/infinite-footer';
+import { MakeRoom } from './components/make-room';
+import { CatalogSearchFilters } from '@/components/catalog-search-filters';
 import { Input } from '@/components/ui/input';
-import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { ArrowUpRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useEffect, useEffectEvent, useState } from 'react';
@@ -9,9 +11,7 @@ import { DiscoverGuide, type StarterChoice } from './DiscoverGuide';
 import './catalog.css';
 
 import type {
-  CatalogFormat,
   CatalogSelection,
-  CatalogSort,
   useCatalogSearch,
 } from './hooks/use-catalog-search';
 import type { api as request } from './ui';
@@ -64,6 +64,7 @@ export function ModelCatalog({
     setPending,
     request,
   } = catalog;
+  const [moreError, setMoreError] = useState('');
   const [model, setModel] = useState<string | null>(null);
   const [starter, setStarter] = useState<StarterChoice>();
   const [pinnedRevision, setPinnedRevision] = useState<string>();
@@ -73,23 +74,14 @@ export function ModelCatalog({
     setModel(repo);
   }
   const rows = results?.rows ?? [];
-  const sortLink = {
-    trending_score: 'trending',
-    downloads: 'downloads',
-    last_modified: 'modified',
-  };
-  let hf = new URL('https://huggingface.co/models');
-  const resultQuery = results?.query ?? query.trim();
-  const repoLink = exactModelRepo(resultQuery);
+  const repoLink = exactModelRepo(results?.query ?? query.trim());
+  const count =
+    results?.total === undefined
+      ? `${rows.length}`
+      : `${rows.length} out of ${results.total}`;
+  const modelNoun = (results?.total ?? rows.length) === 1 ? 'model' : 'models';
   const pinnedLink = results?.query.match(HF_PINNED_MODEL_URL);
-  const label = repoLink ?? resultQuery;
-  if (repoLink) hf = new URL(repoLink, 'https://huggingface.co');
-  if (resultQuery && !repoLink) hf.searchParams.set('search', resultQuery);
-  if (results?.format && !repoLink)
-    hf.searchParams.set('library', results.format);
-  if (results && !repoLink) hf.searchParams.set('sort', sortLink[results.sort]);
-
-  const controlsBusy = pending === 'search' || pending === 'more';
+  const controlsBusy = pending === 'search';
   async function search(
     selection: CatalogSelection,
     offset = 0,
@@ -99,6 +91,7 @@ export function ModelCatalog({
     const controller = new AbortController();
     request.current = controller;
     setError('');
+    setMoreError('');
     setPending(initial ? 'browse' : offset ? 'more' : 'search');
     const params = new URLSearchParams({
       q: selection.query,
@@ -125,11 +118,19 @@ export function ModelCatalog({
         for (const row of visible) {
           if (!values.has(row.id)) values.set(row.id, row);
         }
-        return { ...selection, rows: [...values.values()], nextOffset };
+        return {
+          ...selection,
+          rows: [...values.values()],
+          nextOffset,
+          // An extra result at the offset ceiling doesn't tell us the total.
+          total: page.length <= PAGE_SIZE ? values.size : undefined,
+        };
       });
     } catch (e) {
-      if (request.current === controller)
-        setError((e as Error).message || String(e));
+      if (request.current === controller) {
+        if (offset) setMoreError('More models could not load.');
+        else setError((e as Error).message || String(e));
+      }
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -145,7 +146,6 @@ export function ModelCatalog({
   useEffect(() => {
     loadTrending();
   }, []);
-  const isTrending = results?.query === '' && results.sort === 'trending_score';
   return (
     <section
       role="region"
@@ -175,57 +175,33 @@ export function ModelCatalog({
             placeholder="Search models or paste a Hugging Face link"
           />
           <Button variant="default" disabled={controlsBusy} type="submit">
-            <Search />
-            {pending === 'search' ? 'Searching…' : 'Search catalog'}
+            <Search aria-hidden="true" />
+            Search
           </Button>
         </div>
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm">
-            Format
-            <ChoicePicker
-              label="Format"
-              disabled={controlsBusy}
-              value={format}
-              onValueChange={(pickedValue) => {
-                const value = pickedValue as CatalogFormat;
-                setFormat(value);
-                void search({ query: query.trim(), sort, format: value });
-              }}
-            >
-              <PickerOption value="">All formats</PickerOption>
-              <PickerOption value="gguf">GGUF</PickerOption>
-              <PickerOption value="safetensors">Safetensors</PickerOption>
-            </ChoicePicker>
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            Sort by
-            <ChoicePicker
-              label="Sort by"
-              disabled={controlsBusy}
-              value={sort}
-              onValueChange={(pickedValue) => {
-                const value = pickedValue as CatalogSort;
-                setSort(value);
-                void search({ query: query.trim(), sort: value, format });
-              }}
-            >
-              <PickerOption value="trending_score">Trending</PickerOption>
-              <PickerOption value="downloads">Most downloaded</PickerOption>
-              <PickerOption value="last_modified">
-                Recently updated
-              </PickerOption>
-            </ChoicePicker>
-          </label>
+        <CatalogSearchFilters
+          format={format}
+          sort={sort}
+          disabled={controlsBusy}
+          onFormatChange={(value) => {
+            setFormat(value);
+            void search({ query: query.trim(), sort, format: value });
+          }}
+          onSortChange={(value) => {
+            setSort(value);
+            void search({ query: query.trim(), sort: value, format });
+          }}
+        />
+        {repoLink && (
           <a
-            className="ml-auto inline-flex items-center gap-1 text-sm underline"
-            href={hf.href}
+            className="w-fit inline-flex items-center gap-1 text-sm underline"
+            href={new URL(repoLink, 'https://huggingface.co').href}
             target="_blank"
             rel="noreferrer"
           >
-            {repoLink ? 'Open on Hugging Face' : 'Search on Hugging Face'}{' '}
-            <ArrowUpRight size={14} aria-hidden="true" />
+            Open on Hugging Face <ArrowUpRight size={14} aria-hidden="true" />
           </a>
-        </div>
+        )}
       </form>
       {error && (
         <p role="alert" className="error-text">
@@ -242,14 +218,16 @@ export function ModelCatalog({
           : pending === 'search'
             ? 'Searching Hugging Face…'
             : results
-              ? rows.length
-                ? `${isTrending ? 'Trending on Hugging Face · ' : ''}Showing ${rows.length} ${rows.length === 1 ? 'result' : 'results'}${resultQuery ? ` for “${label}”` : ''}${results.format && !repoLink ? ` · ${results.format === 'gguf' ? 'GGUF' : 'Safetensors'}` : ''}`
-                : `No matching models${resultQuery ? ` for “${label}”` : ''}. ${repoLink ? 'Check the link and whether you can access the repository.' : 'Try another name or choose All formats.'}`
+              ? `Showing ${count} ${modelNoun}`
               : error
                 ? 'Search again to retry.'
                 : 'Loading trending models…'}
       </p>
-      <div className="catalog-grid">
+      <MakeRoom
+        className="catalog-grid"
+        surface="grid"
+        order={rows.map(({ id }) => id)}
+      >
         {rows.map((row) => (
           <DiscoverResult
             key={row.id}
@@ -261,17 +239,18 @@ export function ModelCatalog({
             }
           />
         ))}
-      </div>
-      {results?.nextOffset != null && (
-        <Button
-          className="mt-4"
-          variant="outline"
-          disabled={!!pending}
-          onClick={() => void search(results, results.nextOffset ?? 0)}
-        >
-          {pending === 'more' ? 'Loading more…' : 'Load more models'}
-        </Button>
-      )}
+      </MakeRoom>
+      <InfiniteFooter
+        more={results?.nextOffset != null && !error}
+        busy={pending !== null && results?.nextOffset != null}
+        error={moreError}
+        load={() => {
+          if (!request.current && results?.nextOffset != null)
+            void search(results, results.nextOffset);
+        }}
+        progress={results?.nextOffset ?? 0}
+        label="more models"
+      />
       {model && (
         <VariantDialog
           key={model}

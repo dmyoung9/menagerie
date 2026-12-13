@@ -1,4 +1,3 @@
-import { pickOption } from './pick-option';
 import { expect, test } from './fixtures';
 
 for (const width of [1440, 360]) {
@@ -7,7 +6,7 @@ for (const width of [1440, 360]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     const now = Date.now() / 1000;
-    await page.route('**/api/history/requests', (route) =>
+    await page.route('**/api/history/requests?*', (route) =>
       route.fulfill({
         json: [
           {
@@ -89,10 +88,16 @@ for (const width of [1440, 360]) {
     await expect(focused).toBeInViewport();
     await expect(focused).toBeFocused();
 
-    await pickOption(
-      timeline.getByRole('button', { name: 'Outcome' }),
-      'cancelled',
-    );
+    const outcome = timeline.getByRole('group', {
+      name: 'Outcome',
+      exact: true,
+    });
+    const cancelled = outcome.getByRole('button', {
+      name: 'Cancelled',
+      exact: true,
+    });
+    const failed = outcome.getByRole('button', { name: 'Failed or warning' });
+    await cancelled.click();
     await expect(
       timeline.getByRole('heading', { name: 'Request · fixture/main' }),
     ).toHaveCount(0);
@@ -106,6 +111,21 @@ for (const width of [1440, 360]) {
       /type=request&outcome=cancelled&request=r-cancelled$/,
     );
     await expect(focused.getByText('Cancelled', { exact: true })).toBeVisible();
+    await failed.click();
+    await expect(page).toHaveURL(/outcome=failed%2Ccancelled$/);
+    await expect(failed).toHaveAttribute('aria-pressed', 'true');
+    await expect(cancelled).toHaveAttribute('aria-pressed', 'true');
+    await expect(timeline.getByText('Engine stopped')).toBeVisible();
+    await page.reload();
+    await expect(failed).toHaveAttribute('aria-pressed', 'true');
+    await expect(cancelled).toHaveAttribute('aria-pressed', 'true');
+    await filters.getByRole('button', { name: 'All', exact: true }).click();
+    await expect(page).toHaveURL(/#\/events$/);
+    await expect(failed).toHaveAttribute('aria-pressed', 'false');
+    await expect(cancelled).toHaveAttribute('aria-pressed', 'false');
+    await expect(
+      filters.getByRole('button', { name: 'Requests', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'false');
 
     await page.goto('/#/activity/requests?request=r-old');
     await expect(focused.getByText('Engine stopped')).toBeVisible();
@@ -117,9 +137,8 @@ for (const width of [1440, 360]) {
     await expect(
       filters.getByRole('button', { name: 'Requests', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
-    await expect(
-      timeline.getByRole('button', { name: 'Outcome' }),
-    ).toHaveAttribute('data-value', 'failed');
+    await expect(failed).toHaveAttribute('aria-pressed', 'true');
+    await expect(cancelled).toHaveAttribute('aria-pressed', 'false');
     await expect(
       timeline.getByRole('heading', { name: 'Request · fixture/main' }),
     ).toHaveCount(1);
@@ -157,7 +176,7 @@ test('deployment Events includes only the selected deployment’s requests and r
       revision: 1,
     },
   ];
-  await page.route('**/api/history/requests?deployment_id=idle', (route) =>
+  await page.route('**/api/history/requests?deployment_id=idle*', (route) =>
     route.fulfill({
       json: [
         {
@@ -189,7 +208,7 @@ test('deployment Events includes only the selected deployment’s requests and r
   const timeline = page.getByRole('region', { name: 'Deployment events' });
   const filters = timeline.getByRole('group', { name: 'Activity type' });
   await expect(filters.getByRole('button')).toHaveText([
-    'All activity',
+    'All',
     'Requests',
     'Downloads',
     'Deployments',
@@ -236,9 +255,10 @@ test('deployment Events includes only the selected deployment’s requests and r
     timeline.getByText('weights-Q4.gguf', { exact: true }),
   ).toBeVisible();
   await downloads.click();
-  await expect(
-    filters.getByRole('button', { name: 'All activity' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(filters.getByRole('button', { name: 'All' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 });
 
 test('deployment activity shares event cards and distinguishes ready and stopped', async ({
@@ -247,7 +267,7 @@ test('deployment activity shares event cards and distinguishes ready and stopped
 }) => {
   fixture.sets = [];
   const ts = Date.now() / 1000;
-  await page.route('**/api/events/stream', (route) =>
+  await page.route('**/api/events/stream?*', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
       body: [

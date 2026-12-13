@@ -24,6 +24,7 @@ export type Fixture = {
   latestThroughput?: AppStatus['latest_request_throughput'];
   currentThroughput?: AppStatus['current_request_throughput'];
   modelThroughput?: AppStatus['model_request_throughput'];
+  modelQueue?: AppStatus['model_request_queue'];
   writes: { path: string; body: unknown }[];
   sets: DeploymentSet[];
   unexpected: string[];
@@ -309,6 +310,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             latest_request_throughput: fixture.latestThroughput,
             current_request_throughput: fixture.currentThroughput,
             model_request_throughput: fixture.modelThroughput,
+            model_request_queue: fixture.modelQueue,
             settings: {
               gpu_headroom_mib: 2048,
               ram_headroom_mib: 4096,
@@ -340,6 +342,10 @@ export const test = base.extend<{ fixture: Fixture }>({
           return send({ endpoint: 'http://127.0.0.1:8001/v1' });
         if (/^\/api\/deployments\/[^/]+\/live$/.test(path))
           return send({ error: 'Push unavailable in baseline fixture' }, 503);
+        if (path === '/api/events/history')
+          return route.fulfill({
+            json: { events: [], requests: [], next: null },
+          });
         if (path === '/api/events/origins')
           return route.fulfill({ json: { origins: {} } });
         if (path === '/api/events/stream')
@@ -704,6 +710,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             stops: [],
             plan_token: 'review-token',
           });
+        if (path.endsWith('/unload-model')) return send({ state: 'QUEUED' });
         if (path.endsWith('/load-model')) {
           const job = {
             id: `job-${++fixture.jobCounter}`,

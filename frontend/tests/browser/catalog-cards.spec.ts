@@ -136,6 +136,15 @@ for (const width of [1440, 320]) {
     await details.focus();
     await page.keyboard.press('Tab');
     await expect(deploy).toBeFocused();
+    // Audit the resting colors rather than a partially faded entrance frame.
+    await expect
+      .poll(() =>
+        cards.evaluateAll(
+          (elements) =>
+            elements.flatMap((element) => element.getAnimations()).length,
+        ),
+      )
+      .toBe(0);
     const results = await new AxeBuilder({ page })
       .include('[data-model-card]')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])

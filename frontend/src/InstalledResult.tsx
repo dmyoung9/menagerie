@@ -1,6 +1,6 @@
 import { Boxes, Server } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
-import { Badge } from '@/components/ui/badge';
+import { StatusBadge } from '@/components/label-patterns';
 import { Button } from '@/components/ui/button';
 import {
   Drawer,
@@ -25,6 +25,7 @@ import type { Artifact, HostSnapshot } from './types';
 import './catalog.css';
 
 export function InstalledResult({
+  motionKey,
   models,
   deploymentCount,
   host,
@@ -35,6 +36,7 @@ export function InstalledResult({
   models: Artifact[];
   deploymentCount: number;
   host?: HostSnapshot;
+  motionKey?: string;
   fitOptions?: RepositoryWeightFitOptions;
   openDetails: (id: string) => void;
   deploy: (id: string) => void;
@@ -66,6 +68,7 @@ export function InstalledResult({
       role="group"
       aria-label={modelId}
       data-model-card=""
+      data-make-room-item={motionKey}
     >
       <a
         className="installed-result-link"
@@ -97,9 +100,9 @@ export function InstalledResult({
             </h2>
             {missing > 0 && (
               <div className="model-tile-badge" id={id + '-storage'}>
-                <Badge variant="secondary">
+                <StatusBadge tone="warning">
                   {installed.length ? 'Some files missing' : 'Files missing'}
-                </Badge>
+                </StatusBadge>
               </div>
             )}
           </div>

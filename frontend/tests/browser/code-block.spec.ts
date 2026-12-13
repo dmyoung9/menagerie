@@ -205,10 +205,7 @@ test('pool logs use the same unframed viewer and retain model switching', async 
   await expect(
     content.locator('xpath=ancestor::*[@data-slot="card"]'),
   ).toHaveCount(0);
-  await pickOption(
-    page.getByRole('button', { name: 'Model', exact: true }),
-    'idle',
-  );
+  await pickOption(page.getByLabel('Model', { exact: true }), 'idle');
   await expect(content).toContainText('idle log');
   await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
   await expect(

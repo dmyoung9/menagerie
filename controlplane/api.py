@@ -33,6 +33,7 @@ from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
 from . import (
+    activity_history,
     adapters,
     deployment_sets,
     event_origins,
@@ -368,7 +369,10 @@ def create_app(
                         "historical_requests": totals.get(d["id"], 0),
                         "member_availability": not unit["multi_model"]
                         or bool(unit.get("engine_pool")),
-                        "draining": bool(manager.draining.get(unit["id"])),
+                        "draining": bool(
+                            manager.draining.get(unit["id"])
+                            or d["id"] in manager.member_unloading
+                        ),
                         "lifecycle": lifecycle.describe(d, settings)
                         | {"serving": published},
                     }
@@ -718,7 +722,11 @@ def create_app(
         return {
             "latest_request_throughput": throughput,
             "current_request_throughput": next(iter(live_by_model.values()), None),
-            "model_request_throughput": list(live_by_model.values()),
+            "model_request_throughput": [
+                reading | {"trend": manager.decode_trends.recent(ident)}
+                for ident, reading in live_by_model.items()
+            ],
+            "model_request_queue": dict(manager.waiting_by_model),
             "version": VERSION,
             "app_update": update["status"],
             "app_update_release": (
@@ -2165,6 +2173,29 @@ def create_app(
             deployment_id=ident,
         )
 
+    @app.post("/api/deployments/{ident}/unload-model")
+    async def unload_model(ident: str):
+        member = store.get("deployment", ident)
+        if not manager.unit(ident).get("engine_pool"):
+            raise Conflict(
+                "This engine cannot unload models separately from its runtime"
+            )
+        for existing in reversed(store.list("job")):
+            if (
+                existing.get("deployment_id") == ident
+                and existing.get("operation") == "model-unload"
+                and existing["state"] in {"QUEUED", "RUNNING"}
+            ):
+                return existing
+        return jobs.submit(
+            "Unload model: " + member["name"],
+            lambda job: manager.unload_model(
+                ident, progress=lambda text: jobs.progress(job, text)
+            ),
+            deployment_id=ident,
+            operation="model-unload",
+        )
+
     @app.post("/api/deployments/{ident}/stop")
     async def stop(ident: str, request: Request):
         cancel = (await request.json()).get("cancel_requests", False)
@@ -2559,6 +2590,23 @@ def create_app(
     async def events(after: int = 0):
         return await asyncio.to_thread(store.events, after)
 
+    @app.get("/api/events/history")
+    async def events_history(
+        before: str | None = Query(None, max_length=256),
+        limit: int = Query(60, ge=1, le=100),
+        deployment_id: str | None = Query(None, max_length=128),
+        event: int | None = Query(None, gt=0, le=activity_history.MAX_SEQ),
+        request: str | None = Query(None, max_length=128),
+    ):
+        try:
+            cursor = activity_history.decode_cursor(before)
+        except (ValueError, OverflowError):
+            raise HTTPException(422, "Invalid history cursor") from None
+        ids = manager.unit(deployment_id)["member_ids"] if deployment_id else None
+        return await asyncio.to_thread(
+            activity_history.page, store, cursor, limit, ids, event, request
+        )
+
     @app.get("/api/events/origins")
     async def event_origin_lookup(
         seq: list[int] = Query(default=[], max_length=event_origins.MAX_ORIGIN_LOOKUPS),
@@ -2570,14 +2618,14 @@ def create_app(
         return {"origins": await asyncio.to_thread(event_origins.lookup, store, seq)}
 
     @app.get("/api/events/stream")
-    async def stream_events(request: Request, after: int = 0):
+    async def stream_events(request: Request, after: int = 0, recent: bool = False):
         try:
             after = max(after, int(request.headers.get("last-event-id", "0")))
         except ValueError:
             pass
 
         async def generate():
-            cursor = after
+            cursor = None if recent and after == 0 else after
             while not manager.stopping and not await request.is_disconnected():
                 sample_seconds = manager.sample_interval
                 # Emit telemetry before touching the store so a locked registry
@@ -2585,6 +2633,8 @@ def create_app(
                 # does not kill the stream.
                 yield f"event: telemetry\ndata: {encode(host_view(manager, sample_seconds))}\n\n"
                 try:
+                    if cursor is None:
+                        cursor = await asyncio.to_thread(store.recent_event_cursor)
                     for event in await asyncio.to_thread(store.events, cursor):
                         cursor = event["seq"]
                         yield f"id: {cursor}\nevent: operation\ndata: {encode(event)}\n\n"
@@ -2826,23 +2876,36 @@ def create_app(
 
     @app.get("/api/history/requests")
     async def requests(
-        deployment_id: str | None = None, limit: int = Query(300, ge=1, le=300)
+        deployment_id: str | None = None,
+        limit: int = Query(300, ge=1, le=300),
+        after_ts: float | None = Query(None, ge=0, allow_inf_nan=False),
+        after_id: str = Query("", max_length=128),
     ):
         ids = manager.unit(deployment_id)["member_ids"] if deployment_id else []
-        with store.connect() as c:
-            return [
-                dict(r) | {"data": json.loads(r["data"])}
-                for r in c.execute(
-                    "SELECT * FROM requests "
-                    + (
-                        "WHERE deployment_id IN (" + ",".join("?" for _ in ids) + ") "
-                        if ids
-                        else ""
+        if deployment_id and not ids:
+            return []
+
+        def load():
+            clauses, args = [], []
+            if ids:
+                clauses.append("deployment_id IN (" + ",".join("?" for _ in ids) + ")")
+                args.extend(ids)
+            if after_ts is not None:
+                clauses.append("(ts,id) > (?,?)")
+                args.extend([after_ts, after_id])
+            order = "ts,id" if after_ts is not None else "ts DESC,id DESC"
+            with store.connect() as connection:
+                return [
+                    dict(row) | {"data": json.loads(row["data"])}
+                    for row in connection.execute(
+                        "SELECT * FROM requests "
+                        + ("WHERE " + " AND ".join(clauses) + " " if clauses else "")
+                        + f"ORDER BY {order} LIMIT ?",
+                        [*args, limit],
                     )
-                    + "ORDER BY ts DESC LIMIT ?",
-                    [*ids, limit],
-                )
-            ]
+                ]
+
+        return await asyncio.to_thread(load)
 
     def require_idle_model_storage():
         if any(

@@ -1,3 +1,5 @@
+import { ModelFormatChip } from '@/components/model-format-chip';
+import { InfoChip } from '@/components/label-patterns';
 import { Download, Heart, Layers, Server, Workflow } from 'lucide-react';
 import { carbonTaskPaths } from './discover-task-data';
 import type { modelMetadata, ModelSummary } from './model-summary-data';
@@ -49,22 +51,23 @@ export function ModelMetadata({
 }) {
   const { task, taskLabel, formats, decision } = metadata;
   if (!taskLabel && !formats.length && !decision) return null;
+  const tone =
+    task.includes('vision') || task.includes('image') || task.includes('video')
+      ? 'vision'
+      : task.includes('audio') || task.includes('speech')
+        ? 'audio'
+        : 'text';
   return (
     <div className="discover-result-meta" id={id}>
       {taskLabel && (
-        <span
-          className="discover-task"
-          title={'Hugging Face task: ' + taskLabel}
-        >
+        <InfoChip tone={tone} title={'Hugging Face task: ' + taskLabel}>
           <TaskIcon task={task} /> {taskLabel}
-        </span>
+        </InfoChip>
       )}
       {formats.map((format) => (
-        <span key={format} className="discover-format">
-          {format}
-        </span>
+        <ModelFormatChip key={format} format={format} />
       ))}
-      {decision && <span className="discover-format">Typed decisions</span>}
+      {decision && <InfoChip>Typed decisions</InfoChip>}
     </div>
   );
 }

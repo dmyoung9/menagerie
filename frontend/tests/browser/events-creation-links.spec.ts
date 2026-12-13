@@ -91,7 +91,7 @@ for (const width of [360, 1440]) {
         'normal-id',
       ),
     ];
-    await page.route('**/api/events/stream', (route) =>
+    await page.route('**/api/events/stream?*', (route) =>
       route.fulfill({
         contentType: 'text/event-stream',
         body: events
@@ -107,12 +107,9 @@ for (const width of [360, 1440]) {
     const cards = timeline.locator('[data-event-row]');
     const action = cards.getByRole('link', { name: 'View creation event' });
     await expect(action).toHaveCount(6);
-    await expect(
-      cards.getByRole('heading', {
-        name: 'Import deployment: ' + name,
-        exact: true,
-      }),
-    ).toHaveCount(0);
+    // Scrolling can now preload the next batch. The link must still focus
+    // the exact creation regardless of whether that batch is already present.
+    await expect(timeline.locator('[data-focused-event=true]')).toHaveCount(0);
     const afterRemoval = cards.filter({
       has: page.getByRole('heading', {
         name: /^Removed deployment ·/,
@@ -213,9 +210,10 @@ for (const width of [360, 1440]) {
         name: 'Created runtime pool · Example pool',
       }),
     ).toBeVisible();
-    await expect(
-      timeline.getByRole('button', { name: 'All activity' }),
-    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(timeline.getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await page.goto('/#/events?event=999999');
     await expect(
       page

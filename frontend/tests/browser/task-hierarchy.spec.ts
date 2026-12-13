@@ -17,8 +17,13 @@ test('configured models and setup lead; runtime ownership is advanced', async ({
   await expect(
     page.getByRole('link', { name: 'Example pool', exact: true }),
   ).not.toBeVisible();
+  const card = page.getByRole('article', {
+    name: 'Example ready',
+    exact: true,
+  });
+  await expect(card).toBeVisible();
   await expect(
-    page.getByRole('columnheader', { name: 'Model', exact: true }),
+    card.getByRole('link', { name: 'Open Example pool' }),
   ).toBeVisible();
   await page.getByLabel('Search configured models').fill('no such model');
   await expect(
@@ -179,7 +184,7 @@ test('engine install and selection stay in the model deployment flow', async ({
   await dialog.getByLabel('Deployment name').fill('Separate engine deployment');
   await expect(dialog.getByLabel('Engine', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Install another engine' }).click();
-  await expect(page).toHaveURL(/#\/engines$/);
+  await expect(page).toHaveURL(/#\/engines\/discover$/);
   // Emulate a compatible engine appearing, without installing anything.
   fixture.registry.runtimes.push(alternate);
   await page.getByRole('button', { name: 'Return to deployment' }).click();
@@ -240,7 +245,7 @@ test('model engine-installation detour returns directly to the preserved model d
   await dialog
     .getByRole('button', { name: 'Install engine', exact: true })
     .click();
-  await expect(page).toHaveURL(/#\/engines$/);
+  await expect(page).toHaveURL(/#\/engines\/discover$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   // Simulate completed installation; no installer or external service is used.
   fixture.registry.runtimes = [engine];
@@ -287,9 +292,10 @@ test('new deployment has a direct client handoff with the right model selected',
   await expect(
     page.getByRole('heading', { name: 'Connections' }),
   ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Model ID', exact: true }),
-  ).toHaveAttribute('data-value', row.alias);
+  await expect(page.getByLabel('Model ID', { exact: true })).toHaveAttribute(
+    'data-value',
+    row.alias,
+  );
   expect(
     fixture.writes.some(
       (w) =>
@@ -329,7 +335,8 @@ for (const width of [390, 1440]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 840 });
-    await page.goto('/#/settings/engines');
+    await page.goto('/#/engines/discover');
+    await page.getByText('Advanced install options', { exact: true }).click();
     await page
       .getByRole('button', { name: 'Register existing engine' })
       .click();

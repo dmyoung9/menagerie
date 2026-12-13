@@ -9,6 +9,37 @@ Menagerie uses **Tailwind CSS v4** (`@tailwindcss/vite`) and the **Base UI**
 variant of shadcn/ui. UI changes must preserve routing, polling, streaming,
 launch-review consent, and domain calculations.
 
+## Explore and extend the component catalog
+
+Use a Git checkout with Node.js 22 or later:
+
+```sh
+cd frontend
+npm ci
+npm run storybook:setup
+npm run storybook                   # Storybook only, localhost:6006
+npm run dev:with-storybook          # Vite on 5173, Storybook on 6006
+```
+
+The catalog renders the dashboard’s actual components and CSS. The theme and
+viewport controls show how the same component behaves in light mode, dark mode,
+and narrow layouts. The icon atlas is generated from the dashboard’s Lucide
+imports. The appearance palette comes from the deployment picker’s source.
+
+Before adding new UI, check for a shared component or pattern. Extend it with a
+reusable variant if several screens need the behavior. Keep domain data and
+network actions in the calling screen. Add or update a story alongside a shared
+component change. Show normal, disabled, loading, error, and empty states where
+they apply. Use synthetic data and callbacks; never connect a story to live
+state, models, tokens, or the Menagerie API.
+
+`npm run storybook:check` type-checks the catalog and checks that every shared
+primitive has an example. `npm run storybook:build` builds an optional static
+preview into `frontend/storybook/storybook-static/`. After that build, use
+`npm run storybook:smoke` to check the canvases and interactions in Chromium.
+Storybook has a separate dependency lock and opt-in checks. Neither its source
+nor its output is included in Menagerie’s release artifacts.
+
 ## Reproduce the foundation
 
 The canonical preset is
@@ -78,17 +109,45 @@ group and use DropdownMenuItem, not nested Buttons. Select items belong inside
 SelectGroup. Dialogs always have a title. Portals own positioning, collision
 handling, modal focus, scroll locking, and dismissal.
 
-Local source customizations: NativeSelect wrappers fill their field; Slider
+Local source customizations: Slider
 forwards accessible names/value text to thumbs; Sonner receives its theme from
 the caller without a Next.js theme dependency; CardTitle retains native heading
 semantics; FieldSet allows shrinking below native fieldset min-content width so
 long model names do not force mobile editors wider than their viewport.
 RSC-only `use client` directives
 are removed from owned source in this Vite SPA. Retain these when updating.
-NativeSelect is deliberately used for large model/engine option lists and
-native required-form validation; Base Select is used for the small residency
-policy list. Route selectors use ToggleGroup, not incomplete ARIA tabs without
-panels. They preserve browser Back and existing hash URLs.
+Use the shared inline `ChoicePicker` or `OptionPicker` for a single selection.
+Short lists use the Base UI Select. Lists with more than twelve choices use an
+anchored combobox with search. Keep sheets and panels for forms, detail, and
+review tasks, not for a single choice. Disabled choices retain their reason.
+Route selectors use ToggleGroup, not incomplete ARIA tabs without panels.
+They preserve browser Back and existing hash URLs.
+
+Use `MakeRoom` for keyed card grids and event timelines. Existing items slide
+into their new positions and new items fade in over a 500 ms transition. Card
+grids add a short, capped stagger. Timelines do not stagger. Keep stable keys
+across polling so text changes alone do not move items. Respect reduced motion
+and keep focused items and deep-linked events still.
+
+Use `InfiniteFooter` to fetch the next result batch near the end of scroll.
+Keep successful pages visible on a refresh or failure, and retry only the failed
+page. Use cursor pagination for chronological history. For results already held
+in memory for filters or selection, render a batch at a time with
+`PagedCardGrid` or an equivalent bounded slice. Defer off-screen layout without
+removing focused items or breaking links to a particular event.
+
+Use the shared `StatusBadge` for a read-only operational state and
+`InfoChip` for read-only metadata. Both use a border, tinted fill, and matching
+ink, with the same text size, icon size, and padding. State badges are
+rectangular and use state icons. Metadata chips are pill-shaped and only need
+an icon when it helps identify the capability or category.
+
+Use `SegmentedPill` for short groups of related visible selections. Single
+selection uses native radios; independent filters use toggle buttons.
+Whole groups wrap. A selected segment uses accent ink, tint, and an accent
+stroke around each contiguous selected run. Adjacent selected fills touch with
+no divider. At a selected/unselected boundary, the selected side draws one stroke. Keep action
+buttons separate. Use dropdowns for lists that do not fit a short group.
 
 Use semantic tokens and built-in component variants. There are no legacy global
 button/input/table/dialog skin rules. Plain CSS in `style.css`, `catalog.css`,

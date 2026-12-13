@@ -279,7 +279,8 @@ test('a failed engine install can be retried without abandoning first deployment
   const wizard = page.getByRole('dialog', { name: 'Deploy model' });
   await wizard.getByLabel('Deployment name').fill('My first deployment');
   await wizard.getByRole('button', { name: 'Install engine' }).click();
-  const catalog = page.getByRole('region', { name: 'Install engines' });
+  await page.getByRole('button', { name: 'View builds for llama.cpp' }).click();
+  const catalog = page.getByRole('dialog', { name: 'llama.cpp builds' });
   await catalog.getByRole('button', { name: 'Install', exact: true }).click();
   await expect(
     catalog.getByRole('button', { name: 'Queued — see Events' }),

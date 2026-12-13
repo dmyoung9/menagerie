@@ -43,7 +43,7 @@ test('requests are scoped to deployment; unloaded process usage is not reported'
   fixture,
 }) => {
   fixture.sets = [];
-  await page.route('**/api/history/requests?deployment_id=idle', (route) =>
+  await page.route('**/api/history/requests?deployment_id=idle*', (route) =>
     route.fulfill({
       json: [
         {
@@ -275,7 +275,7 @@ test('events consolidate jobs and show lifecycle steps with resource links', asy
       deployment_id: 'idle',
     },
   ];
-  await page.route('**/api/events/stream', (route) =>
+  await page.route('**/api/events/stream?*', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
       body: [
@@ -368,7 +368,14 @@ test('engine rows expose all source actions in the toolbar and downloads identif
     }),
   );
   await page.goto('/#/engines');
-  await expect(page.locator('.engine-row')).toHaveCount(2);
+  await expect(
+    page.getByRole('article', { name: 'Example engine installed' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await expect(
+    page.getByRole('region', { name: 'Install engines' }).getByRole('article'),
+  ).toHaveCount(1);
+  await page.getByText('Advanced install options', { exact: true }).click();
   await expect(
     page.getByRole('button', { name: 'Register existing engine', exact: true }),
   ).toBeVisible();

@@ -9,12 +9,12 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { Check, Copy, LoaderCircle, MoreHorizontal, X } from 'lucide-react';
+import { Check, Copy, MoreHorizontal, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ChoicePicker } from '@/components/choice-picker';
-import { Badge } from '@/components/ui/badge';
+import { StatusBadge } from '@/components/label-patterns';
 import {
   Dialog as DialogRoot,
   DialogContent,
@@ -61,20 +61,20 @@ import { ConfigurationMatch } from './configuration-search';
 const fieldControls = new Set<unknown>([Input, Textarea, ChoicePicker]);
 
 export function Status({ value }: { value: string }) {
-  const failed = /failed|degraded|error/i.test(value);
-  const ready = /ready|succeeded|complete/i.test(value);
-  const pending = /loading|starting|queued|running|unloading/i.test(value);
-  return (
-    <Badge
-      variant={failed ? 'destructive' : ready ? 'default' : 'secondary'}
-      className="whitespace-nowrap"
-    >
-      {pending && (
-        <LoaderCircle data-icon="inline-start" className="animate-spin" />
-      )}
-      {value}
-    </Badge>
-  );
+  const tone = /failed|degraded|error|needs attention|missing/i.test(value)
+    ? 'failed'
+    : /\b(ready|succeeded|complete|loaded)\b/i.test(value)
+      ? 'success'
+      : /cancelled|canceled/i.test(value)
+        ? 'cancelled'
+        : /loading|starting|queued|running|validating|waiting to unload|generating/i.test(
+              value,
+            )
+          ? 'active'
+          : /stopped|unloaded|inactive|disabled/i.test(value)
+            ? 'stopped'
+            : 'neutral';
+  return <StatusBadge tone={tone}>{value}</StatusBadge>;
 }
 
 export function Empty({

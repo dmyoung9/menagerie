@@ -5,6 +5,7 @@ export default defineConfig({
   // Fixture runs must not load an untracked developer .env file.
   envDir: process.env.MENAGERIE_FIXTURE_ENV_DIR,
   plugins: [tailwindcss()],
+  server: { watch: { ignored: ['**/storybook/**'] } },
   resolve: { alias: { '@': new URL('./src', import.meta.url).pathname } },
   build: {
     rollupOptions: {

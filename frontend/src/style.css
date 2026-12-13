@@ -1235,3 +1235,10 @@ meter::-moz-meter-bar {
 .deployment-create > fieldset {
   gap: 0.75rem;
 }
+
+/* Keep measured space for older results, but skip off-screen layout and paint. */
+[data-deferred-result],
+[data-make-room='grid'] > [data-make-room-item] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 10rem;
+}
