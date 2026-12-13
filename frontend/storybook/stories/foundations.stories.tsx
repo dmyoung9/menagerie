@@ -79,6 +79,11 @@ export const Overview: Story = {
             'Compare rectangular status badges and pill-shaped chips with the current UI.',
           ],
           [
+            'Segmented pill filters',
+            'design-proposals--segmented-filters',
+            'Try a shared, multi-select pill with a different accent for each filter.',
+          ],
+          [
             'Typography',
             'design-system--typography',
             'Outfit headings, Public Sans body, and technical text.',

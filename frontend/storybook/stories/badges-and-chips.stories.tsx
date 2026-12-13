@@ -1,12 +1,17 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import {
+  Activity,
   Ban,
+  Box,
   Check,
   ClockFading,
+  Cpu,
   Download,
   Eye,
+  ListFilter,
   MessageSquare,
   OctagonAlert,
+  Server,
   TriangleAlert,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -78,45 +83,73 @@ const filters = [
   ['download', 'Model downloads', Download],
 ] as const;
 
-function ProposedFilter({
-  entry: [type, label, Icon],
+const completeFilters = [
+  ...filters,
+  ['model', 'Models', Box],
+  ['engine', 'Engines', Cpu],
+  ['deployment', 'Deployments', Server],
+  ['system', 'System', Activity],
+] as const;
+
+function SegmentedRail({
   selected,
   toggle,
+  full = false,
 }: {
-  entry: (typeof filters)[number];
-  selected: boolean;
-  toggle: () => void;
+  selected: readonly string[];
+  toggle: (type: string) => void;
+  full?: boolean;
 }) {
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      aria-pressed={selected}
-      className={`proposal-label proposal-chip proposal-filter ${activityTone[type]}`}
-      onClick={toggle}
-    >
-      <Icon aria-hidden="true" /> {label}
-      <span
-        className="proposal-filter-selection"
-        data-selection-marker
-        aria-hidden="true"
+    <div className="proposal-filter-scroll" data-filter-scroll>
+      <div
+        className="proposal-filter-rail"
+        role="group"
+        aria-label={full ? 'Event filters' : 'Segmented filters'}
+        data-filter-rail
       >
-        <Check />
-      </span>
-    </Button>
+        {full && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-pressed={selected.length === 0}
+            className="proposal-label proposal-segment"
+            onClick={() => toggle('')}
+          >
+            <ListFilter aria-hidden="true" /> All
+          </Button>
+        )}
+        {(full ? completeFilters : filters).map(([type, label, Icon]) => (
+          <Button
+            type="button"
+            key={type}
+            variant="ghost"
+            size="sm"
+            aria-pressed={selected.includes(type)}
+            className={`proposal-label proposal-segment ${activityTone[type]}`}
+            onClick={() => toggle(type)}
+          >
+            <Icon aria-hidden="true" /> {label}
+          </Button>
+        ))}
+      </div>
+    </div>
   );
 }
 
+function toggleFilter(previous: string[], type: string) {
+  if (!type) return [];
+  return previous.includes(type)
+    ? previous.filter((value) => value !== type)
+    : [...previous, type];
+}
+
 function LabelComparison() {
-  const [selected, setSelected] = useState<string[]>(['request']);
+  const [selected, setSelected] = useState<string[]>(['request', 'download']);
   const [action, setAction] = useState('');
   function toggle(type: string) {
-    setSelected((prev) =>
-      prev.includes(type)
-        ? prev.filter((value) => value !== type)
-        : [...prev, type],
-    );
+    setSelected((previous) => toggleFilter(previous, type));
   }
   return (
     <article className="space-y-4">
@@ -126,8 +159,8 @@ function LabelComparison() {
         </p>
         <h1>Badges and chips</h1>
         <p className="text-muted-foreground">
-          A rectangle tells you the state. A pill tells you the category or
-          filter. Both use colored ink, a tinted background, and a quiet border.
+          A rectangle reports state. A standalone pill describes a category. A
+          segmented pill groups filters, and action buttons sit outside it.
           Proposed labels share the same text size, icon size, and padding.
         </p>
       </header>
@@ -145,11 +178,7 @@ function LabelComparison() {
           </div>
           <div className="space-y-1.5">
             <p className="text-xs text-muted-foreground">Filter · on / off</p>
-            <ProposedFilter
-              entry={filters[0]}
-              selected={selected.includes('request')}
-              toggle={() => toggle('request')}
-            />
+            <SegmentedRail selected={selected} toggle={toggle} />
           </div>
           <div className="space-y-1.5">
             <p className="text-xs text-muted-foreground">
@@ -219,7 +248,7 @@ function LabelComparison() {
       />
       <Comparison
         title="Filter chips"
-        rule="Pill-shaped and interactive. The leading timeline icon identifies the category; the trailing check marks selection. Tap either side to compare the same selection."
+        rule="One shared pill. Each filter keeps its icon and lights up in its own color when selected. Tap either side to compare the same selection."
         current={filters.map(([type, label]) => (
           <ActivityTypeButton
             key={type}
@@ -230,17 +259,67 @@ function LabelComparison() {
             {label}
           </ActivityTypeButton>
         ))}
-        proposed={filters.map((entry) => (
-          <ProposedFilter
-            key={entry[0]}
-            entry={entry}
-            selected={selected.includes(entry[0])}
-            toggle={() => toggle(entry[0])}
-          />
-        ))}
+        proposed={<SegmentedRail selected={selected} toggle={toggle} />}
       />
     </article>
   );
 }
 
 export const BadgesAndChips: Story = { render: () => <LabelComparison /> };
+
+function SegmentedFiltersExample() {
+  const [selected, setSelected] = useState<string[]>(['request', 'download']);
+  const [action, setAction] = useState(false);
+  return (
+    <article className="space-y-4">
+      <header className="max-w-2xl space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          Design proposal · Storybook only
+        </p>
+        <h1>Segmented pill filters</h1>
+        <p className="text-muted-foreground">
+          One connected control for event types. Toggle several at once, or pick
+          All to clear the selection. The full bar scrolls on narrow screens.
+        </p>
+      </header>
+      <section
+        className="min-w-0 space-y-4 rounded-lg border bg-card p-3 sm:p-4"
+        aria-label="Example Events controls"
+      >
+        <SegmentedRail
+          full
+          selected={selected}
+          toggle={(type) =>
+            setSelected((previous) => toggleFilter(previous, type))
+          }
+        />
+        <p role="status" className="text-sm text-muted-foreground">
+          {selected.length
+            ? 'Showing: ' +
+              completeFilters
+                .filter(([type]) => selected.includes(type))
+                .map(([, label]) => label)
+                .join(', ')
+            : 'Showing all event types'}
+        </p>
+        <div className="flex flex-wrap items-center gap-3 border-t pt-3">
+          <span className="proposal-label proposal-badge" data-tone="success">
+            <Check aria-hidden="true" /> Ready
+          </span>
+          <Button type="button" size="lg" onClick={() => setAction(true)}>
+            <Download aria-hidden="true" /> Download model
+          </Button>
+          {action && (
+            <p className="text-xs text-muted-foreground">
+              Demo only: no download started.
+            </p>
+          )}
+        </div>
+      </section>
+    </article>
+  );
+}
+
+export const SegmentedFilters: Story = {
+  render: () => <SegmentedFiltersExample />,
+};

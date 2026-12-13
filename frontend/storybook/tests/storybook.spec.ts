@@ -187,7 +187,7 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
       return `${css.width} x ${css.height}`;
     }),
   );
-  expect(icons).toHaveLength(10);
+  expect(icons).toHaveLength(8);
   expect(new Set(icons)).toEqual(new Set(['14px x 14px']));
   await expect(info.getByText('GGUF')).toHaveCSS('border-radius', '999px');
   await expect(info.getByText('GGUF').locator('svg')).toHaveCount(0);
@@ -195,20 +195,20 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
     info.getByText('Image input').locator('.lucide-eye'),
   ).toBeVisible();
   const downloads = next.getByRole('button', { name: 'Model downloads' });
-  await expect(downloads.locator('[data-selection-marker] svg')).toHaveCSS(
-    'opacity',
-    '0',
-  );
+  await expect(
+    next.getByRole('group', { name: 'Segmented filters' }),
+  ).toHaveCSS('border-radius', '999px');
+  await expect(downloads).toHaveAttribute('aria-pressed', 'true');
   await downloads.focus();
   await page.keyboard.press('Space');
-  await expect(downloads).toHaveAttribute('aria-pressed', 'true');
-  await expect(downloads.locator('[data-selection-marker] svg')).toHaveCSS(
-    'opacity',
-    '1',
+  await expect(downloads).toHaveAttribute('aria-pressed', 'false');
+  await expect(next.getByRole('button', { name: 'Requests' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
   );
   await expect(
     current.getByRole('button', { name: 'Model downloads' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  ).toHaveAttribute('aria-pressed', 'false');
   await expect(downloads.locator('.lucide-download')).toBeVisible();
   const together = page.getByRole('region', {
     name: 'Proposed components together',
@@ -224,6 +224,43 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
   await expect(together.getByRole('status')).toHaveText(
     'Demo only: no download started.',
   );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  expect(errors).toEqual([]);
+});
+
+test('the full segmented rail scrolls on phone and independently tints selections', async ({
+  page,
+}) => {
+  const errors = await ensureIsolated(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    '/iframe.html?id=foundations-design-proposals--segmented-filters&viewMode=story',
+  );
+  const rail = page.getByRole('group', { name: 'Event filters' });
+  const scroll = page.locator('[data-filter-scroll]');
+  await expect(rail).toBeVisible();
+  expect(await scroll.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+    true,
+  );
+  const request = rail.getByRole('button', { name: 'Requests', exact: true });
+  const download = rail.getByRole('button', {
+    name: 'Model downloads',
+    exact: true,
+  });
+  await expect(request).toHaveAttribute('aria-pressed', 'true');
+  await expect(download).toHaveAttribute('aria-pressed', 'true');
+  const ink = (el: HTMLElement) => getComputedStyle(el).color;
+  expect(await request.evaluate(ink)).not.toBe(await download.evaluate(ink));
+  await rail.getByRole('button', { name: 'System', exact: true }).focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('status')).toContainText('System');
+  await expect(request).toHaveAttribute('aria-pressed', 'true');
+  await rail.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(request).toHaveAttribute('aria-pressed', 'false');
+  await expect(download).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('status')).toHaveText('Showing all event types');
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
