@@ -287,9 +287,10 @@ test('new deployment has a direct client handoff with the right model selected',
   await expect(
     page.getByRole('heading', { name: 'Connections' }),
   ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Model ID', exact: true }),
-  ).toHaveAttribute('data-value', row.alias);
+  await expect(page.getByLabel('Model ID', { exact: true })).toHaveAttribute(
+    'data-value',
+    row.alias,
+  );
   expect(
     fixture.writes.some(
       (w) =>

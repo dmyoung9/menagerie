@@ -42,7 +42,7 @@ test('overview shows one resident model, holds manual choice and never invents m
   };
   await page.goto('/#/overview');
   const box = page.getByRole('region', { name: 'Model placement' });
-  const select = box.getByRole('button', { name: 'Loaded model placement' });
+  const select = box.getByLabel('Loaded model placement', { exact: true });
   await expect(box).toContainText('2 loaded');
   const choices = await openPicker(select);
   await expect(choices.filter({ hasText: 'Auto · Beta' })).toHaveCount(1);

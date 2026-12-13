@@ -90,7 +90,7 @@ for (const width of [1440, 360]) {
     await expect(focused).toBeFocused();
 
     await pickOption(
-      timeline.getByRole('button', { name: 'Outcome' }),
+      timeline.getByLabel('Outcome', { exact: true }),
       'cancelled',
     );
     await expect(
@@ -118,7 +118,7 @@ for (const width of [1440, 360]) {
       filters.getByRole('button', { name: 'Requests', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(
-      timeline.getByRole('button', { name: 'Outcome' }),
+      timeline.getByLabel('Outcome', { exact: true }),
     ).toHaveAttribute('data-value', 'failed');
     await expect(
       timeline.getByRole('heading', { name: 'Request · fixture/main' }),

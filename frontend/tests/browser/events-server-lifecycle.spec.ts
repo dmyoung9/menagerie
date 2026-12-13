@@ -94,10 +94,7 @@ for (const width of [360, 1440]) {
       timeline.getByRole('heading', { name: 'Menagerie started', exact: true }),
     ).toHaveCount(1);
     await expect(timeline.getByText('Stopped unexpectedly')).toHaveCount(1);
-    await pickOption(
-      timeline.getByRole('button', { name: 'Outcome' }),
-      'failed',
-    );
+    await pickOption(timeline.getByLabel('Outcome', { exact: true }), 'failed');
     await expect(restarts).toHaveCount(1);
     await expect(timeline.getByText('Stopped unexpectedly')).toBeVisible();
     expect(

@@ -24,10 +24,7 @@ for (const width of [1440, 576, 320]) {
       },
     });
     await page.goto('/#/deployments/idle/configuration');
-    const attention = page.getByRole('button', {
-      name: 'Flash attention',
-      exact: true,
-    });
+    const attention = page.getByLabel('Flash attention', { exact: true });
     await expect(attention).toBeHidden();
     await openCard(page, 'memory');
     await expect(attention).toHaveAttribute('data-value', '');
@@ -139,7 +136,7 @@ test('quantized V cache and attention Off stay mutually exclusive; loaded contro
   const attention = page.getByLabel('Flash attention', { exact: true });
   await expect(
     (await openPicker(attention)).and(
-      page.getByRole('button', { name: 'off', exact: true }),
+      page.getByRole('option', { name: 'off', exact: true }),
     ),
   ).toBeDisabled();
   await page.keyboard.press('Escape');
@@ -147,7 +144,7 @@ test('quantized V cache and attention Off stay mutually exclusive; loaded contro
   await pickOption(attention, 'off');
   await expect(
     (await openPicker(page.getByLabel('V cache', { exact: true }))).and(
-      page.getByRole('button', { name: 'q8_0', exact: true }),
+      page.getByRole('option', { name: 'q8_0', exact: true }),
     ),
   ).toBeDisabled();
   await page.keyboard.press('Escape');

@@ -95,11 +95,11 @@ test('no update tile before a check, preferences persist, and manual checks do n
   await expect(automaticChecks).toBeVisible();
   await expect(automaticChecks).not.toBeChecked();
   await pickOption(
-    page.getByRole('button', { name: 'Release channel', exact: true }),
+    page.getByLabel('Release channel', { exact: true }),
     'preview',
   );
   await expect(
-    page.getByRole('button', { name: 'Release channel', exact: true }),
+    page.getByLabel('Release channel', { exact: true }),
   ).toHaveAttribute('data-value', 'preview');
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(page.getByText('Checking for updates…')).toBeVisible();

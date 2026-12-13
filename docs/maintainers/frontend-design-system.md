@@ -78,17 +78,19 @@ group and use DropdownMenuItem, not nested Buttons. Select items belong inside
 SelectGroup. Dialogs always have a title. Portals own positioning, collision
 handling, modal focus, scroll locking, and dismissal.
 
-Local source customizations: NativeSelect wrappers fill their field; Slider
+Local source customizations: Slider
 forwards accessible names/value text to thumbs; Sonner receives its theme from
 the caller without a Next.js theme dependency; CardTitle retains native heading
 semantics; FieldSet allows shrinking below native fieldset min-content width so
 long model names do not force mobile editors wider than their viewport.
 RSC-only `use client` directives
 are removed from owned source in this Vite SPA. Retain these when updating.
-NativeSelect is deliberately used for large model/engine option lists and
-native required-form validation; Base Select is used for the small residency
-policy list. Route selectors use ToggleGroup, not incomplete ARIA tabs without
-panels. They preserve browser Back and existing hash URLs.
+Use the shared inline `ChoicePicker` or `OptionPicker` for a single selection.
+Short lists use the Base UI Select. Lists with more than twelve choices use an
+anchored combobox with search. Keep sheets and panels for forms, detail, and
+review tasks, not for a single choice. Disabled choices retain their reason.
+Route selectors use ToggleGroup, not incomplete ARIA tabs without panels.
+They preserve browser Back and existing hash URLs.
 
 Use semantic tokens and built-in component variants. There are no legacy global
 button/input/table/dialog skin rules. Plain CSS in `style.css`, `catalog.css`,

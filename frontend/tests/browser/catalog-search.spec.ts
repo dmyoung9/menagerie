@@ -44,18 +44,12 @@ test('searches by Hub trending, applies a server-side format filter, and extends
   await expect(page.getByText(/Showing 26 results/)).toBeVisible();
   expect(requests[1].get('offset')).toBe('24');
   await expect(page.getByLabel('Open fixture/model-25')).toBeVisible();
-  await pickOption(
-    page.getByRole('button', { name: 'Format', exact: true }),
-    'gguf',
-  );
+  await pickOption(page.getByLabel('Format', { exact: true }), 'gguf');
   await expect(page.getByLabel('Open fixture/model-gguf')).toBeVisible();
   await expect(page.getByLabel('Open fixture/model-25')).toHaveCount(0);
   expect(requests[2].get('format')).toBe('gguf');
   expect(requests[2].get('offset')).toBe('0');
-  await pickOption(
-    page.getByRole('button', { name: 'Sort by', exact: true }),
-    'downloads',
-  );
+  await pickOption(page.getByLabel('Sort by', { exact: true }), 'downloads');
   await expect.poll(() => requests[3]?.get('sort')).toBe('downloads');
   expect(
     await page
@@ -168,7 +162,7 @@ test('a pasted repository URL bypasses a leftover browse format filter', async (
     await route.fulfill({ json: [{ id: 'fixture/browse-result' }] });
   });
   await page.goto('/#/models/discover');
-  const format = page.getByRole('button', { name: 'Format', exact: true });
+  const format = page.getByLabel('Format', { exact: true });
   await pickOption(format, 'safetensors');
   await expect.poll(() => calls.at(-1)?.get('format')).toBe('safetensors');
   const search = page.getByRole('textbox', { name: 'Catalog search' });
@@ -246,10 +240,7 @@ test('an exact Hub repository ID is not screened out by the browse format', asyn
     });
   });
   await page.goto('/#/models/discover');
-  await pickOption(
-    page.getByRole('button', { name: 'Format', exact: true }),
-    'safetensors',
-  );
+  await pickOption(page.getByLabel('Format', { exact: true }), 'safetensors');
   const input = page.getByRole('textbox', { name: 'Catalog search' });
   await input.fill(repo);
   await input.press('Enter');
@@ -259,25 +250,23 @@ test('an exact Hub repository ID is not screened out by the browse format', asyn
   ).toHaveAttribute('href', 'https://huggingface.co/' + repo);
 });
 
-for (const [width, direction] of [
-  [390, 'down'],
-  [1280, 'right'],
-] as const) {
-  test(`Discover uses a ${direction} picker and preserves the filter when dismissed`, async ({
+for (const width of [390, 1280]) {
+  test(`Discover opens an inline dropdown and preserves the filter on Escape at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/#/models/discover');
-    const trigger = page.getByRole('button', { name: 'Format', exact: true });
+    const trigger = page.getByRole('combobox', { name: 'Format', exact: true });
     await trigger.focus();
     await page.keyboard.press('Enter');
-    const picker = page.getByRole('dialog', { name: 'Format' });
-    await expect(picker).toHaveAttribute('data-swipe-direction', direction);
+    const picker = page.getByRole('listbox');
+    await expect(picker).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(
-      picker.getByRole('button', { name: 'All formats' }),
-    ).toBeFocused();
+      picker.getByRole('option', { name: 'All formats' }),
+    ).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('ArrowDown');
-    await expect(picker.getByRole('button', { name: 'GGUF' })).toBeFocused();
+    await expect(picker.getByRole('option', { name: 'GGUF' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(picker).not.toBeVisible();
     await expect(trigger).toBeFocused();

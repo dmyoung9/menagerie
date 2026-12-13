@@ -97,3 +97,57 @@ test('empty library detour retains deployment intent', async ({
     }),
   ).toBeVisible();
 });
+
+for (const width of [390, 1280]) {
+  test(`a long engine list searches in place without replacing its form at ${width}px`, async ({
+    page,
+    fixture,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const [engine] = fixture.registry.runtimes;
+    fixture.registry.runtimes.push(
+      ...Array.from({ length: 15 }, (_, index) => ({
+        ...engine,
+        id: `engine-${index}`,
+        name: `Alternate build ${index}`,
+      })),
+    );
+    await page.goto('/#/deployments');
+    await pageHead(page)
+      .getByRole('button', { name: 'Deploy model', exact: true })
+      .click();
+    const form = dialogOf(page);
+    const draft = form.getByLabel('Deployment name', { exact: true });
+    await draft.fill('My unsaved deployment');
+    const picker = form.getByLabel('Engine', { exact: true });
+    await picker.click();
+    const popup = page.locator('[data-slot="option-picker-list"]');
+    const search = popup.getByRole('combobox', {
+      name: 'Search engine choices',
+    });
+    await expect(search).toBeFocused();
+    await search.fill('no such engine');
+    await expect(popup.getByText('No matching choices.')).toBeVisible();
+    await search.fill('Alternate build 14');
+    await expect(popup.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(popup).toBeHidden();
+    await expect(picker).toHaveAttribute('data-value', 'engine-14');
+    await expect(draft).toHaveValue('My unsaved deployment');
+    await picker.click();
+    await expect(search).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(popup).toBeHidden();
+    await expect(form).toBeVisible();
+    await expect(picker).toBeFocused();
+    expect(
+      fixture.writes.filter(
+        ({ path }) =>
+          !['/api/capabilities/preview', '/api/resources/preview'].includes(
+            path,
+          ),
+      ),
+    ).toEqual([]);
+  });
+}

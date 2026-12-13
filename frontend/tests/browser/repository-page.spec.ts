@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 
@@ -105,11 +106,8 @@ function nameCell(page: Page, index: number) {
 
 /** Assert the table shows exactly these group names, in this order. */
 async function pickFileOption(page: Page, label: string, choice: string) {
-  const trigger = page.getByRole('button', { name: label, exact: true });
-  await trigger.click();
-  const picker = page.getByRole('dialog', { name: label, exact: true });
-  await picker.getByRole('button', { name: choice, exact: true }).click();
-  await expect(picker).toBeHidden();
+  const trigger = page.getByLabel(label, { exact: true });
+  await pickOption(trigger, { label: choice });
   await expect(trigger).toContainText(choice);
 }
 
@@ -381,17 +379,17 @@ test('sorts and filters the files table', async ({ page }) => {
     'model-7B-Q4_K_M',
   ]);
 
-  const status = page.getByRole('button', {
+  const status = page.getByRole('combobox', {
     name: 'Local status',
     exact: true,
   });
   await status.focus();
   await status.press('Enter');
-  const picker = page.getByRole('dialog', { name: 'Local status' });
-  await expect(picker).toHaveAttribute('data-swipe-direction', 'right');
+  const picker = page.getByRole('listbox');
+  await expect(picker).toBeVisible();
   await expect(
-    picker.getByRole('button', { name: 'All', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
+    picker.getByRole('option', { name: 'All', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Escape');
   await expect(picker).toBeHidden();
   await expect(status).toBeFocused();
@@ -465,19 +463,17 @@ test('long repository quant picker supports search without changing the filter o
   );
   await page.goto(`/#/models/repo/${REPO}?revision=main`);
   await expect(rows(page)).toHaveCount(15);
-  const trigger = page.getByRole('button', {
-    name: 'Quantization',
-    exact: true,
-  });
+  const trigger = page.getByLabel('Quantization', { exact: true });
   await trigger.click();
-  const picker = page.getByRole('dialog', { name: 'Quantization' });
-  await expect(picker).toHaveAttribute('data-swipe-direction', 'down');
-  const search = picker.getByRole('searchbox', {
+  const picker = page.locator('[data-slot="option-picker-list"]');
+  await expect(picker).toBeVisible();
+  await expect(page.locator('[data-slot="drawer-popup"]')).toHaveCount(0);
+  const search = picker.getByRole('combobox', {
     name: 'Search quantization choices',
   });
   await search.fill('no result');
-  await expect(picker.getByRole('status')).toHaveText('No matching choices.');
-  await picker.getByRole('button', { name: 'Cancel' }).click();
+  await expect(picker.getByText('No matching choices.')).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(picker).toBeHidden();
   await expect(trigger).toBeFocused();
   await expect(trigger).toContainText('All quants');
@@ -486,7 +482,7 @@ test('long repository quant picker supports search without changing the filter o
   await trigger.click();
   await expect(search).toHaveValue('');
   await search.fill('Q15');
-  await picker.getByRole('button', { name: 'Q15', exact: true }).click();
+  await picker.getByRole('option', { name: 'Q15', exact: true }).click();
   await expect(picker).toBeHidden();
   await expect(rows(page)).toHaveCount(1);
   await expectRowNames(page, ['Fixture-Q15.gguf']);

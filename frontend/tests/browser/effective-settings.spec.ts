@@ -97,8 +97,8 @@ test('uses presets with exact context input, a temperature slider and a flag dro
     .getByRole('button', { name: 'Add Hardware and context override' })
     .click();
   await dialog.getByRole('button', { name: /Flash attention/ }).click();
-  await expect(dialog.getByRole('button', { name: 'Value' })).toBeVisible();
-  await pickOption(dialog.getByRole('button', { name: 'Value' }), {
+  await expect(dialog.getByLabel('Value', { exact: true })).toBeVisible();
+  await pickOption(dialog.getByLabel('Value', { exact: true }), {
     label: 'on',
   });
   await dialog.getByRole('button', { name: 'Set override' }).click();
@@ -169,7 +169,7 @@ for (const width of [1440, 390]) {
     await drawer
       .getByRole('button', { name: 'Choose Device split mode' })
       .click();
-    await pickOption(drawer.getByRole('button', { name: 'Value' }), {
+    await pickOption(drawer.getByLabel('Value', { exact: true }), {
       label: 'layer',
     });
     await drawer.getByRole('button', { name: 'Set override' }).click();
