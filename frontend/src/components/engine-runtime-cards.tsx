@@ -1,7 +1,7 @@
 import {
   Box,
-  Cpu,
   MessageSquare,
+  Network,
   Server,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -34,7 +34,7 @@ function parallelism(unit: ServingDeployment) {
 
 const metricIcons = {
   deployments: Server,
-  runtimes: Cpu,
+  runtimes: Network,
   'loaded-models': Box,
   'parallel-requests': MessageSquare,
 } as const;

@@ -136,7 +136,7 @@ for (const width of [320, 1440]) {
       installed.locator('[data-metric="deployments"] .lucide-server'),
     ).toBeVisible();
     await expect(
-      installed.locator('[data-metric="runtimes"] .lucide-cpu'),
+      installed.locator('[data-metric="runtimes"] .lucide-network'),
     ).toBeVisible();
     const deploymentColor = await installed
       .locator('[data-metric="deployments"] svg')
