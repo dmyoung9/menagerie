@@ -1,3 +1,5 @@
+import { ModelFormatChip } from '@/components/model-format-chip';
+import { modelFormatIcon } from '@/model-format-icons';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import {
   Activity,
@@ -69,11 +71,11 @@ function LabelsExample() {
       >
         <h2>Information chips</h2>
         <p className="text-sm text-muted-foreground">
-          Pill-shaped and read-only. A capability can use a glyph; a format such
-          as GGUF doesn’t need one.
+          Pill-shaped and read-only. Format glyphs match the filter controls.
         </p>
         <div className="flex flex-wrap gap-2">
-          <InfoChip tone="neutral">GGUF</InfoChip>
+          <ModelFormatChip format="GGUF" />
+          <ModelFormatChip format="Safetensors" />
           <InfoChip tone="vision">
             <Eye aria-hidden="true" /> Image input
           </InfoChip>
@@ -86,7 +88,7 @@ function LabelsExample() {
         <h2>See them together</h2>
         <div className="flex flex-wrap items-center gap-3">
           <StatusBadge tone="success" />
-          <InfoChip tone="neutral">GGUF</InfoChip>
+          <ModelFormatChip format="GGUF" />
           <SegmentedPill
             label="Event filters"
             options={eventSegments.slice(0, 2)}
@@ -111,8 +113,18 @@ function LabelsExample() {
 export const BadgesAndChips: Story = { render: () => <LabelsExample /> };
 
 const formatOptions = [
-  { id: 'gguf', label: 'GGUF', tone: activityTone.model },
-  { id: 'safetensors', label: 'Safetensors', tone: activityTone.model },
+  {
+    id: 'gguf',
+    label: 'GGUF',
+    Icon: modelFormatIcon('gguf'),
+    tone: activityTone.model,
+  },
+  {
+    id: 'safetensors',
+    label: 'Safetensors',
+    Icon: modelFormatIcon('safetensors'),
+    tone: activityTone.model,
+  },
 ];
 const availabilityOptions = [
   { id: 'any', label: 'Any', tone: activityTone.download },

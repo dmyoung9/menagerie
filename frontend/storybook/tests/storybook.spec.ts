@@ -164,7 +164,7 @@ test('approved badges and chips have consistent sizing and are distinct from act
       ].join(' ');
     }),
   );
-  expect(dimensions).toHaveLength(11);
+  expect(dimensions).toHaveLength(12);
   expect(new Set(dimensions)).toEqual(new Set(['12px 4px 8px 4px 8px 26px']));
   const icons = await labels.locator('svg').evaluateAll((nodes) =>
     nodes.map((node) => {
@@ -178,8 +178,11 @@ test('approved badges and chips have consistent sizing and are distinct from act
     '999px',
   );
   await expect(
-    info.getByText('GGUF', { exact: true }).locator('svg'),
-  ).toHaveCount(0);
+    info.getByText('GGUF', { exact: true }).locator('.lucide-box'),
+  ).toBeVisible();
+  await expect(
+    info.getByText('Safetensors', { exact: true }).locator('.lucide-boxes'),
+  ).toBeVisible();
   await expect(
     info.getByText('Image input').locator('.lucide-eye'),
   ).toBeVisible();
