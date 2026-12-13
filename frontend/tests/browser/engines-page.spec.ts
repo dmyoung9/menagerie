@@ -131,6 +131,16 @@ for (const width of [320, 1440]) {
       .getByRole('link', { name: 'Details for Example engine' })
       .click();
     await expect(page).toHaveURL(/#\/engines\/details\?build=engine$/);
+    const header = page.locator('header[aria-labelledby="engine-build-name"]');
+    await expect(
+      header.getByRole('heading', { name: engine.name }),
+    ).toBeVisible();
+    const bounds = await header.boundingBox();
+    expect(bounds?.height).toBeLessThan(200);
+    await expect(
+      page.getByRole('heading', { name: 'Runtimes' }),
+    ).toBeInViewport();
+
     const card = page.getByRole('article', {
       name: 'Example pool runtime',
       exact: true,

@@ -15,6 +15,7 @@ import { go } from './navigation';
 import { api, Empty, Menu, message, Tabs, type Registry } from './ui';
 import type { AppStatus, DeploymentActions, Job, Runtime } from './types';
 import './catalog.css';
+import './repository-header.css';
 
 const unitsForEngine = (status: AppStatus | null, id: string) =>
   (status?.serving_deployments ?? []).filter((unit) => unit.runtime_id === id);
@@ -159,20 +160,25 @@ export function EnginesPage({
           <Empty title="Engine build not found" />
         ) : (
           <>
-            <header className="discover-result mb-5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="model-tile-heading discover-result-heading">
-                  <EngineGlyph identity={engineIdentity(runtime)} />
-                  <div className="model-tile-identity">
-                    <p className="model-tile-source text-xs">
-                      {runtime.engine}
-                    </p>
-                    <h2 className="model-tile-title">{runtime.name}</h2>
-                  </div>
+            <header
+              aria-labelledby="engine-build-name"
+              className="repository-hero installed-hero mb-5"
+            >
+              <div className="repository-hero-identity">
+                <EngineGlyph identity={engineIdentity(runtime)} />
+                <div className="repository-hero-name">
+                  <p>{runtime.engine}</p>
+                  <h2 id="engine-build-name">{runtime.name}</h2>
                 </div>
-                <div className="actions">
+              </div>
+              <div className="repository-hero-footer">
+                <BuildFacts runtime={runtime} />
+                <div className="repository-hero-actions">
                   <a
-                    className={buttonVariants({ variant: 'outline' })}
+                    className={buttonVariants({
+                      variant: 'outline',
+                      size: 'sm',
+                    })}
                     href={
                       '#/engines/discover' +
                       (runtime.managed?.recipe_id
@@ -186,7 +192,6 @@ export function EnginesPage({
                   {engineActions(runtime)}
                 </div>
               </div>
-              <BuildFacts runtime={runtime} />
             </header>
             <section aria-labelledby="engine-runtimes">
               <div className="section-heading">
