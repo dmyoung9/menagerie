@@ -72,7 +72,11 @@ function useMotionPreview(surface: Surface, reduce: boolean) {
             delay:
               surface === 'grid' && sample.mode === 'quiet'
                 ? Math.min(index, 4) * 22
-                : 0,
+                : surface === 'grid' &&
+                    sample.mode === 'spatial' &&
+                    !sample.replay
+                  ? 65
+                  : 0,
             easing: ease,
             fill: 'backwards',
           },
@@ -114,7 +118,7 @@ function MotionOptions({
 }) {
   const choices =
     surface === 'grid'
-      ? { quiet: 'Cascade', spatial: 'Glide', off: 'Instant' }
+      ? { quiet: 'Cascade', spatial: 'Make room', off: 'Instant' }
       : { quiet: 'Fade in', spatial: 'Make room', off: 'Instant' };
   const notes =
     surface === 'grid'
@@ -122,7 +126,7 @@ function MotionOptions({
           quiet:
             'The new grid settles in with a light, short stagger. The layout changes immediately.',
           spatial:
-            'Existing cards move to their new positions. Only new cards fade and lift in.',
+            'Existing cards slide to their new slots. The new card fades in once they start to move.',
           off: 'Cards update immediately. Use this as the baseline.',
         }
       : {
@@ -206,13 +210,23 @@ const models = [
   },
 ] as const;
 
+const newModel = {
+  id: 'nova',
+  name: 'Nova Vision 6B',
+  source: 'Looking Glass',
+  modality: 'image',
+  size: '4.2 GB',
+} as const;
+
 function GridPreview() {
-  const [mode, setMode] = useState<Mode>('quiet');
+  const [mode, setMode] = useState<Mode>('spatial');
   const [reduce, setReduce] = useState(false);
   const [reverse, setReverse] = useState(false);
   const [vision, setVision] = useState(false);
+  const [added, setAdded] = useState(false);
   const motion = useMotionPreview('grid', reduce);
-  const rows = (reverse ? [...models].reverse() : models).filter(
+  const sorted = reverse ? [...models].reverse() : models;
+  const rows = (added ? [newModel, ...sorted] : sorted).filter(
     (model) => !vision || model.modality === 'image',
   );
 
@@ -221,8 +235,8 @@ function GridPreview() {
       <header className="space-y-1">
         <h1>Model card motion</h1>
         <p className="mb-0 text-sm text-muted-foreground">
-          Compare a list refresh with cards that move in place. Use the same
-          sort or filter action in each mode.
+          Simulate adding a model to the first slot, then reset and replay. Use
+          the same action in each mode to compare.
         </p>
       </header>
       <MotionOptions
@@ -236,6 +250,17 @@ function GridPreview() {
         }}
       />
       <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          onClick={() => motion.run(mode, () => setAdded(!added))}
+        >
+          {added ? (
+            <RotateCcw aria-hidden="true" />
+          ) : (
+            <Plus aria-hidden="true" />
+          )}
+          {added ? 'Reset new model' : 'Simulate new model'}
+        </Button>
         <Button
           type="button"
           variant="outline"

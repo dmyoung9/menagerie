@@ -386,15 +386,28 @@ test('motion proposals animate only deliberate grid and timeline changes', async
   const grid = page.locator('[aria-label="Sample model grid"]');
   await expect(grid.locator('[data-motion-item]')).toHaveCount(6);
   expect(await calls()).toBe(0);
+  await expect(page.getByRole('radio', { name: 'Make room' })).toBeChecked();
+  await page.getByRole('button', { name: 'Simulate new model' }).click();
+  await expect(grid.locator('[data-motion-item]')).toHaveCount(7);
+  await expect(grid.locator('[data-motion-item]').first()).toHaveAttribute(
+    'data-motion-item',
+    'nova',
+  );
+  expect(await calls()).toBe(7);
+  await page.getByRole('button', { name: 'Reset new model' }).click();
+  await expect(grid.locator('[data-motion-item]')).toHaveCount(6);
+  await page.getByRole('radio', { name: 'Cascade' }).check();
+  const beforeReplay = await calls();
   await page.getByRole('button', { name: 'Replay entrance' }).click();
-  expect(await calls()).toBe(6);
-  await page.getByRole('radio', { name: 'Glide' }).check();
+  expect(await calls()).toBe(beforeReplay + 6);
+  await page.getByRole('radio', { name: 'Make room' }).check();
+  const beforeReverse = await calls();
   await page.getByRole('button', { name: 'Reverse order' }).click();
   await expect(grid.locator('[data-motion-item]').first()).toHaveAttribute(
     'data-motion-item',
     'iris',
   );
-  expect(await calls()).toBeGreaterThan(6);
+  expect(await calls()).toBeGreaterThan(beforeReverse);
   await expect(page.locator('html')).toHaveAttribute(
     'data-last-motion-opacity',
     'undefined',
