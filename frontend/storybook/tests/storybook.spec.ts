@@ -249,18 +249,49 @@ test('grouped pills wrap intact and keep toggle and radio behavior at phone and 
     const download = operations.getByRole('button', { name: 'Downloads' });
     for (const segment of [request, download]) {
       await expect(segment).toHaveAttribute('aria-pressed', 'true');
-      await expect(segment).toHaveCSS(
-        'border-inline-start-color',
-        'rgba(0, 0, 0, 0)',
-      );
       await expect(segment).toHaveCSS('box-shadow', 'none');
     }
+    await expect(request).toHaveCSS(
+      'border-inline-end-color',
+      'rgba(0, 0, 0, 0)',
+    );
+    await expect(download).toHaveCSS(
+      'border-inline-start-color',
+      'rgba(0, 0, 0, 0)',
+    );
+    const edgeColor = await request.evaluate(
+      (el) => getComputedStyle(el).borderBlockStartColor,
+    );
+    await expect(request).toHaveCSS('border-inline-start-color', edgeColor);
+    await expect(download).not.toHaveCSS('border-block-start-color', edgeColor);
+    const system = operations.getByRole('button', { name: 'System' });
+    const inactiveColor = await system.evaluate(
+      (el) => getComputedStyle(el).borderBlockStartColor,
+    );
+    await expect(system).toHaveCSS('border-inline-end-color', inactiveColor);
+    await expect(request).toHaveCSS('border-inline-end-width', '0px');
+    await expect(download).toHaveCSS('border-inline-start-width', '0px');
+    expect(
+      await download.evaluate((el) => getComputedStyle(el, '::before').content),
+    ).toBe('none');
+    const left = (await request.boundingBox())!;
+    const right = (await download.boundingBox())!;
+    expect(left.x + left.width).toBeCloseTo(right.x);
+    await system.click();
+    await expect(system).not.toHaveCSS(
+      'border-inline-end-color',
+      inactiveColor,
+    );
+    await expect(system).toHaveCSS(
+      'border-inline-start-color',
+      'rgba(0, 0, 0, 0)',
+    );
     const ink = (el: HTMLElement) => getComputedStyle(el).color;
     expect(await request.evaluate(ink)).not.toBe(await download.evaluate(ink));
     await resources.getByRole('button', { name: 'Models' }).focus();
     await page.keyboard.press('Space');
     await expect(events.getByRole('status')).toContainText(
-      'Requests, Downloads, Models',
+      'Requests, Downloads, System, Models',
     );
     await events
       .getByRole('button', { name: 'Clear all event filters' })

@@ -149,7 +149,8 @@ function SegmentedFiltersExample() {
         <h1>Segmented pill filters</h1>
         <p className="text-muted-foreground">
           Use short groups of related choices. Whole pills wrap onto the next
-          line. Selections use colored ink and tint inside one neutral outline.
+          line. Selections color the outside edge; the shared divider stays
+          neutral.
         </p>
       </header>
       <section

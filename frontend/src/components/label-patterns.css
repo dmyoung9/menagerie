@@ -44,32 +44,37 @@
   align-items: stretch;
   width: max-content;
   max-width: 100%;
-  gap: 1px;
-  border: 1px solid var(--border);
   border-radius: 999px;
   overflow: hidden;
   background: var(--background);
 }
 .pattern-segment {
+  --segment-outline: var(--border);
   position: relative;
   min-width: 0;
   width: 100%;
   justify-content: center;
   cursor: pointer;
   border-radius: 0;
-  border-color: transparent;
+  border-color: var(--segment-outline) transparent;
+  border-inline-width: 0;
   color: var(--pattern-ink);
   background: var(--pattern-tint);
   overflow-wrap: anywhere;
 }
-/* Draw a single neutral separator in the track gap. */
-.pattern-segment + .pattern-segment::before {
-  position: absolute;
-  inset-block: -1px;
-  inset-inline-start: -2px;
-  width: 1px;
-  background: var(--border);
-  content: '';
+/* Accent the outside only. Facing edges never contribute to a seam. */
+.pattern-segment[data-selected='true'] {
+  --segment-outline: var(--pattern-stroke);
+}
+.pattern-segment:first-child {
+  border-inline-start: 1px solid var(--segment-outline);
+  border-start-start-radius: 999px;
+  border-end-start-radius: 999px;
+}
+.pattern-segment:last-child {
+  border-inline-end: 1px solid var(--segment-outline);
+  border-start-end-radius: 999px;
+  border-end-end-radius: 999px;
 }
 .pattern-segment:disabled,
 .pattern-segment:has(input:disabled) {
