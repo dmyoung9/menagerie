@@ -79,7 +79,7 @@ test('icon search, responsive selection, keyboard dismissal, and code controls',
     '/iframe.html?id=menagerie-shared-patterns--pickers&viewMode=story',
   );
   const picker = page.getByRole('combobox', {
-    name: 'Choose engine',
+    name: 'Engine',
     exact: true,
   });
   await picker.click();
@@ -156,7 +156,18 @@ test('approved badges and chips have consistent sizing and are distinct from act
       badges.getByText(label, { exact: true }).locator(`.lucide-${icon}`),
     ).toBeVisible();
   }
-  const labels = badges.or(info).or(together).locator('.pattern-label');
+  const files = page.getByRole('region', { name: 'File type chips' });
+  const fileChips = files.locator('.pattern-chip[data-file-role]');
+  await expect(fileChips).toHaveCount(8);
+  const fills = await fileChips.evaluateAll((nodes) =>
+    nodes.map((node) => getComputedStyle(node).backgroundColor),
+  );
+  expect(new Set(fills).size).toBe(8);
+  const labels = badges
+    .or(info)
+    .or(files)
+    .or(together)
+    .locator('.pattern-label');
   const dimensions = await labels.evaluateAll((nodes) =>
     nodes.map((node) => {
       const css = getComputedStyle(node);
@@ -170,7 +181,7 @@ test('approved badges and chips have consistent sizing and are distinct from act
       ].join(' ');
     }),
   );
-  expect(dimensions).toHaveLength(12);
+  expect(dimensions).toHaveLength(20);
   expect(new Set(dimensions)).toEqual(new Set(['12px 4px 8px 4px 8px 26px']));
   const icons = await labels.locator('svg').evaluateAll((nodes) =>
     nodes.map((node) => {
