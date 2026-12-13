@@ -69,6 +69,7 @@ export type Segment<Value extends string = string> = {
   label: string;
   Icon?: LucideIcon;
   tone?: string;
+  statusTone?: StatusTone;
 };
 type Selection<Value extends string> =
   | {
@@ -95,7 +96,7 @@ export function SegmentedPill<Value extends string>({
       role={selection.mode === 'single' ? 'radiogroup' : 'group'}
       aria-label={label}
     >
-      {options.map(({ id, label: caption, Icon, tone }) => {
+      {options.map(({ id, label: caption, Icon, tone, statusTone }) => {
         const selected =
           selection.mode === 'single'
             ? selection.value === id
@@ -110,7 +111,12 @@ export function SegmentedPill<Value extends string>({
           .filter(Boolean)
           .join(' ');
         return selection.mode === 'single' ? (
-          <label key={id} className={className} data-selected={selected}>
+          <label
+            key={id}
+            className={className}
+            data-tone={statusTone}
+            data-selected={selected}
+          >
             <input
               className="absolute inset-0 m-0 size-full cursor-inherit opacity-0"
               type="radio"
@@ -127,6 +133,7 @@ export function SegmentedPill<Value extends string>({
             key={id}
             type="button"
             className={className}
+            data-tone={statusTone}
             aria-pressed={selected}
             disabled={disabled}
             data-selected={selected}

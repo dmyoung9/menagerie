@@ -62,7 +62,29 @@
   background: var(--pattern-tint);
   overflow-wrap: anywhere;
 }
-/* Accent the outside only. Facing edges never contribute to a seam. */
+/* Trace the outside of each contiguous selected run. Draw a shared edge
+   on the selected side only, without adding space or moving its label. */
+.pattern-segment[data-selected='false']
+  + .pattern-segment[data-selected='true']::before,
+.pattern-segment[data-selected='true']:has(
+    + .pattern-segment[data-selected='false']
+  )::after {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 1px;
+  background: var(--segment-outline);
+  content: '';
+  pointer-events: none;
+}
+.pattern-segment[data-selected='false']
+  + .pattern-segment[data-selected='true']::before {
+  inset-inline-start: 0;
+}
+.pattern-segment[data-selected='true']:has(
+    + .pattern-segment[data-selected='false']
+  )::after {
+  inset-inline-end: 0;
+}
 .pattern-segment[data-selected='true'] {
   --segment-outline: var(--pattern-stroke);
 }

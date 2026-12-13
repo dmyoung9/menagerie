@@ -277,7 +277,28 @@ test('grouped pills wrap intact and keep toggle and radio behavior at phone and 
     const left = (await request.boundingBox())!;
     const right = (await download.boundingBox())!;
     expect(left.x + left.width).toBeCloseTo(right.x);
+    expect(
+      await request.evaluate((el) => getComputedStyle(el, '::after').content),
+    ).toBe('none');
+    const downloadEdge = await download.evaluate(
+      (el) => getComputedStyle(el).borderBlockStartColor,
+    );
+    expect(
+      await download.evaluate(
+        (el) => getComputedStyle(el, '::after').backgroundColor,
+      ),
+    ).toBe(downloadEdge);
     await system.click();
+    expect(
+      await download.evaluate((el) => getComputedStyle(el, '::after').content),
+    ).toBe('none');
+    const outcome = events.getByRole('group', { name: 'Outcome', exact: true });
+    const failed = outcome.getByRole('button', { name: 'Failed or warning' });
+    const completed = outcome.getByRole('button', { name: 'Completed' });
+    await failed.click();
+    await completed.click();
+    await expect(failed).toHaveAttribute('aria-pressed', 'true');
+    await expect(completed).toHaveAttribute('aria-pressed', 'true');
     await expect(system).not.toHaveCSS(
       'border-inline-end-color',
       inactiveColor,

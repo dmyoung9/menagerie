@@ -1,3 +1,7 @@
+import {
+  ActivityOutcomeFilters,
+  type ActivityOutcomeFilter,
+} from '@/components/activity-outcome-filters';
 import { ModelFormatChip } from '@/components/model-format-chip';
 import { modelFormatIcon } from '@/model-format-icons';
 import type { Meta, StoryObj } from '@storybook/react-vite';
@@ -134,6 +138,7 @@ const availabilityOptions = [
 
 function SegmentedFiltersExample() {
   const [selected, setSelected] = useState(['request', 'download']);
+  const [outcomes, setOutcomes] = useState<ActivityOutcomeFilter[]>([]);
   const [formats, setFormats] = useState(['gguf']);
   const [availability, setAvailability] = useState('any');
   const updateGroup = (options: typeof eventSegments, next: string[]) =>
@@ -169,7 +174,10 @@ function SegmentedFiltersExample() {
             size="sm"
             aria-label="Clear all event filters"
             disabled={!selected.length}
-            onClick={() => setSelected([])}
+            onClick={() => {
+              setSelected([]);
+              setOutcomes([]);
+            }}
           >
             Clear filters
           </Button>
@@ -193,6 +201,7 @@ function SegmentedFiltersExample() {
             </div>
           ))}
         </div>
+        <ActivityOutcomeFilters value={outcomes} onChange={setOutcomes} />
         <p role="status" className="text-sm text-muted-foreground">
           {selected.length
             ? 'Showing: ' +
