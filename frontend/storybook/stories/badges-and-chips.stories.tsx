@@ -78,8 +78,39 @@ const filters = [
   ['download', 'Model downloads', Download],
 ] as const;
 
+function ProposedFilter({
+  entry: [type, label, Icon],
+  selected,
+  toggle,
+}: {
+  entry: (typeof filters)[number];
+  selected: boolean;
+  toggle: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-pressed={selected}
+      className={`proposal-label proposal-chip proposal-filter ${activityTone[type]}`}
+      onClick={toggle}
+    >
+      <Icon aria-hidden="true" /> {label}
+      <span
+        className="proposal-filter-selection"
+        data-selection-marker
+        aria-hidden="true"
+      >
+        <Check />
+      </span>
+    </Button>
+  );
+}
+
 function LabelComparison() {
   const [selected, setSelected] = useState<string[]>(['request']);
+  const [action, setAction] = useState('');
   function toggle(type: string) {
     setSelected((prev) =>
       prev.includes(type)
@@ -100,6 +131,45 @@ function LabelComparison() {
           Proposed labels share the same text size, icon size, and padding.
         </p>
       </header>
+      <section
+        className="space-y-3 rounded-lg border bg-card p-3 sm:p-4"
+        aria-label="Proposed components together"
+      >
+        <h2>See them together</h2>
+        <div className="grid gap-x-4 gap-y-3 rounded-md border bg-background p-3 sm:grid-cols-3">
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">Status · read only</p>
+            <span className="proposal-label proposal-badge" data-tone="success">
+              <Check aria-hidden="true" /> Ready
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">Filter · on / off</p>
+            <ProposedFilter
+              entry={filters[0]}
+              selected={selected.includes('request')}
+              toggle={() => toggle('request')}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">
+              Action · do something
+            </p>
+            <Button
+              type="button"
+              size="lg"
+              onClick={() => setAction('Demo only: no download started.')}
+            >
+              <Download aria-hidden="true" /> Download model
+            </Button>
+          </div>
+        </div>
+        {action && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {action}
+          </p>
+        )}
+      </section>
       <Comparison
         title="Status badges"
         rule="Rectangular, with a consistent icon for each status. Stopped stays neutral; Ready stays green."
@@ -149,7 +219,7 @@ function LabelComparison() {
       />
       <Comparison
         title="Filter chips"
-        rule="Pill-shaped and interactive. Use the matching timeline icon. Tap either side to compare the same selection."
+        rule="Pill-shaped and interactive. The leading timeline icon identifies the category; the trailing check marks selection. Tap either side to compare the same selection."
         current={filters.map(([type, label]) => (
           <ActivityTypeButton
             key={type}
@@ -160,18 +230,13 @@ function LabelComparison() {
             {label}
           </ActivityTypeButton>
         ))}
-        proposed={filters.map(([type, label, Icon]) => (
-          <Button
-            type="button"
-            key={type}
-            variant="ghost"
-            size="sm"
-            aria-pressed={selected.includes(type)}
-            className={`proposal-label proposal-chip proposal-filter ${activityTone[type]}`}
-            onClick={() => toggle(type)}
-          >
-            <Icon aria-hidden="true" /> {label}
-          </Button>
+        proposed={filters.map((entry) => (
+          <ProposedFilter
+            key={entry[0]}
+            entry={entry}
+            selected={selected.includes(entry[0])}
+            toggle={() => toggle(entry[0])}
+          />
         ))}
       />
     </article>

@@ -163,7 +163,7 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
       badges.getByText(label, { exact: true }).locator(`.lucide-${icon}`),
     ).toBeVisible();
   }
-  const labels = page.locator('.proposal-label');
+  const labels = badges.or(info).or(next).locator('.proposal-label');
   expect(await labels.count()).toBe(9);
   const dimensions = await labels.evaluateAll((nodes) =>
     nodes.map((node) => {
@@ -187,7 +187,7 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
       return `${css.width} x ${css.height}`;
     }),
   );
-  expect(icons).toHaveLength(8);
+  expect(icons).toHaveLength(10);
   expect(new Set(icons)).toEqual(new Set(['14px x 14px']));
   await expect(info.getByText('GGUF')).toHaveCSS('border-radius', '999px');
   await expect(info.getByText('GGUF').locator('svg')).toHaveCount(0);
@@ -195,13 +195,35 @@ test('badge and chip proposal distinguishes shape, icons, and keyboard selection
     info.getByText('Image input').locator('.lucide-eye'),
   ).toBeVisible();
   const downloads = next.getByRole('button', { name: 'Model downloads' });
+  await expect(downloads.locator('[data-selection-marker] svg')).toHaveCSS(
+    'opacity',
+    '0',
+  );
   await downloads.focus();
   await page.keyboard.press('Space');
   await expect(downloads).toHaveAttribute('aria-pressed', 'true');
+  await expect(downloads.locator('[data-selection-marker] svg')).toHaveCSS(
+    'opacity',
+    '1',
+  );
   await expect(
     current.getByRole('button', { name: 'Model downloads' }),
   ).toHaveAttribute('aria-pressed', 'true');
   await expect(downloads.locator('.lucide-download')).toBeVisible();
+  const together = page.getByRole('region', {
+    name: 'Proposed components together',
+  });
+  const action = together.getByRole('button', { name: 'Download model' });
+  await expect(together.getByRole('button', { name: 'Ready' })).toHaveCount(0);
+  expect(
+    Number.parseFloat(
+      await action.evaluate((el) => getComputedStyle(el).height),
+    ),
+  ).toBeGreaterThan(26);
+  await action.click();
+  await expect(together.getByRole('status')).toHaveText(
+    'Demo only: no download started.',
+  );
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
