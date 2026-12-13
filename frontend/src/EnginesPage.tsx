@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Boxes, Layers, Plus } from 'lucide-react';
+import { ArrowLeft, Plus } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -313,20 +313,16 @@ export function EnginesPage({
                   <BuildFacts runtime={r} />
                   <div className="discover-result-footer flex-wrap">
                     {status && (
-                      <div className="discover-result-metrics">
+                      <div className="discover-result-metrics engine-metrics">
                         <EngineStat
                           label={`${units.length} runtime${units.length === 1 ? '' : 's'}`}
-                          icon={
-                            <Layers className="text-violet-600 dark:text-violet-300" />
-                          }
+                          metric="runtimes"
                         >
                           {units.length}
                         </EngineStat>
                         <EngineStat
                           label={`${members} deployment${members === 1 ? '' : 's'}`}
-                          icon={
-                            <Boxes className="text-blue-600 dark:text-blue-300" />
-                          }
+                          metric="deployments"
                         >
                           {members}
                         </EngineStat>

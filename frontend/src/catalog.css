@@ -535,3 +535,22 @@
 .installed-result [data-metric] > svg {
   color: var(--metric-accent);
 }
+
+.engine-metrics [data-metric='runtimes'] {
+  --metric-accent: var(--muted-foreground);
+}
+.engine-metrics [data-metric='loaded-models'] {
+  --metric-accent: light-dark(
+    var(--color-emerald-800),
+    var(--color-emerald-300)
+  );
+}
+.engine-metrics [data-metric='parallel-requests'] {
+  --metric-accent: light-dark(
+    var(--color-fuchsia-800),
+    var(--color-fuchsia-300)
+  );
+}
+.engine-metrics [data-metric] > svg {
+  color: var(--metric-accent);
+}

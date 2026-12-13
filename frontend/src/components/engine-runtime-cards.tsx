@@ -1,4 +1,10 @@
-import { Activity, Layers, MemoryStick, SlidersHorizontal } from 'lucide-react';
+import {
+  Box,
+  Cpu,
+  MessageSquare,
+  Server,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -26,18 +32,26 @@ function parallelism(unit: ServingDeployment) {
   return lo === hi ? String(lo) : `${lo}–${hi}`;
 }
 
+const metricIcons = {
+  deployments: Server,
+  runtimes: Cpu,
+  'loaded-models': Box,
+  'parallel-requests': MessageSquare,
+} as const;
+
 export function EngineStat({
   label,
   children,
-  icon,
+  metric,
 }: {
   label: string;
   children: ReactNode;
-  icon: ReactNode;
+  metric: keyof typeof metricIcons;
 }) {
+  const Icon = metricIcons[metric];
   return (
-    <span title={label} role="img" aria-label={label}>
-      {icon}
+    <span title={label} role="img" aria-label={label} data-metric={metric}>
+      <Icon aria-hidden="true" />
       <span aria-hidden="true">{children}</span>
     </span>
   );
@@ -59,9 +73,9 @@ function RuntimePulse({
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-background/55 px-2 py-1 text-xs text-muted-foreground">
       <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
-        <Activity
+        <MessageSquare
           aria-hidden="true"
-          className="size-3.5 text-emerald-500 dark:text-emerald-300"
+          className="size-3.5 text-fuchsia-800 dark:text-fuchsia-300"
         />
         <strong className="text-foreground">{current}</strong> active
       </span>
@@ -202,21 +216,17 @@ export function EngineRuntimeCards({
               </p>
             )}
             <div className="discover-result-footer flex-wrap">
-              <div className="discover-result-metrics">
+              <div className="discover-result-metrics engine-metrics">
                 <EngineStat
                   label={`${unit.members.length} deployments`}
-                  icon={
-                    <Layers className="text-violet-600 dark:text-violet-300" />
-                  }
+                  metric="deployments"
                 >
                   {unit.members.length}
                 </EngineStat>
                 {!delayed && (
                   <EngineStat
                     label={`${resident} loaded model${resident === 1 ? '' : 's'}${unknown ? `; ${unknown} unknown` : ''}`}
-                    icon={
-                      <MemoryStick className="text-blue-600 dark:text-blue-300" />
-                    }
+                    metric="loaded-models"
                   >
                     {resident}
                     {unknown ? ' + ?' : ''}
@@ -225,9 +235,7 @@ export function EngineRuntimeCards({
                 {parallel && (
                   <EngineStat
                     label={`${parallel} configured parallel requests per model`}
-                    icon={
-                      <Activity className="text-amber-700 dark:text-amber-300" />
-                    }
+                    metric="parallel-requests"
                   >
                     {parallel}
                   </EngineStat>

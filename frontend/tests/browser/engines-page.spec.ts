@@ -123,10 +123,24 @@ for (const width of [320, 1440]) {
       member_ids: [],
     });
     Object.assign(owner, { state: 'READY', inflight: 1 });
+    first.config.parallel = 2;
+    second.config.parallel = 2;
     first.runtime_observation = { residency: 'resident', source: 'fixture' };
     second.state = 'READY';
     second.runtime_observation = { residency: 'unloaded', source: 'fixture' };
     await page.goto('/#/engines');
+    const installed = page.getByRole('article', {
+      name: 'Example engine installed',
+    });
+    await expect(
+      installed.locator('[data-metric="deployments"] .lucide-server'),
+    ).toBeVisible();
+    await expect(
+      installed.locator('[data-metric="runtimes"] .lucide-cpu'),
+    ).toBeVisible();
+    const deploymentColor = await installed
+      .locator('[data-metric="deployments"] svg')
+      .evaluate((icon) => getComputedStyle(icon).color);
     await page
       .getByRole('link', { name: 'Details for Example engine' })
       .click();
@@ -145,8 +159,17 @@ for (const width of [320, 1440]) {
       name: 'Example pool runtime',
       exact: true,
     });
+    const deploymentIcon = card.locator(
+      '[data-metric="deployments"] .lucide-server',
+    );
+    await expect(deploymentIcon).toHaveCSS('color', deploymentColor);
     await expect(
-      card.getByRole('img', { name: '1 loaded model' }),
+      card.getByRole('img', { name: '1 loaded model' }).locator('.lucide-box'),
+    ).toBeVisible();
+    await expect(
+      card
+        .getByRole('img', { name: '2 configured parallel requests per model' })
+        .locator('.lucide-message-square'),
     ).toBeVisible();
     await expect(
       card.getByRole('img', { name: 'Recent active requests on this runtime' }),
