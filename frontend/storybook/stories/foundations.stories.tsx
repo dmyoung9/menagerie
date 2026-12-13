@@ -74,6 +74,11 @@ export const Overview: Story = {
             'See the accent, tint, border, and icon together in real app patterns.',
           ],
           [
+            'Badges and chips proposal',
+            'design-proposals--badges-and-chips',
+            'Compare rectangular status badges and pill-shaped chips with the current UI.',
+          ],
+          [
             'Typography',
             'design-system--typography',
             'Outfit headings, Public Sans body, and technical text.',

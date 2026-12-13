@@ -135,3 +135,39 @@ test('event palettes match the real timeline icon and selected filter in both th
   }
   expect(errors).toEqual([]);
 });
+
+test('badge and chip proposal distinguishes shape, icons, and keyboard selection', async ({
+  page,
+}) => {
+  const errors = await ensureIsolated(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    '/iframe.html?id=foundations-design-proposals--badges-and-chips&viewMode=story',
+  );
+  const badges = page.getByRole('group', { name: 'Status badges, proposed' });
+  const info = page.getByRole('group', { name: 'Information chips, proposed' });
+  const next = page.getByRole('group', { name: 'Filter chips, proposed' });
+  const current = page.getByRole('group', { name: 'Filter chips, current' });
+  await expect(badges.getByText('Ready', { exact: true })).toHaveCSS(
+    'border-radius',
+    '4px',
+  );
+  await expect(badges.locator('svg')).toHaveCount(0);
+  await expect(info.getByText('GGUF')).toHaveCSS('border-radius', '999px');
+  await expect(info.getByText('GGUF').locator('svg')).toHaveCount(0);
+  await expect(
+    info.getByText('Image input').locator('.lucide-eye'),
+  ).toBeVisible();
+  const downloads = next.getByRole('button', { name: 'Model downloads' });
+  await downloads.focus();
+  await page.keyboard.press('Space');
+  await expect(downloads).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    current.getByRole('button', { name: 'Model downloads' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(downloads.locator('.lucide-download')).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  expect(errors).toEqual([]);
+});

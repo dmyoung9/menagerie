@@ -1,0 +1,74 @@
+/* Prototype only. These styles are not used by the dashboard. */
+.proposal-label {
+  --proposal-ink: var(--event-ink, var(--muted-foreground));
+  --proposal-base: var(--proposal-ink);
+  --proposal-tint: var(
+    --event-tint,
+    color-mix(in oklab, var(--proposal-base) 15%, transparent)
+  );
+  --proposal-stroke: color-mix(in oklab, var(--proposal-ink) 35%, transparent);
+  display: inline-flex;
+  width: fit-content;
+  min-height: 1.375rem;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  color: var(--proposal-ink);
+  background-color: var(--proposal-tint);
+  border: 1px solid var(--proposal-stroke);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.proposal-label svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+}
+.proposal-badge {
+  border-radius: 0.25rem;
+}
+.proposal-chip {
+  border-radius: 999px;
+}
+.proposal-filter {
+  min-height: 1.875rem;
+  padding-inline: 0.65rem;
+}
+.proposal-filter[aria-pressed='false'] {
+  color: var(--muted-foreground);
+  background-color: transparent;
+  border-color: var(--border);
+}
+.proposal-filter:hover {
+  border-color: var(--proposal-ink);
+}
+.proposal-filter:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.proposal-label[data-tone='active'] {
+  --proposal-base: var(--color-sky-500);
+  --proposal-ink: light-dark(var(--color-sky-800), var(--color-sky-300));
+}
+.proposal-label[data-tone='success'] {
+  --proposal-base: var(--color-emerald-500);
+  --proposal-ink: light-dark(
+    var(--color-emerald-800),
+    var(--color-emerald-300)
+  );
+}
+.proposal-label[data-tone='cancelled'] {
+  --proposal-base: var(--color-amber-500);
+  --proposal-ink: light-dark(var(--color-amber-800), var(--color-amber-300));
+}
+.proposal-label[data-tone='failed'] {
+  --proposal-base: var(--color-red-500);
+  --proposal-ink: light-dark(var(--color-red-800), var(--color-red-300));
+}
+.proposal-label[data-tone='vision'] {
+  --proposal-base: var(--color-teal-500);
+  --proposal-ink: light-dark(#176f68, #77d3c8);
+}
