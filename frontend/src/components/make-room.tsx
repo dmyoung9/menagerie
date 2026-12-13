@@ -100,18 +100,17 @@ export class MakeRoom extends Component<
         rect.bottom >= 0 && rect.top <= window.innerHeight;
       if (!nearViewport(now) && (!old || !nearViewport(old))) return [];
       if (!old) {
+        // Move new content without fading its text and badges into the background.
         return [
           {
             element,
             frames: [
               {
-                opacity: 0,
                 transform: grid
                   ? 'translateY(7px) scale(0.75)'
                   : 'translateY(-7px)',
               },
               {
-                opacity: 1,
                 transform: grid ? 'translateY(0) scale(1)' : 'translateY(0)',
               },
             ],

@@ -23,10 +23,21 @@ test('keeps trending and checks two starter files only after a task is chosen', 
     });
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/#/models/discover');
+  const [catalogRequest] = await Promise.all([
+    page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/catalog/hf';
+    }),
+    page.goto('/#/models/discover'),
+  ]);
   const guide = page.getByRole('region', { name: 'What can I run?' });
   await expect(guide).toBeVisible();
-  await expect(page.getByText(/Trending on Hugging Face/)).toBeVisible();
+  const params = new URL(catalogRequest.url()).searchParams;
+  expect(params.get('sort')).toBe('trending_score');
+  expect(params.get('q')).toBe('');
+  await expect(
+    page.getByText('Showing 1 out of 1 model', { exact: true }),
+  ).toBeVisible();
   expect(queries).toHaveLength(0);
   await guide.getByRole('button', { name: 'Help with code' }).click();
   await expect(guide.getByText(/Files within GPU budget/)).toHaveCount(2);
