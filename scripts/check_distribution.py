@@ -90,6 +90,10 @@ def inspect_archive(path: Path) -> list[str]:
                 or member.name in {"auth.json", "credentials", "id_rsa", "id_ed25519"}
             ):
                 findings.append(f"{label}: private/generated member")
+            if {".storybook", "storybook", "storybook-static"}.intersection(
+                member.parts
+            ) or member.name == "storybook-checks.yml":
+                findings.append(f"{label}: development-only Storybook member")
             budget -= size
             if size > 16 * 1024 * 1024 or budget < 0:
                 raise ValueError("Archive exceeds bounded review size")

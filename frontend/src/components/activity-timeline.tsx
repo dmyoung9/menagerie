@@ -5,10 +5,8 @@ import type { ReactNode } from 'react';
 import { activityTone as typeColors } from '@/activity-tokens';
 import {
   Activity,
-  TriangleAlert,
   History,
   Box,
-  Cpu,
   Download,
   FileText,
   FileBox,
@@ -17,7 +15,6 @@ import {
   Info,
   ListFilter,
   Ellipsis,
-  MessageSquare,
   Settings2,
   Server,
 } from 'lucide-react';
@@ -45,7 +42,6 @@ import {
   activityOutcomes,
   activitySections,
   activityType,
-  activityTypes,
   activityWithGaps,
   type ActivityEntry,
 } from '@/lib/activity';
@@ -54,18 +50,13 @@ import { eventsPath, go } from '@/navigation';
 import { RequestEventFacts } from '@/components/request-history';
 import { useRequestHistory } from '@/hooks/use-request-history';
 import { useEventOrigins } from '@/hooks/use-event-origins';
+import {
+  ActivityEventMark,
+  activityTypeIcons,
+} from '@/components/activity-appearance';
 import type { Deployment, HistoryRequest, Job, OperationEvent } from '@/types';
 import { requestOutcome, requestOutcomes } from '@/lib/request-timeline';
 
-const icons = {
-  request: MessageSquare,
-  download: Download,
-  engine: Cpu,
-  'local-model': Box,
-  model: Box,
-  deployment: Server,
-  system: Activity,
-} as const;
 const actionIcons: Record<string, typeof Info> = {
   Deployment: Server,
   'View creation event': History,
@@ -429,7 +420,7 @@ function Timeline({
                     {
                       id,
                       label: caption,
-                      Icon: icons[tone],
+                      Icon: activityTypeIcons[tone],
                       tone: typeColors[tone],
                     },
                   ];
@@ -626,7 +617,6 @@ function TimelineRow({
   const [showProblem, setShowProblem] = useState(false);
   const type = activityType(entry);
   const unexpectedRestart = entry.serverLifecycle === 'unexpected-restart';
-  const Icon = unexpectedRestart ? TriangleAlert : icons[type];
   const outcome = activityOutcome(entry);
   const serverRestart =
     unexpectedRestart || entry.serverLifecycle === 'restart';
@@ -688,14 +678,7 @@ function TimelineRow({
       data-focused-event={focusKey !== null ? 'true' : undefined}
       className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 outline-none sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3"
     >
-      <span
-        title={activityTypes[type]}
-        className={`relative isolate mt-2 grid size-7 place-items-center rounded-md bg-background before:absolute before:-inset-y-0.5 before:inset-x-0 before:-z-20 before:bg-background after:absolute after:inset-0 after:-z-10 after:rounded-md sm:size-8 ${unexpectedRestart ? 'after:bg-amber-500/15 text-amber-800 dark:text-amber-300' : `after:bg-[var(--event-tint)] ${typeColors[type]}`}`}
-        data-event-icon={unexpectedRestart ? 'warning' : type}
-      >
-        <Icon className="size-4" aria-hidden="true" />
-        <span className="sr-only">{activityTypes[type]}</span>
-      </span>
+      <ActivityEventMark type={type} warning={unexpectedRestart} />
       <div
         data-event-row="card"
         data-deferred-result=""

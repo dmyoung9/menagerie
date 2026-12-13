@@ -9,6 +9,37 @@ Menagerie uses **Tailwind CSS v4** (`@tailwindcss/vite`) and the **Base UI**
 variant of shadcn/ui. UI changes must preserve routing, polling, streaming,
 launch-review consent, and domain calculations.
 
+## Explore and extend the component catalog
+
+Use a Git checkout with Node.js 22 or later:
+
+```sh
+cd frontend
+npm ci
+npm run storybook:setup
+npm run storybook                   # Storybook only, localhost:6006
+npm run dev:with-storybook          # Vite on 5173, Storybook on 6006
+```
+
+The catalog renders the dashboard’s actual components and CSS. The theme and
+viewport controls show how the same component behaves in light mode, dark mode,
+and narrow layouts. The icon atlas is generated from the dashboard’s Lucide
+imports. The appearance palette comes from the deployment picker’s source.
+
+Before adding new UI, check for a shared component or pattern. Extend it with a
+reusable variant if several screens need the behavior. Keep domain data and
+network actions in the calling screen. Add or update a story alongside a shared
+component change. Show normal, disabled, loading, error, and empty states where
+they apply. Use synthetic data and callbacks; never connect a story to live
+state, models, tokens, or the Menagerie API.
+
+`npm run storybook:check` type-checks the catalog and checks that every shared
+primitive has an example. `npm run storybook:build` builds an optional static
+preview into `frontend/storybook/storybook-static/`. After that build, use
+`npm run storybook:smoke` to check the canvases and interactions in Chromium.
+Storybook has a separate dependency lock and opt-in checks. Neither its source
+nor its output is included in Menagerie’s release artifacts.
+
 ## Reproduce the foundation
 
 The canonical preset is
