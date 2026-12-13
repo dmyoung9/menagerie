@@ -2,7 +2,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState, type ReactNode } from 'react';
 import { activityTone } from '@/activity-tokens';
 import { ActivityEventMark } from '@/components/activity-appearance';
-import { StatusBadge, statuses } from './label-patterns';
+import { StatusBadge } from '@/components/label-patterns';
+import { statuses } from './label-patterns';
 import { CapabilityBadges } from '@/components/capability-badges';
 import {
   RepositoryFitBadge,

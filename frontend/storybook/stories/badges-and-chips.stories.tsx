@@ -15,8 +15,8 @@ import {
   InfoChip,
   SegmentedPill,
   StatusBadge,
-  statuses,
-} from './label-patterns';
+} from '@/components/label-patterns';
+import { statuses } from './label-patterns';
 
 const meta = {
   title: 'Foundations/Badges, chips and filters',
@@ -73,7 +73,7 @@ function LabelsExample() {
           as GGUF doesn’t need one.
         </p>
         <div className="flex flex-wrap gap-2">
-          <InfoChip tone="stopped">GGUF</InfoChip>
+          <InfoChip tone="neutral">GGUF</InfoChip>
           <InfoChip tone="vision">
             <Eye aria-hidden="true" /> Image input
           </InfoChip>
@@ -86,7 +86,7 @@ function LabelsExample() {
         <h2>See them together</h2>
         <div className="flex flex-wrap items-center gap-3">
           <StatusBadge tone="success" />
-          <InfoChip tone="stopped">GGUF</InfoChip>
+          <InfoChip tone="neutral">GGUF</InfoChip>
           <SegmentedPill
             label="Event filters"
             options={eventSegments.slice(0, 2)}

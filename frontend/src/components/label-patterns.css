@@ -1,4 +1,4 @@
-/* Approved design patterns. These Storybook examples do not change the dashboard. */
+/* Badges report status, chips describe metadata, pills group selections. */
 .pattern-label {
   --pattern-ink: var(--event-ink, var(--muted-foreground));
   --pattern-base: var(--pattern-ink);
@@ -9,6 +9,9 @@
   --pattern-stroke: color-mix(in oklab, var(--pattern-ink) 35%, transparent);
   display: inline-flex;
   width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   height: auto;
   min-height: 1.625rem;
   align-items: center;
@@ -45,18 +48,33 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   overflow: hidden;
-  background: var(--border);
+  background: var(--background);
 }
 .pattern-segment {
+  position: relative;
   min-width: 0;
   width: 100%;
   justify-content: center;
   cursor: pointer;
   border-radius: 0;
   border-color: transparent;
-  background:
-    linear-gradient(var(--pattern-tint), var(--pattern-tint)), var(--background);
+  color: var(--pattern-ink);
+  background: var(--pattern-tint);
   overflow-wrap: anywhere;
+}
+/* Draw a single neutral separator in the track gap. */
+.pattern-segment + .pattern-segment::before {
+  position: absolute;
+  inset-block: -1px;
+  inset-inline-start: -2px;
+  width: 1px;
+  background: var(--border);
+  content: '';
+}
+.pattern-segment:disabled,
+.pattern-segment:has(input:disabled) {
+  opacity: 0.6;
+  cursor: default;
 }
 .pattern-segment[data-selected='false'] {
   color: var(--muted-foreground);
@@ -80,7 +98,8 @@
   --pattern-base: var(--color-emerald-500);
   --pattern-ink: light-dark(var(--color-emerald-800), var(--color-emerald-300));
 }
-.pattern-label[data-tone='cancelled'] {
+.pattern-label[data-tone='cancelled'],
+.pattern-label[data-tone='warning'] {
   --pattern-base: var(--color-amber-500);
   --pattern-ink: light-dark(var(--color-amber-800), var(--color-amber-300));
 }
@@ -91,6 +110,15 @@
 .pattern-label[data-tone='vision'] {
   --pattern-base: var(--color-teal-500);
   --pattern-ink: light-dark(#176f68, #77d3c8);
+}
+
+.pattern-label[data-tone='audio'] {
+  --pattern-base: var(--color-blue-500);
+  --pattern-ink: light-dark(#325c99, #8dbdf8);
+}
+.pattern-label[data-tone='text'] {
+  --pattern-base: var(--color-violet-500);
+  --pattern-ink: light-dark(#6743a5, #bc9ef5);
 }
 
 .pattern-pill-groups {
