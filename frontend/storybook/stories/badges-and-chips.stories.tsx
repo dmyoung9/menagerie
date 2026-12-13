@@ -11,6 +11,7 @@ import {
   Cpu,
   Download,
   Eye,
+  ListFilter,
   MessageSquare,
   Server,
 } from 'lucide-react';
@@ -154,8 +155,8 @@ function SegmentedFiltersExample() {
         <h1>Segmented pill filters</h1>
         <p className="text-muted-foreground">
           Use short groups of related choices. Whole pills wrap onto the next
-          line. Selections color the outside edge; the shared divider stays
-          neutral.
+          line. A selected segment outlines the edge next to an unselected
+          segment; neighboring selected fills touch without a divider.
         </p>
       </header>
       <section
@@ -170,7 +171,7 @@ function SegmentedFiltersExample() {
             </p>
           </div>
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
             aria-label="Clear all event filters"
             disabled={!selected.length}
@@ -183,6 +184,16 @@ function SegmentedFiltersExample() {
           </Button>
         </div>
         <div className="pattern-pill-groups">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-pressed={!selected.length}
+            className="aria-pressed:bg-muted aria-pressed:text-foreground"
+            onClick={() => setSelected([])}
+          >
+            <ListFilter aria-hidden="true" /> All activity
+          </Button>
           {(
             [
               ['Operations', operations],
