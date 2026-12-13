@@ -84,6 +84,16 @@ export const Overview: Story = {
             'Try wrapping groups with multi-select toggles or single-select radios.',
           ],
           [
+            'Model card motion',
+            'motion-proposals--model-grid',
+            'Compare a cascading refresh, spatial reordering, and instant updates.',
+          ],
+          [
+            'Timeline motion',
+            'motion-proposals--event-timeline',
+            'Compare a quiet fade with a list that makes room for new events.',
+          ],
+          [
             'Typography',
             'design-system--typography',
             'Outfit headings, Public Sans body, and technical text.',

@@ -361,3 +361,74 @@ test('grouped pills wrap intact and keep toggle and radio behavior at phone and 
   }
   expect(errors).toEqual([]);
 });
+
+test('motion proposals animate only deliberate grid and timeline changes', async ({
+  page,
+}) => {
+  const errors = await ensureIsolated(page);
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      if (this.hasAttribute('data-motion-item')) {
+        const data = document.documentElement.dataset;
+        data.motionCalls = String(Number(data.motionCalls ?? 0) + 1);
+        data.lastMotionOpacity = String((args[0] as Keyframe[])[0]?.opacity);
+      }
+      return animate.apply(this, args);
+    };
+  });
+  const calls = () =>
+    page.locator('html').getAttribute('data-motion-calls').then(Number);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(
+    '/iframe.html?id=foundations-motion-proposals--model-grid&viewMode=story',
+  );
+  const grid = page.locator('[aria-label="Sample model grid"]');
+  await expect(grid.locator('[data-motion-item]')).toHaveCount(6);
+  expect(await calls()).toBe(0);
+  await page.getByRole('button', { name: 'Replay entrance' }).click();
+  expect(await calls()).toBe(6);
+  await page.getByRole('radio', { name: 'Glide' }).check();
+  await page.getByRole('button', { name: 'Reverse order' }).click();
+  await expect(grid.locator('[data-motion-item]').first()).toHaveAttribute(
+    'data-motion-item',
+    'iris',
+  );
+  expect(await calls()).toBeGreaterThan(6);
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-last-motion-opacity',
+    'undefined',
+  );
+  await page.getByRole('button', { name: 'Vision only' }).click();
+  await expect(grid.locator('[data-motion-item]')).toHaveCount(3);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await page.getByRole('button', { name: 'Reduce motion' }).click();
+  const reduced = await calls();
+  await page.getByRole('button', { name: 'Reverse order' }).click();
+  expect(await calls()).toBe(reduced);
+  await page.getByRole('button', { name: 'Reduce motion' }).click();
+  expect(await calls()).toBe(reduced);
+
+  await page.goto(
+    '/iframe.html?id=foundations-motion-proposals--event-timeline&viewMode=story',
+  );
+  const timeline = page.getByRole('list', { name: 'Sample timeline' });
+  await expect(timeline.getByRole('listitem')).toHaveCount(4);
+  expect(await calls()).toBe(0);
+  await page.getByRole('button', { name: 'Simulate new event' }).click();
+  await expect(timeline.getByRole('listitem')).toHaveCount(5);
+  expect(await calls()).toBe(1);
+  await page.getByRole('button', { name: 'Reset event' }).click();
+  await expect(timeline.getByRole('listitem')).toHaveCount(4);
+  await page.getByRole('radio', { name: 'Make room' }).check();
+  await page.getByRole('button', { name: 'Simulate new event' }).click();
+  await expect(timeline.getByRole('listitem')).toHaveCount(5);
+  expect(await calls()).toBe(6);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Requests only' }).click();
+  await expect(timeline.getByRole('listitem')).toHaveCount(3);
+  expect(await calls()).toBe(6);
+  expect(errors).toEqual([]);
+});
