@@ -9,9 +9,14 @@ import { ModelCard } from '@/ModelCard';
 const meta = { title: 'Foundations/Motion proposals' } satisfies Meta;
 export default meta;
 type Story = StoryObj<typeof meta>;
-type Mode = 'quiet' | 'spatial' | 'off';
+type Mode = 'quiet' | 'spatial' | 'pop' | 'off';
 type Surface = 'grid' | 'timeline';
-type Sample = { before: Map<string, DOMRect>; replay: boolean; mode: Mode };
+type Sample = {
+  before: Map<string, DOMRect>;
+  replay: boolean;
+  mode: Mode;
+  stagger: boolean;
+};
 
 const ease = 'cubic-bezier(0.2, 0.75, 0.3, 1)';
 
@@ -37,46 +42,68 @@ function useMotionPreview(surface: Surface, reduce: boolean) {
       const key = element.dataset.motionItem!;
       const before = sample.replay ? undefined : sample.before.get(key);
       const current = element.getBoundingClientRect();
-      if (sample.mode === 'spatial' && before) {
-        const x = before.left - current.left;
-        const y = before.top - current.top;
+      const pop = sample.mode === 'pop';
+      const delay = sample.stagger ? Math.min(index, 6) * (pop ? 23 : 12) : 0;
+      if (before) {
+        if (sample.mode !== 'spatial' && !pop) return [];
+        const x =
+          before.left + before.width / 2 - (current.left + current.width / 2);
+        const y =
+          before.top + before.height / 2 - (current.top + current.height / 2);
         if (Math.abs(x) + Math.abs(y) < 1) return [];
+        const start = `translate(${x}px, ${y}px)`;
         return [
           element.animate(
-            [
-              { transform: `translate(${x}px, ${y}px)` },
-              { transform: 'translate(0, 0)' },
-            ],
-            { duration: surface === 'grid' ? 250 : 205, easing: ease },
+            pop
+              ? [
+                  { transform: `${start} scale(1)` },
+                  {
+                    transform: `translate(${x / 2}px, ${y / 2}px) scale(0.7)`,
+                    offset: 0.5,
+                  },
+                  { transform: 'translate(0, 0) scale(1.05)', offset: 0.85 },
+                  { transform: 'translate(0, 0) scale(1)' },
+                ]
+              : [{ transform: start }, { transform: 'translate(0, 0)' }],
+            {
+              duration: surface === 'grid' ? 250 : 205,
+              delay,
+              easing: pop ? 'linear' : ease,
+              fill: 'backwards',
+            },
           ),
         ];
       }
-      if (surface === 'timeline' && before) return [];
       if (surface === 'timeline' && sample.replay && index > 0) return [];
       const lift =
-        sample.mode === 'spatial'
-          ? surface === 'grid'
-            ? 7
-            : -7
-          : surface === 'grid'
-            ? 3
-            : 0;
+        sample.mode === 'spatial' ? (surface === 'grid' ? 7 : -7) : 0;
       return [
         element.animate(
-          [
-            { opacity: 0, transform: `translateY(${lift}px)` },
-            { opacity: 1, transform: 'translateY(0)' },
-          ],
+          pop
+            ? [
+                { opacity: 0, transform: 'scale(0.2)' },
+                {
+                  opacity: 1,
+                  transform: 'scale(1.12)',
+                  offset: 0.72,
+                  easing: ease,
+                },
+                { opacity: 1, transform: 'scale(1)' },
+              ]
+            : [
+                {
+                  opacity: 0,
+                  transform: `translateY(${lift}px) scale(${surface === 'grid' ? 0.75 : 1})`,
+                },
+                { opacity: 1, transform: 'translateY(0) scale(1)' },
+              ],
           {
-            duration: sample.mode === 'quiet' ? 135 : 180,
+            duration: pop ? 250 : sample.mode === 'quiet' ? 135 : 180,
             delay:
-              surface === 'grid' && sample.mode === 'quiet'
-                ? Math.min(index, 4) * 22
-                : surface === 'grid' &&
-                    sample.mode === 'spatial' &&
-                    !sample.replay
-                  ? 65
-                  : 0,
+              delay +
+              (sample.stagger && !pop && !sample.replay && sample.before.size
+                ? 65
+                : 0),
             easing: ease,
             fill: 'backwards',
           },
@@ -87,7 +114,12 @@ function useMotionPreview(surface: Surface, reduce: boolean) {
     return () => animations.forEach((animation) => animation.cancel());
   }, [sample, reduce, surface]);
 
-  function run(mode: Mode, action: () => void, replay = false) {
+  function run(
+    mode: Mode,
+    action: () => void,
+    replay = false,
+    stagger = false,
+  ) {
     const before = new Map<string, DOMRect>();
     root.current
       ?.querySelectorAll<HTMLElement>('[data-motion-item]')
@@ -98,7 +130,7 @@ function useMotionPreview(surface: Surface, reduce: boolean) {
         );
       });
     action();
-    setSample({ before, replay, mode });
+    setSample({ before, replay, mode, stagger });
   }
   return { root, run, stop: () => setSample(undefined) };
 }
@@ -109,33 +141,37 @@ function MotionOptions({
   onChange,
   reduce,
   onReduce,
+  stagger,
+  onStagger,
 }: {
   surface: Surface;
   mode: Mode;
   onChange: (mode: Mode) => void;
   reduce: boolean;
   onReduce: () => void;
+  stagger?: boolean;
+  onStagger?: (enabled: boolean) => void;
 }) {
-  const choices =
+  const choices: Array<{ id: Mode; label: string }> =
     surface === 'grid'
-      ? { quiet: 'Cascade', spatial: 'Make room', off: 'Instant' }
-      : { quiet: 'Fade in', spatial: 'Make room', off: 'Instant' };
-  const notes =
-    surface === 'grid'
-      ? {
-          quiet:
-            'The new grid settles in with a light, short stagger. The layout changes immediately.',
-          spatial:
-            'Existing cards slide to their new slots. The new card fades in once they start to move.',
-          off: 'Cards update immediately. Use this as the baseline.',
-        }
-      : {
-          quiet:
-            'New rows fade in. Existing rows get to their new positions immediately.',
-          spatial:
-            'The newest row enters from just above its slot. Existing rows slide into their new positions without fading.',
-          off: 'Rows update immediately. Use this as the baseline.',
-        };
+      ? [
+          { id: 'spatial', label: 'Make room' },
+          { id: 'pop', label: 'Pop & settle' },
+        ]
+      : [
+          { id: 'quiet', label: 'Fade in' },
+          { id: 'spatial', label: 'Make room' },
+          { id: 'off', label: 'Instant' },
+        ];
+  const notes: Record<Mode, string> = {
+    quiet: 'New rows fade in. Existing rows move immediately.',
+    spatial:
+      surface === 'grid'
+        ? 'Cards glide directly to their new slots. New cards fade and grow into place.'
+        : 'New rows enter from above. Existing rows slide into their new positions.',
+    pop: 'New cards pop slightly past full size. Moving cards shrink in transit and grow back into place.',
+    off: 'Rows update immediately. Use this as the baseline.',
+  };
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -143,13 +179,19 @@ function MotionOptions({
           mode="single"
           label="Transition"
           value={mode}
-          options={[
-            { id: 'quiet', label: choices.quiet },
-            { id: 'spatial', label: choices.spatial },
-            { id: 'off', label: choices.off },
-          ]}
+          options={choices}
           onChange={onChange}
         />
+        {onStagger && (
+          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border border-border px-2.5 text-sm">
+            <input
+              type="checkbox"
+              checked={stagger}
+              onChange={(event) => onStagger(event.target.checked)}
+            />
+            Stagger
+          </label>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -220,11 +262,14 @@ const newModel = {
 
 function GridPreview() {
   const [mode, setMode] = useState<Mode>('spatial');
+  const [stagger, setStagger] = useState(false);
   const [reduce, setReduce] = useState(false);
   const [reverse, setReverse] = useState(false);
   const [vision, setVision] = useState(false);
   const [added, setAdded] = useState(false);
   const motion = useMotionPreview('grid', reduce);
+  const play = (action: () => void, replay = false) =>
+    motion.run(mode, action, replay, stagger);
   const sorted = reverse ? [...models].reverse() : models;
   const rows = (added ? [newModel, ...sorted] : sorted).filter(
     (model) => !vision || model.modality === 'image',
@@ -235,14 +280,22 @@ function GridPreview() {
       <header className="space-y-1">
         <h1>Model card motion</h1>
         <p className="mb-0 text-sm text-muted-foreground">
-          Simulate adding a model to the first slot, then reset and replay. Use
-          the same action in each mode to compare.
+          Try the same action in each style. With Stagger off, all cards start
+          together.
         </p>
       </header>
       <MotionOptions
         surface="grid"
         mode={mode}
-        onChange={setMode}
+        onChange={(choice) => {
+          setMode(choice);
+          motion.run(choice, () => {}, true, stagger);
+        }}
+        stagger={stagger}
+        onStagger={(enabled) => {
+          setStagger(enabled);
+          motion.run(mode, () => {}, true, enabled);
+        }}
         reduce={reduce}
         onReduce={() => {
           motion.stop();
@@ -250,10 +303,7 @@ function GridPreview() {
         }}
       />
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          onClick={() => motion.run(mode, () => setAdded(!added))}
-        >
+        <Button type="button" onClick={() => play(() => setAdded(!added))}>
           {added ? (
             <RotateCcw aria-hidden="true" />
           ) : (
@@ -264,7 +314,7 @@ function GridPreview() {
         <Button
           type="button"
           variant="outline"
-          onClick={() => motion.run(mode, () => setReverse(!reverse))}
+          onClick={() => play(() => setReverse(!reverse))}
         >
           <ArrowDownUp aria-hidden="true" /> Reverse order
         </Button>
@@ -272,14 +322,14 @@ function GridPreview() {
           type="button"
           variant="outline"
           aria-pressed={vision}
-          onClick={() => motion.run(mode, () => setVision(!vision))}
+          onClick={() => play(() => setVision(!vision))}
         >
           <Eye aria-hidden="true" /> Vision only
         </Button>
         <Button
           type="button"
           variant="outline"
-          onClick={() => motion.run(mode, () => {}, true)}
+          onClick={() => play(() => {}, true)}
         >
           <RotateCcw aria-hidden="true" /> Replay entrance
         </Button>
@@ -287,29 +337,31 @@ function GridPreview() {
       <p role="status" className="mb-0 text-xs text-muted-foreground">
         {rows.length} sample models
       </p>
-      <div
-        ref={motion.root}
-        aria-label="Sample model grid"
-        className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3"
-      >
-        {rows.map((model) => (
-          <div key={model.id} data-motion-item={model.id} className="min-w-0">
-            <ModelCard
-              name={model.name}
-              source={model.source}
-              facts={[
-                { label: 'Format', value: 'GGUF' },
-                { label: 'Size', value: model.size },
-              ]}
-              hints={[{ input: [model.modality] }]}
-              actions={
-                <Button size="sm" variant="outline" disabled>
-                  Details
-                </Button>
-              }
-            />
-          </div>
-        ))}
+      <div className="-mx-2 overflow-x-clip px-2 py-1">
+        <div
+          ref={motion.root}
+          aria-label="Sample model grid"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3"
+        >
+          {rows.map((model) => (
+            <div key={model.id} data-motion-item={model.id} className="min-w-0">
+              <ModelCard
+                name={model.name}
+                source={model.source}
+                facts={[
+                  { label: 'Format', value: 'GGUF' },
+                  { label: 'Size', value: model.size },
+                ]}
+                hints={[{ input: [model.modality] }]}
+                actions={
+                  <Button size="sm" variant="outline" disabled>
+                    Details
+                  </Button>
+                }
+              />
+            </div>
+          ))}
+        </div>
       </div>
     </article>
   );

@@ -86,7 +86,7 @@ export const Overview: Story = {
           [
             'Model card motion',
             'motion-proposals--model-grid',
-            'Compare a cascading refresh, spatial reordering, and instant updates.',
+            'Compare Make room and Pop & settle with optional staggering.',
           ],
           [
             'Timeline motion',

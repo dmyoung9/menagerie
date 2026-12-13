@@ -372,7 +372,15 @@ test('motion proposals animate only deliberate grid and timeline changes', async
       if (this.hasAttribute('data-motion-item')) {
         const data = document.documentElement.dataset;
         data.motionCalls = String(Number(data.motionCalls ?? 0) + 1);
-        data.lastMotionOpacity = String((args[0] as Keyframe[])[0]?.opacity);
+        const frames = args[0] as Keyframe[];
+        const options = args[1] as KeyframeAnimationOptions;
+        data.lastMotionOpacity = String(frames[0]?.opacity);
+        const batch = JSON.parse(data.motionBatch ?? '[]');
+        batch.push({
+          delay: options.delay,
+          transforms: frames.map((frame) => frame.transform),
+        });
+        data.motionBatch = JSON.stringify(batch);
       }
       return animate.apply(this, args);
     };
@@ -396,11 +404,50 @@ test('motion proposals animate only deliberate grid and timeline changes', async
   expect(await calls()).toBe(7);
   await page.getByRole('button', { name: 'Reset new model' }).click();
   await expect(grid.locator('[data-motion-item]')).toHaveCount(6);
-  await page.getByRole('radio', { name: 'Cascade' }).check();
-  const beforeReplay = await calls();
-  await page.getByRole('button', { name: 'Replay entrance' }).click();
-  expect(await calls()).toBe(beforeReplay + 6);
-  await page.getByRole('radio', { name: 'Make room' }).check();
+  const animations = () =>
+    page.locator('html').evaluate((element) => {
+      const html = element as HTMLElement;
+      const batch = JSON.parse(html.dataset.motionBatch ?? '[]') as Array<{
+        delay: number;
+        transforms: string[];
+      }>;
+      delete html.dataset.motionBatch;
+      return batch;
+    });
+  const stagger = page.getByRole('checkbox', { name: 'Stagger' });
+  const pop = page.getByRole('radio', { name: 'Pop & settle' });
+  const makeRoom = page.getByRole('radio', { name: 'Make room' });
+  await expect(stagger).not.toBeChecked();
+  expect((await animations()).every(({ delay }) => delay === 0)).toBe(true);
+  await pop.check();
+  const popEntrance = await animations();
+  expect(popEntrance).toHaveLength(6);
+  expect(popEntrance.every(({ delay }) => delay === 0)).toBe(true);
+  expect(popEntrance[0]?.transforms).toEqual([
+    'scale(0.2)',
+    'scale(1.12)',
+    'scale(1)',
+  ]);
+  await stagger.check();
+  expect((await animations()).map(({ delay }) => delay)).toEqual([
+    0, 23, 46, 69, 92, 115,
+  ]);
+  await page.getByRole('button', { name: 'Reverse order' }).click();
+  await expect(grid.locator('[data-motion-item]').first()).toHaveAttribute(
+    'data-motion-item',
+    'iris',
+  );
+  expect((await animations())[0]?.transforms[1]).toContain('scale(0.7)');
+  await page.getByRole('button', { name: 'Reverse order' }).click();
+  await animations();
+  await makeRoom.check();
+  expect((await animations()).map(({ delay }) => delay)).toEqual([
+    0, 12, 24, 36, 48, 60,
+  ]);
+  await stagger.uncheck();
+  expect((await animations()).map(({ delay }) => delay)).toEqual(
+    Array(6).fill(0),
+  );
   const beforeReverse = await calls();
   await page.getByRole('button', { name: 'Reverse order' }).click();
   await expect(grid.locator('[data-motion-item]').first()).toHaveAttribute(
