@@ -12,7 +12,13 @@
     "lint:fix": "eslint . --fix --max-warnings 0",
     "format": "prettier --ignore-path ../.prettierignore --write .",
     "format:check": "prettier --ignore-path ../.prettierignore --check .",
-    "check": "tsc -p tsconfig.tests.json"
+    "check": "tsc -p tsconfig.tests.json",
+    "storybook:setup": "npm ci --prefix storybook --no-audit --no-fund",
+    "storybook": "npm --prefix storybook run dev --",
+    "storybook:build": "npm --prefix storybook run build --",
+    "storybook:check": "npm --prefix storybook run check --",
+    "dev:with-storybook": "npm --prefix storybook run alongside",
+    "storybook:smoke": "playwright test --config storybook/playwright.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

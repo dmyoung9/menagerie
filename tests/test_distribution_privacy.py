@@ -38,6 +38,16 @@ def test_synthetic_sources_and_product_security_examples_are_allowed(tmp_path):
             b"Host: Example OS, kernel 1, driver 2",
             "development-host report",
         ),
+        (
+            "frontend/storybook/scripts/check-catalog.mjs",
+            b"synthetic",
+            "development-only Storybook member",
+        ),
+        (
+            "controlplane/static/storybook-static/index.html",
+            b"synthetic",
+            "development-only Storybook member",
+        ),
         (".env", b"synthetic", "private/generated member"),
         ("test-results/trace.zip", b"synthetic", "private/generated member"),
         ("../unsafe", b"synthetic", "unsafe archive path"),

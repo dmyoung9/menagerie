@@ -3,3 +3,9 @@ dist/
 test-results/
 playwright-report/
 package-lock.json
+frontend/storybook/storybook-static/
+frontend/storybook/stories/icon-registry.generated.ts
+storybook/storybook-static/
+storybook/stories/icon-registry.generated.ts
+frontend/storybook/test-results/
+storybook/test-results/

@@ -1,0 +1,9 @@
+// This preview has no Menagerie backend, workspace environment, or proxy.
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  envDir: false,
+  server: {
+    watch: { ignored: ['**/storybook-static/**', '**/test-results/**'] },
+  },
+});
