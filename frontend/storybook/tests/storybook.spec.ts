@@ -226,6 +226,16 @@ test('grouped pills wrap intact and keep toggle and radio behavior at phone and 
     const events = page.getByRole('region', { name: 'Event filter groups' });
     const operations = events.getByRole('group', { name: 'Operations' });
     const resources = events.getByRole('group', { name: 'Resources' });
+    const allPill = events.getByRole('group', { name: 'All activity types' });
+    await expect(
+      allPill.getByRole('button', { name: 'All', exact: true }),
+    ).toBeVisible();
+    await expect(allPill.getByRole('button')).toHaveCount(1);
+    if (width >= 390) {
+      expect((await allPill.boundingBox())!.y).toBeCloseTo(
+        (await operations.boundingBox())!.y,
+      );
+    }
     const formats = page.getByRole('group', { name: 'Model formats' });
     const availability = page.getByRole('radiogroup', {
       name: 'Model availability',

@@ -11,7 +11,6 @@ import {
   Cpu,
   Download,
   Eye,
-  ListFilter,
   MessageSquare,
   Server,
 } from 'lucide-react';
@@ -184,16 +183,21 @@ function SegmentedFiltersExample() {
           </Button>
         </div>
         <div className="pattern-pill-groups">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-pressed={!selected.length}
-            className="aria-pressed:bg-muted aria-pressed:text-foreground"
-            onClick={() => setSelected([])}
-          >
-            <ListFilter aria-hidden="true" /> All activity
-          </Button>
+          <div className="self-end">
+            <SegmentedPill
+              mode="multiple"
+              label="All activity types"
+              options={[
+                {
+                  id: 'all',
+                  label: 'All',
+                  tone: '[--event-ink:var(--foreground)]',
+                },
+              ]}
+              value={selected.length ? [] : ['all']}
+              onChange={() => setSelected([])}
+            />
+          </div>
           {(
             [
               ['Operations', operations],
