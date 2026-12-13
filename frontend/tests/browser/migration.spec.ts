@@ -57,7 +57,8 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
 });
 
 test('dialogs trap and restore focus', async ({ page }) => {
-  await page.goto('/#/settings/engines');
+  await page.goto('/#/engines/discover');
+  await page.getByText('Advanced install options', { exact: true }).click();
   const trigger = page.getByRole('button', {
     name: 'Register existing engine',
     exact: true,
@@ -526,7 +527,8 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   fixture,
 }) => {
   // Full-screen registration has no outside to click; Escape closes it.
-  await page.goto('/#/settings/engines');
+  await page.goto('/#/engines/discover');
+  await page.getByText('Advanced install options', { exact: true }).click();
   await page
     .getByRole('button', { name: 'Register existing engine', exact: true })
     .first()
@@ -535,11 +537,14 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
 
-  // The centered engine details dialog still dismisses on a backdrop click.
+  // The centered build information dialog still dismisses on a backdrop click.
   await page
-    .getByRole('button', { name: 'Details', exact: true })
-    .first()
+    .getByRole('button', { name: 'Installed (1)', exact: true })
     .click();
+  await page
+    .getByRole('button', { name: 'Actions for Example engine' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Build information' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.locator('[data-slot="dialog-overlay"]').click({
     position: { x: 8, y: 8 },

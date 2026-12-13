@@ -26,12 +26,11 @@ test('Engines has its own navigation page; Settings keeps the host controls', as
   await expect(
     page.getByRole('heading', { name: 'Example engine', exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Install an engine', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Discover', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: 'Install an engine', exact: true }),
-  ).toBeFocused();
+    page.getByRole('heading', { name: 'Discover engines', exact: true }),
+  ).toBeVisible();
+  await page.getByText('Advanced install options', { exact: true }).click();
   await page.getByRole('button', { name: 'Register existing engine' }).click();
   await expect(page.getByRole('dialog', { name: 'New engine' })).toBeVisible();
 });
@@ -66,7 +65,7 @@ test('the pool wizard engine detour preserves the draft', async ({ page }) => {
   await wizard
     .getByRole('button', { name: 'Install engine', exact: true })
     .click();
-  await expect(page).toHaveURL(/#\/engines$/);
+  await expect(page).toHaveURL(/#\/engines\/discover$/);
   await page.getByRole('button', { name: 'Return to pool setup' }).click();
   await expect(page).toHaveURL(/#\/deployments$/);
   await expect(
@@ -91,7 +90,7 @@ test('the deployment wizard can visit Engines and resume setup', async ({
   await wizard
     .getByRole('button', { name: 'Install engine', exact: true })
     .click();
-  await expect(page).toHaveURL(/#\/engines$/);
+  await expect(page).toHaveURL(/#\/engines\/discover$/);
   await page
     .getByRole('button', { name: 'Return to deployment', exact: true })
     .click();
@@ -99,4 +98,165 @@ test('the deployment wizard can visit Engines and resume setup', async ({
   await expect(
     wizard.getByRole('heading', { name: 'Deploy model', exact: true }),
   ).toBeVisible();
+});
+
+for (const width of [320, 1440]) {
+  test(`installed build details show only its runtimes and a live pulse at ${width}px`, async ({
+    page,
+    fixture,
+  }) => {
+    await page.setViewportSize({ width, height: 920 });
+    const [engine] = fixture.registry.runtimes;
+    const [owner] = fixture.sets;
+    const [first, second] = fixture.registry.deployments;
+    fixture.registry.runtimes.push({
+      ...engine,
+      id: 'different-build',
+      name: 'Prism test build',
+    });
+    fixture.sets.push({
+      ...owner,
+      id: 'different-owner',
+      name: 'Prism test runtime',
+      runtime_id: 'different-build',
+      port: 8130,
+      member_ids: [],
+    });
+    Object.assign(owner, { state: 'READY', inflight: 1 });
+    first.runtime_observation = { residency: 'resident', source: 'fixture' };
+    second.state = 'READY';
+    second.runtime_observation = { residency: 'unloaded', source: 'fixture' };
+    await page.goto('/#/engines');
+    await page
+      .getByRole('link', { name: 'Details for Example engine' })
+      .click();
+    await expect(page).toHaveURL(/#\/engines\/details\?build=engine$/);
+    const card = page.getByRole('article', {
+      name: 'Example pool runtime',
+      exact: true,
+    });
+    await expect(
+      card.getByRole('img', { name: '1 loaded model' }),
+    ).toBeVisible();
+    await expect(
+      card.getByRole('img', { name: 'Recent active requests on this runtime' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('article', { name: 'Prism test runtime runtime' }),
+    ).toHaveCount(0);
+    await expect(card.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '#/deployments/pool/configuration',
+    );
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    owner.inflight = 0;
+    await page.reload();
+    await expect(
+      card.getByRole('img', { name: 'Recent active requests on this runtime' }),
+    ).toHaveCount(0);
+    await page.getByRole('button', { name: 'New runtime variant' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New runtime variant' });
+    await expect(
+      dialog.getByText('Example engine', { exact: true }),
+    ).toBeVisible();
+    await dialog.getByLabel('Name', { exact: true }).fill('Parallel test');
+    await dialog
+      .getByRole('button', { name: 'Create runtime', exact: true })
+      .click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/#\/engines\/details\?build=engine$/);
+    expect(
+      fixture.writes.find((w) => w.path === '/api/deployment-sets')?.body,
+    ).toMatchObject({
+      name: 'Parallel test',
+      runtime_id: 'engine',
+      members: [],
+    });
+    expect(fixture.writes.some((w) => /\/(start|stop)$/.test(w.path))).toBe(
+      false,
+    );
+  });
+}
+
+test('Discover opens managed builds and queues only the selected build', async ({
+  page,
+  fixture,
+}) => {
+  const recipe = {
+    id: 'later',
+    version: 'test-2',
+    backend: 'cpu',
+    requirements: 'CPU only',
+  };
+  const [existing] = fixture.registry.runtimes;
+  existing.managed = { recipe_id: 'current', backend: 'cuda' };
+  await page.route('**/api/engines/releases', (r) =>
+    r.fulfill({
+      json: {
+        engines: [
+          {
+            id: 'llama',
+            name: 'llama.cpp',
+            description: 'Standard test engine',
+            releases: [
+              { id: 'current', version: 'test-1', backend: 'cuda' },
+              recipe,
+            ],
+          },
+          {
+            id: 'prism',
+            name: 'Prism',
+            description: 'Example fork',
+            releases: [],
+          },
+        ],
+      },
+    }),
+  );
+  const chosen: unknown[] = [];
+  await page.route('**/api/engines/install', (r) => {
+    chosen.push(r.request().postDataJSON());
+    return r.fulfill({
+      json: {
+        id: 'engine-job',
+        revision: 1,
+        name: 'Install build',
+        created_at: 1,
+        state: 'QUEUED',
+        engine_recipe_id: recipe.id,
+      },
+    });
+  });
+  await page.goto('/#/engines/discover');
+  await page
+    .getByRole('searchbox', { name: 'Search available engines' })
+    .fill('cpu');
+  await expect(
+    page.getByRole('article', { name: 'Prism download' }),
+  ).toHaveCount(0);
+  const open = page.getByRole('button', { name: 'View builds for llama.cpp' });
+  await open.click();
+  const sheet = page.getByRole('dialog', { name: 'llama.cpp builds' });
+  await expect(
+    sheet.getByRole('button', { name: 'Installed', exact: true }),
+  ).toBeDisabled();
+  await sheet.getByRole('button', { name: 'Install', exact: true }).click();
+  await expect(
+    sheet.getByRole('button', { name: 'Queued — see Events', exact: true }),
+  ).toBeDisabled();
+  expect(chosen).toEqual([{ recipe_id: recipe.id }]);
+  await sheet
+    .getByRole('button', { name: 'Close builds', exact: true })
+    .click();
+  await expect(sheet).toBeHidden();
+  await expect(open).toBeFocused();
+  await page
+    .getByRole('button', { name: 'Installed (1)', exact: true })
+    .click();
+  await page.getByRole('link', { name: 'Details for Example engine' }).click();
+  await page.getByRole('link', { name: 'View builds', exact: true }).click();
+  await expect(sheet).toBeVisible();
+  expect(chosen).toHaveLength(1);
 });

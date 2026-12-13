@@ -663,7 +663,7 @@ export type LaunchModal = {
 };
 export type ModalState =
   | { type: 'wizard'; modelId?: string; poolId?: string }
-  | { type: 'pool-wizard' }
+  | { type: 'pool-wizard'; engineId?: string }
   | {
       type: 'deployment-set';
       row?: DeploymentSet;

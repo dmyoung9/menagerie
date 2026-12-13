@@ -93,10 +93,12 @@ function DrawerDescription({
 }
 
 const DrawerTrigger = DrawerPrimitive.Trigger;
+const DrawerClose = DrawerPrimitive.Close;
 
 export {
   Drawer,
   DrawerTrigger,
+  DrawerClose,
   DrawerContent,
   DrawerHeader,
   DrawerFooter,
