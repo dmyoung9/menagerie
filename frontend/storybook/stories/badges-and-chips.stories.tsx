@@ -174,7 +174,7 @@ function SegmentedFiltersExample() {
             variant="outline"
             size="sm"
             aria-label="Clear all event filters"
-            disabled={!selected.length}
+            disabled={!selected.length && !outcomes.length}
             onClick={() => {
               setSelected([]);
               setOutcomes([]);
