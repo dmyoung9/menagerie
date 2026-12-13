@@ -1,3 +1,5 @@
+import { CatalogSearchFilters } from '@/components/catalog-search-filters';
+import type { CatalogFormat, CatalogSort } from '@/hooks/use-catalog-search';
 import {
   ActivityOutcomeFilters,
   type ActivityOutcomeFilter,
@@ -140,6 +142,8 @@ const availabilityOptions = [
 function SegmentedFiltersExample() {
   const [selected, setSelected] = useState(['request', 'download']);
   const [outcomes, setOutcomes] = useState<ActivityOutcomeFilter[]>([]);
+  const [catalogFormat, setCatalogFormat] = useState<CatalogFormat>('');
+  const [catalogSort, setCatalogSort] = useState<CatalogSort>('trending_score');
   const [formats, setFormats] = useState(['gguf']);
   const [availability, setAvailability] = useState('any');
   const updateGroup = (options: typeof eventSegments, next: string[]) =>
@@ -217,6 +221,18 @@ function SegmentedFiltersExample() {
                 .join(', ')
             : 'Showing all event types'}
         </p>
+      </section>
+      <section
+        aria-label="Discover filter groups"
+        className="min-w-0 space-y-3 rounded-lg border bg-card p-2 sm:p-4"
+      >
+        <h2>Discover</h2>
+        <CatalogSearchFilters
+          format={catalogFormat}
+          sort={catalogSort}
+          onFormatChange={setCatalogFormat}
+          onSortChange={setCatalogSort}
+        />
       </section>
       <section
         aria-label="Model filter groups"
