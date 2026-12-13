@@ -226,7 +226,7 @@ test('grouped pills wrap intact and keep toggle and radio behavior at phone and 
     const events = page.getByRole('region', { name: 'Event filter groups' });
     const operations = events.getByRole('group', { name: 'Operations' });
     const resources = events.getByRole('group', { name: 'Resources' });
-    const allPill = events.getByRole('group', { name: 'All activity types' });
+    const allPill = events.getByRole('group', { name: 'All activity' });
     await expect(
       allPill.getByRole('button', { name: 'All', exact: true }),
     ).toBeVisible();
@@ -324,9 +324,15 @@ test('grouped pills wrap intact and keep toggle and radio behavior at phone and 
     await expect(events.getByRole('status')).toContainText(
       'Requests, Downloads, System, Models',
     );
-    await events
-      .getByRole('button', { name: 'Clear all event filters' })
-      .click();
+    await allPill.getByRole('button', { name: 'All', exact: true }).click();
+    await expect(
+      allPill.getByRole('button', { name: 'All', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(failed).toHaveAttribute('aria-pressed', 'false');
+    await expect(completed).toHaveAttribute('aria-pressed', 'false');
+    await expect(
+      events.getByRole('button', { name: 'Clear filters' }),
+    ).toHaveCount(0);
     await expect(events.getByRole('status')).toHaveText(
       'Showing all event types',
     );

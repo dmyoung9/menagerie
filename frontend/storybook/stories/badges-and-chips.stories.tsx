@@ -162,31 +162,17 @@ function SegmentedFiltersExample() {
         aria-label="Event filter groups"
         className="min-w-0 space-y-3 rounded-lg border bg-card p-2 sm:p-4"
       >
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2>Events</h2>
-            <p className="text-sm text-muted-foreground">
-              Multi-select across groups.
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label="Clear all event filters"
-            disabled={!selected.length && !outcomes.length}
-            onClick={() => {
-              setSelected([]);
-              setOutcomes([]);
-            }}
-          >
-            Clear filters
-          </Button>
+        <div>
+          <h2>Events</h2>
+          <p className="text-sm text-muted-foreground">
+            Multi-select across groups. All resets types and outcomes.
+          </p>
         </div>
         <div className="pattern-pill-groups">
           <div className="self-end">
             <SegmentedPill
               mode="multiple"
-              label="All activity types"
+              label="All activity"
               options={[
                 {
                   id: 'all',
@@ -194,8 +180,11 @@ function SegmentedFiltersExample() {
                   tone: '[--event-ink:var(--foreground)]',
                 },
               ]}
-              value={selected.length ? [] : ['all']}
-              onChange={() => setSelected([])}
+              value={selected.length || outcomes.length ? [] : ['all']}
+              onChange={() => {
+                setSelected([]);
+                setOutcomes([]);
+              }}
             />
           </div>
           {(
