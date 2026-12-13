@@ -1,10 +1,8 @@
 import type { ReactNode } from 'react';
 import {
   Activity,
-  TriangleAlert,
   History,
   Box,
-  Cpu,
   Download,
   FileText,
   FileBox,
@@ -12,7 +10,6 @@ import {
   File,
   Info,
   Ellipsis,
-  MessageSquare,
   Settings2,
   Server,
 } from 'lucide-react';
@@ -33,7 +30,6 @@ import {
   activityOutcomes,
   activitySections,
   activityType,
-  activityTypes,
   activityWithGaps,
   type ActivityEntry,
 } from '@/lib/activity';
@@ -42,41 +38,14 @@ import { eventsPath, go } from '@/navigation';
 import { RequestEventFacts } from '@/components/request-history';
 import { useRequestHistory } from '@/hooks/use-request-history';
 import { useEventOrigins } from '@/hooks/use-event-origins';
+import {
+  ActivityEventMark,
+  ActivityOutcomeBadge,
+  ActivityTypeButton,
+} from '@/components/activity-appearance';
 import type { Deployment, HistoryRequest, Job, OperationEvent } from '@/types';
 import { requestOutcome, requestOutcomes } from '@/lib/request-timeline';
 
-const icons = {
-  request: MessageSquare,
-  download: Download,
-  engine: Cpu,
-  'local-model': Box,
-  model: Box,
-  deployment: Server,
-  system: Activity,
-} as const;
-const typeColors = {
-  request:
-    '[--event-tint:color-mix(in_oklab,var(--color-fuchsia-500)_15%,transparent)] [--event-ink:var(--color-fuchsia-800)] dark:[--event-ink:var(--color-fuchsia-300)] text-[color:var(--event-ink)]',
-  download:
-    '[--event-tint:color-mix(in_oklab,var(--color-sky-500)_15%,transparent)] [--event-ink:var(--color-sky-800)] dark:[--event-ink:var(--color-sky-300)] text-[color:var(--event-ink)]',
-  engine:
-    '[--event-tint:color-mix(in_oklab,var(--color-violet-500)_15%,transparent)] [--event-ink:var(--color-violet-800)] dark:[--event-ink:var(--color-violet-300)] text-[color:var(--event-ink)]',
-  'local-model':
-    '[--event-tint:color-mix(in_oklab,var(--color-emerald-500)_15%,transparent)] [--event-ink:var(--color-emerald-800)] dark:[--event-ink:var(--color-emerald-300)] text-[color:var(--event-ink)]',
-  model:
-    '[--event-tint:color-mix(in_oklab,var(--color-emerald-500)_15%,transparent)] [--event-ink:var(--color-emerald-800)] dark:[--event-ink:var(--color-emerald-300)] text-[color:var(--event-ink)]',
-  deployment:
-    '[--event-tint:color-mix(in_oklab,var(--color-indigo-500)_15%,transparent)] [--event-ink:var(--color-indigo-800)] dark:[--event-ink:var(--color-indigo-300)] text-[color:var(--event-ink)]',
-  system:
-    '[--event-tint:color-mix(in_oklab,var(--color-cyan-500)_15%,transparent)] [--event-ink:var(--color-cyan-800)] dark:[--event-ink:var(--color-cyan-300)] text-[color:var(--event-ink)]',
-};
-const resultColors = {
-  active: 'bg-sky-800 text-white',
-  success: 'bg-emerald-800 text-white',
-  cancelled: 'bg-amber-800 text-white',
-  failed: 'bg-red-800 text-white',
-  recorded: '',
-};
 const actionIcons: Record<string, typeof Info> = {
   Deployment: Server,
   'View creation event': History,
@@ -350,19 +319,12 @@ function Timeline({
               {available.map(([id, label]) => {
                 const selected = id ? types.includes(id) : !types.length;
                 const tone = id === 'models' ? 'model' : id;
-                const FilterIcon = tone ? icons[tone] : null;
-                const tint =
-                  selected && tone
-                    ? `${typeColors[tone]} border-[color:color-mix(in_oklab,currentColor_35%,transparent)] bg-[var(--event-tint)] hover:bg-[var(--event-tint)] hover:text-[color:var(--event-ink)] dark:hover:bg-[var(--event-tint)]`
-                    : undefined;
                 return (
-                  <Button
+                  <ActivityTypeButton
                     key={id}
-                    type="button"
-                    size="sm"
-                    variant={tint ? 'ghost' : selected ? 'default' : 'outline'}
-                    className={tint}
-                    aria-pressed={selected}
+                    type={tone || undefined}
+                    filterIcon={id}
+                    selected={selected}
                     onClick={() =>
                       changeFilters(
                         !id
@@ -374,11 +336,8 @@ function Timeline({
                       )
                     }
                   >
-                    {FilterIcon && (
-                      <FilterIcon aria-hidden="true" data-filter-icon={id} />
-                    )}
                     {label}
-                  </Button>
+                  </ActivityTypeButton>
                 );
               })}
             </div>
@@ -563,7 +522,6 @@ function TimelineRow({
   const [showProblem, setShowProblem] = useState(false);
   const type = activityType(entry);
   const unexpectedRestart = entry.serverLifecycle === 'unexpected-restart';
-  const Icon = unexpectedRestart ? TriangleAlert : icons[type];
   const outcome = activityOutcome(entry);
   const serverRestart =
     unexpectedRestart || entry.serverLifecycle === 'restart';
@@ -624,14 +582,7 @@ function TimelineRow({
       data-focused-event={focusKey !== null ? 'true' : undefined}
       className="relative grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-2 outline-none sm:grid-cols-[2rem_minmax(0,1fr)] sm:gap-3"
     >
-      <span
-        title={activityTypes[type]}
-        className={`relative isolate mt-2 grid size-7 place-items-center rounded-md bg-background before:absolute before:-inset-y-0.5 before:inset-x-0 before:-z-20 before:bg-background after:absolute after:inset-0 after:-z-10 after:rounded-md sm:size-8 ${unexpectedRestart ? 'after:bg-amber-500/15 text-amber-800 dark:text-amber-300' : `after:bg-[var(--event-tint)] ${typeColors[type]}`}`}
-        data-event-icon={unexpectedRestart ? 'warning' : type}
-      >
-        <Icon className="size-4" aria-hidden="true" />
-        <span className="sr-only">{activityTypes[type]}</span>
-      </span>
+      <ActivityEventMark type={type} warning={unexpectedRestart} />
       <div
         data-event-row="card"
         className={`min-w-0 rounded-lg border bg-card px-3 py-2.5 text-xs text-card-foreground sm:px-4${focusKey !== null ? ' ring-2 ring-primary' : ''}`}
@@ -659,19 +610,11 @@ function TimelineRow({
           </h3>
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
             {summary && (
-              <Badge
-                variant={stopped ? 'secondary' : 'ghost'}
-                className={
-                  stopped
-                    ? undefined
-                    : resultColors[partial ? 'failed' : outcome]
-                }
-                data-event-status={
-                  stopped ? 'stopped' : partial ? 'failed' : outcome
-                }
+              <ActivityOutcomeBadge
+                outcome={stopped ? 'stopped' : partial ? 'failed' : outcome}
               >
                 {summary}
-              </Badge>
+              </ActivityOutcomeBadge>
             )}
             <time
               className="w-[4.5rem] shrink-0 whitespace-nowrap text-end"

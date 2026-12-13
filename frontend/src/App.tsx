@@ -33,19 +33,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Activity,
-  ArrowUpRight,
-  CpuAi,
-  CircuitBoard,
-  Cog,
-  Server,
-  Plug,
-  Plus,
-  RefreshCw,
-  Settings,
-  X,
-} from 'lucide-react';
+import { ArrowUpRight, Plus, X } from 'lucide-react';
 import { ModelCatalog } from './ModelCatalog';
 import { ModelHome } from './ModelHome';
 import { OverviewLive } from './OverviewLive';
@@ -89,6 +77,7 @@ import {
   SettingsPage,
 } from './Views';
 import { go, canNavigate, eventsPath } from './navigation';
+import { navigation, navigationGroups } from './navigation-appearance';
 import { api, Dialog, Empty, Field, Json, message, number, Tabs } from './ui';
 import brandLogo from './assets/logo-mono.png';
 import type {
@@ -106,27 +95,6 @@ import type {
   ServingDeployment,
 } from './types';
 
-const navigationGroups = [
-  { links: [{ id: 'overview', label: 'Overview', icon: Activity }] },
-  {
-    label: 'Run',
-    links: [
-      { id: 'models', label: 'Models', icon: CpuAi },
-      { id: 'engines', label: 'Engines', icon: Cog },
-      { id: 'deployments', label: 'Deployments', icon: Server },
-      { id: 'connections', label: 'Connections', icon: Plug },
-    ],
-  },
-  {
-    label: 'Operate',
-    links: [
-      { id: 'events', label: 'Events', icon: RefreshCw },
-      { id: 'hardware', label: 'Hardware', icon: CircuitBoard },
-      { id: 'settings', label: 'Settings', icon: Settings },
-    ],
-  },
-];
-const navigation = navigationGroups.flatMap((group) => group.links);
 function MainNavigation({
   page,
   busyCount,

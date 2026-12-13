@@ -7,7 +7,7 @@
     "build": "node scripts/generate-icons.mjs && storybook build --disable-telemetry",
     "check": "node scripts/generate-icons.mjs && tsc -p tsconfig.json && node scripts/check-catalog.mjs",
     "alongside": "concurrently --kill-others --names app,storybook \"npm --prefix .. run dev\" \"npm run dev\"",
-    "preview:smoke": "vite preview --host 127.0.0.1 --port 6007 --strictPort --outDir storybook-static --config .storybook/isolated-vite.config.ts"
+    "preview:smoke": "vite preview --host 127.0.0.1 --port 6007 --strictPort --config .storybook/isolated-vite.config.ts"
   },
   "devDependencies": {
     "@storybook/addon-a11y": "10.6.10",

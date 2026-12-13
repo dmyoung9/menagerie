@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
-import { Cpu, CpuAi, KeyRound, Server } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
+import { navigationGroups } from '@/navigation-appearance';
 import { CardAdvanced } from '@/components/card-advanced';
 import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { OptionPicker } from '@/components/option-picker';
@@ -229,22 +230,16 @@ export const NavigationSidebar: Story = {
             <SidebarGroupLabel>Run</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
-                {[
-                  [CpuAi, 'Models'],
-                  [Cpu, 'Engines'],
-                  [Server, 'Deployments'],
-                ].map(([Icon, display]) => {
-                  const TextIcon = Icon as typeof Cpu;
-                  const label = String(display);
-                  return (
-                    <SidebarMenuItem key={label}>
-                      <SidebarMenuButton isActive={label === 'Models'}>
-                        <TextIcon aria-hidden="true" />
+                {navigationGroups
+                  .flatMap(({ links }) => links)
+                  .map(({ id, label, icon: Icon }) => (
+                    <SidebarMenuItem key={id}>
+                      <SidebarMenuButton isActive={id === 'models'}>
+                        <Icon aria-hidden="true" />
                         <span>{label}</span>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
-                  );
-                })}
+                  ))}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>

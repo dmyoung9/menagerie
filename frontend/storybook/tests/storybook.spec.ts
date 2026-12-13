@@ -94,3 +94,44 @@ test('icon search, responsive selection, keyboard dismissal, and code controls',
   await expect(page.getByRole('button', { name: 'Copy code' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('event palettes match the real timeline icon and selected filter in both themes', async ({
+  page,
+}) => {
+  const errors = await ensureIsolated(page);
+  for (const theme of ['dark', 'light']) {
+    await page.goto(
+      `/iframe.html?id=foundations-palettes-in-use--events&viewMode=story&globals=theme:${theme}`,
+    );
+    const request = page.locator('[data-palette="request"]');
+    const filter = request.getByRole('button', {
+      name: 'Requests',
+      exact: true,
+    });
+    const mark = request.locator('[data-event-icon="request"]');
+    await expect(filter.locator('.lucide-message-square')).toBeVisible();
+    await expect(mark.locator('.lucide-message-square')).toBeVisible();
+    const ink = await request
+      .locator('[data-swatch="ink"]')
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    const tint = await request
+      .locator('[data-swatch="tint"]')
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    const border = await request
+      .locator('[data-swatch="border"]')
+      .evaluate((el) => getComputedStyle(el).borderTopColor);
+    await expect(filter).toHaveCSS('color', ink);
+    await expect(filter).toHaveCSS('background-color', tint);
+    await expect(filter).toHaveCSS('border-top-color', border);
+    await expect(mark).toHaveCSS('color', ink);
+    expect(
+      await mark.evaluate(
+        (el) => getComputedStyle(el, '::after').backgroundColor,
+      ),
+    ).toBe(tint);
+    await filter.click();
+    await expect(filter).toHaveAttribute('aria-pressed', 'false');
+    await expect(filter).not.toHaveCSS('background-color', tint);
+  }
+  expect(errors).toEqual([]);
+});

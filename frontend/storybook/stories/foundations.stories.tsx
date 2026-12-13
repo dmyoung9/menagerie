@@ -69,6 +69,11 @@ export const Overview: Story = {
             'Semantic tokens, charts, and sidebar palettes.',
           ],
           [
+            'Palettes in use',
+            'palettes-in-use--events',
+            'See the accent, tint, border, and icon together in real app patterns.',
+          ],
+          [
             'Typography',
             'design-system--typography',
             'Outfit headings, Public Sans body, and technical text.',
