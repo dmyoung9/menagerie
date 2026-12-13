@@ -11,6 +11,7 @@ import {
   Cpu,
   Download,
   Eye,
+  ListFilter,
   MessageSquare,
   Server,
 } from 'lucide-react';
@@ -168,7 +169,7 @@ function SegmentedFiltersExample() {
             Multi-select across groups. All resets types and outcomes.
           </p>
         </div>
-        <div className="pattern-pill-groups">
+        <div className="pattern-pill-groups pattern-pill-groups--compact">
           <div className="self-end">
             <SegmentedPill
               mode="multiple"
@@ -177,6 +178,7 @@ function SegmentedFiltersExample() {
                 {
                   id: 'all',
                   label: 'All',
+                  Icon: ListFilter,
                   tone: '[--event-ink:var(--foreground)]',
                 },
               ]}

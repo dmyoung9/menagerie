@@ -231,6 +231,7 @@ test('grouped pills wrap intact and keep toggle and radio behavior at phone and 
       allPill.getByRole('button', { name: 'All', exact: true }),
     ).toBeVisible();
     await expect(allPill.getByRole('button')).toHaveCount(1);
+    await expect(allPill.locator('.lucide-list-filter')).toBeVisible();
     if (width >= 390) {
       expect((await allPill.boundingBox())!.y).toBeCloseTo(
         (await operations.boundingBox())!.y,
