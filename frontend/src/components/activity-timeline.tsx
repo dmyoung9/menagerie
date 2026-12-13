@@ -2,7 +2,10 @@ import { InfiniteFooter } from './infinite-footer';
 import { useActivityPages } from '@/hooks/use-activity-pages';
 import { MakeRoom } from './make-room';
 import type { ReactNode } from 'react';
-import { activityTone as typeColors } from '@/activity-tokens';
+import {
+  activityTone as typeColors,
+  activityTypeIcons,
+} from '@/activity-tokens';
 import {
   Activity,
   History,
@@ -50,10 +53,7 @@ import { eventsPath, go } from '@/navigation';
 import { RequestEventFacts } from '@/components/request-history';
 import { useRequestHistory } from '@/hooks/use-request-history';
 import { useEventOrigins } from '@/hooks/use-event-origins';
-import {
-  ActivityEventMark,
-  activityTypeIcons,
-} from '@/components/activity-appearance';
+import { ActivityEventMark } from '@/components/activity-appearance';
 import type { Deployment, HistoryRequest, Job, OperationEvent } from '@/types';
 import { requestOutcome, requestOutcomes } from '@/lib/request-timeline';
 

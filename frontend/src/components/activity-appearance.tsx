@@ -1,26 +1,8 @@
-import {
-  Activity,
-  Box,
-  Cpu,
-  Download,
-  MessageSquare,
-  Server,
-  TriangleAlert,
-} from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
 import { activityTypes } from '@/lib/activity';
-import { activityTone } from '@/activity-tokens';
+import { activityTone, activityTypeIcons } from '@/activity-tokens';
 
 type ActivityType = keyof typeof activityTypes;
-
-export const activityTypeIcons = {
-  request: MessageSquare,
-  download: Download,
-  engine: Cpu,
-  'local-model': Box,
-  model: Box,
-  deployment: Server,
-  system: Activity,
-} satisfies Record<ActivityType, typeof Activity>;
 
 export function ActivityEventMark({
   type,

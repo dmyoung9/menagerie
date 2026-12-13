@@ -1,3 +1,11 @@
+import {
+  Activity,
+  Box,
+  Cpu,
+  Download,
+  MessageSquare,
+  Server,
+} from 'lucide-react';
 import type { activityTypes } from '@/lib/activity';
 
 const modelTone =
@@ -16,3 +24,13 @@ export const activityTone = {
   system:
     '[--event-tint:color-mix(in_oklab,var(--color-cyan-500)_15%,transparent)] [--event-ink:var(--color-cyan-800)] dark:[--event-ink:var(--color-cyan-300)] text-[color:var(--event-ink)]',
 } satisfies Record<keyof typeof activityTypes, string>;
+
+export const activityTypeIcons = {
+  request: MessageSquare,
+  download: Download,
+  engine: Cpu,
+  'local-model': Box,
+  model: Box,
+  deployment: Server,
+  system: Activity,
+} satisfies Record<keyof typeof activityTypes, typeof Activity>;
