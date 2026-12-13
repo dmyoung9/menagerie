@@ -78,16 +78,22 @@ test('icon search, responsive selection, keyboard dismissal, and code controls',
   await page.goto(
     '/iframe.html?id=menagerie-shared-patterns--pickers&viewMode=story',
   );
-  const picker = page.getByRole('button', { name: 'Engine', exact: true });
+  const picker = page.getByRole('combobox', {
+    name: 'Choose engine',
+    exact: true,
+  });
   await picker.click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('Install this build first.')).toBeVisible();
-  await dialog.getByRole('button', { name: /Prism/ }).click();
+  const options = page.getByRole('listbox');
+  await expect(options).toBeVisible();
+  await expect(options.getByText('Install this build first.')).toBeVisible();
+  await expect(page.locator('[data-slot="drawer-popup"]')).toHaveCount(0);
+  await options.getByRole('option', { name: /Prism/ }).click();
   await expect(picker).toContainText('Prism');
   await picker.click();
+  await expect(options).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
+  await expect(options).toBeHidden();
+  await expect(picker).toBeFocused();
   await page.goto(
     '/iframe.html?id=components-content-and-data--code&viewMode=story',
   );
