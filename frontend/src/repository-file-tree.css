@@ -125,10 +125,7 @@ td:has(> .repo-tree-name) {
     align-self: center;
   }
 
-  .repo-file-tree tbody [data-table-stack='meta-start'] [data-slot='badge'] {
-    height: auto;
-    min-height: 1.25rem;
-    max-width: 100%;
+  .repo-file-tree tbody [data-table-stack='meta-start'] [data-file-role] {
     white-space: normal;
     text-align: center;
   }
@@ -137,7 +134,7 @@ td:has(> .repo-tree-name) {
     tbody
     tr:has(> [data-table-stack='meta-middle'][data-stack-empty])
     > [data-table-stack='meta-start']
-    [data-slot='badge'] {
+    [data-file-role] {
     white-space: nowrap;
   }
 

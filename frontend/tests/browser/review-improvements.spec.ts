@@ -158,7 +158,9 @@ test('installed model details show acquired companions and confirmed deletion', 
   const companion = dialog
     .getByRole('row')
     .filter({ hasText: 'example.mmproj' });
-  await expect(companion).toContainText('Projector');
+  await expect(
+    companion.locator('.pattern-chip[data-file-role="projector"]'),
+  ).toHaveText('Projector');
   await expect(
     dialog
       .getByRole('row')
