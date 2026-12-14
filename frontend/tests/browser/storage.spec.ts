@@ -25,8 +25,8 @@ test('the full-drive map opens details and reviews removal in Storage', async ({
             model_id: 'model',
             used_by: ['Example service'],
             bytes: removed ? 0 : size,
-            file_count: 1,
-            files: ['example.gguf'],
+            file_count: removed ? 0 : 1,
+            files: removed ? [] : ['example.gguf'],
           },
           {
             id: 'pending',
@@ -104,8 +104,14 @@ test('the full-drive map opens details and reviews removal in Storage', async ({
     .getByRole('button', { name: 'Stop and remove files', exact: true })
     .click();
   await expect(
-    page.getByRole('button', { name: 'Restore Example model' }),
+    page.getByText('Removed 256.0 MiB.', { exact: true }),
   ).toBeVisible();
+  await expect(page.getByText('Example model', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('example/incomplete')).toBeVisible();
+  await page
+    .getByRole('searchbox', { name: 'Find a file or build' })
+    .fill('Example model');
+  await expect(page.getByText('No files match this search.')).toBeVisible();
   expect(calls).toBe(1);
 });
 

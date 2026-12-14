@@ -197,17 +197,8 @@ class Inventory:
             item["files"].append(name)
 
     def rows(self):
-        for model in self.models.values():
-            if model.get("storage_missing"):
-                self._item(
-                    "models",
-                    "missing",
-                    model["name"],
-                    model["id"],
-                    model_id=model["id"],
-                    description="Files missing. Settings are saved.",
-                    used_by=self._uses("artifact_id", model["id"]),
-                )
+        # This is an inventory of measured disk bytes, not of saved models.
+        # Missing-file state stays in the registry for Models and Deployments.
         return sorted(
             self.items.values(), key=lambda x: (-x["bytes"], x["label"], x["id"])
         )

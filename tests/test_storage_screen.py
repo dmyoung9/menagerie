@@ -51,10 +51,13 @@ async def test_storage_screen_reports_named_files_and_removes_only_reviewed_weig
         assert partial.is_file()
         assert store.get("artifact", "model")["storage_missing"] == ["weight-0"]
         assert store.get("artifact", "model")["id"] == model["id"]
-        assert any(
-            row["kind"] == "missing"
-            for row in (await client.get("/api/storage")).json()["items"]
+        after = (await client.get("/api/storage")).json()["items"]
+        assert all(row["bytes"] > 0 for row in after)
+        assert not any(
+            row.get("model_id") == model["id"] and row["kind"] in {"missing", "weights"}
+            for row in after
         )
+        assert next(i for i in after if i["kind"] == "partial")["bytes"] == 10
     await app.state.manager.client.aclose()
 
 
