@@ -389,3 +389,38 @@ def test_custom_repository_identity_only_matches_trusted_installs_not_urls():
     portable["share"]["runtime"]["repository"] = "https://github.com/example/fork"
     with pytest.raises(ValueError, match="Invalid portable engine identity"):
         sharing.validate(portable)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repo", [None, "example/fork"])
+async def test_missing_manual_engine_never_looks_up_or_installs_an_engine(
+    monkeypatch, repo
+):
+    payload = body()
+    payload["share"].update(v=3)
+    payload["share"]["runtime"] = {
+        "engine": "llama.cpp",
+        "sha256": ENGINE_DIGEST,
+        **({"repository": repo, "recipe": "f" * 64} if repo else {}),
+    }
+    share = sharing.validate(payload)
+
+    async def manifest(*args, **kwargs):
+        return {"repo": REPO, "revision": REV}
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail(
+            "A manual engine must never reach the managed engine catalog or installer"
+        )
+
+    monkeypatch.setattr(sharing, "file_plan", lambda *args: ([], [], {}))
+    monkeypatch.setattr(sharing.managed_engines, "exact_share_recipe", unexpected)
+    monkeypatch.setattr(sharing.managed_engines, "install", unexpected)
+    jobs = SimpleNamespace(
+        store=SimpleNamespace(list=lambda kind: []),
+        manager=SimpleNamespace(client=object()),
+        manifest=manifest,
+        import_step=lambda *args: None,
+    )
+    with pytest.raises(ValueError, match="Install this engine manually"):
+        await sharing.acquire(jobs, "fixture", share)

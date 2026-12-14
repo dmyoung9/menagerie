@@ -495,6 +495,13 @@ async def acquire(jobs, ident, share):
             raise ValueError(
                 "Could not verify this engine build against the shared deployment"
             )
+        if r.get("repository") or not (
+            (r.get("source") and r.get("version") and r.get("backend"))
+            or (not r.get("source") and matches(r.get("recipe"), DIGEST))
+        ):
+            raise ValueError(
+                "Install this engine manually, then register and trust it in Menagerie"
+            )
         jobs.import_step(ident, "Installing the matching managed engine")
         recipe = await managed_engines.exact_share_recipe(
             jobs.manager.client,

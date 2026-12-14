@@ -297,3 +297,94 @@ test('invalid handler landing page offers no in-app paste fallback', async ({
     fixture.writes.some((w) => w.path === '/api/shared-deployments/import'),
   ).toBe(false);
 });
+
+for (const repository of ['example-labs/custom-llama', undefined]) {
+  test(`manual engine setup stays local with repository ${repository}`, async ({
+    page,
+    fixture,
+  }) => {
+    const payload = encodeShare({
+      v: 3,
+      kind: 'deployment',
+      name: 'Custom engine fixture',
+      model: { repo, revision, sha256: sha, bytes: 2048 },
+      runtime: {
+        engine: 'llama.cpp',
+        version: 'v1.2.3',
+        sha256: 'd'.repeat(64),
+        repository,
+      },
+      config: {},
+      policy: {
+        idle_timeout: 300,
+        queue_timeout: 10,
+        priority: 50,
+        allow_eviction: false,
+      },
+      omitted: false,
+    });
+    const externalRequests: string[] = [];
+    await page.route('**/*github.com/**', (route) => {
+      externalRequests.push(route.request().url());
+      return route.abort();
+    });
+    await page.route('**/api/shared-deployments/files', (route) =>
+      route.fulfill({
+        json: [
+          {
+            name: 'sparrow.gguf',
+            role: 'weights',
+            size: 2048,
+            installed: true,
+            available_locally: false,
+          },
+        ],
+      }),
+    );
+    await page.goto('/#/share?deployment=' + payload);
+    await expect(page.getByText('Set up this engine manually')).toBeVisible();
+    await expect(page.getByText('llama.cpp · v1.2.3').first()).toBeVisible();
+    await expect(page.getByText('Register existing engine')).toBeVisible();
+    await expect(
+      page.getByRole('link', { name: 'Engines → Discover' }),
+    ).toHaveAttribute('href', '#/engines/discover');
+    await expect(
+      page.getByRole('table', { name: 'Required model files' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Import deployment' }),
+    ).toBeDisabled();
+    if (repository) {
+      await expect(
+        page.getByRole('link', { name: repository }),
+      ).toHaveAttribute('href', 'https://github.com/example-labs/custom-llama');
+    } else {
+      await expect(
+        page.getByText(/doesn’t name an engine repository/),
+      ).toBeVisible();
+      await expect(page.locator('a[href^="https://github.com/"]')).toHaveCount(
+        0,
+      );
+    }
+    const existing = fixture.registry.runtimes[0];
+    Object.assign(existing, {
+      version: 'v1.2.3',
+      managed: undefined,
+      fork_url: repository && 'https://github.com/' + repository,
+      trust: false,
+    });
+    Object.assign(existing.capabilities!, {
+      sha256: 'd'.repeat(64),
+      formats: ['gguf'],
+    });
+    await page.reload();
+    const submit = page.getByRole('button', { name: 'Import deployment' });
+    await expect(submit).toBeDisabled();
+    existing.trust = true;
+    await page.reload();
+    await expect(submit).toBeEnabled();
+    await expect(page.getByText('Set up this engine manually')).toHaveCount(0);
+    expect(externalRequests).toEqual([]);
+    expect(fixture.writes).toEqual([]);
+  });
+}

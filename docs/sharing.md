@@ -45,9 +45,11 @@ Menagerie still verifies that the engine accepts the shared settings.
 If no matching engine is installed, import can install the exact managed
 build when the recipient's platform has a trusted package for it. Import
 does not update an installed engine. A link can identify a custom GitHub
-engine repository, but the recipient must register a trusted local engine
-from that repository first. Import never downloads or builds custom code
-from a link. It saves an enabled copy.
+engine repository. If there is no matching trusted installation, the import
+page links to that repository if known and shows how to install and register
+the engine manually. Without a repository, ask the sender for their build;
+the page shows the build fingerprint if the link carries one. Import never
+downloads or builds custom code from a link. It saves an enabled copy.
 The model stays unloaded until a request or manual load.
 If a required file or build can't be verified, it does not save a deployment.
 

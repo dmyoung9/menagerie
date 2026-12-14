@@ -387,18 +387,19 @@ function ImportDeployment({
         candidate.managed?.backend === shared.runtime.backend,
     );
 
-  const importable =
-    supported.length <= 1 &&
-    !needsUpdate &&
-    Boolean(
-      runtime ||
-      (shared.runtime.source &&
-        shared.runtime.version &&
-        shared.runtime.backend) ||
-      (!shared.runtime.repository &&
+  const managedInstall = Boolean(
+    !shared.runtime.repository &&
+    ((shared.runtime.source &&
+      shared.runtime.version &&
+      shared.runtime.backend) ||
+      (!shared.runtime.source &&
         shared.runtime.recipe &&
-        /^[0-9a-f]{64}$/.test(shared.runtime.recipe)),
-    );
+        /^[0-9a-f]{64}$/.test(shared.runtime.recipe))),
+  );
+  const importable =
+    supported.length <= 1 && !needsUpdate && Boolean(runtime || managedInstall);
+  const needsManualSetup =
+    !runtime && !needsUpdate && !managedInstall && supported.length === 0;
   const artifact = data.models.find((a) => matchingArtifact(shared.model, a));
   const projector = localProjector(shared.model, artifact);
   const projectorLabel = shared.model.projector_path || shared.model.projector;
@@ -621,8 +622,8 @@ function ImportDeployment({
         <CardHeader>
           <CardTitle>Add a local copy</CardTitle>
           <CardDescription>
-            Import reuses or downloads the exact pinned model files and matching
-            managed engine. It saves the deployment enabled without loading the
+            Import reuses or downloads the exact pinned model files. It uses a
+            matching engine and saves the deployment enabled without loading the
             model or replacing an existing setup. You can leave this page once
             the import is queued. Follow progress in Events.
           </CardDescription>
@@ -646,7 +647,12 @@ function ImportDeployment({
                 />
               </Field>
               <Field label="Engine build">
-                <p>{runtime?.name ?? runtimeName}</p>
+                <p>{runtimeName}</p>
+                {runtime && runtime.name !== runtimeName && (
+                  <p className="text-sm text-muted-foreground">
+                    {runtime.name}
+                  </p>
+                )}
                 <p className="text-sm text-muted-foreground">
                   {supported.length > 1
                     ? 'Multiple matching local engines. Resolve the duplicate installs before importing.'
@@ -658,16 +664,57 @@ function ImportDeployment({
                           : 'Newer engine installed'
                       : needsUpdate
                         ? 'Could not verify this installed build against the shared engine.'
-                        : shared.runtime.repository
-                          ? 'Register a trusted installed engine from ' +
-                            shared.runtime.repository +
-                            ' before importing.'
-                          : importable
-                            ? 'Import will install the exact managed build if available here.'
-                            : 'Install the exact engine or ask for a link that identifies a managed build.'}
+                        : managedInstall
+                          ? 'Import will install the exact managed build if available here.'
+                          : 'Matching trusted engine not installed'}
                 </p>
               </Field>
             </div>
+            {needsManualSetup && (
+              <div className="space-y-2 rounded-lg border p-3 text-sm">
+                <p className="font-semibold">Set up this engine manually</p>
+                {shared.runtime.repository ? (
+                  <p>
+                    Engine repository:{' '}
+                    <a
+                      href={'https://github.com/' + shared.runtime.repository}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-all underline underline-offset-4"
+                    >
+                      {shared.runtime.repository}
+                    </a>
+                  </p>
+                ) : (
+                  <p>
+                    This link doesn’t name an engine repository. Ask the sender
+                    where to get their build.
+                    {shared.runtime.sha256 && (
+                      <>
+                        {' '}
+                        Expected SHA-256:{' '}
+                        <code className="break-all">
+                          {shared.runtime.sha256}
+                        </code>
+                      </>
+                    )}
+                  </p>
+                )}
+                <p>
+                  Install the engine yourself. In{' '}
+                  <a
+                    href="#/engines/discover"
+                    className="underline underline-offset-4"
+                  >
+                    Engines → Discover
+                  </a>
+                  , open <strong>Advanced install options</strong> and choose{' '}
+                  <strong>Register existing engine</strong>. Trust it only if
+                  you’ve verified where it came from. Then reopen this link to
+                  import.
+                </p>
+              </div>
+            )}
             {error && (
               <p role="alert" className="text-sm">
                 {error}
