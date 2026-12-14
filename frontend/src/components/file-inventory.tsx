@@ -1,38 +1,36 @@
 import type { ComponentProps, ReactNode } from 'react';
-import { Badge } from '@/components/ui/badge';
+import { InfoChip } from '@/components/label-patterns';
 import { Table } from '@/components/ui/table';
+import './file-inventory.css';
 
-const roles: Record<string, { label: string; fill: string }> = {
+const roles: Record<string, { label: string; palette: string }> = {
   'Model weights': {
     label: 'Weights',
-    fill: 'bg-emerald-700',
+    palette: 'weights',
   },
   'Projector candidate': {
     label: 'Projector',
-    fill: 'bg-violet-700',
+    palette: 'projector',
   },
   'Drafting head candidate': {
     label: 'Draft head',
-    fill: 'bg-amber-700',
+    palette: 'draft',
   },
   'Chat template': {
     label: 'Chat template',
-    fill: 'bg-sky-700',
+    palette: 'template',
   },
-  Configuration: { label: 'Configuration', fill: 'bg-indigo-700' },
-  Tokenizer: { label: 'Tokenizer', fill: 'bg-rose-700' },
-  Documentation: { label: 'Documentation', fill: 'bg-lime-800' },
+  Configuration: { label: 'Configuration', palette: 'config' },
+  Tokenizer: { label: 'Tokenizer', palette: 'tokenizer' },
+  Documentation: { label: 'Documentation', palette: 'docs' },
 };
 
 export function FileTypeChip({ role }: { role: string }) {
   const item = roles[role];
   return (
-    <Badge
-      variant="secondary"
-      className={`text-white ${item?.fill ?? 'bg-stone-700'}`}
-    >
+    <InfoChip data-file-role={item?.palette ?? 'other'}>
       {item?.label ?? role}
-    </Badge>
+    </InfoChip>
   );
 }
 

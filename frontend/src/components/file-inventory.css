@@ -1,0 +1,28 @@
+.pattern-chip[data-file-role='weights'] {
+  --pattern-base: var(--color-emerald-500);
+  --pattern-ink: light-dark(var(--color-emerald-800), var(--color-emerald-300));
+}
+.pattern-chip[data-file-role='projector'] {
+  --pattern-base: var(--color-violet-500);
+  --pattern-ink: light-dark(var(--color-violet-800), var(--color-violet-300));
+}
+.pattern-chip[data-file-role='draft'] {
+  --pattern-base: var(--color-amber-500);
+  --pattern-ink: light-dark(var(--color-amber-800), var(--color-amber-300));
+}
+.pattern-chip[data-file-role='template'] {
+  --pattern-base: var(--color-sky-500);
+  --pattern-ink: light-dark(var(--color-sky-800), var(--color-sky-300));
+}
+.pattern-chip[data-file-role='config'] {
+  --pattern-base: var(--color-indigo-500);
+  --pattern-ink: light-dark(var(--color-indigo-800), var(--color-indigo-300));
+}
+.pattern-chip[data-file-role='tokenizer'] {
+  --pattern-base: var(--color-rose-500);
+  --pattern-ink: light-dark(var(--color-rose-800), var(--color-rose-300));
+}
+.pattern-chip[data-file-role='docs'] {
+  --pattern-base: var(--color-lime-500);
+  --pattern-ink: light-dark(var(--color-lime-800), var(--color-lime-300));
+}
