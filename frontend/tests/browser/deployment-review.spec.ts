@@ -146,9 +146,7 @@ for (const width of [1440, 576, 320]) {
     await expect(
       model.getByRole('combobox', { name: 'Projector', exact: true }),
     ).toHaveCount(0);
-    await expect(
-      model.getByLabel('MTP head', { exact: true }),
-    ).toHaveCount(0);
+    await expect(model.getByLabel('MTP head', { exact: true })).toHaveCount(0);
     await imageInput.click();
     const imagePicker = page.getByRole('dialog', {
       name: 'Image input',
@@ -188,9 +186,7 @@ for (const width of [1440, 576, 320]) {
               button.compareDocumentPosition(
                 button
                   .closest('[data-settings-section="model"]')!
-                  .querySelector(
-                    '[aria-label="Model capabilities"]',
-                  )!,
+                  .querySelector('[aria-label="Model capabilities"]')!,
               ) & Node.DOCUMENT_POSITION_FOLLOWING
             ),
         ),
@@ -308,7 +304,10 @@ for (const width of [1440, 576, 320]) {
       await config.getByLabel(key, { exact: true }).fill(value);
     }
     await draftTrigger.click();
-    await pickOption(draftPanel.getByLabel('MTP head', { exact: true }), 'embedded');
+    await pickOption(
+      draftPanel.getByLabel('MTP head', { exact: true }),
+      'embedded',
+    );
     await expect(
       config.getByLabel('MTP / draft model path', { exact: true }),
     ).toHaveCount(0);

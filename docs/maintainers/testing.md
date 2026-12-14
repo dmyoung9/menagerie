@@ -92,7 +92,10 @@ the development environment. It probes the **current stable** Linux x64 CPU
 llama.cpp release, not the newest hourly build. When upstream links a binary
 build from the stable release, the check verifies that both tags point to the
 same commit. The scheduled CI check uses the same resolver. It does not load a
-model or change an installed engine.
+model or change an installed engine. Stable is a maintainer test target, not a
+version restriction. At runtime, use the capabilities of the engine already
+installed. Do not look up the latest release, require an upgrade, or warn
+solely because the installed build differs from the test target.
 
 For a real video test, run `uv run --no-sync python -m scripts.check_stable_video`
 on Linux x64 with FFmpeg and FFprobe installed. This opt-in test downloads a

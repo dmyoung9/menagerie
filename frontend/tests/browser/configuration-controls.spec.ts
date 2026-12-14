@@ -344,7 +344,10 @@ for (const width of [1440, 576, 320]) {
     });
     await draftTrigger.click();
     await expect(range).toHaveCount(0);
-    await pickOption(draftDialog.getByLabel('MTP head', { exact: true }), 'embedded');
+    await pickOption(
+      draftDialog.getByLabel('MTP head', { exact: true }),
+      'embedded',
+    );
     await expect(range.locator('[data-slot="slider"]')).toHaveCount(1);
     await expect(minInput).toHaveValue('0');
     await expect(maxInput).toHaveValue('3');
