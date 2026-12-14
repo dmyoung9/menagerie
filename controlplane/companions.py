@@ -105,7 +105,9 @@ def inspectable_variant(name):
     return not _QUANT.search(suffix) and not _QUANT.fullmatch(file.parent.name)
 
 
-_DRAFT = re.compile(r"^mtp(?:[-_.]|$)|(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)", re.I)
+_DRAFT = re.compile(
+    r"^(?:mtp|dflash2?)(?:[-_.]|$)|(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)", re.I
+)
 
 
 def is_draft_candidate(name):
@@ -152,7 +154,8 @@ def primary_weights(files):
         if PurePosixPath(entry["name"]).suffix.lower() == ".gguf"
         and not _AUXILIARY.match(PurePosixPath(entry["name"]).stem)
         and not is_draft_candidate(entry["name"])
-        and entry.get("role") not in {"projector", "projector-candidate"}
+        and entry.get("role")
+        not in {"projector", "projector-candidate", "draft-head", "draft-candidate"}
     ]
 
 

@@ -857,6 +857,36 @@ test('model weight quant cells show actionable memory estimates without rating p
   ).toBeEnabled();
 });
 
+test('DFlash has no standalone fit badge and weight badges show unavailable then recover', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/models/repo/fixture/fit-estimates?revision=main');
+  const table = page.getByRole('table', { name: 'Repository files' });
+  const forFile = (name: string) =>
+    table
+      .getByRole('row')
+      .filter({ has: page.getByText(name, { exact: true }) });
+  const draft = forFile('dflash-fixture-Q8_0.gguf');
+  await expect(draft.getByText('Draft model', { exact: true })).toBeVisible();
+  await expect(draft.getByTitle(/(GPU fit|offload|fit)/)).toHaveCount(0);
+  const model = forFile('fixture-Q4_0.gguf');
+  await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
+
+  const saved = { ...fixture.host };
+  fixture.host = { ...saved, ts: saved.ts + 0.1, stale: true };
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const unavailable = model.getByTitle(/^Fit estimate unavailable/);
+  await expect(unavailable).toBeVisible();
+  await expect(unavailable).toHaveText(/Q4/);
+  await expect(page.getByLabel('Model fit estimates')).toBeVisible();
+
+  fixture.host = { ...saved, ts: saved.ts + 0.2, stale: false };
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
+});
+
 test('loads the model card from the same immutable revision as the files', async ({
   page,
 }) => {

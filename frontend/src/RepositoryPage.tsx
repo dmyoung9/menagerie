@@ -12,7 +12,6 @@ import {
   RepositoryFitLegend,
 } from '@/components/repository-fit-badge';
 import {
-  hasFileFitBadge,
   repositoryProjectorDependencies,
   repositoryWeightFit,
 } from '@/variant-fit';
@@ -442,7 +441,7 @@ export function RepositoryPage({
     partialOffloadSupported,
   ]);
   const showFit = [...estimates.values()].some(
-    ({ kind }) => kind === 'fits' || kind === 'offload' || kind === 'exceeds',
+    ({ kind }) => kind !== 'not-applicable',
   );
   const filtered = useMemo(
     () => filterGroupRows(rows, filters),
@@ -1031,11 +1030,14 @@ export function RepositoryPage({
                             quant={row.quantization}
                             estimate={estimates.get(row.id)?.kind}
                             reason={estimates.get(row.id)?.reason}
+                            showUnavailable={
+                              estimates.get(row.id)?.kind === 'unknown'
+                            }
                           />
                         }
                         quantUnavailable={
                           row.quantization === 'Unknown' &&
-                          !hasFileFitBadge(estimates.get(row.id)?.kind)
+                          estimates.get(row.id)?.kind === 'not-applicable'
                         }
                         size={row.size === null ? '—' : bytes(row.size)}
                         downloaded={downloaded(
@@ -1219,6 +1221,7 @@ const TYPE_ORDER = [
   'Model weights',
   'Projector candidate',
   'Drafting head candidate',
+  'Draft model',
   'Chat template',
   'Configuration',
   'Tokenizer',

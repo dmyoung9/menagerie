@@ -15,7 +15,6 @@ import { detectQuant } from '@/repository-model';
 import { readApi, message } from '@/ui';
 import type { Artifact, HostSnapshot } from '@/types';
 import {
-  hasFileFitBadge,
   installedWeightFit,
   type RepositoryWeightFitOptions,
 } from '@/variant-fit';
@@ -260,7 +259,7 @@ export function InstalledFileInventory({
           onChange={setQuant}
         />
       </InventoryFilters>
-      {hasFileFitBadge(fit.kind) && <RepositoryFitLegend />}
+      {fit.kind !== 'not-applicable' && <RepositoryFitLegend />}
       {valid.length > 0 && (
         <InventorySelectionBar
           summary={
@@ -331,10 +330,12 @@ export function InstalledFileInventory({
                 quant={row.quant}
                 estimate={row.id === 'weights' ? fit.kind : undefined}
                 reason={row.id === 'weights' ? fit.reason : undefined}
+                showUnavailable={row.id === 'weights' && fit.kind === 'unknown'}
               />
             }
             quantUnavailable={
-              row.quant === 'Unknown' && !(row.id === 'weights' && fit.kind)
+              row.quant === 'Unknown' &&
+              !(row.id === 'weights' && fit.kind !== 'not-applicable')
             }
             size={bytes(row.size)}
             actions={
