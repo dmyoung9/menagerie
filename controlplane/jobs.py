@@ -668,6 +668,8 @@ class Jobs:
                 ),
                 key=lambda f: not alternate_projector_candidate(f["name"]),
             )[:6]
+            from . import speculation
+
             header_names = {}
             if probes:
                 base = f"https://huggingface.co/{quote(repo, safe='/')}/resolve/{result['revision']}"
@@ -689,6 +691,8 @@ class Jobs:
                         and header_name.strip().casefold() not in {"", "hf", "model"}
                     ):
                         header_names[file["name"]] = header_name
+                    if role := speculation.mtp_role(header):
+                        file["mtp"] = role
                     if has_projector_header(header):
                         file["role"] = "projector"
                         file["modalities"] = adapters.projector_metadata_modalities(
@@ -764,7 +768,6 @@ class Jobs:
                         "evidence": capability["evidence"]
                         + ["Associated projector GGUF metadata; runtime not verified"],
                     }
-            from . import speculation
             from .companions import draft_matches, is_draft_candidate
 
             # Filename identifies candidates to inspect, not compatibility. Keep
@@ -1726,6 +1729,7 @@ class Jobs:
                     "name": name,
                     "size": file.get("size"),
                     "sha256": file.get("sha256"),
+                    **{key: file[key] for key in ("role", "mtp") if key in file},
                     "status": statuses.get(name, "not_downloaded"),
                     **({"available_locally": True} if name in available else {}),
                     "local_path": record.get("local_path") if record else None,
@@ -1758,6 +1762,9 @@ class Jobs:
             "tags": metadata.get("tags") or [],
             "files": file_rows,
             "groups": groups,
+            "dependencies": (metadata.get("capabilities") or {}).get(
+                "dependencies", []
+            ),
         }
         if selected is not None:
             result["selected"] = manifests.validate_selection(manifest, selected)

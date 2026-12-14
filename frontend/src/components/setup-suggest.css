@@ -47,3 +47,15 @@
   padding-inline-start: 0.375rem;
   background-color: light-dark(#f4edff, #302442);
 }
+
+.setup-preset-trigger[data-slot='button'] {
+  color: var(--setup-ink);
+  border-color: var(--setup-edge);
+}
+.setup-preset-card[data-selected='true'] {
+  border-color: light-dark(#8258bf, #a186d0);
+  background-color: light-dark(#f4edff, #302442);
+}
+.setup-preset-selected {
+  color: light-dark(#5e39a6, #dccbff);
+}

@@ -1,6 +1,4 @@
 import * as d from './decode.ts';
-import type { GroupRow } from './repository-model';
-import type { RepositoryWeightFit } from './variant-fit';
 import type { RuntimeField } from './types';
 
 export type SetupKey =
@@ -11,6 +9,8 @@ export type SetupKey =
   | 'top-p'
   | 'top-k'
   | 'min-p'
+  | 'presence-penalty'
+  | 'repeat-penalty'
   | 'reasoning';
 export type SetupHint = {
   key: SetupKey;
@@ -27,6 +27,8 @@ export const setupKeys = [
   'top-p',
   'top-k',
   'min-p',
+  'presence-penalty',
+  'repeat-penalty',
   'reasoning',
 ] as const;
 const helperState = d.oneOf('ready', 'needs-runtime', 'needs-model');
@@ -37,20 +39,29 @@ export const setupHelper = d.object<{
   status: helperState,
   download_bytes: d.number,
 });
+const setupHint = d.object<SetupHint>({
+  key: d.oneOf(...setupKeys),
+  value: d.union(d.string, d.number),
+  quote: d.string,
+  source_url: d.string,
+});
+export type PublishedSetupProfile = { label: string; hints: SetupHint[] };
 export const setupResult = d.object<{
   method: 'rules' | 'local-model';
   hints: SetupHint[];
+  profiles?: PublishedSetupProfile[];
   helper: ReturnType<typeof helperState>;
   download_bytes: number;
 }>({
   method: d.oneOf('rules', 'local-model'),
-  hints: d.array(
-    d.object<SetupHint>({
-      key: d.oneOf(...setupKeys),
-      value: d.union(d.string, d.number),
-      quote: d.string,
-      source_url: d.string,
-    }),
+  hints: d.array(setupHint),
+  profiles: d.optional(
+    d.array(
+      d.object<PublishedSetupProfile>({
+        label: d.string,
+        hints: d.array(setupHint),
+      }),
+    ),
   ),
   helper: helperState,
   download_bytes: d.number,
@@ -88,55 +99,6 @@ export function safeSource(url: string) {
   }
 }
 
-export function chooseSetupFile(
-  rows: readonly GroupRow[],
-  estimates: ReadonlyMap<string, RepositoryWeightFit>,
-  hint?: SetupHint,
-) {
-  const available = rows.filter(
-    (r) =>
-      (/\.gguf$/i.test(r.name) || r.kind === 'gguf_split') &&
-      r.type === 'Model weights' &&
-      r.complete &&
-      r.count > r.downloaded_count &&
-      r.downloading_count === 0 &&
-      typeof r.size === 'number' &&
-      r.size > 0 &&
-      r.quantization !== 'Unknown',
-  );
-  const wanted = hint?.value;
-  const named =
-    typeof wanted === 'string' && /^[A-Z0-9_]+$/i.test(wanted)
-      ? available.filter((row) =>
-          row.files.some(({ name }) =>
-            new RegExp(`(?:^|[\\/_-])${wanted}(?:[.-]|$)`, 'i').test(name),
-          ),
-        )
-      : [];
-  const fits = (r: GroupRow) => estimates.get(r.id)?.kind === 'fits';
-  const exact = named.length === 1 ? named[0] : undefined;
-  // A card-backed choice may be offered when there is no telemetry. Never
-  // preselect a known non-fit, ambiguous filename or unrelated companion.
-  if (exact && (fits(exact) || estimates.get(exact.id)?.kind === 'unknown')) {
-    return {
-      row: exact,
-      label: String(wanted),
-      evidence: hint,
-      reason: estimates.get(exact.id)?.reason,
-    };
-  }
-  const candidates = available
-    .filter(fits)
-    .sort((a, b) => b.size! - a.size! || a.id.localeCompare(b.id));
-  const best = candidates[0];
-  if (!best || candidates[1]?.size === best.size) return;
-  return {
-    row: best,
-    label: best.quantization,
-    evidence: hint && exact ? hint : undefined,
-    reason: estimates.get(best.id)?.reason,
-  };
-}
 export function allowedNumber(value: unknown, flag: RuntimeField | undefined) {
   return (
     typeof value === 'number' &&
@@ -149,12 +111,21 @@ export function allowedNumber(value: unknown, flag: RuntimeField | undefined) {
   );
 }
 
-export const samplingKeys = ['temp', 'top-p', 'top-k', 'min-p'] as const;
+export const samplingKeys = [
+  'temp',
+  'top-p',
+  'top-k',
+  'min-p',
+  'presence-penalty',
+  'repeat-penalty',
+] as const;
 export const setupLabels = {
   temp: 'Temperature',
   'top-p': 'Top P',
   'top-k': 'Top K',
   'min-p': 'Min P',
+  'presence-penalty': 'Presence penalty',
+  'repeat-penalty': 'Repetition penalty',
 };
 
 export function suggestedEngine(

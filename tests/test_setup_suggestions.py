@@ -110,3 +110,143 @@ def test_model_hash_not_just_length(tmp_path, monkeypatch):
     helper.directory.mkdir()
     helper.weight.write_bytes(b"fake")
     assert not asyncio.run(helper._verified())
+
+
+def test_full_card_keeps_mode_presets_separate_and_rejects_example_values():
+    from controlplane.setup_suggestions import published_profiles
+
+    model = card(
+        "---\ntemperature: 1.9\n---\n"
+        "# Documentation\n"
+        + ("A historical release note.\n" * 1900)
+        + "\n## Generation parameters\n"
+        "Recommended sampling parameters:\n"
+        "> - Thinking Mode: `temperature=1.0`, `top_p=0.95`, `min_p=0.05`.\n"
+        "> - Non-thinking Mode: `temperature=0.7`, `top_p=0.8`, `min_p=0.0`.\n"
+        "\n## Example\n```text\nRecommended top-k: 13\n```\n"
+        "Native context length: 1,048,576.\n"
+        "Description. <!-- Recommended temperature: 0.02. -->\n"
+    )
+    assert extract(model) == ([], False)
+    assert {
+        profile["label"]: {row["key"]: row["value"] for row in profile["hints"]}
+        for profile in published_profiles(model)
+    } == {
+        "Thinking": {"temp": 1, "top-p": 0.95, "min-p": 0.05},
+        "Non-thinking": {"temp": 0.7, "top-p": 0.8, "min-p": 0},
+    }
+
+
+def test_speech_sampling_is_not_a_text_deployment_default():
+    from controlplane.setup_suggestions import published_profiles
+
+    model = card(
+        "Recommended sampling: greedy decoding (temperature 0) for text output. "
+        "For speech output, audio temperature 0.4 and audio repetition penalty 1.2."
+    )
+    assert extract(model) == ([], False)
+    assert [p["label"] for p in published_profiles(model)] == [
+        "Text output",
+        "Speech output",
+    ]
+
+
+def test_rule_scan_reaches_beyond_old_sample_and_rejects_generic_engine_for_fork_quants():
+    model = card(
+        "Historical background.\n" * 1500 + "Recommended engine: llama.cpp.\n"
+        "Optional build variants: PQ2_0 and PTQ1_0.\n"
+        "Recommended presence_penalty=-0.1 and repetition_penalty=1.05."
+    )
+    assert {h.key: h.value for h in extract(model)[0]} == {
+        "presence-penalty": -0.1,
+        "repeat-penalty": 1.05,
+    }
+
+
+def test_model_cannot_promote_limits_or_conditional_values_to_defaults():
+    model = card(
+        "Recommended top-p: 0.95.\n"
+        "Maximum context length: 1048576.\n"
+        "For speech output, use temperature=0.4.\n"
+        "Don't use top_k=123."
+    )
+    hints, used = extract(
+        model,
+        '{"hints":[{"key":"context","line":2},{"key":"temp","line":3},{"key":"top-k","line":4}]}',
+    )
+    assert [(h.key, h.value) for h in hints] == [("top-p", 0.95)]
+    assert not used
+
+
+def test_model_is_not_credited_for_a_duplicate():
+    hints, used = extract(
+        card("Recommended temperature: 0.7."),
+        '{"hints":[{"key":"temp","line":1}]}',
+    )
+    assert hints[0].value == 0.7
+    assert not used
+
+
+@pytest.mark.asyncio
+async def test_rules_only_short_circuit_does_not_run_a_ready_helper():
+    from types import SimpleNamespace
+
+    helper = SimpleNamespace(status=lambda: "ready", extract=AsyncMock())
+    jobs = SimpleNamespace(
+        hf_readme=AsyncMock(
+            return_value=("README.md", "Recommended temperature: 0.65.")
+        )
+    )
+    service = SuggestionService(jobs, helper)
+    result = await service.card("fixture/model", PIN)
+    assert result["method"] == "rules"
+    assert result["hints"][0]["value"] == 0.65
+    helper.extract.assert_not_awaited()
+
+
+def test_published_preset_reads_scoped_setting_lists_without_benchmark_or_engine_examples():
+    from controlplane.setup_suggestions import published_profiles
+
+    model = card(
+        "## Recommended generation settings\n"
+        "### Thinking mode\n"
+        "- Temperature: 0.7\n"
+        "- Top P: 0.95\n"
+        "#### Benchmarks\n"
+        "- Temperature: 1.6\n"
+        "### Non-thinking mode\n"
+        "- Temperature: 0.3\n"
+        "- Min P: 0.05\n"
+        "#### vLLM\n"
+        "- Top P: 0.31\n"
+        "## Native limits\n"
+        "Native context length: 131072\n"
+    )
+    profiles = {
+        p["label"]: {h["key"]: h["value"] for h in p["hints"]}
+        for p in published_profiles(model)
+    }
+    assert profiles == {
+        "Thinking": {"temp": 0.7, "top-p": 0.95},
+        "Non-thinking": {"temp": 0.3, "min-p": 0.05},
+    }
+    assert extract(model) == ([], False)
+
+
+def test_warning_after_a_verified_mode_tuple_is_not_part_of_the_suggestion():
+    from controlplane.setup_suggestions import published_profiles
+
+    model = card(
+        "> For thinking mode, use `Temperature=0.6`, `TopP=0.95` and `MinP=0`. "
+        "**DO NOT use greedy decoding**. See [more](https://example.org/guide).\n"
+        "> For non-thinking mode, we suggest `Temperature=0.7`.\n"
+        "> For thinking mode, do not use `MinP=0.99`.\n"
+    )
+    profiles = {
+        p["label"]: {h["key"]: h for h in p["hints"]} for p in published_profiles(model)
+    }
+    assert profiles["Thinking"]["temp"]["value"] == 0.6
+    assert profiles["Thinking"]["min-p"]["value"] == 0
+    assert "DO NOT" not in profiles["Thinking"]["temp"]["quote"]
+    assert profiles["Non-thinking"]["temp"]["value"] == 0.7
+    assert extract(model) == ([], False)

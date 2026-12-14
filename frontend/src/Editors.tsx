@@ -394,8 +394,12 @@ export function ConfigurationFields({
   }
   const setup = useDraftSuggestions(draftScope, bindings, (patch) => {
     const config = { ...value.config };
-    for (const key of samplingKeys)
-      if (patch[key] !== undefined) config[key] = patch[key];
+    for (const key of samplingKeys) {
+      if (!Object.hasOwn(patch, key)) continue;
+      const val = patch[key];
+      if (val === undefined) delete config[key];
+      else config[key] = val;
+    }
     if (contextSetting && patch.context !== undefined)
       config[contextSetting] = patch.context;
     let nextCatalog = value.catalog;
@@ -546,6 +550,11 @@ export function ConfigurationFields({
             source={source}
             requestScope={draftScope}
             onHints={setup.apply}
+            publisher={{
+              apply: setup.applyPreset,
+              supports: setup.presetSupports,
+              selected: setup.selectedPreset,
+            }}
           />,
           suggestionTarget,
         )}
@@ -1135,12 +1144,7 @@ export function ConfigurationFields({
             />
             <SamplingRecommendations
               preview={capabilityData}
-              apply={(values) =>
-                set({
-                  ...value,
-                  config: { ...value.config, ...values },
-                })
-              }
+              apply={(values) => editedConfig({ ...value.config, ...values })}
             />
           </CardAdvanced>
         ) : null}
@@ -1275,7 +1279,7 @@ export function ConfigurationFields({
           label="Runtime options (JSON)"
           decode={jsonObject}
           value={value.config}
-          onChange={(config) => set({ ...value, config })}
+          onChange={editedConfig}
           onValid={(ok) => valid('config', ok)}
         />
         <JsonEdit

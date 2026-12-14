@@ -3,7 +3,7 @@ import {
   SuggestAction,
   type SetupEvidence,
 } from '@/components/setup-suggest';
-import { chooseSetupFile } from '@/setup-suggestions';
+import { chooseDownloadBundle } from '@/download-suggestion';
 import { InfiniteFooter } from '@/components/infinite-footer';
 import {
   FileEntriesTable,
@@ -20,7 +20,6 @@ import {
 import {
   hasFileFitBadge,
   repositoryProjectorDependencies,
-  repositoryCpuSuggestionFit,
   repositoryWeightFit,
 } from '@/variant-fit';
 import {
@@ -96,6 +95,7 @@ import type {
   Job,
   RepositoryManifest,
   RepositoryReadme,
+  Runtime,
 } from '@/types';
 import { go } from '@/navigation';
 
@@ -114,6 +114,8 @@ interface RepositoryPageProps {
     'gpu_headroom_mib' | 'ram_headroom_mib' | 'sample_seconds'
   >;
   partialOffloadSupported?: boolean;
+  runtimes?: readonly Runtime[];
+  runtimesLoading?: boolean;
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
   onDownloadAccepted?: (job: Job) => void;
@@ -215,6 +217,8 @@ export function RepositoryPage({
   host,
   settings,
   partialOffloadSupported,
+  runtimes = [],
+  runtimesLoading = false,
   jobs = [],
   onJobFinished,
   onDownloadAccepted,
@@ -231,6 +235,7 @@ export function RepositoryPage({
     scope: string;
     id: string;
     evidence: SetupEvidence;
+    bundle: NonNullable<ReturnType<typeof chooseDownloadBundle>>;
   }>();
   const [revisionPrompt, setRevisionPrompt] = useState<string | null>(null);
 
@@ -766,38 +771,36 @@ export function RepositoryPage({
               <SuggestAction
                 source={{ repo, revision: resolvedRevision }}
                 disabled={Boolean(
-                  manifest?.gated || manifestLoading || resumeShare,
+                  manifest?.gated ||
+                  manifestLoading ||
+                  readmeLoading ||
+                  runtimesLoading ||
+                  resumeShare,
                 )}
+                showProfiles={false}
                 onHints={(result) => {
-                  const dependencies = repositoryProjectorDependencies(rows);
-                  const budgets = new Map(
-                    rows.map((row) => [
-                      row.id,
-                      repositoryCpuSuggestionFit(row, dependencies, host, {
-                        ramHeadroomMiB: settings?.ram_headroom_mib,
-                        sampleSeconds: settings?.sample_seconds,
-                      }) ?? estimates.get(row.id)!,
-                    ]),
-                  );
-                  const match = chooseSetupFile(
-                    rows,
-                    budgets,
-                    result.hints.find(({ key }) => key === 'quant'),
-                  );
+                  const match =
+                    manifest &&
+                    chooseDownloadBundle({
+                      manifest,
+                      rows,
+                      runtimes,
+                      host,
+                      settings,
+                      card: readme?.content,
+                      quant: result.hints.find(({ key }) => key === 'quant'),
+                    });
                   if (!match) {
                     setSuggestedFile(undefined);
-                    return 'No clear file recommendation for this model and host. You can still select files yourself.';
+                    return 'No complete compatible download could be verified for the installed engines and current memory budget. You can still choose files manually.';
                   }
                   const protect =
                     selectionOwner === 'user' ||
                     (selected.length > 0 && selectionOwner !== 'suggestion');
-                  if (protect && selected.includes(match.row.id)) {
-                    setSuggestedFile(undefined);
-                    return 'Your selection already includes the suggested file.';
-                  }
                   setSuggestedFile({
                     scope: suggestionScope,
                     id: match.row.id,
+                    bundle: match,
                     evidence: {
                       label: 'Quantization',
                       suggestion: match.label,
@@ -812,38 +815,108 @@ export function RepositoryPage({
                         : {}),
                     },
                   });
-                  if (protect)
-                    return 'Your file selection was kept. The suggested quant is shown as an alternative.';
+                  if (protect) {
+                    return match.groups.every((id) => selected.includes(id))
+                      ? 'Your selection already includes the suggested bundle.'
+                      : 'Your file selection was kept. Review the suggested bundle separately.';
+                  }
                   setSelectionOwner('suggestion');
-                  setSelected([match.row.id]);
-                  return `${match.label} selected. Nothing has been downloaded.`;
+                  setSelected(match.groups);
+                  return `${match.label} bundle selected. Nothing has been downloaded.${!readme?.content ? ' The model card was unavailable; placement uses the pinned manifest and host budget.' : ''}`;
                 }}
               />
-              {fileSuggestion &&
-                !visibleNodes
-                  .slice(0, fileLimit)
-                  .some(
-                    ({ node }) =>
-                      node.kind === 'file' && node.row.id === fileSuggestion.id,
-                  ) && (
-                  <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                    Suggested file is outside the current view.
-                    <SetupWhy
-                      item={fileSuggestion.evidence}
-                      applied={selected.includes(fileSuggestion.id)}
-                      use={
-                        selected.includes(fileSuggestion.id)
-                          ? undefined
-                          : () => {
-                              setSelected((list) => [
-                                ...new Set([...list, fileSuggestion.id]),
-                              ]);
-                              setSuggestedFile(undefined);
-                            }
-                      }
-                    />
+              {fileSuggestion && (
+                <section
+                  aria-label="Suggested download bundle"
+                  className="space-y-2 rounded-md border p-3 text-sm"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-medium">Suggested download bundle</p>
+                    {!visibleNodes
+                      .slice(0, fileLimit)
+                      .some(
+                        ({ node }) =>
+                          node.kind === 'file' &&
+                          node.row.id === fileSuggestion.id,
+                      ) && (
+                      <SetupWhy
+                        item={fileSuggestion.evidence}
+                        applied={fileSuggestion.bundle.groups.every((id) =>
+                          selected.includes(id),
+                        )}
+                      />
+                    )}
+                  </div>
+                  <p className="break-words">
+                    {fileSuggestion.bundle.row.name}
+                    {fileSuggestion.bundle.row.count > 1 &&
+                      ` · all ${fileSuggestion.bundle.row.count} required files`}
                   </p>
-                )}
+                  <p className="text-muted-foreground">
+                    {fileSuggestion.bundle.reason}
+                  </p>
+                  {fileSuggestion.bundle.includes.map(
+                    ({ row, reason, quote }) => (
+                      <details key={row.id}>
+                        <summary className="cursor-pointer break-words">
+                          {row.type === 'Projector candidate'
+                            ? 'Projector'
+                            : 'Drafting head'}
+                          : {row.name}
+                        </summary>
+                        <p className="text-muted-foreground">{reason}</p>
+                        {quote && (
+                          <blockquote className="break-words border-s-2 ps-3 text-muted-foreground">
+                            {quote}
+                          </blockquote>
+                        )}
+                      </details>
+                    ),
+                  )}
+                  {fileSuggestion.bundle.integratedMtp && (
+                    <p className="text-muted-foreground">
+                      MTP is included in the weights. No separate head was
+                      selected.
+                    </p>
+                  )}
+                  {fileSuggestion.bundle.excludes.length > 0 && (
+                    <details>
+                      <summary className="cursor-pointer">
+                        Optional or unverified files not added (
+                        {fileSuggestion.bundle.excludes.length})
+                      </summary>
+                      <ul className="mt-2 space-y-1 text-muted-foreground">
+                        {fileSuggestion.bundle.excludes.map(
+                          ({ row, reason, recommended }) => (
+                            <li className="break-words" key={row.id}>
+                              {recommended && (
+                                <strong>Recommended optional · </strong>
+                              )}
+                              {row.name}: {reason}
+                            </li>
+                          ),
+                        )}
+                      </ul>
+                    </details>
+                  )}
+                  {fileSuggestion.evidence.kept !== undefined &&
+                    !fileSuggestion.bundle.groups.every((id) =>
+                      selected.includes(id),
+                    ) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setSelected(fileSuggestion.bundle.groups);
+                          setSelectionOwner('user');
+                          setSuggestedFile(undefined);
+                        }}
+                      >
+                        Replace selection with this bundle
+                      </Button>
+                    )}
+                </section>
+              )}
               <InventoryFilters
                 search={filters.search}
                 searchLabel="Filter repository files"
@@ -1021,7 +1094,7 @@ export function RepositoryPage({
                     <Fragment key={node.key}>
                       <FileEntryRow
                         suggested={
-                          fileSuggestion?.id === row.id &&
+                          fileSuggestion?.bundle.groups.includes(row.id) &&
                           selected.includes(row.id)
                         }
                         selection={{
@@ -1100,7 +1173,7 @@ export function RepositoryPage({
                           <div
                             className={
                               fileSuggestion?.id === row.id
-                                ? 'grid gap-1'
+                                ? 'grid justify-items-start gap-1'
                                 : undefined
                             }
                           >
@@ -1112,17 +1185,9 @@ export function RepositoryPage({
                             {fileSuggestion?.id === row.id && (
                               <SetupWhy
                                 item={fileSuggestion.evidence}
-                                applied={selected.includes(row.id)}
-                                use={
-                                  selected.includes(row.id)
-                                    ? undefined
-                                    : () => {
-                                        setSelected((list) => [
-                                          ...new Set([...list, row.id]),
-                                        ]);
-                                        setSuggestedFile(undefined);
-                                      }
-                                }
+                                applied={fileSuggestion.bundle.groups.every(
+                                  (id) => selected.includes(id),
+                                )}
                               />
                             )}
                           </div>

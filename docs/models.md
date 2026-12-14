@@ -54,21 +54,29 @@ It does not remove installed models or deployments.
 
 Next: [create a deployment](forms.md) or [check which features a model supports](model-capabilities.md).
 
-### Suggest a starting setup
+### Suggest files to download
 
-On a pinned Hugging Face model's Files page, select **Suggest** to highlight a
-GGUF variant. Menagerie checks the model card and the current memory estimates.
-Nothing downloads until you select **Download selected**. If you already
-picked files, Menagerie keeps them and shows an alternative when it has one.
+On a pinned Hugging Face model's **Files** page, select **Suggest**. Menagerie
+checks the model card, the available files, your installed engines, and the
+current memory estimate. It selects a compatible set of weights, including
+all required shards and files in the bundle. It includes required companion
+files only when it can match them to those weights. Review any optional or
+unverified projectors and draft heads separately. When the weights already
+include MTP, there is no need to add a separate head.
 
-For a deployment made from an installed model with a pinned model card,
-**Suggest** can fill supported settings you haven't set. Violet fields are
-suggested values. Select **Suggested** or **Why this suggestion?** to see the
-publisher's wording or the hardware estimate. Editing a value protects it
-from later suggestions. Saving uses the ordinary deployment save and review
-flow. Menagerie leaves unsupported or unclear settings alone.
+Suggest keeps your manual selection and shows the suggested bundle as an
+alternative. Nothing downloads until you select **Download selected**.
+Memory estimates do not guarantee that a model will run at a given context size.
 
-The optional local helper is a 106 MB download and uses the standard
-llama.cpp CPU build. It reads short model-card excerpts, not request history.
-You can use Suggest without it. Memory recommendations are estimates, not
-proof that a model or context size will run.
+### Suggest deployment settings
+
+In an installed model's full deployment editor, **Suggest** fills supported
+settings you have not set. Select **Publisher presets** to review mode-specific
+settings, then choose the preset to apply to your draft. Applying a sampling
+preset does not change the model's reasoning or output mode. Violet fields
+show suggested values, and **Why this suggestion?** shows their source.
+Changing a value keeps it from being overwritten by later suggestions.
+Nothing is saved until you save the deployment.
+
+The optional local helper can help read model cards. Suggest works without
+it, and does not use your past requests.

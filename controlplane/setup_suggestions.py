@@ -12,18 +12,22 @@ from .model_card_hints import PinnedModelCard
 LIMITS = {
     "temp": (0, 2),
     "top-p": (0, 1),
-    "top-k": (1, 1000),
+    "top-k": (0, 1000),
     "min-p": (0, 1),
+    "presence-penalty": (-2, 2),
+    "repeat-penalty": (0, 10),
     "context": (512, 1048576),
 }
 ALIASES = {
     "temp": r"temp(?:erature)?",
-    "top-p": r"top[-_ ]p",
-    "top-k": r"top[-_ ]k",
-    "min-p": r"min[-_ ]p",
+    "top-p": r"top[-_ ]?p",
+    "top-k": r"top[-_ ]?k",
+    "min-p": r"min[-_ ]?p",
+    "presence-penalty": r"presence[-_ ]penalty",
+    "repeat-penalty": r"(?:repeat|repetition)[-_ ]penalty",
     "context": r"context (?:size|length)|ctx[-_]size",
 }
-QUANT = r"\b(?:I?Q[2-8](?:_[A-Z0-9]+){1,4}|F(?:16|32)|BF16)\b"
+QUANT = r"\b(?:PTQ1_0|PQ2_0|I?Q[2-8](?:_[A-Z0-9]+){1,4}|F(?:16|32)|BF16)\b"
 RECOMMEND = re.compile(
     r"\b(?:recommend\w*|prefer\w*|suggest\w*|works best|default)\b", re.I
 )
@@ -39,7 +43,7 @@ class Hint:
 def _numbers(key, quote):
     pattern = ALIASES[key]
     matches = re.finditer(
-        rf"(?i)(?<![\w-])(?:--)?(?:{pattern})(?![\w-])[`*\"]*\s*(?:[:=|]|\bis\b|\bof\b|\bto\b)?\s*[`*]*\s*(\d+(?:[.,]\d+)?)\s*(k\b)?(?!\w|\.\d)",
+        rf"(?i)(?<![\w-])(?:--)?(?:{pattern})(?![\w-])[`*\"]*\s*(?:[:=|]|\bis\b|\bof\b|\bto\b)?\s*[`*]*\s*(-?\d+(?:[.,]\d+)?)\s*(k\b)?(?!\w|\.\d)",
         quote,
     )
     lo, hi = LIMITS[key]
@@ -83,7 +87,7 @@ def _values(key, line):
         return (
             m.lower()
             for m in re.findall(
-                r"\breasoning(?:\s+mode)?\s*[`*]*\s*(?:[:=|]|\bis\b)?\s*[`*]*\s*(auto|on|off|low|medium|high)\b",
+                r"\breasoning(?:\s+mode)?\s*[`*]*\s*(?:[:=|]|\bis\b)?\s*[`*]*\s*(auto|on|off|low|medium|xhigh|high)\b",
                 line,
                 re.I,
             )
@@ -126,76 +130,285 @@ def _supported(line):
     )
 
 
-def extract(card, raw=None):
-    """Check generated evidence against exact pinned lines and typed values."""
-    lines = excerpts(card)
-    verified = {}
-    for line in lines:
-        if not _supported(line):
+# Conditions and examples describe a particular launch, not universal settings.
+MODE = re.compile(
+    r"\b(?:non[- ]?thinking|thinking mode|reasoning mode|audio output|speech output|"
+    r"instruct mode|for (?:thinking|reasoning|coding|math|creative writing|agentic|speech|audio|"
+    r"instruct|non[- ]?thinking|vllm|prism|cuda)|"
+    r"if|when|depending on|with (?:vllm|prism|cuda)|on (?:cpu|gpu|blackwell|ada)|"
+    r"benchmark|training|example|optional|only|varies|"
+    r"maximum|native|advertised|up to|hard limit)\b",
+    re.I,
+)
+SAMPLING_ORDER = tuple(key for key in LIMITS if key != "context")
+SAMPLING = set(SAMPLING_ORDER)
+EXPLICIT_ENGINE = re.compile(r"\b(?:use|run with|works with)\b", re.I)
+SAMPLING_SECTION = re.compile(
+    r"\b(?:sampling|generation parameters|generation settings)\b", re.I
+)
+NAMED_SETTING = re.compile(
+    r"\b(default|recommended|recommend|prefer|suggest|works best)\b", re.I
+)
+
+
+def card_prose(card):
+    """Yield source lines outside fenced blocks, comments and front matter."""
+    fence = None
+    comment = False
+    lines = iter(card.text.splitlines())
+    first = next(lines, None)
+    if first is None:
+        return
+    if first.removeprefix("\ufeff").strip() == "---":
+        for line in lines:
+            if line.strip() == "---":
+                break
+    else:
+        from itertools import chain
+
+        lines = chain((first,), lines)
+    for raw_line in lines:
+        line = raw_line.strip()
+        if fence:
+            if re.fullmatch(
+                re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", line
+            ):
+                fence = None
             continue
-        for key in KEYS:
-            if not RECOMMEND.search(line) and key in {
-                "context",
-                "engine",
-                "quant",
-                "reasoning",
-            }:
-                continue
-            for value in _values(key, line):
-                verified.setdefault(key, {}).setdefault(value, line)
-    # Model output selects a source line by position. It cannot expand the
-    # deterministic allowlist, override ambiguity, or inject output strings.
-    assisted = {}
-    if isinstance(raw, str) and len(raw) <= 4000:
-        try:
-            data = json.loads(raw)
-        except (ValueError, RecursionError):
-            data = None
-        if (
-            isinstance(data, dict)
-            and set(data) == {"hints"}
-            and isinstance(data["hints"], list)
+        if comment or "<!--" in line:
+            comment = "-->" not in line.rsplit("<!--", 1)[-1]
+            continue
+        if marker := re.match(r"^(`{3,}|~{3,})(?=\s|[^`~]|$)", line):
+            fence = marker[1]
+            continue
+        yield line
+
+
+def publisher_settings(card, *, assisted=False):
+    """Read the entire card; require unambiguous, applicable original evidence."""
+    headings = []
+    facts = {}
+    scoped = {}
+    variant_specific_engine = False
+    prev_scope = False
+    section_scope = False
+    for line in card_prose(card):
+        if header := re.match(r"^(#{1,6})\s+(.+)", line):
+            depth = len(header[1])
+            headings = [(n, h) for n, h in headings if n < depth]
+            headings.append((depth, header[2]))
+            prev_scope = False
+            section_scope = False
+            continue
+        if re.match(
+            r"^(?:[-*>]\s*)*\*{0,2}(?:For |In )?(?:Non[- ]?thinking|Thinking|Instruct|Reasoning|Audio|Speech)(?: mode| output)?\b",
+            line,
+            re.I,
+        ) and MODE.search(line):
+            section_scope = True
+        if re.match(
+            r"^(?:[-*>]\s*)*\*{0,2}(?:General|All modes|Default sampling)\b", line, re.I
         ):
-            for hint in data["hints"][:12]:
-                if not isinstance(hint, dict) or set(hint) != {"key", "line"}:
-                    continue
-                key, index = hint["key"], hint["line"]
-                if (
-                    not isinstance(key, str)
-                    or key not in KEYS
-                    or type(index) is not int
-                    or not 1 <= index <= len(lines)
-                ):
-                    continue
-                line = lines[index - 1]
-                values = set(_values(key, line))
-                if (
-                    _supported(line)
-                    and len(values) == 1
-                    and (
-                        RECOMMEND.search(line)
-                        or key in LIMITS
-                        or re.search(
-                            r"\b(?:use|run with|works with|preferred)\b", line, re.I
-                        )
-                    )
-                ):
-                    value = next(iter(values))
-                    assisted.setdefault(key, {}).setdefault(value, line)
-    hints = []
-    used_model = False
-    for key in KEYS:
-        direct = verified.get(key, {})
-        proposed = assisted.get(key, {})
-        choices = direct | proposed
-        if len(choices) != 1:
+            section_scope = False
+        if not 4 <= len(line) <= 320 or not _supported(line):
             continue
-        value, line = next(iter(choices.items()))
-        if value in proposed:
-            line = proposed[value]
-            used_model = True
-        hints.append(Hint(key, value, line))
-    return hints, used_model
+        section = " ".join(h for _, h in headings)
+        if re.search(r"\b(?:PTQ1_0|PQ2_0)\b", line, re.I):
+            # These have fork-specific constraints; don't suggest a single
+            # runtime for an unspecified variant.
+            variant_specific_engine = True
+        # “Non-thinking”/“thinking” frequently appear as table column names;
+        # a row from that table must still stay scoped.
+        here = bool(
+            MODE.search(section)
+            or MODE.search(line)
+            or section_scope
+            or (line.startswith("|") and prev_scope)
+        )
+        prev_scope = here
+        explicit = bool(RECOMMEND.search(line))
+        for key in KEYS:
+            values = list(_values(key, line))
+            if not values:
+                continue
+            if here:
+                if key in SAMPLING or key in {"quant", "engine"}:
+                    scoped.setdefault(key, set()).update(values)
+                continue
+            allowed = (
+                explicit
+                or (key in SAMPLING and SAMPLING_SECTION.search(section))
+                or (assisted and key == "engine" and EXPLICIT_ENGINE.search(line))
+                or (
+                    assisted
+                    and key in SAMPLING
+                    and re.search(
+                        r"^\s*(?:[-*]\s*)?(?:For local inference,\s*)?use\s+",
+                        line,
+                        re.I,
+                    )
+                )
+            )
+            if key == "engine" and re.search(
+                r"\b(?:fork|build|version|release|v[0-9]|b[0-9]{4,})\b", line, re.I
+            ):
+                # A build constraint cannot be represented by the generic picker.
+                continue
+            if key == "context" and not NAMED_SETTING.search(line):
+                continue
+            if allowed:
+                for value in values:
+                    facts.setdefault(key, {}).setdefault(value, line)
+    return {
+        key: Hint(key, value, quote)
+        for key, choices in facts.items()
+        if len(choices) == 1
+        for value, quote in choices.items()
+        if not scoped.get(key, set()) - {value}
+        and not (key == "engine" and variant_specific_engine)
+    }
+
+
+def extract(card, raw=None):
+    """Apply verified facts only; never credit a model for repeating the rules."""
+    direct = publisher_settings(card)
+    if not isinstance(raw, str) or len(raw) > 4000:
+        return list(direct.values()), False
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return list(direct.values()), False
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"hints"}
+        or not isinstance(data["hints"], list)
+    ):
+        return list(direct.values()), False
+    lines = excerpts(card)
+    admissible = publisher_settings(card, assisted=True)
+    used = False
+    for claim in data["hints"][:12]:
+        if not isinstance(claim, dict) or set(claim) != {"key", "line"}:
+            continue
+        key, index = claim["key"], claim["line"]
+        if (
+            not isinstance(key, str)
+            or type(index) is not int
+            or not 1 <= index <= len(lines)
+        ):
+            continue
+        hint = admissible.get(key)
+        if hint and key not in direct and lines[index - 1].strip() == hint.quote:
+            direct[key] = hint
+            used = True
+    return list(direct.values()), used
+
+
+MODE_LABELS = {
+    "thinking": "Thinking",
+    "non-thinking": "Non-thinking",
+    "text": "Text output",
+    "speech": "Speech output",
+}
+MODE_START = re.compile(
+    r"^\s*(?:>\s*|[-*]\s+)*\**(?:(?:For|In)\s+)?"
+    r"(non[- ]thinking|thinking|instruct(?: \(or non-thinking\))?) mode\b",
+    re.I,
+)
+
+
+def published_profiles(card):
+    """Keep publisher sampling values scoped to the mode they describe."""
+    profiles = {}
+    previous = []
+    headings = []
+    for line in card_prose(card):
+        if header := re.match(r"^(#{1,6})\s+(.+)", line):
+            depth = len(header[1])
+            headings = [(n, h) for n, h in headings if n < depth]
+            headings.append((depth, header[2]))
+            previous.clear()
+            continue
+        if not line:
+            continue
+        local = " ".join(previous[-3:])
+        previous.append(line)
+        previous = previous[-3:]
+        # A publisher can recommend a tuple, then warn about a different
+        # configuration in the next sentence. Ground each candidate in its
+        # own clause so a warning cannot invalidate (or supply) a value.
+        clauses = re.split(r"(?<=[.)])\s+(?=[A-Z*])", line)
+        lead = clauses[0]
+        section = " ".join(h for _, h in headings)
+        if re.search(
+            r"\b(?:training|benchmarks?|examples?|vllm|cuda)\b", section, re.I
+        ):
+            continue
+        pieces = []
+        match = MODE_START.match(lead)
+        if match and (
+            RECOMMEND.search(local)
+            or RECOMMEND.search(lead)
+            or re.match(r"^[,: ]+use\b", lead[match.end() :], re.I)
+            or SAMPLING_SECTION.search(section)
+        ):
+            mode = "thinking" if match[1].lower() == "thinking" else "non-thinking"
+            pieces.append((mode, lead))
+        elif not MODE.search(lead) and (
+            SAMPLING_SECTION.search(section) or RECOMMEND.search(lead)
+        ):
+            # Some publishers put each mode under its own heading, then list
+            # parameters on separate lines. Never cross a sibling heading.
+            parent = next(
+                (
+                    m
+                    for _, name in reversed(headings)
+                    if (m := MODE_START.fullmatch(name.strip().rstrip(":*")))
+                ),
+                None,
+            )
+            if parent:
+                mode = "thinking" if parent[1].lower() == "thinking" else "non-thinking"
+                pieces.append((mode, lead))
+        if re.search(r"\brecommended sampling\b", lead, re.I):
+            for clause in clauses:
+                if re.search(r"\bfor text output\b", clause, re.I):
+                    pieces.append(("text", clause))
+                if re.search(r"\bfor (?:speech|audio) output\b", clause, re.I):
+                    pieces.append(("speech", clause))
+        for mode, content in pieces:
+            if not 4 <= len(content) <= 320 or not _supported(content):
+                continue
+            values = profiles.setdefault(mode, {})
+            for key in SAMPLING_ORDER:
+                for value in _values(key, content):
+                    values.setdefault(key, {}).setdefault(value, content)
+    return [
+        {
+            "label": MODE_LABELS[mode],
+            "hints": [
+                {"key": key, "value": value, "quote": quote, "source_url": card.url}
+                for key, choices in values.items()
+                if len(choices) == 1
+                for value, quote in choices.items()
+            ],
+        }
+        for mode, values in profiles.items()
+        if any(len(choices) == 1 for choices in values.values())
+    ]
+
+
+def hint_result(card, hints, used=False):
+    result = {
+        "method": "local-model" if used else "rules",
+        "hints": [
+            {"key": h.key, "value": h.value, "quote": h.quote, "source_url": card.url}
+            for h in hints
+        ],
+    }
+    if profiles := published_profiles(card):
+        result["profiles"] = profiles
+    return result
 
 
 class SuggestionService:
@@ -205,8 +418,6 @@ class SuggestionService:
         self._cache = OrderedDict()
 
     async def card(self, repo, revision):
-        # PinnedModelCard validates the repo and immutable revision before
-        # any network lookup, including when called from an installed model.
         PinnedModelCard(repo, revision, "README.md", "")
         key = (repo, revision, self.helper.status())
         if key in self._cache:
@@ -215,22 +426,14 @@ class SuggestionService:
         source = await self.jobs.hf_readme(repo, revision, with_origin=True)
         if source is None:
             return {"method": "rules", "hints": []}
-        filename, content = source
-        card = PinnedModelCard(repo, revision, filename, content)
-        raw = await self.helper.extract(excerpts(card))
-        hints, used = extract(card, raw)
-        result = {
-            "method": "local-model" if used else "rules",
-            "hints": [
-                {
-                    "key": h.key,
-                    "value": h.value,
-                    "quote": h.quote,
-                    "source_url": card.url,
-                }
-                for h in hints
-            ],
-        }
+        card = PinnedModelCard(repo, revision, *source)
+        # Independently scan the full pinned card. Only run the existing
+        # optional helper when it can add an independently checked fact.
+        base = publisher_settings(card)
+        extra_keys = publisher_settings(card, assisted=True).keys() - base.keys()
+        raw = await self.helper.extract(excerpts(card)) if extra_keys else ""
+        hints, used = extract(card, raw) if raw else (list(base.values()), False)
+        result = hint_result(card, hints, used)
         if raw is not None or key[2] != "ready":
             self._cache[key] = result
             while len(self._cache) > 128:

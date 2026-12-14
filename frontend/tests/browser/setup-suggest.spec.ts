@@ -64,8 +64,22 @@ test('Suggest selects a pinned compatible file and never downloads or replaces a
     name: 'Select fixture-Q5_K_M.gguf',
     exact: true,
   });
+  const fit = page
+    .getByRole('row')
+    .filter({ has: q4 })
+    .locator('[title^="Likely GPU fit"]');
+  await expect(fit).toBeVisible();
+  const before = await fit.evaluate((el) => el.getBoundingClientRect().width);
   await suggest.click();
   await expect(q4).toBeChecked();
+  await expect
+    .poll(async () => {
+      const after = await fit.evaluate(
+        (el) => el.getBoundingClientRect().width,
+      );
+      return Math.abs(after - before);
+    })
+    .toBeLessThan(1);
   await expect(q5).not.toBeChecked();
   const why = page.getByRole('button', {
     name: 'Why this suggestion for Quantization',
@@ -181,6 +195,19 @@ test('quick deployment keeps manual values when opened in the full setup draft',
             source_url: url('fixture/model'),
           },
         ],
+        profiles: [
+          {
+            label: 'Non-thinking',
+            hints: [
+              {
+                key: 'temp',
+                value: 0.7,
+                quote: 'Non-thinking Mode: temperature=0.7',
+                source_url: url('fixture/model'),
+              },
+            ],
+          },
+        ],
       },
     }),
   );
@@ -190,6 +217,17 @@ test('quick deployment keeps manual values when opened in the full setup draft',
   await quick.getByRole('button', { name: 'Suggest', exact: true }).click();
   const context = quick.getByLabel('Context per request', { exact: true });
   await expect(context).toHaveValue('4096');
+  await quick
+    .getByRole('button', { name: 'Publisher presets', exact: true })
+    .click();
+  const presets = page.getByRole('dialog', {
+    name: 'Publisher sampling presets',
+  });
+  await expect(presets).toContainText('Open Customize deployment');
+  await expect(
+    presets.getByRole('button', { name: /Use .* preset/ }),
+  ).toHaveCount(0);
+  await presets.getByRole('button', { name: 'Close', exact: true }).click();
   await context.fill('2048');
   await expect(context).toHaveValue('2048');
   await quick.getByRole('button', { name: 'Suggest', exact: true }).click();
@@ -209,6 +247,15 @@ test('quick deployment keeps manual values when opened in the full setup draft',
     editor.getByRole('spinbutton', { name: 'Temperature', exact: true }),
   ).toHaveValue('0.6');
   await editor
+    .getByRole('button', { name: 'Publisher presets', exact: true })
+    .click();
+  await presets
+    .getByRole('button', { name: 'Use Non-thinking preset', exact: true })
+    .click();
+  await expect(
+    editor.getByRole('spinbutton', { name: 'Temperature', exact: true }),
+  ).toHaveValue('0.7');
+  await editor
     .getByRole('button', { name: 'Hardware & context', exact: true })
     .click();
   await expect(
@@ -221,4 +268,144 @@ test('quick deployment keeps manual values when opened in the full setup draft',
         w.path.startsWith('/api/model-setups'),
     ),
   ).toBe(false);
+});
+
+test('publisher sampling applies only after choosing a mode and switches cleanly', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.models[0].repo = 'fixture/model';
+  fixture.registry.models[0].source_revision = pin;
+  const schema = fixture.registry.runtimes[0].capabilities!.schema!;
+  for (const [key, label] of [
+    ['temp', 'Temperature'],
+    ['top-p', 'Top P'],
+    ['repeat-penalty', 'Repetition penalty'],
+  ]) {
+    schema[key] = { type: 'number', label, min: 0, max: 2 };
+  }
+  schema['top-k'] = { type: 'integer', label: 'Top K', min: 0, max: 100 };
+  const cite = (key: string, value: number, quote: string) => ({
+    key,
+    value,
+    quote,
+    source_url: url('fixture/model'),
+  });
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.route('**/api/setup-suggestions/card?*', (route) =>
+    route.fulfill({
+      json: {
+        method: 'rules',
+        helper: 'ready',
+        download_bytes: 105454432,
+        hints: [
+          cite('repeat-penalty', 1.1, 'Recommended repetition penalty: 1.1.'),
+        ],
+        profiles: [
+          {
+            label: 'Thinking',
+            hints: [
+              cite('temp', 1, 'Thinking Mode: temperature=1'),
+              cite('top-p', 0.95, 'Thinking Mode: top_p=0.95'),
+              cite('top-k', 20, 'Thinking Mode: top_k=20'),
+              cite('repeat-penalty', 1.2, 'Thinking Mode: repeat penalty=1.2'),
+            ],
+          },
+          {
+            label: 'Non-thinking',
+            hints: [
+              cite('temp', 0.7, 'Non-thinking Mode: temperature=0.7'),
+              cite('top-p', 0.8, 'Non-thinking Mode: top_p=0.8'),
+            ],
+          },
+          {
+            label: 'Speech output',
+            hints: [cite('temp', 0.4, 'Speech output: audio temperature=0.4')],
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/#/deployments/idle/configuration');
+  const generation = page.getByRole('region', { name: 'Generation' });
+  await generation
+    .locator('summary')
+    .filter({ hasText: 'Advanced sampling' })
+    .click();
+  const field = (name: string) =>
+    generation.getByRole('spinbutton', { name, exact: true });
+  const temperature = field('Temperature');
+  const topP = field('Top P');
+  const topK = field('Top K');
+  const repeat = field('Repetition penalty');
+  const original = await temperature.inputValue();
+
+  const suggest = page.getByRole('button', { name: 'Suggest', exact: true });
+  const presets = page.getByRole('button', {
+    name: 'Publisher presets',
+    exact: true,
+  });
+  const dialog = page.getByRole('dialog', {
+    name: 'Publisher sampling presets',
+  });
+  await suggest.click();
+  await expect(repeat).toHaveValue('1.1');
+  await presets.click();
+  await expect(dialog).toContainText(
+    'This does not switch reasoning or output mode.',
+  );
+  await expect(
+    dialog.getByRole('button', { name: 'Use Speech output preset' }),
+  ).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(temperature).toHaveValue(original);
+  await expect(topP).toHaveCount(0);
+
+  await presets.click();
+  await dialog
+    .getByRole('button', { name: 'Use Thinking preset', exact: true })
+    .click();
+  await expect(temperature).toHaveValue('1');
+  await expect(topP).toHaveValue('0.95');
+  await topP.fill('0.85');
+  await expect(topP).toHaveValue('0.85');
+  await topP.blur();
+  await expect(topP).toHaveValue('0.85');
+  await expect(topK).toHaveValue('20');
+  await expect(repeat).toHaveValue('1.2');
+  await expect(
+    page.getByText('Selected preset: Thinking', { exact: true }),
+  ).toBeVisible();
+  await suggest.click();
+  await expect(temperature).toHaveValue('1');
+  await expect(repeat).toHaveValue('1.2');
+
+  await presets.click();
+  await dialog
+    .getByRole('button', { name: 'Use Non-thinking preset', exact: true })
+    .click();
+  await expect(temperature).toHaveValue('0.7');
+  await expect(topP).toHaveValue('0.85');
+  await expect(topK).toHaveCount(0);
+  await expect(repeat).toHaveValue('1.1');
+  await expect(
+    page.getByText('Selected preset: Non-thinking', { exact: true }),
+  ).toBeVisible();
+  expect(
+    fixture.writes.filter((w) => w.path.startsWith('/api/model-setups')),
+  ).toHaveLength(0);
+  await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
+  await expect
+    .poll(
+      () =>
+        fixture.writes.find((w) => w.path.startsWith('/api/model-setups'))
+          ?.body,
+    )
+    .toMatchObject({
+      config: { temp: 0.7, 'top-p': 0.85, 'repeat-penalty': 1.1 },
+    });
+  const saved = fixture.writes.find((w) =>
+    w.path.startsWith('/api/model-setups'),
+  )?.body;
+  expect(saved).not.toHaveProperty('config.top-k');
 });

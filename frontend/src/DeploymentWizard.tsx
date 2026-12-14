@@ -412,9 +412,13 @@ export function DeploymentWizard({
   }
   const setup = useDraftSuggestions(scope, bindings, (patch) => {
     const next = { ...draft.config };
-    for (const key of samplingKeys)
-      if (patch[key] !== undefined) next[key] = patch[key];
-    if (samplingKeys.some((key) => patch[key] !== undefined)) setConfig(next);
+    for (const key of samplingKeys) {
+      if (!Object.hasOwn(patch, key)) continue;
+      const val = patch[key];
+      if (val === undefined) delete next[key];
+      else next[key] = val;
+    }
+    if (samplingKeys.some((key) => Object.hasOwn(patch, key))) setConfig(next);
     if (typeof patch.context === 'number') setContext(String(patch.context));
     if (typeof patch.engine === 'string') setRuntimeId(patch.engine);
     if (typeof patch.reasoning === 'string') {
@@ -858,6 +862,16 @@ export function DeploymentWizard({
         source={source}
         requestScope={scope}
         onHints={setup.apply}
+        publisher={
+          workspace
+            ? {
+                apply: setup.applyPreset,
+                supports: setup.presetSupports,
+                selected: setup.selectedPreset,
+              }
+            : undefined
+        }
+        profileUnavailable="Open Customize deployment to apply supported sampling presets."
         disabled={busy || suspended}
       />
       {error && (

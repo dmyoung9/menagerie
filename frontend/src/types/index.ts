@@ -725,6 +725,8 @@ export type AcquisitionStatus =
 
 export type ManifestFile = {
   name: string;
+  role?: string;
+  mtp?: 'built-in' | 'detached-head';
   size: number | null;
   sha256?: string | null;
   status: AcquisitionStatus;
@@ -759,6 +761,7 @@ export type RepositoryManifest = {
   gated?: boolean | string | null;
   files: ManifestFile[];
   groups: ManifestGroup[];
+  dependencies?: NonNullable<CatalogFiles['capabilities']>['dependencies'];
   selected?: string[];
   required_files?: string[];
   pending?: string[];

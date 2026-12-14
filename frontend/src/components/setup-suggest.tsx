@@ -15,9 +15,12 @@ import { readApi, api, message } from '@/ui';
 import {
   safeSource,
   setupHelper,
+  setupLabels,
   setupResult,
   setupSourceKey,
+  type PublishedSetupProfile,
   type SetupHint,
+  type SetupKey,
   type SetupSource,
 } from '@/setup-suggestions';
 import './setup-suggest.css';
@@ -146,17 +149,28 @@ export function SuggestAction({
   requestScope = '',
   disabled,
   onHints,
+  showProfiles = true,
+  publisher,
+  profileUnavailable,
 }: {
   source?: SetupSource;
   requestScope?: string;
   disabled?: boolean;
   onHints: (result: ReturnType<typeof setupResult>) => string;
+  showProfiles?: boolean;
+  publisher?: {
+    apply: (profile: PublishedSetupProfile) => string;
+    supports: (profile: PublishedSetupProfile) => SetupKey[];
+    selected?: string;
+  };
+  profileUnavailable?: string;
 }) {
   const key = setupSourceKey(source);
   const scope = key + '|' + requestScope;
   const latest = useRef({ scope, onHints, disabled });
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
+  const [profiles, setProfiles] = useState<PublishedSetupProfile[]>([]);
   const [helper, setHelper] = useState<ReturnType<typeof setupHelper>>();
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
@@ -164,6 +178,7 @@ export function SuggestAction({
   }, [scope, onHints, disabled]);
   useEffect(() => {
     setStatus('');
+    setProfiles([]);
     setBusy(false);
     return () => controller.current?.abort();
   }, [scope]);
@@ -173,6 +188,7 @@ export function SuggestAction({
     const abort = new AbortController();
     controller.current = abort;
     setBusy(true);
+    setProfiles([]);
     setStatus('Reading the pinned model card…');
     try {
       const result = await readApi(
@@ -191,6 +207,7 @@ export function SuggestAction({
         status: result.helper,
         download_bytes: result.download_bytes,
       });
+      if (showProfiles) setProfiles(result.profiles ?? []);
       setStatus(latest.current.onHints(result));
     } catch (error) {
       if (!abort.signal.aborted) setStatus(message(error));
@@ -230,6 +247,113 @@ export function SuggestAction({
         disabled={disabled}
         busy={busy}
       />
+      {showProfiles && profiles.length > 0 && (
+        <Drawer>
+          <DrawerTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                className="setup-preset-trigger"
+                disabled={disabled || busy}
+              />
+            }
+          >
+            Publisher presets
+          </DrawerTrigger>
+          <DrawerContent className="mx-auto w-full sm:max-w-2xl">
+            <DrawerHeader>
+              <DrawerTitle>Publisher sampling presets</DrawerTitle>
+              <DrawerDescription>
+                {publisher
+                  ? 'Choose a preset to fill supported sampling settings in your draft. Your own values stay as they are. This does not switch reasoning or output mode.'
+                  : (profileUnavailable ??
+                    'These values apply to different modes. None of these presets was applied.')}
+              </DrawerDescription>
+            </DrawerHeader>
+            <div className="space-y-4 overflow-y-auto px-5 pb-5">
+              {profiles.map((profile) => {
+                const link = safeSource(profile.hints[0]?.source_url ?? '');
+                const supported = new Set(publisher?.supports(profile) ?? []);
+                const chosen = publisher?.selected === profile.label;
+                return (
+                  <div
+                    key={profile.label}
+                    className="setup-preset-card rounded-md border p-3"
+                    data-selected={chosen || undefined}
+                  >
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-medium">{profile.label}</h3>
+                      {chosen && (
+                        <span className="setup-preset-selected text-xs">
+                          Selected
+                        </span>
+                      )}
+                    </div>
+                    <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-sm">
+                      {profile.hints.map(({ key, value }) => (
+                        <div key={key} className="contents">
+                          <dt className="text-muted-foreground">
+                            {setupLabels[key as keyof typeof setupLabels] ??
+                              key}
+                          </dt>
+                          <dd className="m-0 tabular-nums">
+                            {value}
+                            {publisher && !supported.has(key) && (
+                              <small className="ms-2 text-muted-foreground">
+                                Not available here
+                              </small>
+                            )}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                      {link && (
+                        <a
+                          className="text-sm underline"
+                          href={link}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open pinned model card
+                        </a>
+                      )}
+                      {publisher && (
+                        <DrawerClose
+                          render={
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!supported.size || disabled}
+                              onClick={() =>
+                                setStatus(publisher.apply(profile))
+                              }
+                            />
+                          }
+                        >
+                          Use {profile.label} preset
+                        </DrawerClose>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <DrawerFooter>
+              <DrawerClose render={<Button type="button" variant="outline" />}>
+                Close
+              </DrawerClose>
+            </DrawerFooter>
+          </DrawerContent>
+        </Drawer>
+      )}
+      {publisher?.selected && (
+        <span className="setup-preset-selected text-sm">
+          Selected preset: {publisher.selected}
+        </span>
+      )}
       {status && (
         <p role="status" className="m-0 text-sm text-muted-foreground">
           {status}

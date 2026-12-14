@@ -1,0 +1,322 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildGroupRows, summaryFor } from '../src/repository-model.ts';
+import { chooseDownloadBundle } from '../src/download-suggestion.ts';
+import type {
+  ManifestFile,
+  ManifestGroup,
+  Runtime,
+  RepositoryManifest,
+} from '../src/types/index.ts';
+
+const gib = 2 ** 30;
+const host = {
+  ts: 100,
+  gpus: [{ index: 0, name: 'GPU', total_mib: 16000, free_mib: 10000 }],
+  ram_total_mib: 16000,
+  ram_available_mib: 13000,
+  disk_free_gib: 12,
+};
+const llama: Runtime = {
+  revision: 1,
+  id: 'llama',
+  engine: 'llama.cpp',
+  name: 'llama.cpp',
+  capabilities: {
+    formats: ['gguf'],
+    version: 'b13171',
+    schema: {
+      mmproj: { type: 'string', label: 'Projector' },
+      'spec-draft-model': { type: 'string', label: 'Draft' },
+    },
+  },
+};
+const vllm: Runtime = {
+  revision: 1,
+  id: 'vllm',
+  name: 'vLLM',
+  engine: 'vllm',
+  capabilities: { formats: ['safetensors'] },
+};
+const file = (
+  name: string,
+  size = gib,
+  props: Partial<ManifestFile> = {},
+): ManifestFile => ({ name, size, status: 'not_downloaded', ...props });
+const group = (
+  id: string,
+  required: string[],
+  kind: ManifestGroup['kind'] = 'standalone',
+  complete = true,
+): ManifestGroup => ({
+  id,
+  name: id,
+  required,
+  kind,
+  complete,
+  local_status: {},
+  downloaded_count: 0,
+  failed_count: 0,
+  downloading_count: 0,
+});
+const manifest = (
+  files: ManifestFile[],
+  groups: ManifestGroup[],
+  dependencies?: RepositoryManifest['dependencies'],
+): RepositoryManifest => ({
+  repo: 'demo/model',
+  revision: 'c'.repeat(40),
+  files,
+  groups,
+  dependencies,
+});
+const suggest = (
+  m: RepositoryManifest,
+  card = '',
+  runtimes = [llama],
+  other = host,
+) =>
+  chooseDownloadBundle({
+    manifest: m,
+    rows: buildGroupRows(m),
+    card,
+    runtimes,
+    host: other,
+    now: 100000,
+  });
+const w1 = 'variant-a/model-Q4_K_M-00001-of-00002.gguf';
+const w2 = 'variant-a/model-Q4_K_M-00002-of-00002.gguf';
+const proj = 'variant-a/mmproj-Q8_0.gguf';
+const other = 'variant-b/mmproj-Q8_0.gguf';
+const head = 'variant-a/mtp-model-Q4_K_M.gguf';
+const card = `For image input, \`${w1}\` requires the projector \`${proj}\`.\nThe drafting head \`${head}\` is optional.`;
+const dep = (name: string, kind: string, weights: string[]) => ({
+  name,
+  kind,
+  size: gib,
+  matched_weights: weights,
+  status: 'header-confirmed',
+});
+const multi = (props: Partial<ManifestFile> = {}, projectorSize = gib) =>
+  manifest(
+    [
+      file(w1, gib, props),
+      file(w2),
+      file(proj, projectorSize),
+      file(other),
+      file(head),
+    ],
+    [
+      group('gguf-shards', [w1, w2], 'gguf_split'),
+      group(proj, [proj], 'companion'),
+      group(other, [other], 'companion'),
+      group(head, [head], 'companion'),
+    ],
+    [
+      dep(proj, 'projector', [w1, w2]),
+      dep(other, 'projector', ['variant-b/model.gguf']),
+      dep(head, 'draft-head', [w1, w2]),
+    ],
+  );
+
+test('includes every GGUF shard and the exact required associated projector, not optional or other-variant companions', () => {
+  const m = multi();
+  const result = suggest(m, card)!;
+  assert.deepEqual(result.groups, ['gguf-shards', proj]);
+  assert.deepEqual(summaryFor(m, result.groups), {
+    count: 3,
+    toDownload: 3,
+    size: 3 * gib,
+    retryFiles: [],
+    allDownloaded: false,
+  });
+  assert.match(result.includes[0].quote!, /requires the projector/);
+  assert.match(
+    result.excludes.find((x) => x.row.id === head)!.reason,
+    /optional/,
+  );
+  assert.match(
+    result.excludes.find((x) => x.row.id === other)!.reason,
+    /different weights/,
+  );
+});
+
+test('aliases preserve exact path selection while registered files are skipped', () => {
+  const m = multi({ available_locally: true });
+  const result = suggest(m, card)!;
+  assert.deepEqual(result.groups, ['gguf-shards', proj]);
+  assert.equal(summaryFor(m, result.groups).toDownload, 3);
+  const registered = multi({ status: 'downloaded' });
+  assert.deepEqual(summaryFor(registered, result.groups), {
+    count: 3,
+    toDownload: 2,
+    size: 2 * gib,
+    retryFiles: [],
+    allDownloaded: false,
+  });
+  assert.equal(
+    suggest(
+      { ...m, files: m.files.map((f) => ({ ...f, available_locally: true })) },
+      card,
+    ),
+    undefined,
+  );
+});
+
+test('LFM-style publisher-matched media projector is recommended but not auto-picked without a pinned requirement', () => {
+  const m = multi();
+  m.dependencies![0].suggested = true;
+  const result = suggest(
+    m,
+    'The vision encoder uses the mmproj files in this repository unchanged.',
+  )!;
+  assert.deepEqual(result.groups, ['gguf-shards']);
+  assert.equal(
+    result.excludes.find((x) => x.row.id === proj)?.recommended,
+    true,
+  );
+  assert.equal(
+    result.excludes.find((x) => x.row.id === other)?.recommended,
+    false,
+  );
+});
+
+test('duplicate basenames, fenced examples, and foreign names cannot auto-pick a companion', () => {
+  for (const text of [
+    'This model requires projector `mmproj-Q8_0.gguf`.',
+    '```bash\nThis model requires projector `variant-a/mmproj-Q8_0.gguf`.\n```',
+    'This model requires projector `variant-b/mmproj-Q8_0.gguf`.',
+  ]) {
+    const found = suggest(multi(), text);
+    assert.ok(!found || found.groups.length === 1);
+  }
+});
+test('required companions must be present, supported by engine, and within combined RAM/GPU/disk budgets', () => {
+  const version = {
+    ...llama,
+    capabilities: { ...llama.capabilities, schema: {} },
+  };
+  assert.equal(suggest(multi(), card, [version]), undefined);
+  assert.equal(suggest(multi({}, 9 * gib), card), undefined);
+  assert.equal(
+    suggest(multi(), card, [llama], { ...host, disk_free_gib: 2 }),
+    undefined,
+  );
+  assert.equal(
+    suggest(multi(), card.replace(proj, 'mmproj-missing.gguf')),
+    undefined,
+  );
+  const incorrect = multi();
+  incorrect.dependencies![0].matched_weights = ['other.gguf'];
+  assert.equal(suggest(incorrect, card), undefined);
+});
+
+test('built-in MTP from header or scoped card is kept without a detached head', () => {
+  const required = `The MTP target \`${w1}\` requires draft head \`${head}\`.`;
+  const withHead = suggest(multi(), required)!;
+  assert.ok(withHead.groups.includes(head));
+  const integrated = suggest(multi({ mtp: 'built-in' }), required)!;
+  assert.equal(integrated.integratedMtp, true);
+  assert.deepEqual(integrated.groups, ['gguf-shards']);
+  const explicit = suggest(
+    multi(),
+    required + '\n\nMTP is built into every quant.',
+  )!;
+  assert.deepEqual(explicit.groups, ['gguf-shards']);
+});
+
+test('only complete conventional SafeTensors snapshot groups with a compatible installed engine are selected', () => {
+  const single = ['model.safetensors', 'config.json', 'tokenizer.json'];
+  const sharded = [
+    'model-00001-of-00002.safetensors',
+    'model-00002-of-00002.safetensors',
+    'model.safetensors.index.json',
+    'config.json',
+    'tokenizer.json',
+    'preprocessor_config.json',
+  ];
+  for (const names of [single, sharded]) {
+    const groupId = 'bundle-Model snapshot';
+    const m = manifest(
+      names.map((name) => file(name)),
+      [group(groupId, names, 'safetensors')],
+    );
+    assert.deepEqual(suggest(m, '', [vllm])?.groups, [groupId]);
+    assert.equal(summaryFor(m, [groupId]).count, names.length);
+    assert.equal(suggest(m), undefined);
+    assert.equal(
+      suggest({ ...m, groups: [group(names[0], [names[0]])] }, '', [vllm]),
+      undefined,
+    );
+    assert.equal(
+      suggest(
+        { ...m, groups: [group(groupId, names, 'safetensors', false)] },
+        '',
+        [vllm],
+      ),
+      undefined,
+    );
+  }
+});
+
+test('Prism-only packs require installed Prism and stock Bonsai alternatives honor explicit minimum build', () => {
+  const prismOnly = 'bonsai-PQ2_0.gguf';
+  const stock = 'bonsai-Q2_0.gguf';
+  const m = manifest(
+    [file(prismOnly, 2 * gib), file(stock, gib)],
+    [group(prismOnly, [prismOnly]), group(stock, [stock])],
+  );
+  const doc =
+    '`Q2_0` runs on stock llama.cpp from release [b11556](https://example.test).';
+  assert.deepEqual(suggest(m, doc)?.groups, [stock]);
+  assert.equal(
+    suggest(m, doc, [
+      { ...llama, capabilities: { ...llama.capabilities, version: 'b11000' } },
+    ]),
+    undefined,
+  );
+  assert.deepEqual(
+    suggest(m, doc, [{ ...llama, managed: { source: 'prism' } }])?.groups,
+    [prismOnly],
+  );
+  assert.equal(suggest(m, doc, []), undefined);
+});
+
+test('DFlash artifacts are never proposed as primary weights and ties prefer a lower unambiguous group', () => {
+  const names = [
+    'MTP/dflash-Model-Q8_0.gguf',
+    'model-BF16.gguf',
+    'model-F16.gguf',
+    'model-Q8_0.gguf',
+  ];
+  const m = manifest(
+    names.map((name, i) => file(name, i === 3 ? gib : 2 * gib)),
+    names.map((name) => group(name, [name])),
+  );
+  assert.equal(buildGroupRows(m)[0].type, 'Drafting head candidate');
+  const picked = suggest(
+    m,
+    '<li>MTP (optional) is built into every quant for faster inference.</li>',
+  );
+  assert.deepEqual(picked?.groups, ['model-Q8_0.gguf']);
+  assert.equal(picked?.integratedMtp, true);
+});
+
+test('optional projector precision claims are suggestions only and still need engine and budget fit', () => {
+  const qq = 'model-Q2_0.gguf';
+  const mm = 'model-mmproj-Q8_0.gguf';
+  const doc =
+    '| Vision tower | mmproj (Q8_0) | optional — multimodal input only |';
+  const m = manifest(
+    [file(qq), file(mm, gib, { role: 'projector' })],
+    [group(qq, [qq]), group(mm, [mm], 'companion')],
+    [dep(mm, 'projector', [qq])],
+  );
+  assert.deepEqual(suggest(m, doc)?.groups, [qq]);
+  assert.equal(suggest(m, doc)?.excludes[0].recommended, true);
+  assert.equal(
+    suggest(m, doc, [llama], { ...host, disk_free_gib: 1.5 })?.excludes[0]
+      .recommended,
+    false,
+  );
+});

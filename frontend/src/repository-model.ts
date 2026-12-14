@@ -62,7 +62,7 @@ export function classifyFileName(name: string): RepoType {
     const stem = basename.slice(0, -5);
     if (/(?:^|[-_.])mmproj(?:[-_.]|$)/.test(stem)) return 'Projector candidate';
     if (
-      /^mtp(?:[-_.]|$)/.test(stem) ||
+      /^(?:mtp|dflash)(?:[-_.]|$)/.test(stem) ||
       /(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)/.test(stem) ||
       /(?:^|[-_.])draft(?:[-_.]|$)/.test(stem)
     )
@@ -180,9 +180,18 @@ const TYPE_ORDER: Record<string, number> = {
 export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
   const sizeBy = new Map<string, number | null>();
   const localAliases = new Set<string>();
+  const roles = new Map<string, RepoType>();
   for (const f of manifest.files) {
     sizeBy.set(f.name, f.size);
     if (f.available_locally) localAliases.add(f.name);
+    if (f.role === 'projector' || f.role === 'projector-candidate')
+      roles.set(f.name, 'Projector candidate');
+    if (
+      f.role === 'draft-head' ||
+      f.role === 'draft-candidate' ||
+      f.mtp === 'detached-head'
+    )
+      roles.set(f.name, 'Drafting head candidate');
   }
   return manifest.groups.map((group) => {
     let size: number | null = null;
@@ -215,7 +224,7 @@ export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
       kind: group.kind,
       count: group.required.length,
       complete: group.complete,
-      type: groupType(group),
+      type: roles.get(group.required[0]) ?? groupType(group),
       quantization: groupQuantization(group),
       size,
       statusBucket: showAsDownloaded ? 'downloaded' : groupStatusBucket(group),
