@@ -530,8 +530,10 @@ export default function App() {
     };
   }, [fetchSlice]);
   useEffect(() => {
-    if (page === 'models')
+    if (page === 'models') {
       void fetchSlice(route[1] === 'downloads' ? 'jobs' : 'models', false);
+      if (route[1] === 'repo') void fetchSlice('runtimes', false);
+    }
     if (page === 'engines') {
       void fetchSlice('runtimes', false);
       void fetchSlice('jobs', false);
@@ -1316,6 +1318,11 @@ export default function App() {
                       host={host}
                       settings={status?.settings}
                       partialOffloadSupported={partialOffloadSupported}
+                      runtimes={data.runtimes}
+                      runtimesLoading={
+                        slices.runtimes.updatedAt === null &&
+                        !slices.runtimes.error
+                      }
                       jobs={jobs}
                       initialSection={
                         hashQuery.view === 'about' ? 'About' : 'Files'

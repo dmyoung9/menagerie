@@ -73,6 +73,9 @@ from .schema import (
     Settings,
     profile_view,
 )
+from .setup_helper import BYTES as SETUP_HELPER_BYTES
+from .setup_helper import SetupHelper
+from .setup_suggestions import SuggestionService
 from .slug import resolve_alias, slug
 from .store import Store, encode, identity, uid
 from .update_coordinator import CoordinatedUpdate
@@ -251,6 +254,8 @@ def create_app(
     manager = Manager(store)
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
     jobs = Jobs(manager)
+    setup_helper = SetupHelper(store)
+    suggestions = SuggestionService(jobs, setup_helper)
     updates = AppUpdates(store.root)
     update_installer = UpdateInstaller(store.root)
     csrf = secrets.token_urlsafe(32)
@@ -3406,6 +3411,25 @@ def create_app(
             "revision": revision,
             "content": await jobs.hf_readme(repo, revision),
         }
+
+    @app.post("/api/setup-suggestions/card")
+    async def suggest_setup_card(
+        repo: str, revision: str = Query(pattern=r"^[a-f0-9]{40}$")
+    ):
+        result = await suggestions.card(repo, revision)
+        return result | {
+            "helper": setup_helper.status(),
+            "download_bytes": SETUP_HELPER_BYTES,
+        }
+
+    @app.get("/api/setup-suggestions/helper")
+    async def setup_helper_status():
+        return {"status": setup_helper.status(), "download_bytes": SETUP_HELPER_BYTES}
+
+    @app.post("/api/setup-suggestions/helper")
+    async def provision_setup_helper():
+        await setup_helper.provision()
+        return {"status": setup_helper.status(), "download_bytes": SETUP_HELPER_BYTES}
 
     async def submit_model_download(repo, filename, selection, **context):
         return await jobs.submit_download(

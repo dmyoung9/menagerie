@@ -1,0 +1,32 @@
+/* Prototype paint only: no shipping theme or application behavior changes. */
+[data-suggest-treatment],
+.suggest-sheet {
+  --suggest-ink: light-dark(#5e39a6, #dccbff);
+  --suggest-edge: light-dark(#8258bf, #a186d0);
+  --suggest-fill: light-dark(#f4edff, #302442);
+}
+.suggest-evidence[data-slot='button'] {
+  color: var(--suggest-ink);
+  width: fit-content;
+  max-width: 100%;
+}
+.suggest-input[data-suggest-state='applied'] :is(input, [role='combobox']) {
+  background-color: var(--suggest-fill);
+  border-color: var(--suggest-edge);
+}
+.suggest-files [data-suggest-state='applied'] {
+  background-color: var(--suggest-fill);
+  box-shadow: inset 3px 0 var(--suggest-edge);
+}
+[data-suggest-treatment='Accent rail']
+  .suggest-input[data-suggest-state='applied']
+  :is(input, [role='combobox']) {
+  background-color: transparent;
+  border-color: var(--input);
+  box-shadow: inset 3px 0 var(--suggest-edge);
+}
+[data-suggest-treatment='Accent rail']
+  .suggest-files
+  [data-suggest-state='applied'] {
+  background-color: transparent;
+}

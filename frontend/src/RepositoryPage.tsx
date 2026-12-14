@@ -1,3 +1,9 @@
+import {
+  SetupWhy,
+  SuggestAction,
+  type SetupEvidence,
+} from '@/components/setup-suggest';
+import { chooseDownloadBundle } from '@/download-suggestion';
 import { InfiniteFooter } from '@/components/infinite-footer';
 import {
   FileEntriesTable,
@@ -89,6 +95,7 @@ import type {
   Job,
   RepositoryManifest,
   RepositoryReadme,
+  Runtime,
 } from '@/types';
 import { go } from '@/navigation';
 
@@ -107,6 +114,8 @@ interface RepositoryPageProps {
     'gpu_headroom_mib' | 'ram_headroom_mib' | 'sample_seconds'
   >;
   partialOffloadSupported?: boolean;
+  runtimes?: readonly Runtime[];
+  runtimesLoading?: boolean;
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
   onDownloadAccepted?: (job: Job) => void;
@@ -208,6 +217,8 @@ export function RepositoryPage({
   host,
   settings,
   partialOffloadSupported,
+  runtimes = [],
+  runtimesLoading = false,
   jobs = [],
   onJobFinished,
   onDownloadAccepted,
@@ -219,6 +230,13 @@ export function RepositoryPage({
     null,
   );
   const [selected, setSelected] = useState<string[]>([]);
+  const [selectionOwner, setSelectionOwner] = useState<'user' | 'suggestion'>();
+  const [suggestedFile, setSuggestedFile] = useState<{
+    scope: string;
+    id: string;
+    evidence: SetupEvidence;
+    bundle: NonNullable<ReturnType<typeof chooseDownloadBundle>>;
+  }>();
   const [revisionPrompt, setRevisionPrompt] = useState<string | null>(null);
 
   const [manifest, setManifest] = useState<RepositoryManifest | null>(null);
@@ -326,6 +344,8 @@ export function RepositoryPage({
   const adopt = useCallback(
     (repoName: string, revName: string) => {
       setSelected([]);
+      setSelectionOwner(undefined);
+      setSuggestedFile(undefined);
       setExpanded(null);
       setFolderOverrides(new Map());
       setRequestedRepo(repoName);
@@ -343,6 +363,8 @@ export function RepositoryPage({
     if (revisionPrompt === null) return;
     setRevisionPrompt(null);
     setSelected([]);
+    setSelectionOwner(undefined);
+    setSuggestedFile(undefined);
     setExpanded(null);
     setFolderOverrides(new Map());
     setRequestedRepo(repo);
@@ -526,13 +548,22 @@ export function RepositoryPage({
     return row.kind === 'gguf_split' || row.kind === 'safetensors';
   }
 
+  const suggestionScope = JSON.stringify([repo, resolvedRevision]);
+  const fileSuggestion =
+    suggestedFile?.scope === suggestionScope ? suggestedFile : undefined;
+  function markSelectionEdited() {
+    setSelectionOwner('user');
+    setSuggestedFile(undefined);
+  }
   function toggleSelected(id: string) {
+    markSelectionEdited();
     setSelected((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
   }
 
   function setHeaderSelection() {
+    markSelectionEdited();
     setSelected(
       allSelected
         ? selected.filter((id) => !visibleIds.includes(id))
@@ -541,6 +572,7 @@ export function RepositoryPage({
   }
 
   function clearSelection() {
+    markSelectionEdited();
     setSelected([]);
   }
 
@@ -640,6 +672,7 @@ export function RepositoryPage({
                 <Button
                   variant="outline"
                   onClick={() => {
+                    markSelectionEdited();
                     setSelected(matchedShareFiles);
                     setSection('Files');
                   }}
@@ -735,6 +768,155 @@ export function RepositoryPage({
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
+              <SuggestAction
+                source={{ repo, revision: resolvedRevision }}
+                disabled={Boolean(
+                  manifest?.gated ||
+                  manifestLoading ||
+                  readmeLoading ||
+                  runtimesLoading ||
+                  resumeShare,
+                )}
+                showProfiles={false}
+                onHints={(result) => {
+                  const match =
+                    manifest &&
+                    chooseDownloadBundle({
+                      manifest,
+                      rows,
+                      runtimes,
+                      host,
+                      settings,
+                      card: readme?.content,
+                      quant: result.hints.find(({ key }) => key === 'quant'),
+                    });
+                  if (!match) {
+                    setSuggestedFile(undefined);
+                    return 'No complete compatible download could be verified for the installed engines and current memory budget. You can still choose files manually.';
+                  }
+                  const protect =
+                    selectionOwner === 'user' ||
+                    (selected.length > 0 && selectionOwner !== 'suggestion');
+                  setSuggestedFile({
+                    scope: suggestionScope,
+                    id: match.row.id,
+                    bundle: match,
+                    evidence: {
+                      label: 'Quantization',
+                      suggestion: match.label,
+                      hint: match.evidence,
+                      reason: match.reason,
+                      ...(protect
+                        ? {
+                            kept: selected.length
+                              ? `${selected.length} selected group(s)`
+                              : 'No files selected',
+                          }
+                        : {}),
+                    },
+                  });
+                  if (protect) {
+                    return match.groups.every((id) => selected.includes(id))
+                      ? 'Your selection already includes the suggested bundle.'
+                      : 'Your file selection was kept. Review the suggested bundle separately.';
+                  }
+                  setSelectionOwner('suggestion');
+                  setSelected(match.groups);
+                  return `${match.label} bundle selected. Nothing has been downloaded.${!readme?.content ? ' The model card was unavailable; placement uses the pinned manifest and host budget.' : ''}`;
+                }}
+              />
+              {fileSuggestion && (
+                <section
+                  aria-label="Suggested download bundle"
+                  className="space-y-2 rounded-md border p-3 text-sm"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-medium">Suggested download bundle</p>
+                    {!visibleNodes
+                      .slice(0, fileLimit)
+                      .some(
+                        ({ node }) =>
+                          node.kind === 'file' &&
+                          node.row.id === fileSuggestion.id,
+                      ) && (
+                      <SetupWhy
+                        item={fileSuggestion.evidence}
+                        applied={fileSuggestion.bundle.groups.every((id) =>
+                          selected.includes(id),
+                        )}
+                      />
+                    )}
+                  </div>
+                  <p className="break-words">
+                    {fileSuggestion.bundle.row.name}
+                    {fileSuggestion.bundle.row.count > 1 &&
+                      ` · all ${fileSuggestion.bundle.row.count} required files`}
+                  </p>
+                  <p className="text-muted-foreground">
+                    {fileSuggestion.bundle.reason}
+                  </p>
+                  {fileSuggestion.bundle.includes.map(
+                    ({ row, reason, quote }) => (
+                      <details key={row.id}>
+                        <summary className="cursor-pointer break-words">
+                          {row.type === 'Projector candidate'
+                            ? 'Projector'
+                            : 'Drafting head'}
+                          : {row.name}
+                        </summary>
+                        <p className="text-muted-foreground">{reason}</p>
+                        {quote && (
+                          <blockquote className="break-words border-s-2 ps-3 text-muted-foreground">
+                            {quote}
+                          </blockquote>
+                        )}
+                      </details>
+                    ),
+                  )}
+                  {fileSuggestion.bundle.integratedMtp && (
+                    <p className="text-muted-foreground">
+                      MTP is included in the weights. No separate head was
+                      selected.
+                    </p>
+                  )}
+                  {fileSuggestion.bundle.excludes.length > 0 && (
+                    <details>
+                      <summary className="cursor-pointer">
+                        Optional or unverified files not added (
+                        {fileSuggestion.bundle.excludes.length})
+                      </summary>
+                      <ul className="mt-2 space-y-1 text-muted-foreground">
+                        {fileSuggestion.bundle.excludes.map(
+                          ({ row, reason, recommended }) => (
+                            <li className="break-words" key={row.id}>
+                              {recommended && (
+                                <strong>Recommended optional · </strong>
+                              )}
+                              {row.name}: {reason}
+                            </li>
+                          ),
+                        )}
+                      </ul>
+                    </details>
+                  )}
+                  {fileSuggestion.evidence.kept !== undefined &&
+                    !fileSuggestion.bundle.groups.every((id) =>
+                      selected.includes(id),
+                    ) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setSelected(fileSuggestion.bundle.groups);
+                          setSelectionOwner('user');
+                          setSuggestedFile(undefined);
+                        }}
+                      >
+                        Replace selection with this bundle
+                      </Button>
+                    )}
+                </section>
+              )}
               <InventoryFilters
                 search={filters.search}
                 searchLabel="Filter repository files"
@@ -809,49 +991,6 @@ export function RepositoryPage({
                 </p>
               )}
               {showFit && <RepositoryFitLegend />}
-              {summary && (
-                <InventorySelectionBar
-                  summary={
-                    <>
-                      {summary.count} files selected ·{' '}
-                      {summary.size === null
-                        ? 'download size partly unknown'
-                        : bytes(summary.size) + ' to download'}
-                      {hiddenSelected > 0 &&
-                        ' · ' + hiddenSelected + ' outside current view'}
-                    </>
-                  }
-                  onClear={clearSelection}
-                >
-                  {retryIds.length > 0 && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={Boolean(manifest?.gated)}
-                      onClick={retryFailed}
-                    >
-                      <RefreshCw />
-                      Retry failed files
-                    </Button>
-                  )}
-                  {summary.allDownloaded ? (
-                    <span className="text-xs text-muted-foreground">
-                      All selected files are already downloaded.
-                    </span>
-                  ) : (
-                    <Button
-                      size="sm"
-                      disabled={
-                        Boolean(manifest?.gated) || summary.toDownload === 0
-                      }
-                      onClick={() => downloadSelected()}
-                    >
-                      <Download />
-                      Download selected
-                    </Button>
-                  )}
-                </InventorySelectionBar>
-              )}
               <FileEntriesTable
                 customPicker
                 label="Repository files"
@@ -954,6 +1093,10 @@ export function RepositoryPage({
                   return (
                     <Fragment key={node.key}>
                       <FileEntryRow
+                        suggested={
+                          fileSuggestion?.bundle.groups.includes(row.id) &&
+                          selected.includes(row.id)
+                        }
                         selection={{
                           label: isRowBundle
                             ? `Select ${row.name} and all required files`
@@ -1027,11 +1170,27 @@ export function RepositoryPage({
                         }
                         role={row.type}
                         quant={
-                          <RepositoryFitBadge
-                            quant={row.quantization}
-                            estimate={estimates.get(row.id)?.kind}
-                            reason={estimates.get(row.id)?.reason}
-                          />
+                          <div
+                            className={
+                              fileSuggestion?.id === row.id
+                                ? 'grid justify-items-start gap-1'
+                                : undefined
+                            }
+                          >
+                            <RepositoryFitBadge
+                              quant={row.quantization}
+                              estimate={estimates.get(row.id)?.kind}
+                              reason={estimates.get(row.id)?.reason}
+                            />
+                            {fileSuggestion?.id === row.id && (
+                              <SetupWhy
+                                item={fileSuggestion.evidence}
+                                applied={fileSuggestion.bundle.groups.every(
+                                  (id) => selected.includes(id),
+                                )}
+                              />
+                            )}
+                          </div>
                         }
                         quantUnavailable={
                           row.quantization === 'Unknown' &&
@@ -1042,26 +1201,6 @@ export function RepositoryPage({
                           row.count > 0 && row.downloaded_count === row.count,
                           row.available_locally,
                         )}
-                        actions={
-                          row.downloaded_count < row.count &&
-                          row.downloading_count === 0 &&
-                          row.complete && (
-                            <Button
-                              variant="outline"
-                              size="icon-sm"
-                              aria-label={'Download ' + row.name}
-                              disabled={Boolean(manifest?.gated)}
-                              title={
-                                row.available_locally
-                                  ? 'Download this repository path'
-                                  : 'Download ' + row.name
-                              }
-                              onClick={() => downloadSelected([row.id])}
-                            >
-                              <Download />
-                            </Button>
-                          )
-                        }
                       />
                       {isRowBundle &&
                         isExpanded &&
@@ -1130,6 +1269,51 @@ export function RepositoryPage({
               <p className="text-xs text-muted-foreground">
                 {sorted.length} of {rows.length} rows
               </p>
+              <InventorySelectionBar
+                sticky={summary ? 'bottom' : false}
+                clearDisabled={!summary}
+                summary={
+                  summary ? (
+                    <>
+                      {summary.count} files selected ·{' '}
+                      {summary.allDownloaded
+                        ? 'already downloaded'
+                        : summary.size === null
+                          ? 'download size partly unknown'
+                          : bytes(summary.size) + ' to download'}
+                      {hiddenSelected > 0 &&
+                        ' · ' + hiddenSelected + ' outside current view'}
+                    </>
+                  ) : (
+                    'No files selected'
+                  )
+                }
+                onClear={clearSelection}
+              >
+                {retryIds.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={Boolean(manifest?.gated)}
+                    onClick={retryFailed}
+                  >
+                    <RefreshCw />
+                    Retry failed files
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  disabled={
+                    Boolean(manifest?.gated) ||
+                    !summary?.toDownload ||
+                    summary.allDownloaded
+                  }
+                  onClick={() => downloadSelected()}
+                >
+                  <Download />
+                  Download selected
+                </Button>
+              </InventorySelectionBar>
             </CardContent>
           </Card>
         </>

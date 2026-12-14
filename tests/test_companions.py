@@ -163,3 +163,18 @@ def test_mxfp4_moe_is_one_precision_of_same_target_not_another_model():
     ]
     result = projectors(files(*variants, "mmproj-F16.gguf"), media_input=True)
     assert result[0]["matched_weights"] == variants
+
+
+def test_dflash_auxiliary_and_ternary_variant_identity():
+    from controlplane.companions import is_draft_candidate, projectors
+
+    assert is_draft_candidate("MTP/dflash-Model-Q8_0.gguf")
+    assert not is_draft_candidate("Model-MTP-Q8_0.gguf")
+    projector = "mmproj-Ternary-27B-Q8_0.gguf"
+    pack = "Ternary-27B-PTQ1_0.gguf"
+    model_files = [
+        {"name": projector, "size": 100},
+        {"name": pack, "size": 100},
+        {"name": "MTP/dflash-Ternary-27B-Q8_0.gguf", "size": 100},
+    ]
+    assert projectors(model_files, media_input=True)[0]["matched_weights"] == [pack]
