@@ -77,3 +77,39 @@ artifact's supported layout. Hybrid models retain actual layer numbers: the
 first two LiquidAI blocks are dense and excluded, not rows of zero selections.
 Do not advertise a layout that lacks complete CUDA snapshots or differs from
 the stock runtime on matched greedy and placement checks.
+
+## Stable release qualification (current target: llama.cpp v1.1.1)
+
+Use the stable sampler check for new work. It looks up upstream's latest
+non-prerelease release every time, reads that release's own binary tag, and
+rejects it if the binary tag does not resolve to the same commit. In v1.1.1
+the official CUDA archive is published under b12977, but both tags point to
+the same commit. The check never looks for the newest b-numbered release.
+
+On Linux x86_64 with the CUDA 12.8 build toolchain, Python 3.12+, and binutils:
+
+```sh
+python3 scripts/experiments/moe/stable_sampler.py /tmp/new-sampler-check
+```
+
+This verifies the upstream archive checksum, compiles the observer against
+headers from the exact stable commit, and verifies the internal CUDA and
+GGML hooks against the actual official library exports. A failure reports an
+unqualified new build; it never changes an existing installation's sampler.
+
+For a real GPU check, add `--fixture` and install NumPy, PyYAML, requests and tqdm in
+the test Python environment. The test creates synthetic weights with known
+expert choices, then runs stock, opted-out, and opted-in requests on the
+**same** stock CUDA engine. It requires CUDA layer offload, identical greedy
+tokens for two prompts, no samples for the opted-out worker, and exact
+per-layer expert counts on the opted-in worker. It uses isolated loopback
+ports and does not register another engine with Menagerie. An optional
+`--model PATH` exercises a previously supported GGUF instead, without the
+synthetic fixture's exact independent expert-count oracle.
+
+The workflow runs the compile and exported-hook check on GitHub-hosted
+runners. For CUDA inference, configure an isolated trusted runner labeled
+`menagerie-cuda` and set `MENAGERIE_TRUSTED_CUDA_RUNNER=true`; the default-branch
+schedule will run the full test. Do not expose a persistent GPU runner to
+pull-request code. No sampler is installed on a production system by either
+check.
