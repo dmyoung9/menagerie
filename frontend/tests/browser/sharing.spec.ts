@@ -68,20 +68,36 @@ test('sharing writes nothing until explicit import queues the server job and ope
   });
   fixture.registry.runtimes[0].trust = true;
   const source = fixture.registry.deployments.find((d) => d.id === 'idle')!;
-  source.config = { 'ctx-size': 16384 };
+  source.config = { 'ctx-size': 16384, mmproj: '/installed/vision.gguf' };
   source.profile_snapshot = {
     artifact_id: 'model',
     runtime_id: 'engine',
     config: source.config,
     raw_args: ['--secret'],
-    catalog: {},
+    catalog: { model: { limit: { output: 3072 } } },
   };
+  await page.route('**/api/registry/downloaded_files', (route) =>
+    route.fulfill({
+      json: [
+        {
+          name: 'vision/mmproj.gguf',
+          repo,
+          source_revision: revision,
+          local_path: '/installed/vision.gguf',
+          status: 'downloaded',
+          role: 'projector',
+        },
+      ],
+    }),
+  );
   await page.goto('/#/deployments/idle');
   await page.getByRole('button', { name: 'Copy deployment link' }).click();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   expect(link).toMatch(/^menagerie:\/\/open\/share\?deployment=/);
   const parsed = decodeShare(link.split('deployment=')[1]);
   expect(parsed?.config).toEqual({ 'ctx-size': 16384 });
+  expect(parsed?.max_output_tokens).toBe(3072);
+  expect(parsed?.model.projector_path).toBe('vision/mmproj.gguf');
   expect(parsed?.sender).toBeUndefined();
   expect(parsed?.omitted).toBe(true);
   fixture.registry.models[0].id = 'recipient-weights';
@@ -96,6 +112,24 @@ test('sharing writes nothing until explicit import queues the server job and ope
     deployment_id: 'imported-sparrow',
   };
   const submissions: unknown[] = [];
+  await page.route('**/api/shared-deployments/files', (route) =>
+    route.fulfill({
+      json: [
+        {
+          name: 'sparrow-q4.gguf',
+          role: 'weights',
+          size: 400,
+          installed: true,
+        },
+        {
+          name: 'vision/mmproj.gguf',
+          role: 'projector',
+          size: 90,
+          installed: false,
+        },
+      ],
+    }),
+  );
   await page.route('**/api/shared-deployments/import', async (route) => {
     submissions.push(route.request().postDataJSON());
     fixture.registry.jobs = [imported];
@@ -110,7 +144,10 @@ test('sharing writes nothing until explicit import queues the server job and ope
     page.getByRole('button', { name: 'Open shared link' }),
   ).toHaveCount(0);
   await page.goto(handlerLandingPage(link));
-  await expect(page.getByText('Exact model files found')).toBeVisible();
+  const files = page.getByRole('list', { name: 'Required model files' });
+  await expect(files.getByText('sparrow-q4.gguf')).toBeVisible();
+  await expect(files.getByText('vision/mmproj.gguf')).toBeVisible();
+  await expect(files.getByText('Projector · Needed for import')).toBeVisible();
   await expect(page.getByText('Matching engine installed')).toBeVisible();
   expect(submissions).toEqual([]);
   await page
@@ -146,6 +183,9 @@ test('an oversized shared deployment can open the Discover guide without importi
     },
     omitted: false,
   });
+  await page.route('**/api/shared-deployments/files', (route) =>
+    route.fulfill({ status: 409, json: { detail: 'Fixture has no manifest' } }),
+  );
   await page.goto('/#/share?deployment=' + payload);
   await expect(page.getByText('Weights exceed one GPU')).toBeVisible();
   await page

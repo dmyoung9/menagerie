@@ -411,6 +411,22 @@ class Jobs:
             task.add_done_callback(clear)
         return job
 
+    def import_step(self, ident, message):
+        self.progress(ident, message)
+        view = self.download_views.get(ident)
+        if view and view.get("state") == "RUNNING":
+            self.store.event(
+                "deployment_import_step",
+                {
+                    "operation_id": ident,
+                    "operation": "shared_deployment_import",
+                    "deployment_name": view["name"].removeprefix("Import deployment: "),
+                    "state": "RUNNING",
+                    "message": message,
+                },
+                view.get("deployment_id"),
+            )
+
     def progress(self, ident, text, transfer=None):
         view = self.download_views.get(ident)
         if view is not None:

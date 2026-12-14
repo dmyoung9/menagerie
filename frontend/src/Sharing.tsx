@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Copy, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { go, repoPath } from './navigation';
 import { Field, message, readApi } from './ui';
 import { job } from './contracts';
+import * as d from './decode';
 import { useResourcePreview } from './hooks/use-resource-preview';
 import {
   decodeShare,
@@ -31,6 +32,25 @@ import type {
   Registry,
   ResourcePreview,
 } from './types';
+
+const installedFiles = d.array(
+  d.object({
+    name: d.string,
+    repo: d.string,
+    source_revision: d.string,
+    local_path: d.nullable(d.string),
+    status: d.string,
+    role: d.optional(d.nullable(d.string)),
+  }),
+);
+const sharedFiles = d.array(
+  d.object({
+    name: d.string,
+    size: d.nullable(d.number),
+    installed: d.boolean,
+    role: d.string,
+  }),
+);
 
 function DeploymentLinkAction({ value }: { value: string }) {
   const { canShare, shareOrCopy, status } = usePortableLinkAction(value);
@@ -77,14 +97,58 @@ export function DeploymentShareButton({
   const runtime = data.runtimes.find(
     (engine) => engine.id === source.runtime_id,
   );
+  const path = source.config.mmproj;
+  const fallback =
+    typeof path === 'string' &&
+    path &&
+    model?.repo &&
+    model.source_revision &&
+    path !== model.metadata?.projector?.path
+      ? { path, repo: model.repo, revision: model.source_revision }
+      : undefined;
+  const [resolved, setResolved] = useState<{ key: string; name?: string }>();
+  const key = fallback ? JSON.stringify(fallback) : '';
+  useEffect(() => {
+    if (!key) return;
+    const selected = JSON.parse(key) as {
+      path: string;
+      repo: string;
+      revision: string;
+    };
+    let active = true;
+    readApi('/api/registry/downloaded_files', installedFiles).then(
+      (files) => {
+        const matches = files.filter(
+          (file) =>
+            file.repo.toLowerCase() === selected.repo.toLowerCase() &&
+            file.source_revision === selected.revision &&
+            file.local_path === selected.path &&
+            file.status === 'downloaded' &&
+            file.role === 'projector',
+        );
+        if (active)
+          setResolved({
+            key,
+            name: matches.length === 1 ? matches[0].name : undefined,
+          });
+      },
+      () => {
+        if (active) setResolved({ key });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [key]);
   const share = makeDeploymentShare(
     row,
     model,
     runtime,
     host,
     host.os_family ?? undefined,
+    key && resolved?.key === key ? resolved.name : undefined,
   );
-  if (!share) return null;
+  if (!share || (key && resolved?.key !== key)) return null;
   const link = portableLink(
     'share?deployment=' +
       encodeShare({
@@ -124,10 +188,11 @@ function systemSummary(sender: NonNullable<DeploymentShare['sender']>) {
 
 function localProjector(model: DeploymentShare['model'], artifact?: Artifact) {
   const projector = artifact?.metadata?.projector;
-  return model.projector &&
-    projector?.name.split('/').at(-1) === model.projector
-    ? projector.path
-    : undefined;
+  if (!projector) return undefined;
+  const matches = model.projector_path
+    ? projector.name === model.projector_path
+    : model.projector && projector.name.split('/').at(-1) === model.projector;
+  return matches ? projector.path : undefined;
 }
 function fitSummary(
   preview: ResourcePreview | undefined,
@@ -208,7 +273,7 @@ export function SharedDeploymentPage({
   host: HostSnapshot;
   onQueued: (row: Job) => void;
 }) {
-  const shared = decodeShare(payload);
+  const shared = useMemo(() => decodeShare(payload), [payload]);
   return shared ? (
     <ImportDeployment
       key={payload}
@@ -270,8 +335,30 @@ function ImportDeployment({
     );
   const artifact = data.models.find((a) => matchingArtifact(shared.model, a));
   const projector = localProjector(shared.model, artifact);
-  const ready =
-    Boolean(projector || !shared.model.projector) && !shared.model.draft;
+  const projectorLabel = shared.model.projector_path || shared.model.projector;
+  const [filePlan, setFilePlan] = useState<ReturnType<typeof sharedFiles>>();
+  const [filePlanError, setFilePlanError] = useState('');
+  useEffect(() => {
+    let active = true;
+    readApi('/api/shared-deployments/files', sharedFiles, {
+      name: shared.name,
+      share: shared,
+    }).then(
+      (files) => {
+        if (active) setFilePlan(files);
+      },
+      () => {
+        if (active)
+          setFilePlanError(
+            'Could not confirm the exact files for this import.',
+          );
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [shared]);
+  const ready = Boolean(projector || !projectorLabel) && !shared.model.draft;
   const config = {
     ...shared.config,
     ...(projector ? { mmproj: projector } : {}),
@@ -287,7 +374,10 @@ function ImportDeployment({
               runtime_id: runtime.id,
               config,
               raw_args: [],
-              catalog: {},
+              catalog:
+                shared.max_output_tokens !== undefined
+                  ? { model: { limit: { output: shared.max_output_tokens } } }
+                  : {},
             },
           },
         ]
@@ -300,12 +390,7 @@ function ImportDeployment({
           'Checking this machine…',
           'Comparing the shared setup with local hardware.',
         ]
-      : fitSummary(
-          resources.data,
-          host,
-          shared.model.bytes,
-          shared.model.projector,
-        );
+      : fitSummary(resources.data, host, shared.model.bytes, projectorLabel);
   const runtimeName = [
     shared.runtime.engine,
     shared.runtime.version ?? shared.runtime.commit,
@@ -359,17 +444,28 @@ function ImportDeployment({
               {shared.model.variant ?? 'Pinned GGUF'} · Revision{' '}
               {shared.model.revision.slice(0, 7)}
             </p>
-            {shared.model.projector && (
-              <p>Projector: {shared.model.projector}</p>
+            {filePlan ? (
+              <ul aria-label="Required model files" className="space-y-2">
+                {filePlan.map((file) => (
+                  <li key={file.name} className="break-all">
+                    {file.name}
+                    <span className="block text-muted-foreground">
+                      {file.role === 'projector'
+                        ? 'Projector'
+                        : file.role === 'draft-head'
+                          ? 'MTP draft'
+                          : 'Weights'}
+                      {' · '}
+                      {file.installed
+                        ? 'Found locally; verified during import'
+                        : 'Needed for import'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p role="status">{filePlanError || 'Checking exact files…'}</p>
             )}
-            {shared.model.draft && <p>MTP draft: {shared.model.draft.path}</p>}
-            <p role="status">
-              {artifact
-                ? ready
-                  ? 'Exact model files found'
-                  : 'Import will verify and acquire the exact companion files if needed'
-                : 'Import will acquire the exact pinned files'}
-            </p>
             <Button variant="outline" type="button" onClick={() => go(repo)}>
               View repository
             </Button>
@@ -444,7 +540,12 @@ function ImportDeployment({
             <details className="text-sm">
               <summary>Settings in this link</summary>
               <dl className="mt-2 grid gap-y-2 sm:grid-cols-[1fr_1fr]">
-                {Object.entries(shared.config).map(([key, value]) => (
+                {Object.entries({
+                  ...shared.config,
+                  ...(shared.max_output_tokens !== undefined
+                    ? { 'Max output tokens': shared.max_output_tokens }
+                    : {}),
+                }).map(([key, value]) => (
                   <div key={key} className="flex gap-2">
                     <dt>{key}:</dt>
                     <dd>{String(value)}</dd>

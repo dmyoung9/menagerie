@@ -247,6 +247,8 @@ export function activityEntries(
       const subject = d?.name || text(data.name);
       title = subject ? `${action} ${subject}` : `${action} deployment`;
       presentation = emphasize(`${action} deployment`, subject);
+    } else if (e.kind === 'deployment_import_step') {
+      title = named('Import deployment', text(data.deployment_name));
     } else if (e.kind === 'job') {
       title = job?.name || text(data.name) || '—';
       presentation = jobEmphasis(
@@ -494,6 +496,7 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
     entry.job?.operation ||
     entry.steps.map((step) => text(step.data?.operation)).find(Boolean);
   if (op === 'download' || op === 'download_files') return 'download';
+  if (op === 'shared_deployment_import') return 'deployment';
   if (
     op === 'engine-install' ||
     op === 'engine-pull' ||
@@ -505,8 +508,7 @@ export function activityType(entry: ActivityEntry): keyof typeof activityTypes {
   )
     return 'engine';
   if (op === 'local-model') return 'local-model';
-  if (op === 'load' || op === 'unload' || op === 'shared_deployment_import')
-    return 'deployment';
+  if (op === 'load' || op === 'unload') return 'deployment';
   // Older records did not persist a kind for these specific job names.
   if (!op && (entry.job || entry.steps.some((step) => step.kind === 'job'))) {
     if (/^Download\b/.test(entry.title)) return 'download';

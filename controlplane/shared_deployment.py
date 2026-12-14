@@ -118,12 +118,16 @@ def validate(body):
         or not keys(
             share,
             ("v", "kind", "name", "model", "runtime", "config", "policy", "omitted"),
-            ("sender",),
+            ("sender", "max_output_tokens"),
         )
-        or not bounded(share["v"], 1, 2)
+        or not bounded(share["v"], 1, 3)
         or share["kind"] != "deployment"
         or not safe_name(share["name"])
         or type(share["omitted"]) is not bool
+        or (
+            "max_output_tokens" in share
+            and (share["v"] != 3 or not bounded(share["max_output_tokens"], 1, 1048576))
+        )
     ):
         raise ValueError("Invalid portable deployment")
     model, runtime, config, policy = (
@@ -133,7 +137,7 @@ def validate(body):
         not keys(
             model,
             ("repo", "revision", "sha256"),
-            ("bytes", "variant", "projector", "draft"),
+            ("bytes", "variant", "projector", "projector_path", "draft"),
         )
         or not matches(model["repo"], REPO)
         or not matches(model["revision"], r"[0-9a-f]{40}")
@@ -149,6 +153,12 @@ def validate(body):
         )
     ):
         raise ValueError("Invalid pinned model identity")
+    if "projector_path" in model and (
+        share["v"] != 3
+        or "projector" in model
+        or not safe_file(model["projector_path"])
+    ):
+        raise ValueError("Invalid pinned projector path")
     draft = model.get("draft")
     if "draft" in model and (
         not keys(draft, ("path", "sha256", "flag"))
@@ -173,7 +183,9 @@ def validate(body):
             and not choices(runtime["source"], {"llama.cpp", "prism"})
         )
         or ("backend" in runtime and not choices(runtime["backend"], BACKENDS))
-        or (share["v"] == 2) != bool(runtime.get("source") or draft)
+        or (
+            share["v"] < 3 and (share["v"] == 2) != bool(runtime.get("source") or draft)
+        )
     ):
         raise ValueError("Invalid portable engine identity")
     if (
@@ -198,6 +210,11 @@ def validate(body):
         "runtime": runtime,
         "config": config,
         "policy": policy,
+        **(
+            {"catalog": {"model": {"limit": {"output": share["max_output_tokens"]}}}}
+            if "max_output_tokens" in share
+            else {}
+        ),
     }
 
 
@@ -262,7 +279,11 @@ def file_plan(ref, manifest):
     roles = {}
     for role in ("projector", "draft-head"):
         projector = role == "projector"
-        link = ref.get("projector" if projector else "draft")
+        link = (
+            (ref.get("projector_path") or ref.get("projector"))
+            if projector
+            else ref.get("draft")
+        )
         if not link:
             continue
         matches_groups = [
@@ -272,7 +293,11 @@ def file_plan(ref, manifest):
             and g["kind"] == "companion"
             and len(g["required"]) == 1
             and (
-                g["required"][0].split("/")[-1] == link
+                (
+                    g["required"][0] == link
+                    if "projector_path" in ref
+                    else g["required"][0].split("/")[-1] == link
+                )
                 if projector
                 else g["required"][0] == link["path"]
                 and files[link["path"]].get("sha256") == link["sha256"]
@@ -347,7 +372,7 @@ def verify_local(jobs, repo, revision, plan, roles):
 async def acquire(jobs, ident, share):
     """Acquire and re-check exact prerequisites without using any client paths."""
     store, ref = jobs.store, share["model"]
-    jobs.progress(ident, "Finding exact pinned model files")
+    jobs.import_step(ident, "Finding exact pinned model files")
     manifest = await jobs.manifest(ref["repo"], ref["revision"], verify_local=True)
     selected, files, roles = file_plan(ref, manifest)
     repo, revision = manifest["repo"], manifest["revision"]
@@ -366,7 +391,7 @@ async def acquire(jobs, ident, share):
 
     runtime = find_engine()
     if runtime is None:
-        jobs.progress(ident, "Installing the matching managed engine")
+        jobs.import_step(ident, "Installing the matching managed engine")
         r = share["runtime"]
         recipe = await managed_engines.exact_share_recipe(
             jobs.manager.client,
@@ -384,10 +409,10 @@ async def acquire(jobs, ident, share):
     if any(file["status"] != "downloaded" for file in files) or not any(
         artifact_matches(row, ref) for row in store.list("artifact")
     ):
-        jobs.progress(ident, "Acquiring exact model files")
+        jobs.import_step(ident, "Acquiring exact model files")
         await jobs.download_files(ident, repo, revision, selected, verify_local=True)
 
-    jobs.progress(ident, "Verifying exact files and engine settings")
+    jobs.import_step(ident, "Verifying exact files and engine settings")
     local = await asyncio.to_thread(verify_local, jobs, repo, revision, files, roles)
     art = [
         row

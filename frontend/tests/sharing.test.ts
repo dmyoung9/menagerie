@@ -30,7 +30,7 @@ const model: Artifact = {
   local_path: '/private/weights.gguf',
   size_bytes: 4000000000,
   metadata: {
-    projector: { name: 'mmproj.gguf', path: '/private/mmproj.gguf' },
+    projector: { name: 'folder/mmproj.gguf', path: '/private/mmproj.gguf' },
   },
 };
 const runtime: Runtime = {
@@ -106,7 +106,7 @@ test('a deployed model round trips only reviewed, portable fields', () => {
     temp: 0.4,
     'spec-type': 'draft-mtp',
   });
-  assert.equal(share.model.projector, 'mmproj.gguf');
+  assert.equal(share.model.projector_path, 'folder/mmproj.gguf');
   assert.equal(share.omitted, true);
   assert.deepEqual(share.sender, {
     os: 'Linux',
@@ -224,13 +224,16 @@ test('pinned manifest selects complete split weights and rejects ambiguous compa
     null,
   );
   assert.equal(
-    sharedFileGroups(make().model, {
-      ...manifest,
-      groups: [
-        ...manifest.groups,
-        group('second', 'companion', ['other/mmproj.gguf']),
-      ],
-    }),
+    sharedFileGroups(
+      { ...make().model, projector_path: undefined, projector: 'mmproj.gguf' },
+      {
+        ...manifest,
+        groups: [
+          ...manifest.groups,
+          group('second', 'companion', ['other/mmproj.gguf']),
+        ],
+      },
+    ),
     null,
   );
 });
@@ -241,7 +244,7 @@ test('a new portable managed build keeps the source but never serializes an inst
     managed: { ...runtime.managed, source: 'prism' },
   };
   const link = makeDeploymentShare(row, model, source, {})!;
-  assert.equal(link.v, 2);
+  assert.equal(link.v, 3);
   assert.equal(link.runtime.source, 'prism');
   assert.deepEqual(
     decodeShare(encodeShare(link)),
@@ -288,7 +291,7 @@ test('same-repository pinned MTP head round trips without its sender path', () =
     runtime,
     {},
   )!;
-  assert.equal(link.v, 2);
+  assert.equal(link.v, 3);
   assert.deepEqual(link.model.draft, {
     path: relative,
     sha256: digest,
@@ -321,7 +324,7 @@ test('same-repository pinned MTP head round trips without its sender path', () =
     ],
     groups: [
       group('quant-q4', 'gguf_split', ['first.gguf', 'second.gguf']),
-      group('vision', 'companion', ['vision/mmproj.gguf']),
+      group('vision', 'companion', ['folder/mmproj.gguf']),
     ],
   };
   manifest.files.push({
@@ -356,4 +359,24 @@ test('same-repository pinned MTP head round trips without its sender path', () =
   assert.equal(omitted.model.draft, undefined);
   assert.equal(omitted.config['spec-type'], undefined);
   assert.equal(omitted.omitted, true);
+});
+
+test('shares the explicit output limit and downloaded projector without unrelated catalog data', () => {
+  const link = makeDeploymentShare(
+    {
+      ...row,
+      catalog: { model: { limit: { output: 2048 } } },
+      config: { mmproj: '/private/alternate.gguf' },
+    },
+    model,
+    runtime,
+    {},
+    undefined,
+    'vision/alternate.gguf',
+  )!;
+  assert.equal(link.model.projector_path, 'vision/alternate.gguf');
+  assert.equal(link.max_output_tokens, 2048);
+  assert.deepEqual(link.config, {});
+  assert.ok(!JSON.stringify(link).includes('/private/alternate.gguf'));
+  assert.equal(decodeShare(encodeShare(link))?.max_output_tokens, 2048);
 });

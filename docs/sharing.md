@@ -34,16 +34,18 @@ link can read what you include.
 Menagerie leaves out local paths, credentials, network settings, raw flags,
 and custom templates.
 
-The recipient reviews the settings and clicks **Import deployment**. Menagerie
-reuses or fetches the exact pinned model files, including the shared projector
-when present. It can install the matching managed llama.cpp build when the
+The recipient can review the exact pinned files before clicking **Import
+deployment**, including the projector and draft head when present. Menagerie
+reuses verified files already on this machine and downloads what is missing.
+An explicit **Max output tokens** value carries over as a client catalog setting,
+not an engine-enforced ceiling. It can install the matching managed llama.cpp build when the
 recipient's platform has a trusted package for it, then saves an enabled copy.
 The model stays unloaded until a request or manual load.
 If a required file or build can't be verified, it does not save a deployment.
 
 Opening a link alone never installs, downloads, or starts a model. After you
 click **Import deployment**, the server continues even if you close the page.
-Follow progress in **Events**. If Menagerie restarts mid-import, reopen the
+Follow the stages on the import card in **Events**. If Menagerie restarts mid-import, reopen the
 link and retry; completed downloads and installs are reused. Importing the
 same settings and name again does not create another deployment.
 

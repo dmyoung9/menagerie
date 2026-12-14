@@ -149,23 +149,26 @@ async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
     calls = []
 
     async def acquire(jobs, ident, share):
+        jobs.import_step(ident, "Finding exact pinned model files")
         calls.append(ident)
         entered.set()
         await unblock.wait()
         return artifact, runtime, share["config"]
 
     monkeypatch.setattr(sharing, "acquire", acquire)
+    payload = body()
+    payload["share"].update(v=3, max_output_tokens=3072)
     url = "/api/shared-deployments/import"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as browser:
         token = (await browser.get("/api/status")).json()["csrf_token"]
         headers = {"X-Menagerie-Token": token}
-        first = await browser.post(url, json=body(), headers=headers)
+        first = await browser.post(url, json=payload, headers=headers)
         assert first.status_code == 202
         job_id = first.json()["id"]
         await asyncio.wait_for(entered.wait(), timeout=2)
-        duplicate = await browser.post(url, json=body(), headers=headers)
+        duplicate = await browser.post(url, json=payload, headers=headers)
         assert duplicate.json()["id"] == job_id
         assert store.list("deployment") == []
     # The submitting browser no longer has an open client or request.
@@ -179,6 +182,7 @@ async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
     assert saved["enabled"] is True
     assert saved["residency"] == "on-demand"
     assert saved["state"] == "STOPPED"
+    assert saved["catalog"]["model"]["limit"]["output"] == 3072
     assert saved["config"] == {"ctx-size": 8192}
     assert saved["runtime_id"] == runtime["id"]
     assert saved["artifact_id"] == artifact["id"]
@@ -186,11 +190,11 @@ async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as other_browser:
-        duplicate = await other_browser.post(url, json=body(), headers=headers)
+        duplicate = await other_browser.post(url, json=payload, headers=headers)
         assert duplicate.json()["id"] == job_id
         # Simulate daemon crash between atomic save and job final status persistence.
         store.put("job", completed | {"state": "FAILED"}, historical=False)
-        retry = await other_browser.post(url, json=body(), headers=headers)
+        retry = await other_browser.post(url, json=payload, headers=headers)
         assert retry.json()["id"] != job_id
         async with asyncio.timeout(5):
             while store.get("job", retry.json()["id"])["state"] in {
@@ -218,6 +222,13 @@ async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
         for event in events
     )
 
+    assert [
+        event["data"]["message"]
+        for event in events
+        if event["kind"] == "deployment_import_step"
+        and event["data"]["operation_id"] == job_id
+    ] == ["Finding exact pinned model files", "Saving the deployment"]
+
 
 @pytest.mark.asyncio
 async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
@@ -237,7 +248,7 @@ async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
     names = [
         "model-00001-of-00002.gguf",
         "model-00002-of-00002.gguf",
-        "mmproj.gguf",
+        "vision/mmproj.gguf",
         "mtp/head.gguf",
     ]
     roles = (None, None, "projector", "draft-head")
@@ -261,13 +272,14 @@ async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
     store.put("artifact", model(tmp_path / names[0], files[0]["sha256"]))
     payload["share"]["model"].update(
         sha256=files[0]["sha256"],
-        projector=names[2],
+        projector_path=names[2],
         draft={
             "path": names[3],
             "sha256": files[3]["sha256"],
             "flag": "spec-draft-model",
         },
     )
+    payload["share"]["v"] = 3
     payload["share"]["config"]["spec-type"] = "draft-mtp"
     groups = [
         {
@@ -285,7 +297,17 @@ async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
     async def manifest(*args, **kwargs):
         return {"repo": REPO, "revision": REV, "groups": groups, "files": files}
 
+    files[2]["status"] = "not_downloaded"
+    jobs._set_file(REPO, REV, names[2], status="not_downloaded")
+    transfers = []
+
+    async def download_files(ident, repo, revision, selected, *, verify_local):
+        transfers.append((ident, repo, revision, selected, verify_local))
+        files[2]["status"] = "downloaded"
+        jobs._set_file(REPO, REV, names[2], status="downloaded")
+
     monkeypatch.setattr(jobs, "manifest", manifest)
+    monkeypatch.setattr(jobs, "download_files", download_files)
     monkeypatch.setattr(jobs, "progress", lambda *args: None)
     metadata = {
         "general.architecture": "model",
@@ -305,7 +327,31 @@ async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
         },
     )
     reviewed = sharing.validate(payload)
+    # The review endpoint uses the exact same file plan without transferring
+    # files or exposing the sender or recipient filesystem paths.
+    monkeypatch.setattr(Jobs, "manifest", manifest)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as browser:
+        token = (await browser.get("/api/status")).json()["csrf_token"]
+        response = await browser.post(
+            "/api/shared-deployments/files",
+            json=payload,
+            headers={"X-Menagerie-Token": token},
+        )
+    assert response.status_code == 200, response.text
+    assert [file["name"] for file in response.json()] == names
+    assert [file["role"] for file in response.json()] == [
+        "weights",
+        "weights",
+        "projector",
+        "draft-head",
+    ]
+    assert response.json()[2]["installed"] is False
+    assert str(tmp_path) not in response.text
+    assert transfers == []
     _, _, config = await sharing.acquire(jobs, "fixture", reviewed)
+    assert transfers == [("fixture", REPO, REV, ["weights", *names[2:]], True)]
     assert config["mmproj"] == str(tmp_path / names[2])
     assert config["spec-draft-model"] == str(tmp_path / names[3])
     metadata["general.name"] = "Wrong model"
