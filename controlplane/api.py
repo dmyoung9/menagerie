@@ -3217,7 +3217,12 @@ def create_app(
                 architecture["input_modalities"] = [
                     modality
                     for modality in ("text", "image", "audio", "video")
-                    if details.get("input_" + modality) is True
+                    if details.get(
+                        "input_" + modality,
+                        modality == "text"
+                        and "text" in catalog["model"]["capabilities"].get("input", []),
+                    )
+                    is True
                 ]
             decision_only = (
                 details.get("decisions") is True and details.get("output_text") is False

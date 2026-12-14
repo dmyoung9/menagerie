@@ -600,16 +600,20 @@ def runtime_observation(properties):
                 value = source.get(key)
                 if type(value) is int and value >= 0:
                     resolved[key] = value
+    resident = properties.get("is_sleeping") is not True
     return {
-        "residency": "sleeping"
-        if properties.get("is_sleeping") is True
-        else "resident",
+        "residency": "resident" if resident else "sleeping",
         "resolved": resolved,
         "source": "runtime /props",
         "capabilities": {
             target: properties["modalities"][source]
-            for source, target in (("vision", "input_image"), ("audio", "input_audio"))
-            if isinstance(properties.get("modalities"), dict)
+            for source, target in (
+                ("vision", "input_image"),
+                ("audio", "input_audio"),
+                ("video", "input_video"),
+            )
+            if (source != "video" or resident)
+            and isinstance(properties.get("modalities"), dict)
             and type(properties["modalities"].get(source)) is bool
         },
     }
