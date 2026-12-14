@@ -509,8 +509,10 @@ def detected_projector(artifact, companion_files, weight_names):
     candidates = []
     for row in companion_files:
         path = row.get("local_path")
+        # Earlier standalone downloads can lack an explicit role. The pinned
+        # dependency match still has to identify the exact name as a projector.
         if (
-            row.get("role") != "projector"
+            row.get("role") not in (None, "projector")
             or row.get("status") != "downloaded"
             or not _DIGEST.fullmatch(row.get("sha256") or "")
             or not path

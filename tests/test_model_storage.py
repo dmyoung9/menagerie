@@ -504,7 +504,15 @@ def test_reject_foreign_blob_without_changing_registry(tmp_path):
 
 @pytest.mark.parametrize(
     "scenario",
-    ["match", "ambiguity", "other-revision", "wrong-weights", "missing", "explicit"],
+    [
+        "match",
+        "legacy-no-role",
+        "ambiguity",
+        "other-revision",
+        "wrong-weights",
+        "missing",
+        "explicit",
+    ],
 )
 async def test_deployable_model_projection_auto_selects_an_exact_managed_projector(
     tmp_path, scenario
@@ -531,7 +539,7 @@ async def test_deployable_model_projection_auto_selects_an_exact_managed_project
                 "repo": model["repo"],
                 "source_revision": "b" * 40 if scenario == "other-revision" else REV,
                 "name": name,
-                "role": "projector",
+                **({} if scenario == "legacy-no-role" else {"role": "projector"}),
                 "status": "downloaded",
                 "local_path": str(path),
                 "sha256": hashlib.sha256(CONTENT).hexdigest(),
@@ -550,7 +558,7 @@ async def test_deployable_model_projection_auto_selects_an_exact_managed_project
             response = await client.get(endpoint)
             response.raise_for_status()
             selected = response.json()[0]["metadata"].get("projector")
-            if scenario == "match":
+            if scenario in {"match", "legacy-no-role"}:
                 assert selected["path"] == str(snapshot / "mmproj-0.gguf")
                 assert selected["modalities"] == ["image"]
             elif scenario == "explicit":
