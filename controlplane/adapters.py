@@ -12,7 +12,13 @@ from pathlib import Path
 
 import psutil
 
-from . import expert_activity, runtime_protocol, speculation, templates
+from . import (
+    expert_activity,
+    native_expert_sampler,
+    runtime_protocol,
+    speculation,
+    templates,
+)
 from .schema import ParameterPresentation
 
 FIELDS = {
@@ -517,6 +523,8 @@ def parameter_presentation(key, engine):
 
 
 def option_schema(runtime, flags=None, help_text=None):
+    if flags is None:
+        runtime = native_expert_sampler.with_capability(runtime)
     flags = (
         flags if flags is not None else runtime.get("capabilities", {}).get("flags", [])
     )
@@ -857,6 +865,7 @@ def validate_profile(profile, artifact, runtime, selection=None):
         if (
             runtime["execution_kind"] == "native"
             and flags
+            and k != expert_activity.OPTION
             and k not in flags
             and not (isinstance(v, bool) and f"no-{k}" in flags)
         ):
@@ -875,17 +884,6 @@ def validate_profile(profile, artifact, runtime, selection=None):
     option = profile["config"].get(expert_activity.OPTION)
     if option is not None and type(option) is not bool:
         errors.append("Sample expert activity requires a boolean setting")
-    if option is True:
-        if not runtime_protocol.mechanisms(runtime, flags)["expert_activity"]:
-            errors.append(
-                "Sample expert activity requires the compatible experimental CUDA runtime"
-            )
-        if expert_activity.layout(artifact, flags) is None:
-            errors.append(
-                "This experimental runtime cannot sample experts for these weights"
-            )
-        if profile["config"].get("parallel") != 1:
-            errors.append("Sample expert activity requires exactly one parallel slot")
     for arg in profile["raw_args"]:
         if (
             "\x00" in arg

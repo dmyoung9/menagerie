@@ -55,7 +55,7 @@ test('expert activity shows the compact heatmap and exact counts for the selecte
   await expect(card).toHaveCount(0); // No expert data from a sibling may appear.
 });
 
-test('only a compatible deployment can opt in, and saving preserves other settings', async ({
+test('supported deployments sample by default and can save an explicit opt-out', async ({
   page,
   fixture,
 }) => {
@@ -72,9 +72,9 @@ test('only a compatible deployment can opt in, and saving preserves other settin
     'menagerie-expert-activity'
   ] = { type: 'boolean', label: 'Sample expert activity' };
   await page.reload();
-  await expect(toggle).not.toBeChecked();
-  await toggle.check();
   await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
   await page
     .getByRole('button', { name: 'Apply and Reload', exact: true })
     .click();
@@ -82,7 +82,7 @@ test('only a compatible deployment can opt in, and saving preserves other settin
     .poll(() =>
       fixture.writes.some(
         ({ body }) =>
-          JSON.stringify(body).includes('"menagerie-expert-activity":true') &&
+          JSON.stringify(body).includes('"menagerie-expert-activity":false') &&
           JSON.stringify(body).includes('"ctx-size":8192'),
       ),
     )
@@ -127,4 +127,16 @@ test('a hybrid model omits its leading dense layers without renumbering routing'
   await page.keyboard.press('Escape');
   await pickOption(picker, '23');
   await expect(card.getByText('Most selected in layer 23')).toBeVisible();
+});
+
+test('default-on sampling shows its empty card before the first report', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.deployments[0].expert_activity_enabled = true;
+  await page.goto('/#/deployments/ready');
+  const activity = page.getByRole('region', { name: 'Expert activity' });
+  await expect(
+    activity.getByText('No samples yet', { exact: true }),
+  ).toBeVisible();
 });

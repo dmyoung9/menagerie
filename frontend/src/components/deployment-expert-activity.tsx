@@ -174,6 +174,7 @@ export function DeploymentExpertActivity({
   const report = deployment.runtime_observation;
   const sample = observation(report?.expert_activity);
   const enabled =
+    deployment.expert_activity_enabled ??
     deployment.profile_snapshot?.config['menagerie-expert-activity'] === true;
   if (!sample && !enabled) return null;
   const age = sample ? Date.now() / 1000 - sample.capturedAt : Infinity;

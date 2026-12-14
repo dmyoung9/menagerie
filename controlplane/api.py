@@ -37,6 +37,7 @@ from . import (
     adapters,
     deployment_sets,
     event_origins,
+    expert_activity,
     host,
     lifecycle,
     model_library,
@@ -44,6 +45,7 @@ from . import (
     model_setup,
     model_storage,
     model_updates,
+    native_expert_sampler,
     native_picker,
     pool_edit,
     runtime_protocol,
@@ -353,7 +355,26 @@ def create_app(
             appearances = deployment_appearances()
         result = []
         for unit in units:
+            capture_caps = {}
+            if unit.get("engine_pool") and unit.get("runtime_id"):
+                try:
+                    capture_caps = native_expert_sampler.with_capability(
+                        store.get("runtime", unit["runtime_id"])
+                    ).get("capabilities", {})
+                except KeyError:
+                    pass
             for d in unit["members"]:
+                capture_enabled = False
+                if capture_caps.get("mechanisms", {}).get("expert_activity"):
+                    try:
+                        profile = d["profile_snapshot"]
+                        capture_enabled = expert_activity.enabled(
+                            profile,
+                            store.get("artifact", profile["artifact_id"]),
+                            capture_caps,
+                        )
+                    except KeyError:
+                        pass
                 appearance = appearances.get(d["id"], {})
                 published = deployment_sets.member_visible(d, unit, settings)
                 result.append(
@@ -365,6 +386,7 @@ def create_app(
                         "unit_id": unit["id"],
                         "unit_name": unit["name"],
                         "engine_pool": bool(unit.get("engine_pool")),
+                        "expert_activity_enabled": capture_enabled,
                         "inflight": manager.inflight.get(d["id"], 0),
                         "historical_requests": totals.get(d["id"], 0),
                         "member_availability": not unit["multi_model"]
@@ -898,7 +920,8 @@ def create_app(
                     "capabilities": r.get("capabilities", {})
                     | {"schema": adapters.option_schema(r)}
                 }
-                for r in store.list("runtime")
+                for runtime in store.list("runtime")
+                for r in (native_expert_sampler.with_capability(runtime),)
             ]
         if kind == "models":
             from .capabilities import inspect
@@ -1693,7 +1716,9 @@ def create_app(
 
     @app.get("/api/runtimes/{ident}/capabilities")
     async def capabilities(ident: str):
-        runtime = store.get("runtime", ident)
+        runtime = await asyncio.to_thread(
+            native_expert_sampler.with_capability, store.get("runtime", ident)
+        )
         fingerprint = adapters.executable_fingerprint(runtime)
         key = (ident, runtime["revision"], fingerprint)
         for previous in list(runtime_schema_tasks):

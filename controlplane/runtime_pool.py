@@ -7,7 +7,7 @@ import configparser
 import io
 import json
 
-from . import expert_activity, templates
+from . import expert_activity, native_expert_sampler, templates
 
 
 def validate(unit, store):
@@ -42,16 +42,6 @@ def validate(unit, store):
             errors.append(
                 "Runtime pools require named configuration options rather than raw arguments"
             )
-        if profile.get("config", {}).get(expert_activity.OPTION) is True:
-            runtime = store.get("runtime", profile["runtime_id"])
-            if (
-                not runtime.get("capabilities", {})
-                .get("mechanisms", {})
-                .get("expert_activity")
-            ):
-                errors.append(
-                    "Sample expert activity requires the compatible experimental CUDA runtime"
-                )
         shared = {
             "models-preset",
             "models-dir",
@@ -129,13 +119,21 @@ def launch_spec(unit, store, spec, settings, member_id):
     cache.mkdir(exist_ok=True)
     # Presets supplement the default cache; a private cache preserves membership.
     spec["env"]["LLAMA_CACHE"] = str(cache)
-    aliases = [
-        member["alias"]
-        for member in unit["members"]
-        if member["profile_snapshot"]["config"].get(expert_activity.OPTION) is True
-    ]
-    if aliases:
-        spec["env"][expert_activity.ALIASES_ENV] = ",".join(aliases)
+    caps = native_expert_sampler.with_capability(runtime).get("capabilities", {})
+    aliases = (
+        [
+            member["alias"]
+            for member in unit["members"]
+            if expert_activity.enabled(
+                member["profile_snapshot"],
+                store.get("artifact", member["profile_snapshot"]["artifact_id"]),
+                caps,
+            )
+        ]
+        if caps.get("mechanisms", {}).get("expert_activity")
+        else []
+    )
+    spec["env"].update(native_expert_sampler.environment(runtime, aliases, spec["env"]))
     path = folder / "models.ini"
     if member_id == owner["id"]:
         path.write_text(preset(unit, store), encoding="utf-8")

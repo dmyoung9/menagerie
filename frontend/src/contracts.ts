@@ -354,6 +354,7 @@ export const deployment: d.Decoder<T.Deployment> = (value, path) =>
     inflight: opt(d.number),
     historical_requests: opt(d.number),
     template_override: opt(d.nullable(templateSelection)),
+    expert_activity_enabled: opt(d.boolean),
     runtime_observation: opt(
       d.nullable(
         d.object({

@@ -225,9 +225,12 @@ export function ConfigurationFields({
       ? probed.capabilities.flags
       : runtime?.capabilities?.flags,
   );
+  const canSampleExperts = Boolean(
+    schema[EXPERT_ACTIVITY] && expertModel && value.config.parallel === 1,
+  );
   const expertActivity =
     (schema[EXPERT_ACTIVITY] && expertModel) ||
-    value.config[EXPERT_ACTIVITY] === true;
+    typeof value.config[EXPERT_ACTIVITY] === 'boolean';
   for (const key of ['ctx-size', 'max-model-len'])
     if (schema[key] && modelContext)
       schema[key] = {
@@ -859,22 +862,22 @@ export function ConfigurationFields({
           <label className="inline-flex w-fit cursor-pointer items-center gap-3 text-sm font-medium">
             <Checkbox
               aria-label="Sample expert activity"
-              checked={value.config[EXPERT_ACTIVITY] === true}
+              checked={
+                value.config[EXPERT_ACTIVITY] === true ||
+                (canSampleExperts && value.config[EXPERT_ACTIVITY] !== false)
+              }
               disabled={
-                value.config[EXPERT_ACTIVITY] !== true &&
-                (!expertModel ||
-                  !schema[EXPERT_ACTIVITY] ||
-                  value.config.parallel !== 1)
+                !canSampleExperts && value.config[EXPERT_ACTIVITY] !== true
               }
               onCheckedChange={(checked) =>
-                setConfig(EXPERT_ACTIVITY, checked ? true : undefined)
+                setConfig(EXPERT_ACTIVITY, checked === true)
               }
             />
             Sample expert activity
           </label>
           <p className="text-muted-foreground text-sm">
             {!expertModel || !schema[EXPERT_ACTIVITY]
-              ? 'This configuration cannot capture expert activity. Turn it off to apply.'
+              ? 'Expert sampling is unavailable for this configuration; the model can still run.'
               : value.config.parallel !== 1
                 ? 'Set Parallel slots to 1 to use expert sampling.'
                 : 'Adds a sampled heatmap to Deployment Details. It records counts, not prompts or tokens, and can slightly slow generation. Applies on the next load.'}
