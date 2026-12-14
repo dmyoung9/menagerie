@@ -2943,11 +2943,6 @@ def create_app(
                     "files": None,
                     "files_reason": "Menagerie does not own these files.",
                 }
-            if artifact.get("storage_missing"):
-                return review | {
-                    "files": None,
-                    "files_reason": "The downloaded weights have already been removed.",
-                }
             try:
                 require_idle_model_storage()
                 files, _, _ = await asyncio.to_thread(
@@ -3173,10 +3168,16 @@ def create_app(
         ):
             raise Conflict("A download or import still uses these files.")
         related_ids = {d["id"] for d in related}
+        current_ids = {d["id"] for d in store.list("deployment")}
+        current_units = current_ids | {d["id"] for d in store.list("deployment_set")}
         if any(
             r.get("id") not in related_ids
             and r.get("data", {}).get("artifact_id") == ident
+            # Applied history can outlive deleted pools. Keep a snapshot's
+            # protection whenever its owner or any member still exists.
             for applied in store.list("applied")
+            if applied["id"] in current_units
+            or any(row.get("id") in current_ids for row in applied.get("rows", []))
             for r in applied.get("rows", [])
         ):
             raise Conflict("An applied runtime configuration still uses these files.")

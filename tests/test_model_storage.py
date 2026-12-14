@@ -500,3 +500,35 @@ def test_reject_foreign_blob_without_changing_registry(tmp_path):
     assert not review["allowed"]
     assert review["blocked"] and unmanaged.read_bytes() == b"must stay"
     assert store.get("downloaded_file", "projector")["status"] == "downloaded"
+
+
+def test_retry_weights_removal_after_only_one_shard_was_unlinked(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    original = model_storage.plan(store, model)[0]
+    # Simulate the persisted restore point and a partial unlink.
+    model = store.put("artifact", model | {"storage_missing": ["weight-0", "weight-1"]})
+    for row in store.list("downloaded_file"):
+        store.put("downloaded_file", row | {"status": "not_downloaded"})
+    (snapshot / names[0]).resolve().unlink()
+    review = model_storage.plan(store, model)[0]
+    assert 0 < review["bytes"] < original["bytes"]
+    result = model_storage.remove(store, model, review["token"])
+    assert result == {"removed": 1, "bytes": review["bytes"], "skipped": 0}
+    assert not (snapshot / names[1]).exists()
+    assert store.get("artifact", "model")["storage_missing"] == ["weight-0", "weight-1"]
+    with pytest.raises(ValueError, match="No downloaded weights"):
+        model_storage.plan(store, store.get("artifact", "model"))
+
+
+def test_retry_refuses_a_replaced_snapshot_pointer(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path)
+    model = store.put("artifact", model | {"storage_missing": ["weight-0"]})
+    row = store.get("downloaded_file", "weight-0")
+    store.put("downloaded_file", row | {"status": "not_downloaded"})
+    target = (snapshot / names[0]).resolve().with_name("b" * 64)
+    target.write_bytes(b"unrelated")
+    (snapshot / names[0]).unlink()
+    (snapshot / names[0]).symlink_to(target)
+    with pytest.raises(ValueError, match="pinned digest"):
+        model_storage.plan(store, model)
+    assert target.is_file()

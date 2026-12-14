@@ -138,3 +138,28 @@ async def test_storage_review_stops_only_the_confirmed_idle_deployment(
         assert store.get("deployment", "unrelated")["state"] == "READY"
         assert not (snapshot / names[0]).is_file()
     await manager.client.aclose()
+
+
+async def test_deleted_runtime_history_no_longer_blocks_review_but_existing_unit_does(
+    tmp_path,
+):
+    store, _, snapshot, names = inventory(tmp_path)
+    history = {
+        "id": "old-pool",
+        "rows": [{"id": "old", "data": {"artifact_id": "model"}}],
+    }
+    store.put("applied", history)
+    app = create_app(store.root)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8017"
+    ) as client:
+        path = "/api/storage/models/model/removal"
+        review = await client.get(path)
+        assert review.status_code == 200, review.text
+        assert review.json()["bytes"] > 0
+        store.put("deployment_set", {"id": "old-pool", "member_ids": []})
+        blocked = await client.get(path)
+        assert blocked.status_code == 409
+        assert "applied runtime" in blocked.json()["error"]
+        assert (snapshot / names[0]).is_file()
+    await app.state.manager.client.aclose()
