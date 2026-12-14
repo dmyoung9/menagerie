@@ -26,3 +26,56 @@
   --pattern-base: var(--color-lime-500);
   --pattern-ink: light-dark(var(--color-lime-800), var(--color-lime-300));
 }
+
+@container stacked-table (width < 38rem) {
+  .required-file-inventory[data-table-layout='stacked'] thead {
+    /* Keep native column labels accessible when the real cells stack. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .required-file-inventory[data-table-layout='stacked']
+    thead
+    [data-table-stack='desktop-only'] {
+    display: table-cell;
+  }
+
+  .required-file-inventory[data-table-layout='stacked'] tbody > tr {
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content;
+    column-gap: 0.375rem;
+    padding-inline: 0.5rem;
+  }
+
+  .required-file-inventory[data-table-layout='stacked']
+    td[data-table-stack='primary'] {
+    grid-area: 1 / 1 / 2 / 3;
+  }
+
+  .required-file-inventory[data-table-layout='stacked']
+    td[data-table-stack='meta-start'] {
+    grid-area: 2 / 1;
+  }
+
+  .required-file-inventory[data-table-layout='stacked']
+    td[data-table-stack='meta-middle'] {
+    grid-area: 2 / 2 / 3 / 4;
+  }
+
+  .required-file-inventory[data-table-layout='stacked']
+    td[data-table-stack='meta-end'] {
+    grid-area: 1 / 3;
+    padding-inline-end: 0;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .required-file-inventory[data-table-layout='stacked']
+    td[data-table-stack='status'] {
+    grid-area: 3 / 1 / 4 / -1;
+    justify-self: start;
+    text-align: start;
+  }
+}

@@ -395,7 +395,7 @@ test('historical imports keep the event but only link to existing deployments, n
     repo: 'fixture/example',
   };
   const completed: OperationEvent = {
-    seq: 1,
+    seq: 2,
     ts: 1,
     kind: 'job',
     deployment_id: 'imported',
@@ -408,6 +408,22 @@ test('historical imports keep the event but only link to existing deployments, n
     },
   };
   const live = [{ id: 'imported', name: 'Example', unit_id: 'pool' }];
+  const step: OperationEvent = {
+    seq: 1,
+    ts: 1,
+    kind: 'deployment_import_step',
+    data: {
+      operation_id: imported.id,
+      operation: imported.operation,
+      deployment_name: 'Example',
+      message: 'Acquiring exact model files',
+      state: 'RUNNING',
+    },
+  };
+  const entries = activityEntries([step, completed], live, [imported]);
+  assert.equal(entries.length, 1);
+  assert.deepEqual(entries[0].steps, [step, completed]);
+  assert.equal(activityType(entries[0]), 'deployment');
   const [existing] = activityEntries([completed], live, [imported]);
   assert.deepEqual(
     existing.links.map((link) => link.label),

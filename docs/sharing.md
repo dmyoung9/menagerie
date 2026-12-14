@@ -34,16 +34,28 @@ link can read what you include.
 Menagerie leaves out local paths, credentials, network settings, raw flags,
 and custom templates.
 
-The recipient reviews the settings and clicks **Import deployment**. Menagerie
-reuses or fetches the exact pinned model files, including the shared projector
-when present. It can install the matching managed llama.cpp build when the
-recipient's platform has a trusted package for it, then saves an enabled copy.
+The recipient can review the exact pinned files before clicking **Import
+deployment**, including the projector and draft head when present. Menagerie
+reuses verified files already on this machine and downloads what is missing.
+An explicit **Max output tokens** value carries over as a client catalog setting,
+not an engine-enforced ceiling. Import reuses a matching installed engine.
+For builds with a comparable version from the same supplier and backend, it
+can also use a newer build, or show a warning and let you try an older one.
+Menagerie still verifies that the engine accepts the shared settings.
+If no matching engine is installed, import can install the exact managed
+build when the recipient's platform has a trusted package for it. Import
+does not update an installed engine. A link can identify a custom GitHub
+engine repository. If there is no matching trusted installation, the import
+page links to that repository if known and shows how to install and register
+the engine manually. Without a repository, ask the sender for their build;
+the page shows the build fingerprint if the link carries one. Import never
+downloads or builds custom code from a link. It saves an enabled copy.
 The model stays unloaded until a request or manual load.
 If a required file or build can't be verified, it does not save a deployment.
 
 Opening a link alone never installs, downloads, or starts a model. After you
 click **Import deployment**, the server continues even if you close the page.
-Follow progress in **Events**. If Menagerie restarts mid-import, reopen the
+Follow the stages on the import card in **Events**. If Menagerie restarts mid-import, reopen the
 link and retry; completed downloads and installs are reused. Importing the
 same settings and name again does not create another deployment.
 

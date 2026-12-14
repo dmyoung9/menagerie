@@ -38,7 +38,10 @@ test('pins a measured context in the same row and saves without applying a reloa
   await expect(context).toContainText('131,072');
   await expect(context).toContainText('Auto · Last run');
   await context.getByRole('button', { name: 'Pin Context capacity' }).click();
-  await expect(context).toContainText('Override');
+  await expect(context.getByText('Override', { exact: true })).toHaveCount(0);
+  await expect(
+    context.getByRole('button', { name: 'Remove Context capacity override' }),
+  ).toHaveAttribute('title', 'Use default for Context capacity');
   await expect(context.getByText('131,072', { exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect

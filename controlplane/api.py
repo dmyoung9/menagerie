@@ -2080,6 +2080,32 @@ def create_app(
                         store.put("deployment_set", pool, c=c)
             return model_setup.projection(store, saved)
 
+    @app.post("/api/shared-deployments/files")
+    async def shared_deployment_files(request: Request):
+        from . import shared_deployment
+
+        raw = await request.body()
+        if len(raw) > 8192:
+            raise HTTPException(413, "Shared deployment is too large")
+        try:
+            ref = shared_deployment.validate(json.loads(raw))["model"]
+            manifest = await jobs.manifest(
+                ref["repo"], ref["revision"], verify_local=True
+            )
+            _, files, roles = shared_deployment.file_plan(ref, manifest)
+        except (UnicodeError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return [
+            {
+                "name": file["name"],
+                "size": file.get("size"),
+                "installed": file["status"] == "downloaded",
+                "available_locally": bool(file.get("available_locally")),
+                "role": roles.get(file["name"], "weights"),
+            }
+            for file in files
+        ]
+
     @app.post("/api/shared-deployments/import", status_code=202)
     async def shared_deployment_import(request: Request):
         from . import shared_deployment
@@ -2116,7 +2142,7 @@ def create_app(
             artifact, runtime, config = await shared_deployment.acquire(
                 jobs, job_id, share
             )
-            jobs.progress(job_id, "Saving the deployment")
+            jobs.import_step(job_id, "Saving the deployment")
             policy = {**share["policy"], "residency": "on-demand"}
             body = Deployment.model_validate(
                 {
@@ -2130,7 +2156,7 @@ def create_app(
                     "port": None,
                     "config": config,
                     "raw_args": [],
-                    "catalog": {},
+                    "catalog": share.get("catalog", {}),
                     "enabled": True,
                     **policy,
                     "pool": {

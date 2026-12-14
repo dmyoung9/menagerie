@@ -625,6 +625,7 @@ function TimelineRow({
     : entry.steps.filter(
         (step) =>
           step.kind === 'state' ||
+          step.kind === 'deployment_import_step' ||
           (entry.steps.length > 1 && step.kind !== 'job'),
       );
   const problem =
