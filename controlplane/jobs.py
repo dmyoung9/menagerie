@@ -1429,7 +1429,10 @@ class Jobs:
             return
         split = group["kind"] == "gguf_split"
         snapshot = group["kind"] == "safetensors"
-        if not snapshot and manifests.COMPANION.search(group["name"].lower()):
+        if not snapshot and (
+            manifests.COMPANION.search(group["name"].lower())
+            or any(manifests.is_draft_candidate(name) for name in names)
+        ):
             return
         if not (
             split

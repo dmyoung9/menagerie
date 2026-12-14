@@ -307,3 +307,12 @@ def test_downloaded_file_key_is_repo_revision_path():
     assert manifests.downloaded_file_key(
         "o", "r", "f"
     ) != manifests.downloaded_file_key("o", "r", "g")
+
+
+def test_dflash_can_be_downloaded_as_a_companion_not_a_standalone_model():
+    companion = "dflash-fixture-Q8_0.gguf"
+    base = "fixture-MTP-Q4_K_M.gguf"
+    manifest = manifest_for("org/model", "a" * 40, files(companion, base))
+    groups = {group["id"]: group["kind"] for group in manifest["groups"]}
+    assert groups == {companion: "companion", base: "standalone"}
+    assert manifests.required_files(manifest, [companion]) == [companion]

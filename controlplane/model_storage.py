@@ -493,6 +493,45 @@ def companion_rows(artifact, acquired):
     ]
 
 
+def detected_projector(artifact, companion_files, weight_names):
+    """Project a uniquely matched, still-installed projector into the wizard."""
+    if artifact.get("format") != "gguf" or not weight_names:
+        return None
+    metadata = artifact.get("metadata") or {}
+    dependencies = (metadata.get("discovery") or {}).get("dependencies") or []
+    matched = {
+        dep["name"]: dep
+        for dep in dependencies
+        if dep.get("kind") == "projector"
+        and dep.get("name")
+        and weight_names.issubset(dep.get("matched_weights") or [])
+    }
+    candidates = []
+    for row in companion_files:
+        path = row.get("local_path")
+        # Earlier standalone downloads can lack an explicit role. The pinned
+        # dependency match still has to identify the exact name as a projector.
+        if (
+            row.get("role") not in (None, "projector")
+            or row.get("status") != "downloaded"
+            or not _DIGEST.fullmatch(row.get("sha256") or "")
+            or not path
+            or not Path(path).is_file()
+            or row.get("name") not in matched
+        ):
+            continue
+        candidates.append(
+            {
+                "name": row["name"],
+                "path": path,
+                "sha256": row["sha256"],
+                "size": row.get("size_bytes"),
+                "modalities": matched[row["name"]].get("modalities", []),
+            }
+        )
+    return candidates[0] if len(candidates) == 1 else None
+
+
 class FileInUse(ValueError):
     def __init__(self, deployments):
         super().__init__(

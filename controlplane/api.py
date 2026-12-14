@@ -831,17 +831,23 @@ def create_app(
                 weight_names.setdefault(
                     (owner, file.get("repo"), file.get("source_revision")), set()
                 ).add(name)
-        return [
-            row
-            | {
-                "quantization_label": file_type(row.get("metadata") or {})
+
+        def project_model(row):
+            names = weight_names.get(
+                (row["id"], row.get("repo"), row.get("source_revision")), set()
+            )
+            companions = model_storage.companion_rows(row, acquired)
+            metadata = row.get("metadata") or {}
+            if not metadata.get("projector"):
+                projector = model_storage.detected_projector(row, companions, names)
+                if projector:
+                    metadata = metadata | {"projector": projector}
+            return row | {
+                "metadata": metadata,
+                "quantization_label": file_type(metadata)
                 if row.get("format") == "gguf"
                 else None,
-                "weight_files": sorted(
-                    weight_names.get(
-                        (row["id"], row.get("repo"), row.get("source_revision")), ()
-                    )
-                ),
+                "weight_files": sorted(names),
                 "companion_files": [
                     {
                         "id": file["id"],
@@ -858,15 +864,15 @@ def create_app(
                             else file.get("status", "not_downloaded")
                         ),
                     }
-                    for file in model_storage.companion_rows(row, acquired)
+                    for file in companions
                 ],
                 "templates": [
                     _template_public(asset)
                     for asset in templates.list_template_assets(store, row.get("id"))
                 ],
             }
-            for row in store.list("artifact")
-        ]
+
+        return [project_model(row) for row in store.list("artifact")]
 
     kinds = {
         "models": "artifact",
