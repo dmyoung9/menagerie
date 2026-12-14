@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Copy, Share2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Download,
+  GitCompare,
+  Share2,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -10,6 +17,8 @@ import {
 } from '@/components/ui/card';
 import { usePortableLinkAction } from '@/hooks/use-portable-link-action';
 import { Input } from '@/components/ui/input';
+import { SharedImportFiles } from '@/components/shared-import-files';
+import type { RepositoryWeightFitOptions } from './variant-fit';
 import { go, repoPath } from './navigation';
 import { Field, message, readApi } from './ui';
 import { job } from './contracts';
@@ -52,6 +61,38 @@ const sharedFiles = d.array(
     role: d.string,
   }),
 );
+
+const settingLabels: Record<keyof DeploymentShare['config'], string> = {
+  'ctx-size': 'Context size',
+  parallel: 'Parallel requests',
+  temp: 'Temperature',
+  'top-k': 'Top K',
+  'top-p': 'Top P',
+  'min-p': 'Min P',
+  'repeat-penalty': 'Repeat penalty',
+  'presence-penalty': 'Presence penalty',
+  'frequency-penalty': 'Frequency penalty',
+  'batch-size': 'Batch size',
+  'ubatch-size': 'Microbatch size',
+  'gpu-layers': 'GPU layers',
+  'n-cpu-moe': 'MoE layers on CPU',
+  'n-cpu-ffn': 'FFN layers on CPU',
+  'cpu-moe': 'Run MoE on CPU',
+  'flash-attn': 'Flash attention',
+  'cache-type-k': 'Key cache type',
+  'cache-type-v': 'Value cache type',
+  'spec-type': 'Speculative decoding',
+  'draft-min': 'Minimum draft tokens',
+  'draft-max': 'Maximum draft tokens',
+};
+const settingValue = (value: string | number | boolean) =>
+  typeof value === 'boolean'
+    ? value
+      ? 'Yes'
+      : 'No'
+    : typeof value === 'number'
+      ? value.toLocaleString()
+      : value;
 
 function DeploymentLinkAction({ value }: { value: string }) {
   const { canShare, shareOrCopy, status } = usePortableLinkAction(value);
@@ -267,11 +308,13 @@ export function SharedDeploymentPage({
   payload,
   data,
   host,
+  fitOptions,
   onQueued,
 }: {
   payload: string;
   data: Registry;
   host: HostSnapshot;
+  fitOptions?: RepositoryWeightFitOptions;
   onQueued: (row: Job) => void;
 }) {
   const shared = useMemo(() => decodeShare(payload), [payload]);
@@ -281,6 +324,7 @@ export function SharedDeploymentPage({
       shared={shared}
       data={data}
       host={host}
+      fitOptions={fitOptions}
       onQueued={onQueued}
     />
   ) : (
@@ -300,11 +344,13 @@ function ImportDeployment({
   shared,
   data,
   host,
+  fitOptions,
   onQueued,
 }: {
   shared: DeploymentShare;
   data: Registry;
   host: HostSnapshot;
+  fitOptions?: RepositoryWeightFitOptions;
   onQueued: (row: Job) => void;
 }) {
   const [name, setName] = useState(shared.name);
@@ -339,6 +385,7 @@ function ImportDeployment({
   const projectorLabel = shared.model.projector_path || shared.model.projector;
   const [filePlan, setFilePlan] = useState<ReturnType<typeof sharedFiles>>();
   const [filePlanError, setFilePlanError] = useState('');
+  const [filePlanAttempt, setFilePlanAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     readApi('/api/shared-deployments/files', sharedFiles, {
@@ -358,7 +405,7 @@ function ImportDeployment({
     return () => {
       active = false;
     };
-  }, [shared]);
+  }, [shared, filePlanAttempt]);
   const ready = Boolean(projector || !projectorLabel) && !shared.model.draft;
   const config = {
     ...shared.config,
@@ -401,7 +448,7 @@ function ImportDeployment({
     .join(' · ');
   const repo = repoPath(shared.model.repo, { revision: shared.model.revision });
   async function save() {
-    if (!importable || !name.trim() || pending.current) return;
+    if (!importable || !filePlan || !name.trim() || pending.current) return;
     pending.current = true;
     setBusy(true);
     setError('');
@@ -419,9 +466,22 @@ function ImportDeployment({
     }
   }
   const sender = shared.sender && systemSummary(shared.sender);
+  const overrides = [
+    ...Object.entries(shared.config).map(([key, value]) => [
+      settingLabels[key as keyof DeploymentShare['config']],
+      settingValue(value),
+    ]),
+    ...(shared.max_output_tokens !== undefined
+      ? [['Max output tokens', settingValue(shared.max_output_tokens)]]
+      : []),
+    ['Unload when idle', `${shared.policy.idle_timeout}s`],
+    ['Queue timeout', `${shared.policy.queue_timeout}s`],
+    ['Priority', settingValue(shared.policy.priority)],
+    ['Allow eviction', settingValue(shared.policy.allow_eviction)],
+  ];
   return (
     <section
-      className="max-w-4xl space-y-4"
+      className="max-w-7xl space-y-4"
       aria-label="Shared deployment review"
     >
       <a className="back-link" href="#/deployments">
@@ -434,71 +494,112 @@ function ImportDeployment({
           Review it on this machine before adding a copy.
         </p>
       </header>
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Card className="min-w-0">
           <CardHeader>
-            <CardTitle>Model files</CardTitle>
-            <CardDescription>{shared.model.repo}</CardDescription>
+            <CardTitle className="flex items-center gap-2">
+              <Download size={16} aria-hidden="true" /> Required model files
+            </CardTitle>
+            <CardDescription className="break-words">
+              {shared.model.repo} · Revision {shared.model.revision.slice(0, 7)}
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <p>
-              {shared.model.variant ?? 'Pinned GGUF'} · Revision{' '}
-              {shared.model.revision.slice(0, 7)}
+            <p className="text-muted-foreground">
+              The import needs every file shown. Menagerie reuses verified local
+              copies and downloads the rest.
             </p>
             {filePlan ? (
-              <ul aria-label="Required model files" className="space-y-2">
-                {filePlan.map((file) => (
-                  <li key={file.name} className="break-all">
-                    {file.name}
-                    <span className="block text-muted-foreground">
-                      {file.role === 'projector'
-                        ? 'Projector'
-                        : file.role === 'draft-head'
-                          ? 'MTP draft'
-                          : 'Weights'}
-                      {' · '}
-                      {file.installed
-                        ? 'Found locally; verified during import'
-                        : file.available_locally
-                          ? 'May reuse a matching local file'
-                          : 'Will download if still missing'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <SharedImportFiles
+                files={filePlan}
+                host={host}
+                fitOptions={{
+                  ...fitOptions,
+                  partialOffloadSupported: runtime?.capabilities?.schema?.[
+                    'gpu-layers'
+                  ]
+                    ? !runtime.capabilities.schema['gpu-layers'].cpu_only
+                    : undefined,
+                }}
+              />
             ) : (
               <p role="status">{filePlanError || 'Checking exact files…'}</p>
             )}
-            <Button variant="outline" type="button" onClick={() => go(repo)}>
-              View repository
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" type="button" onClick={() => go(repo)}>
+                View repository
+              </Button>
+              {filePlanError && (
+                <Button
+                  variant="outline"
+                  type="button"
+                  onClick={() => {
+                    setFilePlanError('');
+                    setFilePlanAttempt((n) => n + 1);
+                  }}
+                >
+                  Retry file check
+                </Button>
+              )}
+            </div>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="min-w-0">
           <CardHeader>
-            <CardTitle>Will it run here?</CardTitle>
-            <CardDescription>{runtimeName}</CardDescription>
+            <CardTitle className="flex items-center gap-2">
+              <GitCompare size={16} aria-hidden="true" /> Overridden settings
+            </CardTitle>
+            <CardDescription>
+              Values carried over from the shared deployment.
+            </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <p className="font-semibold">{verdict}</p>
-            <p>{caveat}</p>
-            {showAlternatives && (
-              <a
-                href="#/models/discover"
-                className="underline underline-offset-4"
-              >
-                Find a different model for this computer
-              </a>
-            )}
-            {resources.error && (
-              <p role="status">Resource check unavailable: {resources.error}</p>
-            )}
-            {sender && (
-              <p className="text-muted-foreground">Sender’s system: {sender}</p>
+          <CardContent>
+            <dl className="divide-y rounded-md border text-sm">
+              {overrides.map(([label, value]) => (
+                <div
+                  key={label}
+                  className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2"
+                >
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="break-words font-medium tabular-nums">
+                    {value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            {shared.omitted && (
+              <p className="mt-3 text-sm text-muted-foreground">
+                Some sender-specific settings weren’t portable and were left
+                out.
+              </p>
             )}
           </CardContent>
         </Card>
       </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Will it run here?</CardTitle>
+          <CardDescription>{runtimeName}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p className="font-semibold">{verdict}</p>
+          <p>{caveat}</p>
+          {showAlternatives && (
+            <a
+              href="#/models/discover"
+              className="underline underline-offset-4"
+            >
+              Find a different model for this computer
+            </a>
+          )}
+          {resources.error && (
+            <p role="status">Resource check unavailable: {resources.error}</p>
+          )}
+          {sender && (
+            <p className="text-muted-foreground">Sender’s system: {sender}</p>
+          )}
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle>Add a local copy</CardTitle>
@@ -540,45 +641,26 @@ function ImportDeployment({
                 </p>
               </Field>
             </div>
-            <details className="text-sm">
-              <summary>Settings in this link</summary>
-              <dl className="mt-2 grid gap-y-2 sm:grid-cols-[1fr_1fr]">
-                {Object.entries({
-                  ...shared.config,
-                  ...(shared.max_output_tokens !== undefined
-                    ? { 'Max output tokens': shared.max_output_tokens }
-                    : {}),
-                }).map(([key, value]) => (
-                  <div key={key} className="flex gap-2">
-                    <dt>{key}:</dt>
-                    <dd>{String(value)}</dd>
-                  </div>
-                ))}
-                <div>Unload when idle: {shared.policy.idle_timeout}s</div>
-                <div>Queue timeout: {shared.policy.queue_timeout}s</div>
-                <div>Priority: {shared.policy.priority}</div>
-                <div>
-                  Allow eviction: {shared.policy.allow_eviction ? 'Yes' : 'No'}
-                </div>
-              </dl>
-            </details>
-            {shared.omitted && (
-              <p className="text-sm text-muted-foreground">
-                Some settings specific to the sender were left out. Review the
-                copy if you need to reproduce their setup exactly.
-              </p>
-            )}
             {error && (
               <p role="alert" className="text-sm">
                 {error}
               </p>
             )}
-            <Button
-              type="submit"
-              disabled={!importable || !name.trim() || busy}
-            >
-              {busy ? 'Importing…' : 'Import deployment'}
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => go('deployments')}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={!importable || !filePlan || !name.trim() || busy}
+              >
+                {busy ? 'Importing…' : 'Import deployment'}
+              </Button>
+            </div>
           </form>
         </CardContent>
       </Card>

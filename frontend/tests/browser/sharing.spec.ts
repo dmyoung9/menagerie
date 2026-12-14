@@ -112,26 +112,39 @@ test('sharing writes nothing until explicit import queues the server job and ope
     deployment_id: 'imported-sparrow',
   };
   const submissions: unknown[] = [];
-  await page.route('**/api/shared-deployments/files', (route) =>
-    route.fulfill({
+  let fileChecks = 0;
+  await page.route('**/api/shared-deployments/files', (route) => {
+    if (++fileChecks === 1)
+      return route.fulfill({
+        status: 409,
+        json: { detail: 'No manifest yet' },
+      });
+    return route.fulfill({
       json: [
         {
-          name: 'sparrow-q4.gguf',
+          name: 'sparrow-Q4_K_M-00001-of-00002.gguf',
           role: 'weights',
-          size: 400,
+          size: 400 * 1048576,
           installed: true,
           available_locally: false,
         },
         {
+          name: 'sparrow-Q4_K_M-00002-of-00002.gguf',
+          role: 'weights',
+          size: 300 * 1048576,
+          installed: false,
+          available_locally: true,
+        },
+        {
           name: 'vision/mmproj.gguf',
           role: 'projector',
-          size: 90,
+          size: 90 * 1048576,
           installed: false,
           available_locally: false,
         },
       ],
-    }),
-  );
+    });
+  });
   await page.route('**/api/shared-deployments/import', async (route) => {
     submissions.push(route.request().postDataJSON());
     fixture.registry.jobs = [imported];
@@ -146,12 +159,41 @@ test('sharing writes nothing until explicit import queues the server job and ope
     page.getByRole('button', { name: 'Open shared link' }),
   ).toHaveCount(0);
   await page.goto(handlerLandingPage(link));
-  const files = page.getByRole('list', { name: 'Required model files' });
-  await expect(files.getByText('sparrow-q4.gguf')).toBeVisible();
-  await expect(files.getByText('vision/mmproj.gguf')).toBeVisible();
   await expect(
-    files.getByText('Projector · Will download if still missing'),
+    page.getByRole('button', { name: 'Import deployment' }),
+  ).toBeDisabled();
+  await page.getByRole('button', { name: 'Retry file check' }).click();
+  const files = page.getByRole('table', { name: 'Required model files' });
+  await expect(
+    files.getByText('sparrow-Q4_K_M-00001-of-00002.gguf'),
   ).toBeVisible();
+  await expect(
+    files.getByText('sparrow-Q4_K_M-00002-of-00002.gguf'),
+  ).toBeVisible();
+  await expect(
+    files.getByText('May reuse a matching local file'),
+  ).toBeVisible();
+  await expect(files.getByText('vision/mmproj.gguf')).toBeVisible();
+  await expect(files.getByText('Weights', { exact: true })).toHaveCount(2);
+  await expect(files.getByText('Projector', { exact: true })).toBeVisible();
+  await expect(files.getByText('400.0 MiB')).toBeVisible();
+  await expect(files.getByText('Will download if still missing')).toBeVisible();
+  await expect(
+    files.getByText('Found locally; verified during import'),
+  ).toBeVisible();
+  await expect(files.getByText(/Q4_K_M · .*fit/i)).toHaveCount(2);
+  await expect(files.getByRole('checkbox')).toHaveCount(0);
+  await expect(files.getByRole('button')).toHaveCount(0);
+  await expect(page.getByText('Context size', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Max output tokens', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('3,072', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(files.getByText('Will download if still missing')).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(360);
   await expect(page.getByText('Matching engine installed')).toBeVisible();
   expect(submissions).toEqual([]);
   await page

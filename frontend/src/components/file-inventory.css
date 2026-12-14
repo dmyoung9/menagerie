@@ -26,3 +26,32 @@
   --pattern-base: var(--color-lime-500);
   --pattern-ink: light-dark(var(--color-lime-800), var(--color-lime-300));
 }
+
+@container stacked-table (width < 38rem) {
+  .required-file-inventory[data-table-layout='stacked'] thead {
+    /* Keep native column labels accessible when the real cells stack. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .required-file-inventory[data-table-layout='stacked']
+    thead
+    [data-table-stack='desktop-only'] {
+    display: table-cell;
+  }
+
+  .required-file-inventory[data-table-layout='stacked'] tbody > tr {
+    --table-stack-leading: 0.5rem;
+    --table-stack-trailing: 0.5rem;
+  }
+
+  .required-file-inventory[data-table-layout='stacked']
+    td[data-table-stack='status'] {
+    grid-area: 3 / 2 / 4 / 5;
+    justify-self: start;
+    text-align: start;
+  }
+}

@@ -1171,6 +1171,11 @@ export default function App() {
                       payload={hashQuery.deployment || ''}
                       data={data}
                       host={host}
+                      fitOptions={{
+                        gpuHeadroomMiB: status?.settings.gpu_headroom_mib,
+                        ramHeadroomMiB: status?.settings.ram_headroom_mib,
+                        sampleSeconds: status?.settings.sample_seconds,
+                      }}
                       onQueued={(row) => {
                         completed(
                           row.state === 'SUCCEEDED'
