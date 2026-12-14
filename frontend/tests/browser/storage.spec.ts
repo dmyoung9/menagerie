@@ -546,3 +546,71 @@ test('installed Files uses the same stacked mobile row with a visible delete act
   expect(removeBox.x + removeBox.width).toBeLessThan(360);
   expect(removeBox.width).toBeGreaterThanOrEqual(44);
 });
+
+test('Storage lets users review a companion with no model entry', async ({
+  page,
+}) => {
+  const label = 'mmproj-example.gguf';
+  const token = 'd'.repeat(64);
+  const size = 200 * 1024 ** 2;
+  let removed = false;
+  await page.route('**/api/storage', (route) =>
+    route.fulfill({
+      json: {
+        categories: [
+          { id: 'models', bytes: removed ? 0 : size, complete: true },
+        ],
+        items: removed
+          ? []
+          : [
+              {
+                id: 'projector',
+                category: 'models',
+                kind: 'companion',
+                label,
+                file_id: 'by-file',
+                model_id: null,
+                bytes: size,
+                file_count: 1,
+                files: [],
+              },
+            ],
+        volume: { total_bytes: 1024 ** 3, free_bytes: 400 * 1024 ** 2 },
+      },
+    }),
+  );
+  await page.route('**/api/storage/companions/by-file/removal', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({
+      json: {
+        token,
+        blocked: [],
+        allowed: [{ id: 'by-file', name: label, bytes: size }],
+      },
+    });
+  });
+  await page.route('**/api/storage/companions/by-file/remove?*', (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(new URL(route.request().url()).searchParams.get('token')).toBe(
+      token,
+    );
+    removed = true;
+    return route.fulfill({ json: { bytes: size, removed: 1, skipped: 0 } });
+  });
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.goto('/#/settings/storage');
+  const action = page.getByRole('button', { name: 'Remove… ' + label });
+  await action.click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText(label);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(removed).toBe(false);
+  await action.click();
+  await dialog
+    .getByRole('button', { name: 'Remove companion', exact: true })
+    .click();
+  await expect(
+    page.getByText('Removed 200.0 MiB.', { exact: true }),
+  ).toBeVisible();
+  await expect(action).toHaveCount(0);
+});

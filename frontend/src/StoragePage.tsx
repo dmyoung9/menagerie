@@ -177,15 +177,14 @@ export function StoragePage() {
         setNotice(
           `Removed ${bytes(outcome.bytes)}.${outcome.skipped ? ' Some files were busy or changed and were left in place.' : ''}${outcome.deployments_removed?.length ? ` Removed ${outcome.deployments_removed.length} deployment(s).` : deleteDeployments ? ' Deployment settings were kept.' : ''}`,
         );
-      } else if (row.kind === 'companion' && row.model_id && row.file_id) {
-        const path =
-          '/api/models/' + encodeURIComponent(row.model_id) + '/storage';
+      } else if (row.kind === 'companion' && row.file_id) {
+        const path = row.model_id
+          ? '/api/models/' + encodeURIComponent(row.model_id) + '/storage'
+          : '/api/storage/companions/' + encodeURIComponent(row.file_id);
         const selected = [row.file_id];
-        const plan = await readApi(
-          path + '/file-removal',
-          reviewCompanion,
-          selected,
-        );
+        const plan = row.model_id
+          ? await readApi(path + '/file-removal', reviewCompanion, selected)
+          : await readApi(path + '/removal', reviewCompanion);
         if (!plan.allowed.length)
           throw new Error(
             plan.blocked[0]?.reason ?? 'This companion could not be verified.',
@@ -199,9 +198,12 @@ export function StoragePage() {
         )
           return;
         const outcome = await readApi(
-          path + '/remove-files?token=' + encodeURIComponent(plan.token),
+          path +
+            (row.model_id ? '/remove-files' : '/remove') +
+            '?token=' +
+            encodeURIComponent(plan.token),
           removal,
-          selected,
+          row.model_id ? selected : {},
         );
         setNotice(
           `Removed ${bytes(outcome.bytes)}.${outcome.skipped ? ' A changed file was left in place.' : ''}`,
@@ -373,9 +375,8 @@ export function StoragePage() {
                     {items.map((row) => {
                       const uses = row.used_by?.join(', ');
                       const removeModel =
-                        (row.kind === 'weights' ||
-                          (row.kind === 'companion' && row.file_id)) &&
-                        row.model_id;
+                        (row.kind === 'weights' && row.model_id) ||
+                        (row.kind === 'companion' && row.file_id);
                       const removeEngine =
                         row.kind === 'engine' && row.runtime_id && !uses;
                       const action = removeModel

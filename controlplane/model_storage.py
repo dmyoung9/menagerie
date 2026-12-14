@@ -560,6 +560,20 @@ def _companion_plan(store, artifact, row):
     return _shared_reclaim_estimate(store, root.parent, alias, target, None, allowed)
 
 
+def standalone_companion(store, ident):
+    """Identify an owned, pinned companion from its download record alone."""
+    row = store.get("downloaded_file", ident)
+    subject = {
+        "source": "huggingface",
+        "repo": row.get("repo"),
+        "source_revision": row.get("source_revision"),
+        "revision": row["revision"],
+    }
+    if ident == "weights" or not companion_rows(subject, [row]):
+        raise ValueError("This file is not a managed companion.")
+    return subject
+
+
 def batch_plan(store, artifact, selected):
     selected = sorted(set(selected))
     if not selected or len(selected) > 128:
@@ -658,7 +672,7 @@ def batch_remove(store, artifact, selected, token):
         return _remove_locked(
             store,
             handles,
-            weight_artifact=artifact["id"],
+            weight_artifact=artifact["id"] if weights[0] else None,
             weight_rows={row["id"] for row in weights[0]},
             weight_files=set(weights[1]),
         )

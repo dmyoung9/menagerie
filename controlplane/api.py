@@ -3255,6 +3255,33 @@ def create_app(
             store.event("model_storage_removed", {"artifact_id": ident, **result})
             return result
 
+    @app.get("/api/storage/companions/{ident}/removal")
+    async def storage_companion_review(ident: str):
+        async with manager.lock:
+            subject = model_storage.standalone_companion(store, ident)
+            plan, _ = await asyncio.to_thread(
+                model_storage.batch_plan, store, subject, [ident]
+            )
+            return plan
+
+    @app.post("/api/storage/companions/{ident}/remove")
+    async def storage_remove_companion(
+        ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+    ):
+        async with manager.lock:
+            require_idle_model_storage()
+            subject = model_storage.standalone_companion(store, ident)
+            try:
+                result = await asyncio.to_thread(
+                    model_storage.batch_remove, store, subject, [ident], token
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise Conflict(
+                    "The file is busy or changed. Review removal again."
+                ) from exc
+            store.event("model_storage_removed", {"file_id": ident, **result})
+            return result
+
     @app.get("/api/storage")
     async def storage():
         # No periodic scans: calculate once on entry or explicit refresh.
