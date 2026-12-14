@@ -857,6 +857,62 @@ test('model weight quant cells show actionable memory estimates without rating p
   ).toBeEnabled();
 });
 
+test('DFlash has no standalone fit badge and weight fit survives a telemetry gap', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/models/repo/fixture/fit-estimates?revision=main');
+  const table = page.getByRole('table', { name: 'Repository files' });
+  const forFile = (name: string) =>
+    table
+      .getByRole('row')
+      .filter({ has: page.getByText(name, { exact: true }) });
+  const draft = forFile('dflash-fixture-Q8_0.gguf');
+  await expect(draft.getByText('Draft model', { exact: true })).toBeVisible();
+  await expect(draft.getByTitle(/(GPU fit|offload|fit)/)).toHaveCount(0);
+  const model = forFile('fixture-Q4_0.gguf');
+  await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
+
+  const legend = page.getByLabel('Model fit estimates');
+  await expect(page.getByRole('button', { name: 'How to choose' })).toHaveCount(
+    0,
+  );
+  await expect(legend.getByText('Estimated fit', { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(legend.getByText(/Uses one GPU/)).toHaveCount(0);
+  await expect(legend.locator('time')).toHaveCount(0);
+  await expect(legend.getByText(/Updated .*ago/)).toHaveCount(0);
+  for (const label of [
+    'Likely GPU fit',
+    'Likely partial offload',
+    'Unlikely to fit',
+  ]) {
+    const rowBadge = table.getByTitle(new RegExp('^' + label)).first();
+    const legendBadge = legend.getByTitle(label, { exact: true });
+    await expect(legendBadge).toHaveClass(
+      (await rowBadge.getAttribute('class'))!,
+    );
+  }
+  const saved = fixture.host;
+  fixture.host = { ...saved, ts: saved.ts + 0.1, stale: true, gpus: [] };
+  await page.waitForResponse(
+    async (response) =>
+      response.url().endsWith('/api/status') &&
+      (await response.json()).host?.stale,
+  );
+  await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
+
+  fixture.host = {
+    ...saved,
+    ts: Date.now() / 1000,
+    stale: false,
+    gpus: saved.gpus.map((gpu) => ({ ...gpu, free_mib: 6000 })),
+  };
+  await expect(model.getByTitle(/^Likely partial offload/)).toBeVisible();
+});
+
 test('loads the model card from the same immutable revision as the files', async ({
   page,
 }) => {

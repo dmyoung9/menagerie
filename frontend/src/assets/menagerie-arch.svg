@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Menagerie gateway</title>
+  <rect width="64" height="64" rx="12" fill="#111722"/>
+  <g fill="none" stroke="#ffca66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 30a18 18 0 0 1 36 0M19 30a13 13 0 0 1 26 0"/>
+    <path d="M12.5 30h8v1.5L19 34h-5l-1.5-2.5ZM43.5 30h8v1.5L50 34h-5l-1.5-2.5Z"/>
+    <path d="M14 34v20m5-20v20m-7 0h9m24-20v20m5-20v20m-7 0h9"/>
+    <path d="M32 30c.6 4.3 2.7 6.4 7 7-4.3.6-6.4 2.7-7 7-.6-4.3-2.7-6.4-7-7 4.3-.6 6.4-2.7 7-7Z"/>
+  </g>
+  <path fill="#ffca66" d="M37.5 25a2 2 0 0 0 2 2 2 2 0 0 0-2 2 2 2 0 0 0-2-2 2 2 0 0 0 2-2Zm-11 18a2 2 0 0 0 2 2 2 2 0 0 0-2 2 2 2 0 0 0-2-2 2 2 0 0 0 2-2Z"/>
+</svg>

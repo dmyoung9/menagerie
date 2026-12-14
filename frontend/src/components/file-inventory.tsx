@@ -16,6 +16,7 @@ const roles: Record<string, { label: string; palette: string }> = {
     label: 'Draft head',
     palette: 'draft',
   },
+  'Draft model': { label: 'Draft model', palette: 'draft' },
   'Chat template': {
     label: 'Chat template',
     palette: 'template',

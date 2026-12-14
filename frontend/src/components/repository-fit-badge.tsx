@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Check, CircleHelp, TriangleAlert, X } from 'lucide-react';
 import { hasFileFitBadge } from '@/variant-fit';
 
@@ -41,18 +42,33 @@ export function RepositoryFitBadge({
         }
       : null;
   if (!fit) return text;
-  const Icon = fit.Icon;
+  return (
+    <FitBadge fit={fit} reason={reason}>
+      {text}
+      <span className="sr-only"> · {fit.label}</span>
+    </FitBadge>
+  );
+}
+
+function FitBadge({
+  fit: { label, Icon, color },
+  reason,
+  children,
+}: {
+  fit: (typeof estimates)[keyof typeof estimates];
+  reason?: string;
+  children: ReactNode;
+}) {
   return (
     <span
       className={
-        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium ' +
-        fit.color
+        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-sans text-xs font-medium ' +
+        color
       }
-      title={reason ? fit.label + ' · ' + reason : fit.label}
+      title={reason ? label + ' · ' + reason : label}
     >
       <Icon className="size-3 shrink-0" aria-hidden="true" />
-      {text}
-      <span className="sr-only"> · {fit.label}</span>
+      {children}
     </span>
   );
 }
@@ -63,18 +79,11 @@ export function RepositoryFitLegend() {
       className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
       aria-label="Model fit estimates"
     >
-      <span className="font-medium text-foreground">Estimated fit</span>
-      {Object.values(estimates).map(({ label, Icon, color }) => (
-        <span key={label} className="inline-flex items-center gap-1">
-          <Icon className={'size-3.5 rounded ' + color} aria-hidden="true" />
-          {label}
-        </span>
+      {Object.values(estimates).map((fit) => (
+        <FitBadge key={fit.label} fit={fit}>
+          {fit.label}
+        </FitBadge>
       ))}
-      <span>
-        Uses one GPU, current free memory and a safety cushion, including a
-        projector allowance if listed. Actual context and runtime can change
-        fit.
-      </span>
     </div>
   );
 }

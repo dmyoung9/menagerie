@@ -79,7 +79,7 @@ import {
 import { go, canNavigate, eventsPath } from './navigation';
 import { navigation, navigationGroups } from './navigation-appearance';
 import { api, Dialog, Empty, Field, Json, message, number, Tabs } from './ui';
-import brandLogo from './assets/logo-mono.png';
+import { BrandIcon } from './components/brand-icon';
 import type {
   AppStatus,
   Artifact,
@@ -1003,7 +1003,7 @@ export default function App() {
       <Sidebar>
         <SidebarHeader>
           <a className="brand" href="#/overview">
-            <img src={brandLogo} width="32" height="32" alt="" />
+            <BrandIcon size={32} />
             <span>menagerie</span>
           </a>
         </SidebarHeader>
@@ -1024,7 +1024,7 @@ export default function App() {
         <div className="flex items-center gap-2 border-b p-3 md:hidden">
           <SidebarTrigger />
           <a className="brand" href="#/overview">
-            <img src={brandLogo} width="24" height="24" alt="" />
+            <BrandIcon size={24} />
             <span>menagerie</span>
           </a>
         </div>

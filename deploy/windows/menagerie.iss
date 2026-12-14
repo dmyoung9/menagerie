@@ -15,6 +15,7 @@ DefaultGroupName=Menagerie
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+SetupIconFile=menagerie.ico
 UninstallDisplayIcon={app}\Menagerie.exe
 OutputBaseFilename=menagerie-{#AppVersion}-windows-x64-setup
 Compression=lzma2
@@ -27,6 +28,7 @@ LicenseFile=..\..\LICENSE
 SetupLogging=yes
 
 [Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "protocol"; Description: "Open Menagerie links from your browser and other apps"
 
 [Registry]
@@ -38,6 +40,7 @@ Root: HKCU; Subkey: "Software\Classes\menagerie\shell\open\command"; ValueType: 
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
+Name: "{autodesktop}\Menagerie"; Filename: "{app}\Menagerie.exe"; Tasks: desktopicon
 Name: "{group}\Menagerie"; Filename: "{app}\Menagerie.exe"
 Name: "{group}\Stop Menagerie"; Filename: "{app}\Menagerie.exe"; Parameters: "stop"
 

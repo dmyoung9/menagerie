@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import re
 
-from .companions import is_projector
+from .companions import is_draft_candidate, is_projector
 from .schema import AcquisitionStatus, DownloadedFile
 
 # Split-GGUF shard naming, matching controlplane.jobs.SPLIT_GGUF.
@@ -155,12 +155,17 @@ def detect_groups(files: list[dict], bundle_map: dict | None = None) -> list[dic
     for name in sorted(names):
         if name in consumed:
             continue
-        is_companion = is_projector(name) or roles.get(name) in {
-            "projector",
-            "projector-candidate",
-            "draft-head",
-            "draft-candidate",
-        }
+        is_companion = (
+            is_projector(name)
+            or is_draft_candidate(name)
+            or roles.get(name)
+            in {
+                "projector",
+                "projector-candidate",
+                "draft-head",
+                "draft-candidate",
+            }
+        )
         groups.append(
             {
                 "id": name,
