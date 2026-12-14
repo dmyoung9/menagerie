@@ -231,14 +231,15 @@ async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("recipient_version", ["b122", "b123", "b124"])
 async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, recipient_version
 ):
     app = create_app(tmp_path / "state")
     store = app.state.store
     binary = tmp_path / "llama-server"
     binary.write_bytes(b"engine executable fixture")
-    runtime = engine()
+    runtime = engine() | {"version": recipient_version}
     runtime["executable"] = str(binary)
     runtime["capabilities"]["flags"].extend(["mmproj", "spec-draft-model", "spec-type"])
     runtime["capabilities"]["sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
@@ -350,7 +351,8 @@ async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
     assert response.json()[2]["installed"] is False
     assert str(tmp_path) not in response.text
     assert transfers == []
-    _, _, config = await sharing.acquire(jobs, "fixture", reviewed)
+    _, chosen, config = await sharing.acquire(jobs, "fixture", reviewed)
+    assert chosen["version"] == recipient_version
     assert transfers == [("fixture", REPO, REV, ["weights", *names[2:]], True)]
     assert config["mmproj"] == str(tmp_path / names[2])
     assert config["spec-draft-model"] == str(tmp_path / names[3])
@@ -361,3 +363,29 @@ async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
     with pytest.raises(ValueError, match="not verified"):
         await sharing.acquire(jobs, "fixture", reviewed)
     await app.state.manager.close()
+
+
+def test_custom_repository_identity_only_matches_trusted_installs_not_urls():
+    portable = body()
+    portable["share"]["v"] = 3
+    portable["share"]["runtime"] = {
+        "engine": "llama.cpp",
+        "repository": "example/fork",
+        "version": "v1.2.0",
+        "sha256": ENGINE_DIGEST,
+    }
+    ref = sharing.validate(portable)["runtime"]
+    target = engine() | {
+        "managed": None,
+        "version": "v1.3.0",
+        "fork_url": "https://github.com/Example/Fork.git",
+    }
+    assert sharing.matching_engine(ref, target, order="newer")
+    assert sharing.matching_engine(ref, target | {"version": "v1.1.0"}, order="older")
+    assert not sharing.matching_engine(ref, target | {"trust": False}, order="newer")
+    assert not sharing.matching_engine(
+        ref, target | {"fork_url": "https://github.com/Other/Fork"}, order="newer"
+    )
+    portable["share"]["runtime"]["repository"] = "https://github.com/example/fork"
+    with pytest.raises(ValueError, match="Invalid portable engine identity"):
+        sharing.validate(portable)

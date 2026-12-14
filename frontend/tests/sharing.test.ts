@@ -380,3 +380,38 @@ test('shares the explicit output limit and downloaded projector without unrelate
   assert.ok(!JSON.stringify(link).includes('/private/alternate.gguf'));
   assert.equal(decodeShare(encodeShare(link))?.max_output_tokens, 2048);
 });
+
+test('custom repository shares use only an already registered matching repo', () => {
+  const custom = {
+    ...runtime,
+    fork_url: 'https://github.com/Example/Fork.git',
+    version: 'v1.3.0',
+    managed: undefined,
+  };
+  const spec = make();
+  const ref = {
+    ...spec.runtime,
+    source: undefined,
+    backend: undefined,
+    repository: 'example/fork',
+    version: 'v1.2.0',
+  };
+  assert.equal(matchingBuild(ref, custom, 'newer'), true);
+  assert.equal(
+    matchingBuild(ref, { ...custom, version: 'v1.1.0' }, 'older'),
+    true,
+  );
+  assert.equal(
+    matchingBuild(
+      ref,
+      { ...custom, fork_url: 'https://github.com/Other/Fork' },
+      'newer',
+    ),
+    false,
+  );
+  assert.equal(
+    decodeShare(encodeShare({ ...spec, v: 3, runtime: ref }))?.runtime
+      .repository,
+    'example/fork',
+  );
+});

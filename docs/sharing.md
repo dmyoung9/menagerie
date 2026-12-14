@@ -38,8 +38,16 @@ The recipient can review the exact pinned files before clicking **Import
 deployment**, including the projector and draft head when present. Menagerie
 reuses verified files already on this machine and downloads what is missing.
 An explicit **Max output tokens** value carries over as a client catalog setting,
-not an engine-enforced ceiling. It can install the matching managed llama.cpp build when the
-recipient's platform has a trusted package for it, then saves an enabled copy.
+not an engine-enforced ceiling. Import reuses a matching installed engine.
+For builds with a comparable version from the same supplier and backend, it
+can also use a newer build, or show a warning and let you try an older one.
+Menagerie still verifies that the engine accepts the shared settings.
+If no matching engine is installed, import can install the exact managed
+build when the recipient's platform has a trusted package for it. Import
+does not update an installed engine. A link can identify a custom GitHub
+engine repository, but the recipient must register a trusted local engine
+from that repository first. Import never downloads or builds custom code
+from a link. It saves an enabled copy.
 The model stays unloaded until a request or manual load.
 If a required file or build can't be verified, it does not save a deployment.
 

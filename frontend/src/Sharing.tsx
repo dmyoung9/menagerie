@@ -365,21 +365,39 @@ function ImportDeployment({
       active.current = false;
     };
   }, []);
-  const exact = data.runtimes.filter(
-    (candidate) =>
-      candidate.trust &&
-      candidate.capabilities?.formats?.includes('gguf') &&
-      matchingBuild(shared.runtime, candidate),
-  );
-  const runtime = exact.length === 1 ? exact[0] : undefined;
+  const engineCandidates = (order?: 'newer' | 'older') =>
+    data.runtimes.filter(
+      (candidate) =>
+        candidate.trust &&
+        candidate.capabilities?.formats?.includes('gguf') &&
+        matchingBuild(shared.runtime, candidate, order),
+    );
+  const exact = engineCandidates();
+  const newer = exact.length ? [] : engineCandidates('newer');
+  const older = exact.length || newer.length ? [] : engineCandidates('older');
+  const supported = exact.length ? exact : newer.length ? newer : older;
+  const runtime = supported.length === 1 ? supported[0] : undefined;
+  const needsUpdate =
+    !runtime &&
+    shared.runtime.source &&
+    shared.runtime.backend &&
+    data.runtimes.some(
+      (candidate) =>
+        candidate.managed?.source === shared.runtime.source &&
+        candidate.managed?.backend === shared.runtime.backend,
+    );
+
   const importable =
-    exact.length <= 1 &&
+    supported.length <= 1 &&
+    !needsUpdate &&
     Boolean(
       runtime ||
       (shared.runtime.source &&
         shared.runtime.version &&
         shared.runtime.backend) ||
-      (shared.runtime.recipe && /^[0-9a-f]{64}$/.test(shared.runtime.recipe)),
+      (!shared.runtime.repository &&
+        shared.runtime.recipe &&
+        /^[0-9a-f]{64}$/.test(shared.runtime.recipe)),
     );
   const artifact = data.models.find((a) => matchingArtifact(shared.model, a));
   const projector = localProjector(shared.model, artifact);
@@ -630,13 +648,23 @@ function ImportDeployment({
               <Field label="Engine build">
                 <p>{runtime?.name ?? runtimeName}</p>
                 <p className="text-sm text-muted-foreground">
-                  {exact.length > 1
+                  {supported.length > 1
                     ? 'Multiple matching local engines. Resolve the duplicate installs before importing.'
                     : runtime
-                      ? 'Matching engine installed'
-                      : importable
-                        ? 'Import will install the exact managed build if available here.'
-                        : 'Install the exact engine or ask for a link that identifies a managed build.'}
+                      ? exact.length
+                        ? 'Matching engine installed'
+                        : older.length
+                          ? 'Your engine build is older than the one in this link. You can import and try it; update the engine if you run into problems.'
+                          : 'Newer engine installed'
+                      : needsUpdate
+                        ? 'Could not verify this installed build against the shared engine.'
+                        : shared.runtime.repository
+                          ? 'Register a trusted installed engine from ' +
+                            shared.runtime.repository +
+                            ' before importing.'
+                          : importable
+                            ? 'Import will install the exact managed build if available here.'
+                            : 'Install the exact engine or ask for a link that identifies a managed build.'}
                 </p>
               </Field>
             </div>

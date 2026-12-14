@@ -171,7 +171,15 @@ def validate(body):
         not keys(
             runtime,
             ("engine",),
-            ("version", "commit", "sha256", "recipe", "source", "backend"),
+            (
+                "version",
+                "commit",
+                "sha256",
+                "recipe",
+                "source",
+                "backend",
+                "repository",
+            ),
         )
         or runtime["engine"] != "llama.cpp"
         or ("version" in runtime and not matches(runtime["version"], BUILD))
@@ -181,6 +189,17 @@ def validate(body):
         or (
             "source" in runtime
             and not choices(runtime["source"], {"llama.cpp", "prism"})
+        )
+        or (
+            "repository" in runtime
+            and (
+                share["v"] != 3
+                or "source" in runtime
+                or not matches(
+                    runtime["repository"],
+                    r"[a-z0-9][a-z0-9_.-]{0,95}/[a-z0-9][a-z0-9_.-]{0,95}",
+                )
+            )
         )
         or ("backend" in runtime and not choices(runtime["backend"], BACKENDS))
         or (
@@ -218,7 +237,33 @@ def validate(body):
     }
 
 
-def matching_engine(ref, runtime):
+def _installed_repo(runtime):
+    url = runtime.get("fork_url") or ""
+    match = re.fullmatch(
+        r"https://github\.com/([a-z0-9][a-z0-9_.-]{0,95}/[a-z0-9][a-z0-9_.-]{0,95})/?",
+        url.rstrip("/").removesuffix(".git"),
+        re.I,
+    )
+    return match[1].lower() if match else None
+
+
+def _ordered_version(source, value):
+    if not isinstance(value, str):
+        return None
+    if source == "llama.cpp":
+        build = re.fullmatch(r"b([0-9]{1,9})", value)
+        stable = re.fullmatch(r"v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", value)
+        if stable:
+            return "stable", tuple(map(int, stable.groups()))
+    elif source == "prism":
+        build = re.fullmatch(r"prism-b([0-9]{1,9})-[a-f0-9]+", value)
+    else:
+        stable = re.fullmatch(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", value)
+        return ("stable", tuple(map(int, stable.groups()))) if stable else None
+    return ("build", (int(build[1]),)) if build else None
+
+
+def matching_engine(ref, runtime, *, order=None):
     caps = runtime.get("capabilities", {})
     managed = runtime.get("managed") or {}
     if (
@@ -230,8 +275,46 @@ def matching_engine(ref, runtime):
         or not (caps.get("mechanisms") or {}).get("router")
     ):
         return False
+    repository = ref.get("repository")
+    if repository and (managed.get("source") or repository != _installed_repo(runtime)):
+        return False
+    if order:
+        managed_match = (
+            ref.get("source")
+            and ref["source"] == managed.get("source")
+            and ref.get("backend")
+            and ref["backend"] == managed.get("backend")
+            and managed.get("recipe_id")
+        )
+        custom_match = repository and not ref.get("backend")
+        if not (managed_match or custom_match) or not matches(
+            caps.get("sha256"), DIGEST
+        ):
+            return False
+        minimum = _ordered_version(ref.get("source"), ref.get("version"))
+        installed = _ordered_version(ref.get("source"), runtime.get("version"))
+        return bool(
+            minimum
+            and installed
+            and minimum[0] == installed[0]
+            and (
+                installed[1] > minimum[1]
+                if order == "newer"
+                else installed[1] < minimum[1]
+            )
+        )
     if ref.get("sha256") and ref["sha256"] == caps.get("sha256"):
-        return True
+        return all(
+            not ref.get(key) or not managed.get(key) or ref[key] == managed[key]
+            for key in ("source", "backend")
+        )
+    if repository:
+        if ref.get("commit"):
+            return ref["commit"] == runtime.get("commit")
+        required = _ordered_version(None, ref.get("version"))
+        return required is not None and required == _ordered_version(
+            None, runtime.get("version")
+        )
     if ref.get("source"):
         if not (
             ref["source"] == managed.get("source")
@@ -383,6 +466,14 @@ async def acquire(jobs, ident, share):
             for row in store.list("runtime")
             if matching_engine(share["runtime"], row)
         ]
+        for order in ("newer", "older"):
+            if matches_:
+                break
+            matches_ = [
+                row
+                for row in store.list("runtime")
+                if matching_engine(share["runtime"], row, order=order)
+            ]
         if len(matches_) > 1:
             raise ValueError(
                 "Multiple matching engine installs; remove the ambiguity and retry"
@@ -391,8 +482,20 @@ async def acquire(jobs, ident, share):
 
     runtime = find_engine()
     if runtime is None:
-        jobs.import_step(ident, "Installing the matching managed engine")
         r = share["runtime"]
+        if (
+            r.get("source")
+            and r.get("backend")
+            and any(
+                (row.get("managed") or {}).get("source") == r["source"]
+                and (row.get("managed") or {}).get("backend") == r["backend"]
+                for row in store.list("runtime")
+            )
+        ):
+            raise ValueError(
+                "Could not verify this engine build against the shared deployment"
+            )
+        jobs.import_step(ident, "Installing the matching managed engine")
         recipe = await managed_engines.exact_share_recipe(
             jobs.manager.client,
             store,

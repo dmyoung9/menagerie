@@ -51,177 +51,197 @@ test('model detail links to the repository and copies a recipient-instance link'
   await expect(page).toHaveURL(new RegExp('/#/models/repo/' + repo));
 });
 
-test('sharing writes nothing until explicit import queues the server job and opens Activity', async ({
-  page,
-  fixture,
-  context,
-}) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  Object.assign(fixture.registry.models[0], {
-    repo,
-    source_revision: revision,
-    sha256: sha,
-  });
-  Object.assign(fixture.registry.runtimes[0].capabilities!, {
-    sha256: 'c'.repeat(64),
-    formats: ['gguf'],
-  });
-  fixture.registry.runtimes[0].trust = true;
-  const source = fixture.registry.deployments.find((d) => d.id === 'idle')!;
-  source.config = { 'ctx-size': 16384, mmproj: '/installed/vision.gguf' };
-  source.profile_snapshot = {
-    artifact_id: 'model',
-    runtime_id: 'engine',
-    config: source.config,
-    raw_args: ['--secret'],
-    catalog: { model: { limit: { output: 3072 } } },
-  };
-  await page.route('**/api/registry/downloaded_files', (route) =>
-    route.fulfill({
-      json: [
-        {
-          name: 'vision/mmproj.gguf',
-          repo,
-          source_revision: revision,
-          local_path: '/installed/vision.gguf',
-          status: 'downloaded',
-          role: 'projector',
-        },
-      ],
-    }),
-  );
-  await page.goto('/#/deployments/idle');
-  await page.getByRole('button', { name: 'Copy deployment link' }).click();
-  const link = await page.evaluate(() => navigator.clipboard.readText());
-  expect(link).toMatch(/^menagerie:\/\/open\/share\?deployment=/);
-  const parsed = decodeShare(link.split('deployment=')[1]);
-  expect(parsed?.config).toEqual({ 'ctx-size': 16384 });
-  expect(parsed?.max_output_tokens).toBe(3072);
-  expect(parsed?.model.projector_path).toBe('vision/mmproj.gguf');
-  expect(parsed?.sender).toBeUndefined();
-  expect(parsed?.omitted).toBe(true);
-  fixture.registry.models[0].id = 'recipient-weights';
-  fixture.registry.runtimes[0].id = 'recipient-engine';
-  const imported = {
-    id: 'queued-import',
-    name: 'Import deployment: Imported Sparrow',
-    created_at: Date.now() / 1000,
-    revision: 1,
-    state: 'QUEUED',
-    operation: 'shared_deployment_import',
-    deployment_id: 'imported-sparrow',
-  };
-  const submissions: unknown[] = [];
-  let fileChecks = 0;
-  await page.route('**/api/shared-deployments/files', (route) => {
-    if (++fileChecks === 1)
-      return route.fulfill({
-        status: 409,
-        json: { detail: 'No manifest yet' },
-      });
-    return route.fulfill({
-      json: [
-        {
-          name: 'sparrow-Q4_K_M-00001-of-00002.gguf',
-          role: 'weights',
-          size: 400 * 1048576,
-          installed: true,
-          available_locally: false,
-        },
-        {
-          name: 'sparrow-Q4_K_M-00002-of-00002.gguf',
-          role: 'weights',
-          size: 300 * 1048576,
-          installed: false,
-          available_locally: true,
-        },
-        {
-          name: 'vision/mmproj.gguf',
-          role: 'projector',
-          size: 90 * 1048576,
-          installed: false,
-          available_locally: false,
-        },
-      ],
+for (const recipientVersion of ['b122', 'b124']) {
+  test(`sharing review warns only for the older recipient build ${recipientVersion}`, async ({
+    page,
+    fixture,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    Object.assign(fixture.registry.models[0], {
+      repo,
+      source_revision: revision,
+      sha256: sha,
     });
+    Object.assign(fixture.registry.runtimes[0].capabilities!, {
+      sha256: 'c'.repeat(64),
+      formats: ['gguf'],
+    });
+    fixture.registry.runtimes[0].trust = true;
+    fixture.registry.runtimes[0].version = 'b123';
+    fixture.registry.runtimes[0].managed = {
+      source: 'llama.cpp',
+      backend: 'cpu',
+      recipe_id: 'd'.repeat(64),
+    };
+    const source = fixture.registry.deployments.find((d) => d.id === 'idle')!;
+    source.config = { 'ctx-size': 16384, mmproj: '/installed/vision.gguf' };
+    source.profile_snapshot = {
+      artifact_id: 'model',
+      runtime_id: 'engine',
+      config: source.config,
+      raw_args: ['--secret'],
+      catalog: { model: { limit: { output: 3072 } } },
+    };
+    await page.route('**/api/registry/downloaded_files', (route) =>
+      route.fulfill({
+        json: [
+          {
+            name: 'vision/mmproj.gguf',
+            repo,
+            source_revision: revision,
+            local_path: '/installed/vision.gguf',
+            status: 'downloaded',
+            role: 'projector',
+          },
+        ],
+      }),
+    );
+    await page.goto('/#/deployments/idle');
+    await page.getByRole('button', { name: 'Copy deployment link' }).click();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    expect(link).toMatch(/^menagerie:\/\/open\/share\?deployment=/);
+    const parsed = decodeShare(link.split('deployment=')[1]);
+    expect(parsed?.config).toEqual({ 'ctx-size': 16384 });
+    expect(parsed?.max_output_tokens).toBe(3072);
+    expect(parsed?.model.projector_path).toBe('vision/mmproj.gguf');
+    expect(parsed?.sender).toBeUndefined();
+    expect(parsed?.omitted).toBe(true);
+    fixture.registry.models[0].id = 'recipient-weights';
+    fixture.registry.runtimes[0].id = 'recipient-engine';
+    fixture.registry.runtimes[0].version = recipientVersion;
+    fixture.registry.runtimes[0].capabilities!.sha256 = 'e'.repeat(64);
+    const imported = {
+      id: 'queued-import',
+      name: 'Import deployment: Imported Sparrow',
+      created_at: Date.now() / 1000,
+      revision: 1,
+      state: 'QUEUED',
+      operation: 'shared_deployment_import',
+      deployment_id: 'imported-sparrow',
+    };
+    const submissions: unknown[] = [];
+    let fileChecks = 0;
+    await page.route('**/api/shared-deployments/files', (route) => {
+      if (++fileChecks === 1)
+        return route.fulfill({
+          status: 409,
+          json: { detail: 'No manifest yet' },
+        });
+      return route.fulfill({
+        json: [
+          {
+            name: 'sparrow-Q4_K_M-00001-of-00002.gguf',
+            role: 'weights',
+            size: 400 * 1048576,
+            installed: true,
+            available_locally: false,
+          },
+          {
+            name: 'sparrow-Q4_K_M-00002-of-00002.gguf',
+            role: 'weights',
+            size: 300 * 1048576,
+            installed: false,
+            available_locally: true,
+          },
+          {
+            name: 'vision/mmproj.gguf',
+            role: 'projector',
+            size: 90 * 1048576,
+            installed: false,
+            available_locally: false,
+          },
+        ],
+      });
+    });
+    await page.route('**/api/shared-deployments/import', async (route) => {
+      submissions.push(route.request().postDataJSON());
+      fixture.registry.jobs = [imported];
+      await route.fulfill({ status: 202, json: imported });
+    });
+    await page.goto('/#/deployments');
+    await page.reload();
+    await expect(
+      page.getByRole('link', { name: 'Compare models' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Open shared link' }),
+    ).toHaveCount(0);
+    await page.goto(handlerLandingPage(link));
+    await expect(
+      page.getByRole('button', { name: 'Import deployment' }),
+    ).toBeDisabled();
+    await page.getByRole('button', { name: 'Retry file check' }).click();
+    const files = page.getByRole('table', { name: 'Required model files' });
+    await expect(
+      files.getByText('sparrow-Q4_K_M-00001-of-00002.gguf'),
+    ).toBeVisible();
+    await expect(
+      files.getByText('sparrow-Q4_K_M-00002-of-00002.gguf'),
+    ).toBeVisible();
+    await expect(
+      files.getByText('May reuse a matching local file'),
+    ).toBeVisible();
+    await expect(files.getByText('vision/mmproj.gguf')).toBeVisible();
+    await expect(files.getByText('Weights', { exact: true })).toHaveCount(2);
+    await expect(files.getByText('Projector', { exact: true })).toBeVisible();
+    await expect(files.getByText('400.0 MiB')).toBeVisible();
+    await expect(
+      files.getByText('Will download if still missing'),
+    ).toBeVisible();
+    await expect(
+      files.getByText('Found locally; verified during import'),
+    ).toBeVisible();
+    await expect(files.getByText(/Q4_K_M · .*fit/i)).toHaveCount(2);
+    await expect(files.getByRole('checkbox')).toHaveCount(0);
+    await expect(files.getByRole('button')).toHaveCount(0);
+    await expect(
+      page.getByText('Context capacity', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Max output tokens', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText('3,072', { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect(
+      files.getByText('Will download if still missing'),
+    ).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBe(360);
+    const weightRow = files
+      .getByRole('row')
+      .filter({ hasText: '00001-of-00002' });
+    const layout = await weightRow.evaluate((row) => {
+      const y = (cell: string) =>
+        row
+          .querySelector(`[data-table-stack="${cell}"]`)!
+          .getBoundingClientRect().top;
+      return { name: y('primary'), size: y('meta-end'), type: y('meta-start') };
+    });
+    expect(Math.abs(layout.name - layout.size)).toBeLessThan(3);
+    expect(layout.type).toBeGreaterThan(layout.name);
+    if (recipientVersion === 'b122') {
+      await expect(page.getByText(/Your engine build is older/)).toBeVisible();
+    } else {
+      await expect(page.getByText('Newer engine installed')).toBeVisible();
+      await expect(page.getByText(/Your engine build is older/)).toHaveCount(0);
+    }
+    expect(submissions).toEqual([]);
+    await page
+      .getByRole('textbox', { name: 'Deployment name' })
+      .fill('Imported Sparrow');
+    await page.getByRole('button', { name: 'Import deployment' }).click();
+    await expect(page).toHaveURL(/#\/events(?:\?|$)/);
+    await expect(
+      page.getByRole('heading', { name: imported.name, exact: true }),
+    ).toBeVisible();
+    expect(submissions).toEqual([{ name: 'Imported Sparrow', share: parsed }]);
+    expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
+      false,
+    );
   });
-  await page.route('**/api/shared-deployments/import', async (route) => {
-    submissions.push(route.request().postDataJSON());
-    fixture.registry.jobs = [imported];
-    await route.fulfill({ status: 202, json: imported });
-  });
-  await page.goto('/#/deployments');
-  await page.reload();
-  await expect(
-    page.getByRole('link', { name: 'Compare models' }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Open shared link' }),
-  ).toHaveCount(0);
-  await page.goto(handlerLandingPage(link));
-  await expect(
-    page.getByRole('button', { name: 'Import deployment' }),
-  ).toBeDisabled();
-  await page.getByRole('button', { name: 'Retry file check' }).click();
-  const files = page.getByRole('table', { name: 'Required model files' });
-  await expect(
-    files.getByText('sparrow-Q4_K_M-00001-of-00002.gguf'),
-  ).toBeVisible();
-  await expect(
-    files.getByText('sparrow-Q4_K_M-00002-of-00002.gguf'),
-  ).toBeVisible();
-  await expect(
-    files.getByText('May reuse a matching local file'),
-  ).toBeVisible();
-  await expect(files.getByText('vision/mmproj.gguf')).toBeVisible();
-  await expect(files.getByText('Weights', { exact: true })).toHaveCount(2);
-  await expect(files.getByText('Projector', { exact: true })).toBeVisible();
-  await expect(files.getByText('400.0 MiB')).toBeVisible();
-  await expect(files.getByText('Will download if still missing')).toBeVisible();
-  await expect(
-    files.getByText('Found locally; verified during import'),
-  ).toBeVisible();
-  await expect(files.getByText(/Q4_K_M · .*fit/i)).toHaveCount(2);
-  await expect(files.getByRole('checkbox')).toHaveCount(0);
-  await expect(files.getByRole('button')).toHaveCount(0);
-  await expect(
-    page.getByText('Context capacity', { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText('Max output tokens', { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByText('3,072', { exact: true })).toBeVisible();
-  await page.setViewportSize({ width: 360, height: 800 });
-  await expect(files.getByText('Will download if still missing')).toBeVisible();
-  await expect
-    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-    .toBe(360);
-  const weightRow = files
-    .getByRole('row')
-    .filter({ hasText: '00001-of-00002' });
-  const layout = await weightRow.evaluate((row) => {
-    const y = (cell: string) =>
-      row.querySelector(`[data-table-stack="${cell}"]`)!.getBoundingClientRect()
-        .top;
-    return { name: y('primary'), size: y('meta-end'), type: y('meta-start') };
-  });
-  expect(Math.abs(layout.name - layout.size)).toBeLessThan(3);
-  expect(layout.type).toBeGreaterThan(layout.name);
-  await expect(page.getByText('Matching engine installed')).toBeVisible();
-  expect(submissions).toEqual([]);
-  await page
-    .getByRole('textbox', { name: 'Deployment name' })
-    .fill('Imported Sparrow');
-  await page.getByRole('button', { name: 'Import deployment' }).click();
-  await expect(page).toHaveURL(/#\/events(?:\?|$)/);
-  await expect(
-    page.getByRole('heading', { name: imported.name, exact: true }),
-  ).toBeVisible();
-  expect(submissions).toEqual([{ name: 'Imported Sparrow', share: parsed }]);
-  expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
-    false,
-  );
-});
+}
 
 test('an oversized shared deployment can open the Discover guide without importing anything', async ({
   page,

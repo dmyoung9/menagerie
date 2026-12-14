@@ -118,6 +118,10 @@ export const shareSchema = z.strictObject({
   }),
   runtime: z.strictObject({
     engine: z.literal('llama.cpp'),
+    repository: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9_.-]{0,95}\/[a-z0-9][a-z0-9_.-]{0,95}$/)
+      .optional(),
     version: buildVersion.optional(),
     commit: z
       .string()
@@ -151,6 +155,7 @@ const versionedShareSchema = shareSchema.refine(
         : Boolean(share.runtime.source || share.model.draft))) &&
     (share.v === 3 ||
       (!share.model.projector_path && share.max_output_tokens === undefined)) &&
+    (!share.runtime.repository || (share.v === 3 && !share.runtime.source)) &&
     !(share.model.projector_path && share.model.projector) &&
     (!share.model.draft || share.config['spec-type'] === 'draft-mtp'),
   'Unsupported shared engine or draft format',
@@ -212,6 +217,11 @@ export function runtimeIdentity(
     return undefined;
   return {
     engine: 'llama.cpp',
+    repository: runtime.managed?.source
+      ? undefined
+      : /^(?:https:\/\/github\.com)\/([a-z0-9][a-z0-9_.-]{0,95}\/[a-z0-9][a-z0-9_.-]{0,95})\/?$/i
+          .exec(runtime.fork_url?.replace(/\.git\/?$/, '') ?? '')?.[1]
+          .toLowerCase(),
     version: safeParse(
       buildVersion,
       runtime.version ?? runtime.capabilities.version,
@@ -230,13 +240,68 @@ export function runtimeIdentity(
   };
 }
 
+function orderedVersion(source: string | undefined, version?: string) {
+  if (!version) return undefined;
+  if (source !== 'prism') {
+    const stable = /^v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$/.exec(version);
+    if (stable) return { kind: 'stable', parts: stable.slice(1).map(Number) };
+  }
+  if (!source) return undefined;
+  const build = (
+    source === 'llama.cpp'
+      ? /^b([0-9]{1,9})$/
+      : /^prism-b([0-9]{1,9})-[a-f0-9]+$/
+  ).exec(version);
+  return build ? { kind: 'build', parts: [Number(build[1])] } : undefined;
+}
+
 export function matchingBuild(
   source: DeploymentShare['runtime'],
   runtime: Runtime,
+  order?: 'newer' | 'older',
 ) {
   const local = runtimeIdentity(runtime);
   if (!local) return false;
-  if (source.sha256 && local.sha256 === source.sha256) return true;
+  if (source.repository && source.repository !== local.repository) return false;
+  if (order) {
+    const managedMatch =
+      source.source &&
+      source.source === local.source &&
+      source.backend &&
+      source.backend === local.backend &&
+      runtime.managed?.recipe_id;
+    const customMatch = source.repository && !source.backend;
+    if ((!managedMatch && !customMatch) || !local.sha256) return false;
+    const minimum = orderedVersion(source.source, source.version);
+    const installed = orderedVersion(
+      source.source,
+      runtime.version ?? undefined,
+    );
+    if (!minimum || !installed || minimum.kind !== installed.kind) return false;
+    const first = installed.parts.findIndex(
+      (part, i) => part !== minimum.parts[i],
+    );
+    return (
+      first >= 0 &&
+      (order === 'newer'
+        ? installed.parts[first] > minimum.parts[first]
+        : installed.parts[first] < minimum.parts[first])
+    );
+  }
+  if (source.sha256 && local.sha256 === source.sha256)
+    return (['source', 'backend'] as const).every(
+      (key) => !source[key] || !local[key] || source[key] === local[key],
+    );
+  if (source.repository) {
+    if (source.commit) return source.commit === local.commit;
+    const required = orderedVersion(undefined, source.version);
+    const installed = orderedVersion(undefined, local.version);
+    return Boolean(
+      required &&
+      installed &&
+      required.parts.every((part, index) => part === installed.parts[index]),
+    );
+  }
   if (source.source)
     return (
       local.source === source.source &&
@@ -347,7 +412,11 @@ export function makeDeploymentShare(
   const name = safeParse(cleanLabel, deployment.name) ?? 'Shared deployment';
   return safeParse(shareSchema, {
     v:
-      projectorName || maxOutputTokens ? 3 : runtimeRef.source || draft ? 2 : 1,
+      projectorName || maxOutputTokens || runtimeRef.repository
+        ? 3
+        : runtimeRef.source || draft
+          ? 2
+          : 1,
     kind: 'deployment',
     name,
     model: {
