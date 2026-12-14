@@ -30,9 +30,12 @@ SOURCES = [
         "protocol": "llama.cpp",
         "repository": "ggml-org/llama.cpp",
         "install": "release",
-        "tags": r"b\d+",
-        # llama.cpp publishes its numbered builds as GitHub prereleases.
+        "tags": r"(?:b\d+|v\d+\.\d+\.\d+)",
+        "stable_tags": r"v\d+\.\d+\.\d+",
+        # Legacy shared links can pin a numbered build; Discover only follows
+        # the official stable release's checksummed pointer to the same commit.
         "prerelease": True,
+        "stable_pointer": "nightly-tag.txt",
         "systems": {
             "Linux": {
                 "archive_format": "tar.gz",

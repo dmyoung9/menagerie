@@ -190,6 +190,71 @@ async def exact_share_recipe(client, store, source_id, version, backend, recipe_
     return recipe
 
 
+async def stable_release(client, item, machine, system):
+    """Return one published stable release's recipes, never older fallbacks."""
+    api = f"https://api.github.com/repos/{item['repository']}"
+
+    async def get(path):
+        response = await client.get(api + path, timeout=30)
+        response.raise_for_status()
+        return response.json()
+
+    release = await get("/releases/latest")
+    tag = release.get("tag_name", "")
+    if (
+        release.get("draft") is not False
+        or release.get("prerelease") is not False
+        or not re.fullmatch(item.get("stable_tags", item["tags"]), tag)
+    ):
+        raise ValueError("No published stable release found for this engine.")
+
+    recipes = release_recipes(item, [release], machine, system)
+    pointer = item.get("stable_pointer")
+    if recipes or not pointer:
+        return tag, recipes
+
+    # Upstream llama.cpp can publish a small stable release with a pointer
+    # to the numbered binary rather than repeating the archives under vX.Y.Z.
+    assets = [a for a in release["assets"] if a.get("name") == pointer]
+    if not assets:
+        return tag, []
+    url = f"https://github.com/{item['repository']}/releases/download/{tag}/{pointer}"
+    sha = re.fullmatch(r"sha256:([0-9a-f]{64})", assets[0].get("digest") or "")
+    if (
+        len(assets) != 1
+        or assets[0].get("browser_download_url") != url
+        or sha is None
+        or not 0 < assets[0].get("size", 0) <= 128
+    ):
+        raise ValueError("The stable release’s build reference could not be verified.")
+    async with client.stream("GET", url, timeout=30, follow_redirects=True) as response:
+        response.raise_for_status()
+        content = bytearray()
+        async for chunk in response.aiter_bytes():
+            content.extend(chunk)
+            if len(content) > 128:
+                raise ValueError("The stable release’s build reference is too large.")
+    if hashlib.sha256(content).hexdigest() != sha[1]:
+        raise ValueError("The stable release’s build reference failed verification.")
+    binary_tag = content.decode("ascii").strip()
+    if not re.fullmatch(r"b\d+", binary_tag):
+        raise ValueError("The stable release did not identify a valid numbered build.")
+    stable_commit, binary_commit = await asyncio.gather(
+        get("/commits/" + tag), get("/commits/" + binary_tag)
+    )
+    stable_sha = stable_commit.get("sha", "")
+    if not re.fullmatch(r"[a-f0-9]{40}", stable_sha) or (
+        stable_sha != binary_commit.get("sha")
+    ):
+        raise ValueError(
+            "The numbered build does not match the stable release’s commit."
+        )
+    archive = await get("/releases/tags/" + binary_tag)
+    if archive.get("tag_name") != binary_tag or archive.get("draft") is not False:
+        raise ValueError("The stable release’s numbered build was not found.")
+    return tag, release_recipes(item, [archive], machine, system)
+
+
 async def catalog(client, store):
     system = platform.system()
     if system not in {"Linux", "Windows"}:
@@ -200,6 +265,7 @@ async def catalog(client, store):
 
     async def discover(item):
         try:
+            stable_version = None
             if item.get("install") == "pypi":
                 response = await client.get(
                     "https://pypi.org/pypi/"
@@ -224,14 +290,8 @@ async def catalog(client, store):
                     }
                 ]
             else:
-                response = await client.get(
-                    f"https://api.github.com/repos/{item['repository']}/releases",
-                    params={"per_page": 10},
-                    timeout=30,
-                )
-                response.raise_for_status()
-                recipes = release_recipes(
-                    item, response.json(), platform.machine(), system
+                stable_version, recipes = await stable_release(
+                    client, item, platform.machine(), system
                 )
             for recipe in recipes:
                 recipe["id"] = identity(recipe)
@@ -242,10 +302,15 @@ async def catalog(client, store):
                 "description": item["description"],
                 "protocol": item["protocol"],
                 "repository": item.get("repository"),
-                "releases": recipes,
+                # The display label is not part of the immutable recipe or
+                # persisted installed ID; existing older links retain identity.
+                "releases": [
+                    recipe | {"stable_version": stable_version or recipe["version"]}
+                    for recipe in recipes
+                ],
                 "note": ""
                 if recipes
-                else "No matching checksummed binary found for this platform.",
+                else "No checksummed build for this platform in the latest stable release.",
             }
         except (ValueError, KeyError, OSError) as exc:
             return _unavailable(item, str(exc))

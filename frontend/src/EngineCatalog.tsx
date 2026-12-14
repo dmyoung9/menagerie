@@ -20,6 +20,44 @@ import { api, readApi, message } from './ui';
 import { engineCatalog, job as decodeJob } from './contracts';
 import type { EngineCatalogEntry, EngineRelease, Job, Runtime } from './types';
 
+function versionOrder(value: string) {
+  const build = /^(?:prism-)?b(\d+)(?:-[0-9a-f]+)?$/.exec(value);
+  if (build) return { scheme: 'build', parts: [Number(build[1])] };
+  const release = /^v?(\d+)\.(\d+)\.(\d+)(?:\.post(\d+))?$/.exec(value);
+  if (!release) return;
+  return {
+    scheme: 'release',
+    parts: [
+      Number(release[1]),
+      Number(release[2]),
+      Number(release[3]),
+      Number(release[4] ?? 0),
+    ],
+  };
+}
+
+function isStableUpdate(recipe: EngineRelease, runtimes: Runtime[]) {
+  if (!recipe.source || !recipe.stable_version) return false;
+  const target = versionOrder(recipe.version);
+  if (!target) return false;
+  const matching = runtimes.filter(
+    (runtime) =>
+      runtime.managed?.source === recipe.source &&
+      runtime.managed?.backend === recipe.backend,
+  );
+  return (
+    matching.length > 0 &&
+    matching.every((runtime) => {
+      const installed = versionOrder(runtime.version ?? '');
+      if (!installed || target.scheme !== installed.scheme) return false;
+      const first = target.parts.findIndex(
+        (part, i) => part !== installed.parts[i],
+      );
+      return first >= 0 && target.parts[first] > installed.parts[first];
+    })
+  );
+}
+
 export function EngineCatalog({
   runtimes,
   jobs,
@@ -93,6 +131,7 @@ export function EngineCatalog({
     latest.get(recipe.id)?.state === 'SUCCEEDED';
   const renderBuild = (recipe: EngineRelease) => {
     const present = installed(recipe);
+    const update = !present && isStableUpdate(recipe, runtimes);
     const attempt = latest.get(recipe.id);
     const active =
       attempt && ['QUEUED', 'RUNNING', 'STOPPING'].includes(attempt.state);
@@ -101,8 +140,13 @@ export function EngineCatalog({
       <div className="engine-build" key={recipe.id}>
         <div>
           <p>
-            {recipe.version} · {recipe.backend.toUpperCase()}
+            {recipe.stable_version ?? recipe.version} ·{' '}
+            {recipe.backend.toUpperCase()}
           </p>
+          {recipe.stable_version &&
+            recipe.stable_version !== recipe.version && (
+              <p className="muted">Build {recipe.version}</p>
+            )}
           <p className="muted">{recipe.requirements}</p>
           {failed && (
             <p role="status" className="break-words text-sm">
@@ -124,14 +168,21 @@ export function EngineCatalog({
                 : 'Installing — see Events'
               : failed
                 ? 'Retry install'
-                : 'Install'}
+                : update
+                  ? 'Install update'
+                  : 'Install'}
         </Button>
       </div>
     );
   };
+  const initialSource = initialRecipe
+    ? runtimes.find((r) => r.managed?.recipe_id === initialRecipe)?.managed
+        ?.source
+    : undefined;
   const selectedEngine = engines.find((engine) =>
     selected === undefined && initialRecipe
-      ? engine.releases.some((recipe) => recipe.id === initialRecipe)
+      ? engine.id === initialSource ||
+        engine.releases.some((recipe) => recipe.id === initialRecipe)
       : engine.id === selected,
   );
   if (cards) {
@@ -151,8 +202,8 @@ export function EngineCatalog({
           Discover engines
         </h2>
         <p className="mb-3 text-sm text-muted-foreground">
-          Install builds side by side. Existing deployments keep using their
-          current build.
+          Discover the latest stable releases. Installs go alongside existing
+          builds and don’t switch any deployments.
         </p>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <Input
@@ -198,9 +249,7 @@ export function EngineCatalog({
                 <div className="model-tile-heading discover-result-heading">
                   <EngineGlyph identity={`${engine.id} ${engine.name}`} />
                   <div className="model-tile-identity">
-                    <p className="model-tile-source text-xs">
-                      Managed releases
-                    </p>
+                    <p className="model-tile-source text-xs">Latest stable</p>
                     <h3 className="model-tile-title">{engine.name}</h3>
                   </div>
                 </div>
@@ -274,8 +323,8 @@ export function EngineCatalog({
               </DrawerClose>
               <DrawerTitle>{selectedEngine?.name} builds</DrawerTitle>
               <DrawerDescription>
-                Select a build and backend. Installing it does not switch any
-                deployments.
+                Choose a backend for the latest stable release. Installing it
+                does not switch any deployments.
               </DrawerDescription>
             </DrawerHeader>
             <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-4">
@@ -315,8 +364,8 @@ export function EngineCatalog({
         </div>
       </div>
       <p className="muted">
-        Updates install alongside existing versions. Choose the new version in
-        your pool when ready.
+        Updates check for the latest stable release and install alongside
+        existing versions. Choose the new version when ready.
       </p>
       {notice && <p role="status">{notice}</p>}
       <div className="engine-list">
