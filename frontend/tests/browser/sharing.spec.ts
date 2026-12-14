@@ -120,12 +120,14 @@ test('sharing writes nothing until explicit import queues the server job and ope
           role: 'weights',
           size: 400,
           installed: true,
+          available_locally: false,
         },
         {
           name: 'vision/mmproj.gguf',
           role: 'projector',
           size: 90,
           installed: false,
+          available_locally: false,
         },
       ],
     }),
@@ -147,7 +149,9 @@ test('sharing writes nothing until explicit import queues the server job and ope
   const files = page.getByRole('list', { name: 'Required model files' });
   await expect(files.getByText('sparrow-q4.gguf')).toBeVisible();
   await expect(files.getByText('vision/mmproj.gguf')).toBeVisible();
-  await expect(files.getByText('Projector · Needed for import')).toBeVisible();
+  await expect(
+    files.getByText('Projector · Will download if still missing'),
+  ).toBeVisible();
   await expect(page.getByText('Matching engine installed')).toBeVisible();
   expect(submissions).toEqual([]);
   await page

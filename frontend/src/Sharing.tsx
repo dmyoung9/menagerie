@@ -48,6 +48,7 @@ const sharedFiles = d.array(
     name: d.string,
     size: d.nullable(d.number),
     installed: d.boolean,
+    available_locally: d.boolean,
     role: d.string,
   }),
 );
@@ -458,7 +459,9 @@ function ImportDeployment({
                       {' · '}
                       {file.installed
                         ? 'Found locally; verified during import'
-                        : 'Needed for import'}
+                        : file.available_locally
+                          ? 'May reuse a matching local file'
+                          : 'Will download if still missing'}
                     </span>
                   </li>
                 ))}

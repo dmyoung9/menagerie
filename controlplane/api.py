@@ -2094,6 +2094,7 @@ def create_app(
                 "name": file["name"],
                 "size": file.get("size"),
                 "installed": file["status"] == "downloaded",
+                "available_locally": bool(file.get("available_locally")),
                 "role": roles.get(file["name"], "weights"),
             }
             for file in files
