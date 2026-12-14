@@ -356,7 +356,9 @@ test('refreshes stable builds and offers newer installs without switching engine
   await expect(sheet.getByText('v1.1.0 · CPU')).toHaveCount(0);
   expect(installs).toEqual([]);
   await sheet.getByRole('button', { name: 'Install update' }).click();
-  expect(installs).toEqual([{ recipe_id: 'latest-stable-cpu' }]);
+  expect(installs).toEqual([
+    { recipe_id: 'latest-stable-cpu', replace_engine_id: installed.id },
+  ]);
   expect(installed.managed.recipe_id).toBe('old');
   await sheet.getByRole('button', { name: 'Close builds' }).click();
 

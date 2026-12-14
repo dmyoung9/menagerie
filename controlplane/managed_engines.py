@@ -380,12 +380,113 @@ def unpack(archive, destination):
         bundle.extractall(destination, members=members, filter="data")
 
 
-async def install(jobs, ident, recipe_id):
+def _family(recipe):
+    return recipe.get("source") or recipe["engine"], recipe["backend"]
+
+
+def matching_install(store, recipe, replace_id=None):
+    matches = [
+        r
+        for r in store.list("runtime")
+        if isinstance(r.get("managed"), dict)
+        and (r["managed"].get("source") or r["engine"], r["managed"].get("backend"))
+        == _family(recipe)
+    ]
+    if len(matches) > 1:
+        raise ValueError(
+            "More than one managed engine matches; remove duplicates before updating"
+        )
+    old = matches[0] if matches else None
+    if replace_id is not None and (old is None or old["id"] != replace_id):
+        raise ValueError("The engine selected for update no longer matches this build")
+    if old and old["managed"]["recipe_id"] != recipe["id"]:
+        if replace_id is None:
+            raise ValueError(
+                "This engine is installed; use Install update to replace it"
+            )
+        if not _newer(recipe["version"], old.get("version", "")):
+            raise ValueError("The selected build is not a newer comparable release")
+    return old
+
+
+def _newer(target, current):
+    for pattern in (
+        r"((?:prism-)?b)(\d+)(?:-[0-9a-f]+)?",
+        r"(v?)(\d+)\.(\d+)\.(\d+)(?:\.post(\d+))?",
+    ):
+        a, b = re.fullmatch(pattern, target), re.fullmatch(pattern, current or "")
+        if a and b and a[1] == b[1]:
+            return tuple(int(v or 0) for v in a.groups()[1:]) > tuple(
+                int(v or 0) for v in b.groups()[1:]
+            )
+    return False
+
+
+def check_dependents(manager, engine_id, candidate=None):
+    store = manager.store
+    for group in store.list("deployment_set"):
+        if group.get("runtime_id") == engine_id and group.get("engine_pool"):
+            if candidate and not candidate["capabilities"].get("mechanisms", {}).get(
+                "router"
+            ):
+                raise ValueError(
+                    "The new engine does not support the existing shared runtime"
+                )
+    for deployment in store.list("deployment"):
+        applied = deployment.get("profile_snapshot") or deployment
+        if engine_id not in (applied.get("runtime_id"), deployment.get("runtime_id")):
+            continue
+        if (
+            deployment.get("state") not in {"STOPPED", "FAILED"}
+            or deployment.get("pid")
+            or manager.inflight.get(deployment["id"], 0)
+            or deployment["id"] in manager.processes
+            or any(
+                member in manager.processes
+                for member in manager.unit(deployment["id"])["member_ids"]
+            )
+        ):
+            raise ValueError("Stop deployments using this engine before updating it")
+        if candidate:
+            for profile in (applied, deployment):
+                if profile.get("runtime_id") != engine_id:
+                    continue
+                artifact = store.get("artifact", profile["artifact_id"])
+                errors = adapters.validate_profile(profile, artifact, candidate)
+                if errors:
+                    raise ValueError(f"{deployment['name']}: " + "; ".join(errors))
+
+
+def _publish_new(store, recipe, runtime):
+    if matching_install(store, recipe) is not None:
+        raise ValueError("An engine in this family was installed in the meantime")
+    return store.put("runtime", runtime)
+
+
+async def _publish_install(jobs, recipe, runtime, old, replace_id):
+    async with jobs.manager.lock:
+        current = matching_install(jobs.store, recipe, replace_id)
+        if current["revision"] != old["revision"]:
+            raise ValueError("The installed engine changed; check for updates again")
+        check_dependents(jobs.manager, old["id"], runtime)
+        runtime["id"] = old["id"]
+        runtime["managed"]["previous_recipe_id"] = old["managed"]["recipe_id"]
+        return jobs.store.put("runtime", runtime, expected=old["revision"])
+
+
+async def install(jobs, ident, recipe_id, *, replace_id=None):
     recipe = jobs.store.get("engine_recipe", recipe_id)
     if recipe.get("system", "Linux") != platform.system():
         raise ValueError(
             "Engine recipe targets a different operating system; refresh the engine catalog"
         )
+    old = matching_install(jobs.store, recipe, replace_id)
+    if old and old["managed"]["recipe_id"] == recipe_id:
+        if replace_id:
+            return old
+        raise FileExistsError("This engine build is already installed")
+    if old:
+        check_dependents(jobs.manager, old["id"])
     root = jobs.store.root / "engines" / recipe_id
     root.parent.mkdir(parents=True, exist_ok=True)
     install_lock = host.lock_file(root.parent / (recipe_id + ".lock"))
@@ -551,15 +652,45 @@ async def install(jobs, ident, recipe_id):
             },
         }
         runtime["capabilities"] = await adapters.probe(runtime)
-        saved = jobs.store.put("runtime", runtime)
+        saved = (
+            await _publish_install(jobs, recipe, runtime, old, replace_id)
+            if old
+            else _publish_new(jobs.store, recipe, runtime)
+        )
         with contextlib.suppress(OSError):
             pending.unlink()
+        if old:
+            with contextlib.suppress(OSError, ValueError, RuntimeError):
+                _prune_backup(jobs.store, old["managed"].get("previous_recipe_id"))
         return saved
     except BaseException:
         shutil.rmtree(root)
         raise
     finally:
         install_lock.close()
+
+
+def _prune_backup(store, recipe_id):
+    # Previous builds are not registered. Keep one rollback copy; only clean a
+    # recognized managed directory with no registered engine using its files.
+    if not isinstance(recipe_id, str) or not re.fullmatch(r"[a-f0-9]{64}", recipe_id):
+        return
+    parent = store.root / "engines"
+    path = parent / recipe_id
+    if (
+        path.is_symlink()
+        or not path.is_dir()
+        or path.resolve().parent != parent.resolve()
+    ):
+        return
+    if any(
+        r.get("executable")
+        and Path(r["executable"]).resolve().is_relative_to(path.resolve())
+        for r in store.list("runtime")
+    ):
+        return
+    with contextlib.suppress(OSError):
+        shutil.rmtree(path)
 
 
 def remove(store, runtime):
@@ -582,3 +713,4 @@ def remove(store, runtime):
         raise ValueError("Another registered engine still uses this installation")
     if root.exists():
         shutil.rmtree(root)
+    _prune_backup(store, managed.get("previous_recipe_id"))

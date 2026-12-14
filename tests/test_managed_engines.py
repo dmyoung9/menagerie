@@ -186,6 +186,7 @@ async def test_install_verifies_probes_and_preserves_existing_install(
             await engines.install(jobs, "job", recipe["id"])
         assert (tmp_path / "engines/test-recipe/bin/llama-server").exists()
         engines.remove(store, runtime)
+        store.delete("runtime", runtime["id"])
         assert not (tmp_path / "engines/test-recipe").exists()
         recipe["assets"][0]["sha256"] = "0" * 64
         store.put("engine_recipe", recipe)
@@ -444,3 +445,100 @@ async def test_stable_discovery_does_not_fall_back_to_previews(tmp_path, monkeyp
         result = await engines.catalog(client, Store(tmp_path))
     assert result["engines"][0]["releases"] == []
     assert "No published stable release" in result["engines"][0]["note"]
+
+
+@pytest.mark.parametrize(
+    "state,compatible",
+    [
+        ("STOPPED", True),
+        ("STOPPED", False),
+        ("READY", True),
+    ],
+)
+async def test_engine_update_replaces_stopped_install_without_changing_references(
+    tmp_path, monkeypatch, state, compatible
+):
+    from test_controlplane import port, seed
+
+    app = create_app(tmp_path)
+    store, manager = app.state.store, app.state.manager
+    await seed(store, tmp_path)
+    old_id, new_id = "1" * 64, "2" * 64
+    original = store.get("runtime", "runtime")
+    original_path = tmp_path / "engines" / old_id
+    original_path.mkdir(parents=True)
+    old = store.put(
+        "runtime",
+        original
+        | {
+            "version": "b123",
+            "managed": {
+                "source": "llama.cpp",
+                "backend": "cpu",
+                "recipe_id": old_id,
+                "root": str(original_path),
+            },
+        },
+    )
+    deployed = store.get("deployment", "a")
+    if not compatible:
+        deployed["profile_snapshot"]["config"] = {"removed-feature": True}
+    deployed = store.put("deployment", deployed | {"state": state, "port": port()})
+    content = archive()
+    store.put(
+        "engine_recipe",
+        {
+            "id": new_id,
+            "engine": "llama.cpp",
+            "source": "llama.cpp",
+            "version": "b124",
+            "backend": "cpu",
+            "kind": "archive",
+            "assets": [
+                {
+                    "url": "https://example.test/archive",
+                    "size": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                }
+            ],
+        },
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=content))
+    ) as assets:
+        monkeypatch.setattr(manager, "client", assets)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as api:
+            api.headers["X-Menagerie-Token"] = (await api.get("/api/status")).json()[
+                "csrf_token"
+            ]
+            implicit = await api.post(
+                "/api/engines/install", json={"recipe_id": new_id}
+            )
+            assert implicit.status_code == 400
+            reply = await api.post(
+                "/api/engines/install",
+                json={"recipe_id": new_id, "replace_engine_id": "runtime"},
+            )
+            if state == "READY":
+                assert reply.status_code == 400 and "Stop deployments" in reply.text
+            else:
+                assert reply.status_code == 200, reply.text
+                job_id = reply.json()["id"]
+                async with asyncio.timeout(5):
+                    while store.get("job", job_id)["state"] in {"QUEUED", "RUNNING"}:
+                        await asyncio.sleep(0.01)
+                assert store.get("job", job_id)["state"] == (
+                    "SUCCEEDED" if compatible else "FAILED"
+                )
+    assert len(store.list("runtime")) == 1
+    assert store.get("deployment", "a") == deployed
+    engine = store.get("runtime", "runtime")
+    if state == "STOPPED" and compatible:
+        assert engine["version"] == "b124"
+        assert engine["managed"]["previous_recipe_id"] == old_id
+        assert original_path.is_dir()
+    else:
+        assert engine == old
+        assert not (tmp_path / "engines" / new_id).exists()

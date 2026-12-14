@@ -19,8 +19,9 @@ terminal, not from the dashboard.
    A reply confirms that the model and engine are working together.
 
 **Engines → Discover** shows the latest stable release from each supplier.
-Select **Check for updates** to refresh the list. Installing a new engine
-leaves existing engines and deployments in place.
+Select **Check for updates** to refresh the list. Updates replace the installed
+build for that supplier and backend, without changing runtime assignments.
+Stop deployments that use the engine before updating it.
 
 If an engine install fails, **Engines → Discover** shows the error next to that
 build. Fix the reported problem and select **Retry install**, or choose another

@@ -36,26 +36,25 @@ function versionOrder(value: string) {
   };
 }
 
-function isStableUpdate(recipe: EngineRelease, runtimes: Runtime[]) {
-  if (!recipe.source || !recipe.stable_version) return false;
+function installedFamily(recipe: EngineRelease, runtimes: Runtime[]) {
+  return recipe.source
+    ? runtimes.filter(
+        (runtime) =>
+          (runtime.managed?.source ?? runtime.engine) === recipe.source &&
+          runtime.managed?.backend === recipe.backend,
+      )
+    : [];
+}
+
+function isStableUpdate(recipe: EngineRelease, runtime?: Runtime) {
+  if (!recipe.stable_version || !runtime) return false;
   const target = versionOrder(recipe.version);
-  if (!target) return false;
-  const matching = runtimes.filter(
-    (runtime) =>
-      runtime.managed?.source === recipe.source &&
-      runtime.managed?.backend === recipe.backend,
+  const installed = versionOrder(runtime.version ?? '');
+  if (!target || !installed || target.scheme !== installed.scheme) return false;
+  const first = target.parts.findIndex(
+    (part, i) => part !== installed.parts[i],
   );
-  return (
-    matching.length > 0 &&
-    matching.every((runtime) => {
-      const installed = versionOrder(runtime.version ?? '');
-      if (!installed || target.scheme !== installed.scheme) return false;
-      const first = target.parts.findIndex(
-        (part, i) => part !== installed.parts[i],
-      );
-      return first >= 0 && target.parts[first] > installed.parts[first];
-    })
-  );
+  return first >= 0 && target.parts[first] > installed.parts[first];
 }
 
 export function EngineCatalog({
@@ -111,12 +110,15 @@ export function EngineCatalog({
   useEffect(() => {
     void refresh();
   }, []);
-  async function install(recipe: EngineRelease) {
+  async function install(recipe: EngineRelease, replace?: Runtime) {
     setBusy(true);
     setNotice('');
     try {
       const receipt = decodeJob(
-        await api('/api/engines/install', { recipe_id: recipe.id }),
+        await api('/api/engines/install', {
+          recipe_id: recipe.id,
+          ...(replace ? { replace_engine_id: replace.id } : {}),
+        }),
       );
       setSubmitted((old) => ({ ...old, [recipe.id]: receipt }));
       installQueued?.(recipe.id, receipt);
@@ -131,7 +133,10 @@ export function EngineCatalog({
     latest.get(recipe.id)?.state === 'SUCCEEDED';
   const renderBuild = (recipe: EngineRelease) => {
     const present = installed(recipe);
-    const update = !present && isStableUpdate(recipe, runtimes);
+    const family = installedFamily(recipe, runtimes);
+    const update =
+      !present && family.length === 1 && isStableUpdate(recipe, family[0]);
+    const blocked = !present && family.length > 0 && !update;
     const attempt = latest.get(recipe.id);
     const active =
       attempt && ['QUEUED', 'RUNNING', 'STOPPING'].includes(attempt.state);
@@ -148,6 +153,17 @@ export function EngineCatalog({
               <p className="muted">Build {recipe.version}</p>
             )}
           <p className="muted">{recipe.requirements}</p>
+          {update && (
+            <p className="muted">
+              Updates this engine and its runtimes. Stop any affected
+              deployments first.
+            </p>
+          )}
+          {blocked && (
+            <p className="muted">
+              This build cannot replace the installed engine.
+            </p>
+          )}
           {failed && (
             <p role="status" className="break-words text-sm">
               Installation failed. {attempt.error || 'See Events for details.'}
@@ -157,8 +173,8 @@ export function EngineCatalog({
         <Button
           variant="outline"
           type="button"
-          disabled={busy || present || active}
-          onClick={() => void install(recipe)}
+          disabled={busy || present || active || blocked}
+          onClick={() => void install(recipe, update ? family[0] : undefined)}
         >
           {present
             ? 'Installed'
@@ -202,8 +218,8 @@ export function EngineCatalog({
           Discover engines
         </h2>
         <p className="mb-3 text-sm text-muted-foreground">
-          Discover the latest stable releases. Installs go alongside existing
-          builds and don’t switch any deployments.
+          Discover the latest stable releases. Updates replace the installed
+          build and keep its runtime assignments.
         </p>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <Input
@@ -323,8 +339,8 @@ export function EngineCatalog({
               </DrawerClose>
               <DrawerTitle>{selectedEngine?.name} builds</DrawerTitle>
               <DrawerDescription>
-                Choose a backend for the latest stable release. Installing it
-                does not switch any deployments.
+                Choose a backend for the latest stable release. Existing
+                deployments keep their engine and runtime settings.
               </DrawerDescription>
             </DrawerHeader>
             <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-4">
@@ -364,8 +380,8 @@ export function EngineCatalog({
         </div>
       </div>
       <p className="muted">
-        Updates check for the latest stable release and install alongside
-        existing versions. Choose the new version when ready.
+        Updates check for the latest stable release and keep the runtimes that
+        already use the engine.
       </p>
       {notice && <p role="status">{notice}</p>}
       <div className="engine-list">
