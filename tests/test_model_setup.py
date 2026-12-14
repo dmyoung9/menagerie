@@ -27,9 +27,7 @@ async def test_process_pool_addition_review_apply_and_selected_load(tmp_path):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        client.headers["X-Menagerie-Token"] = (await client.get("/api/status")).json()[
-            "csrf_token"
-        ]
+        client.headers["X-Menagerie-Token"] = await dashboard_token(client)
 
         pool_port = port()
 
@@ -172,6 +170,34 @@ async def test_process_pool_addition_review_apply_and_selected_load(tmp_path):
             await manager.close()
 
 
+async def dashboard_token(client):
+    # These tests exercise model setup, not the dashboard storage latency budget.
+    # A cold status read can return 503 while its coalesced read finishes in CI.
+    for _ in range(4):
+        status = await client.get("/api/status")
+        if status.status_code != 503:
+            break
+        await asyncio.sleep(0.05)
+    assert status.status_code == 200, status.text
+    return status.json()["csrf_token"]
+
+
+async def test_model_setup_token_retries_busy_dashboard_status():
+    responses = iter(
+        [
+            httpx.Response(
+                503, json={"detail": "Dashboard storage is busy; retry shortly"}
+            ),
+            httpx.Response(200, json={"csrf_token": "test-token"}),
+        ]
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: next(responses)),
+        base_url="http://testserver",
+    ) as client:
+        assert await dashboard_token(client) == "test-token"
+
+
 @pytest.fixture
 async def setup(tmp_path):
     app = create_app(tmp_path)
@@ -203,9 +229,7 @@ async def setup(tmp_path):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        client.headers["X-Menagerie-Token"] = (await client.get("/api/status")).json()[
-            "csrf_token"
-        ]
+        client.headers["X-Menagerie-Token"] = await dashboard_token(client)
         yield app.state.manager, store, client
     await app.state.manager.client.aclose()
 
