@@ -6,13 +6,13 @@ import {
   InventoryFilters,
   InventorySelectionBar,
 } from '@/components/file-inventory-view';
+import { useFileFitSnapshot } from '@/hooks/use-file-fit-snapshot';
 import { TableCell, TableRow } from '@/components/ui/table';
 import {
   RepositoryFitBadge,
   RepositoryFitLegend,
 } from '@/components/repository-fit-badge';
 import {
-  hasFileFitBadge,
   repositoryProjectorDependencies,
   repositoryWeightFit,
 } from '@/variant-fit';
@@ -243,7 +243,6 @@ export function RepositoryPage({
   >(() => new Map());
   const [section, setSection] = useState(initialSection);
   const [variantOpen, setVariantOpen] = useState(false);
-  const [quantGuidanceOpen, setQuantGuidanceOpen] = useState(false);
 
   const manifestSeq = useRef(0);
   const readmeSeq = useRef(0);
@@ -419,6 +418,14 @@ export function RepositoryPage({
     () => (manifest ? buildGroupRows(manifest) : []),
     [manifest],
   );
+  const fitSnapshot = useFileFitSnapshot(
+    section === 'Files' && resolvedRevision
+      ? JSON.stringify([repo, revision, resolvedRevision])
+      : null,
+    host,
+    settings?.gpu_headroom_mib,
+    settings?.sample_seconds,
+  );
   const estimates = useMemo(() => {
     const dependencies = repositoryProjectorDependencies(rows);
     const options = {
@@ -426,23 +433,24 @@ export function RepositoryPage({
       ramHeadroomMiB: settings?.ram_headroom_mib,
       sampleSeconds: settings?.sample_seconds,
       partialOffloadSupported,
+      now: fitSnapshot?.checkedAt,
     };
     return new Map(
       rows.map((row) => [
         row.id,
-        repositoryWeightFit(row, dependencies, host, options),
+        repositoryWeightFit(row, dependencies, fitSnapshot?.host, options),
       ]),
     );
   }, [
     rows,
-    host,
+    fitSnapshot,
     settings?.gpu_headroom_mib,
     settings?.ram_headroom_mib,
     settings?.sample_seconds,
     partialOffloadSupported,
   ]);
   const showFit = [...estimates.values()].some(
-    ({ kind }) => kind === 'fits' || kind === 'offload' || kind === 'exceeds',
+    ({ kind }) => kind !== 'not-applicable',
   );
   const filtered = useMemo(
     () => filterGroupRows(rows, filters),
@@ -792,22 +800,7 @@ export function RepositoryPage({
                     setFilters({ ...filters, status: v as StatusFilter })
                   }
                 />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setQuantGuidanceOpen((o) => !o)}
-                  aria-expanded={quantGuidanceOpen}
-                >
-                  How to choose
-                </Button>
               </InventoryFilters>
-              {quantGuidanceOpen && (
-                <p className="rounded-md bg-muted/25 p-2 text-xs text-muted-foreground">
-                  Smaller quantizations use less memory but may reduce accuracy.
-                  Larger ones leave less room for context and may run more
-                  slowly.
-                </p>
-              )}
               {showFit && <RepositoryFitLegend />}
               {summary && (
                 <InventorySelectionBar
@@ -1031,11 +1024,14 @@ export function RepositoryPage({
                             quant={row.quantization}
                             estimate={estimates.get(row.id)?.kind}
                             reason={estimates.get(row.id)?.reason}
+                            showUnavailable={
+                              estimates.get(row.id)?.kind === 'unknown'
+                            }
                           />
                         }
                         quantUnavailable={
                           row.quantization === 'Unknown' &&
-                          !hasFileFitBadge(estimates.get(row.id)?.kind)
+                          estimates.get(row.id)?.kind === 'not-applicable'
                         }
                         size={row.size === null ? '—' : bytes(row.size)}
                         downloaded={downloaded(
@@ -1219,6 +1215,7 @@ const TYPE_ORDER = [
   'Model weights',
   'Projector candidate',
   'Drafting head candidate',
+  'Draft model',
   'Chat template',
   'Configuration',
   'Tokenizer',

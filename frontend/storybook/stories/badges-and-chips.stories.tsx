@@ -4,6 +4,7 @@ import {
   ActivityOutcomeFilters,
   type ActivityOutcomeFilter,
 } from '@/components/activity-outcome-filters';
+import { FileTypeChip } from '@/components/file-inventory';
 import { ModelFormatChip } from '@/components/model-format-chip';
 import { modelFormatIcon } from '@/model-format-icons';
 import type { Meta, StoryObj } from '@storybook/react-vite';
@@ -86,6 +87,29 @@ function LabelsExample() {
           <InfoChip tone="vision">
             <Eye aria-hidden="true" /> Image input
           </InfoChip>
+        </div>
+      </section>
+      <section
+        aria-label="File type chips"
+        className="space-y-2 rounded-lg border bg-card p-3 sm:p-4"
+      >
+        <h2>File type chips</h2>
+        <p className="text-sm text-muted-foreground">
+          The same file categories appear in Discover and Installed.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {[
+            'Model weights',
+            'Projector candidate',
+            'Drafting head candidate',
+            'Chat template',
+            'Configuration',
+            'Tokenizer',
+            'Documentation',
+            'Other',
+          ].map((role) => (
+            <FileTypeChip key={role} role={role} />
+          ))}
         </div>
       </section>
       <section

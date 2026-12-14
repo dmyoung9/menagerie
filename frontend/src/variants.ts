@@ -108,7 +108,7 @@ export function hfVariants(
     )
       continue;
     const basename = file.name.split('/').at(-1) ?? file.name;
-    if (/^(?:mmproj|imatrix|mtp)(?:[-_.]|$)/i.test(basename)) continue;
+    if (/^(?:mmproj|imatrix|mtp|dflash2?)(?:[-_.]|$)/i.test(basename)) continue;
     const split = file.name.match(splitName);
     // The unsplit file and sharded export are distinct even with the same stem.
     const group = split ? `split:${split[1]}:${split[3]}` : `file:${file.name}`;

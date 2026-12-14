@@ -20,6 +20,9 @@ class CustomBuildHook(BuildHookInterface):
         subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=frontend, check=True)
         subprocess.run([npm, "run", "build"], cwd=frontend, check=True)
         build_data["force_include"][str(frontend / "dist")] = "controlplane/static"
+        build_data["force_include"][str(frontend / "src/assets/menagerie-arch.svg")] = (
+            "controlplane/brand/menagerie.svg"
+        )
         for name in ("index.ts", "discovery.ts", "package.json", "settings.json"):
             build_data["force_include"][
                 str(Path(self.root) / "plugins/opencode" / name)

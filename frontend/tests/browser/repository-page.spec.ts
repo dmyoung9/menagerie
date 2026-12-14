@@ -116,46 +116,83 @@ async function expectRowNames(page: Page, expected: string[]) {
     await expect(nameCell(page, i)).toContainText(name);
 }
 
-test('file role chips use distinct solid fills with readable white text', async ({
+test('file type chips use distinct readable ink, tints, and outlines', async ({
   page,
 }) => {
   await page.goto(`/#/models/repo/${REPO}?revision=main`);
   const chips = page
     .getByRole('table', { name: 'Repository files' })
-    .locator('td:nth-child(3) [data-slot="badge"]');
+    .locator('.pattern-chip[data-file-role]');
   await expect(chips).toHaveCount(5);
-  const fills = await chips.evaluateAll((elements) => {
+  const styles = await chips.evaluateAll((elements) => {
     const context = document
       .createElement('canvas')
       .getContext('2d', { colorSpace: 'srgb' })!;
-    const toLinear = (channel: number) => {
-      const x = channel / 255;
-      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    const pixel = () => context.getImageData(0, 0, 1, 1).data;
+    const luminance = ([r, g, b]: Uint8ClampedArray) => {
+      const channels = [r, g, b].map((channel) => {
+        const x = channel / 255;
+        return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    };
+    const paint = (color: string) => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+    };
+    const alpha = (color: string) => {
+      context.clearRect(0, 0, 1, 1);
+      paint(color);
+      return pixel()[3];
     };
     return elements.map((element) => {
-      const { backgroundColor, color } = getComputedStyle(element);
+      const { backgroundColor, color, borderTopColor, borderTopWidth } =
+        getComputedStyle(element);
+      const tintAlpha = alpha(backgroundColor);
+      const borderAlpha = alpha(borderTopColor);
+      const ancestors: Element[] = [];
+      for (
+        let node: Element | null = element;
+        node;
+        node = node.parentElement
+      ) {
+        ancestors.unshift(node);
+      }
       context.clearRect(0, 0, 1, 1);
-      context.fillStyle = backgroundColor;
-      context.fillRect(0, 0, 1, 1);
-      const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
-      const luminance =
-        0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+      paint(
+        getComputedStyle(document.documentElement).colorScheme === 'dark'
+          ? 'black'
+          : 'white',
+      );
+      for (const node of ancestors)
+        paint(getComputedStyle(node).backgroundColor);
+      const background = luminance(pixel());
+      paint(color);
+      const foreground = luminance(pixel());
       return {
+        role: element.getAttribute('data-file-role'),
         backgroundColor,
         color,
-        alpha,
-        contrastAgainstWhite: 1.05 / (luminance + 0.05),
+        borderTopWidth,
+        tintAlpha,
+        borderAlpha,
+        contrast:
+          (Math.max(background, foreground) + 0.05) /
+          (Math.min(background, foreground) + 0.05),
       };
     });
   });
-  for (const fill of fills) {
-    expect(fill.color).toBe('rgb(255, 255, 255)');
-    expect(fill.alpha).toBe(255);
-    expect(fill.contrastAgainstWhite).toBeGreaterThanOrEqual(4.5);
+  for (const style of styles) {
+    expect(style.color).not.toBe('rgb(255, 255, 255)');
+    expect(style.tintAlpha).toBeGreaterThan(0);
+    expect(style.tintAlpha).toBeLessThan(255);
+    expect(style.borderTopWidth).toBe('1px');
+    expect(style.borderAlpha).toBeGreaterThan(0);
+    expect(style.contrast).toBeGreaterThanOrEqual(4.5);
   }
-  expect(
-    new Set(fills.map((fill) => fill.backgroundColor)).size,
-  ).toBeGreaterThanOrEqual(2);
+  expect(new Set(styles.map((style) => style.backgroundColor)).size).toBe(
+    new Set(styles.map((style) => style.role)).size,
+  );
 });
 
 function selectAll(page: Page) {
@@ -186,7 +223,12 @@ test('renders the repository page, README card, and files table', async ({
   // are unambiguous across locales.
   await expect(nameCell(page, 0)).toContainText('config.json');
   await expect(nameCell(page, 4)).toContainText('tokenizer.model');
-  await expect(page.locator('table')).toContainText('Weights');
+  await expect(
+    page
+      .getByRole('table', { name: 'Repository files' })
+      .locator('.pattern-chip[data-file-role="weights"]')
+      .first(),
+  ).toHaveText('Weights');
   await expect(page.locator('table')).toContainText('model-7B-Q4_K_M');
   await expect(page.locator('table')).toContainText(
     'model-7B.projector.safetensors',
@@ -709,7 +751,7 @@ test('auxiliary roles in Discover are distinct and a detached MTP remains downlo
     .getByRole('button', { name: 'Expand tokenizer-compat', exact: true })
     .click();
   const observed = await table
-    .locator('[data-slot="badge"]')
+    .locator('[data-file-role]')
     .evaluateAll((elements) =>
       Object.fromEntries(
         elements.map((element) => [
@@ -813,6 +855,62 @@ test('model weight quant cells show actionable memory estimates without rating p
       name: 'Download fixture-Q8_0.gguf',
     }),
   ).toBeEnabled();
+});
+
+test('DFlash has no standalone fit badge and weight fit survives a telemetry gap', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/models/repo/fixture/fit-estimates?revision=main');
+  const table = page.getByRole('table', { name: 'Repository files' });
+  const forFile = (name: string) =>
+    table
+      .getByRole('row')
+      .filter({ has: page.getByText(name, { exact: true }) });
+  const draft = forFile('dflash-fixture-Q8_0.gguf');
+  await expect(draft.getByText('Draft model', { exact: true })).toBeVisible();
+  await expect(draft.getByTitle(/(GPU fit|offload|fit)/)).toHaveCount(0);
+  const model = forFile('fixture-Q4_0.gguf');
+  await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
+
+  const legend = page.getByLabel('Model fit estimates');
+  await expect(page.getByRole('button', { name: 'How to choose' })).toHaveCount(
+    0,
+  );
+  await expect(legend.getByText('Estimated fit', { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(legend.getByText(/Uses one GPU/)).toHaveCount(0);
+  await expect(legend.locator('time')).toHaveCount(0);
+  await expect(legend.getByText(/Updated .*ago/)).toHaveCount(0);
+  for (const label of [
+    'Likely GPU fit',
+    'Likely partial offload',
+    'Unlikely to fit',
+  ]) {
+    const rowBadge = table.getByTitle(new RegExp('^' + label)).first();
+    const legendBadge = legend.getByTitle(label, { exact: true });
+    await expect(legendBadge).toHaveClass(
+      (await rowBadge.getAttribute('class'))!,
+    );
+  }
+  const saved = fixture.host;
+  fixture.host = { ...saved, ts: saved.ts + 0.1, stale: true, gpus: [] };
+  await page.waitForResponse(
+    async (response) =>
+      response.url().endsWith('/api/status') &&
+      (await response.json()).host?.stale,
+  );
+  await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
+
+  fixture.host = {
+    ...saved,
+    ts: Date.now() / 1000,
+    stale: false,
+    gpus: saved.gpus.map((gpu) => ({ ...gpu, free_mib: 6000 })),
+  };
+  await expect(model.getByTitle(/^Likely partial offload/)).toBeVisible();
 });
 
 test('loads the model card from the same immutable revision as the files', async ({

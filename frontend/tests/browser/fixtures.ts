@@ -920,6 +920,7 @@ export const test = base.extend<{ fixture: Fixture }>({
               { name: 'fixture-Q6_K.gguf', size: 14 * 1024 ** 3 },
               { name: 'fixture-Q8_0.gguf', size: 40 * 1024 ** 3 },
               { name: 'mmproj-F16.gguf', size: 1024 ** 3 },
+              { name: 'dflash-fixture-Q8_0.gguf', size: 229 * 1024 ** 2 },
             ].map((file) => ({ ...file, status: 'not_downloaded' }));
             return send({
               ...manifest,

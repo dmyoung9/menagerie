@@ -3,6 +3,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 root = Path(SPECPATH)
+icon = str(root / 'menagerie.ico')
 datas, binaries, hiddenimports = collect_all('controlplane')
 for package in ('fastapi', 'uvicorn', 'httpx', 'psutil', 'huggingface-hub', 'tqdm'):
     datas += copy_metadata(package, recursive=True)
@@ -14,7 +15,7 @@ def application(entry, name, console):
                  hiddenimports=hiddenimports, hookspath=[], runtime_hooks=[], excludes=[], noarchive=False)
     pyz = PYZ(a.pure)
     exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=name, debug=False,
-              bootloader_ignore_signals=False, strip=False, upx=False, console=console)
+              bootloader_ignore_signals=False, strip=False, upx=False, console=console, icon=icon)
     return a, exe
 
 gui, launcher = application('launcher_entry.py', 'Menagerie', False)
@@ -29,4 +30,4 @@ updater = Analysis([str(root / 'updater_entry.py')], pathex=[], binaries=[], dat
 updater_pyz = PYZ(updater.pure)
 updater_exe = EXE(updater_pyz, updater.scripts, updater.binaries, updater.datas, [],
                   name='menagerie-update-helper', debug=False,
-                  bootloader_ignore_signals=False, strip=False, upx=False, console=True)
+                  bootloader_ignore_signals=False, strip=False, upx=False, console=True, icon=icon)

@@ -267,6 +267,12 @@ if choose "$service" 'Run Menagerie in the background at login?'; then
     echo 'Resolve the message above, then run: menagerie service install' >&2
   fi
 fi
+# Only create the application-menu entry on a local graphical desktop.
+if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && -z "${SSH_CONNECTION:-}" ]]; then
+  if ! "$launcher" desktop install; then
+    echo 'Application-menu registration did not complete. Menagerie can still be started from the terminal.' >&2
+  fi
+fi
 # A desktop install can open shares without requiring service setup. Honor an
 # installer opt-out on later installs; updates staged above do not edit XDG.
 links_choice="$prefix/.desktop-links-opt-out"

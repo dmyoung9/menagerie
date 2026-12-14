@@ -4,6 +4,7 @@ export type RepoType =
   | 'Model weights'
   | 'Projector candidate'
   | 'Drafting head candidate'
+  | 'Draft model'
   | 'Chat template'
   | 'Configuration'
   | 'Tokenizer'
@@ -56,11 +57,12 @@ export interface GroupRow {
 export function classifyFileName(name: string): RepoType {
   const lower = name.toLowerCase();
   const basename = lower.split('/').at(-1) ?? lower;
-  // Match detached MTP naming from the backend companion detector. A quant
+  // Match detached companion naming from the backend detector. A quant
   // with embedded MTP (e.g. model-MTP-Q4.gguf) is still primary weights.
   if (basename.endsWith('.gguf')) {
     const stem = basename.slice(0, -5);
     if (/(?:^|[-_.])mmproj(?:[-_.]|$)/.test(stem)) return 'Projector candidate';
+    if (/^dflash2?(?:[-_.]|$)/.test(stem)) return 'Draft model';
     if (
       /^mtp(?:[-_.]|$)/.test(stem) ||
       /(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)/.test(stem) ||
@@ -168,6 +170,7 @@ const TYPE_ORDER: Record<string, number> = {
   'Model weights': 0,
   'Projector candidate': 1,
   'Drafting head candidate': 2,
+  'Draft model': 2,
   'Chat template': 3,
   Configuration: 4,
   Tokenizer: 5,
