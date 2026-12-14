@@ -134,15 +134,7 @@ export function StoragePage() {
     setNotice('');
     setActionError('');
     try {
-      if (row.kind === 'missing' && row.model_id) {
-        await api(
-          '/api/models/' +
-            encodeURIComponent(row.model_id) +
-            '/storage/restore',
-          {},
-        );
-        setNotice('Restore queued. Follow its progress in Downloads.');
-      } else if (row.model_id && row.kind === 'weights') {
+      if (row.model_id && row.kind === 'weights') {
         const path = '/api/storage/models/' + encodeURIComponent(row.model_id);
         const plan = await readApi(path + '/removal', reviewModel);
         const affected = plan.deployments.length
@@ -185,15 +177,14 @@ export function StoragePage() {
         setNotice(
           `Removed ${bytes(outcome.bytes)}.${outcome.skipped ? ' Some files were busy or changed and were left in place.' : ''}${outcome.deployments_removed?.length ? ` Removed ${outcome.deployments_removed.length} deployment(s).` : deleteDeployments ? ' Deployment settings were kept.' : ''}`,
         );
-      } else if (row.kind === 'companion' && row.model_id && row.file_id) {
-        const path =
-          '/api/models/' + encodeURIComponent(row.model_id) + '/storage';
+      } else if (row.kind === 'companion' && row.file_id) {
+        const path = row.model_id
+          ? '/api/models/' + encodeURIComponent(row.model_id) + '/storage'
+          : '/api/storage/companions/' + encodeURIComponent(row.file_id);
         const selected = [row.file_id];
-        const plan = await readApi(
-          path + '/file-removal',
-          reviewCompanion,
-          selected,
-        );
+        const plan = row.model_id
+          ? await readApi(path + '/file-removal', reviewCompanion, selected)
+          : await readApi(path + '/removal', reviewCompanion);
         if (!plan.allowed.length)
           throw new Error(
             plan.blocked[0]?.reason ?? 'This companion could not be verified.',
@@ -207,9 +198,12 @@ export function StoragePage() {
         )
           return;
         const outcome = await readApi(
-          path + '/remove-files?token=' + encodeURIComponent(plan.token),
+          path +
+            (row.model_id ? '/remove-files' : '/remove') +
+            '?token=' +
+            encodeURIComponent(plan.token),
           removal,
-          selected,
+          row.model_id ? selected : {},
         );
         setNotice(
           `Removed ${bytes(outcome.bytes)}.${outcome.skipped ? ' A changed file was left in place.' : ''}`,
@@ -239,6 +233,8 @@ export function StoragePage() {
     }
   }
 
+  // Registry placeholders from older servers do not occupy disk space.
+  const storedItems = (data?.items ?? []).filter((row) => row.bytes > 0);
   const values = new Map(data?.categories.map((row) => [row.id, row.bytes]));
   const total = data?.volume.total_bytes ?? null;
   const free = data?.volume.free_bytes ?? null;
@@ -332,7 +328,7 @@ export function StoragePage() {
             {notice && <p role="status">{notice}</p>}
             {actionError && <p role="alert">{actionError}</p>}
             {sections.map((s) => {
-              const items = (data.items ?? []).filter(
+              const items = storedItems.filter(
                 (row) =>
                   row.category === s.id &&
                   (!needle ||
@@ -378,20 +374,16 @@ export function StoragePage() {
                     )}
                     {items.map((row) => {
                       const uses = row.used_by?.join(', ');
-                      const restore = row.kind === 'missing' && row.model_id;
                       const removeModel =
-                        (row.kind === 'weights' ||
-                          (row.kind === 'companion' && row.file_id)) &&
-                        row.model_id;
+                        (row.kind === 'weights' && row.model_id) ||
+                        (row.kind === 'companion' && row.file_id);
                       const removeEngine =
                         row.kind === 'engine' && row.runtime_id && !uses;
-                      const action = restore
-                        ? 'Restore'
-                        : removeModel
-                          ? 'Remove…'
-                          : removeEngine
-                            ? 'Uninstall…'
-                            : null;
+                      const action = removeModel
+                        ? 'Remove…'
+                        : removeEngine
+                          ? 'Uninstall…'
+                          : null;
                       return (
                         <div
                           key={row.id}
@@ -446,7 +438,7 @@ export function StoragePage() {
               );
             })}
             {needle &&
-              !(data.items ?? []).some((row) =>
+              !storedItems.some((row) =>
                 [
                   row.label,
                   row.description ?? '',
