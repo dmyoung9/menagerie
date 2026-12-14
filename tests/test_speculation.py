@@ -232,3 +232,16 @@ async def test_picker_uses_gguf_headers_for_oddly_named_files(tmp_path, monkeypa
         assert second["kind"] == "projector-candidate"
     finally:
         await manager.close()
+
+
+def test_dflash_companions_are_not_primary_weights_or_mtp_heads():
+    from controlplane.companions import is_draft_candidate, primary_weights
+
+    drafts = [
+        "dflash-fixture-Q4_K_M.gguf",
+        "drafts/DFLASH2_fixture-Q8_0.gguf",
+    ]
+    weights = ["fixture-Q8_0.gguf", "fixture-MTP-Q4_K_M.gguf"]
+    assert all(is_draft_candidate(name) for name in drafts)
+    assert primary_weights([{"name": name} for name in drafts + weights]) == weights
+    assert draft_matches([{"name": name} for name in drafts + weights], drafts[0]) == []

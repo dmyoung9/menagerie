@@ -82,3 +82,15 @@ test('finds large builds by model and pasted quant, including header-derived lab
     ['silver-build.gguf'],
   );
 });
+
+test('standalone DFlash files are not downloadable model variants', () => {
+  const names = [
+    'dflash-fixture-Q4_K_M.gguf',
+    'drafts/DFLASH2_fixture-Q8_0.gguf',
+    'fixture-MTP-Q4_K_M.gguf',
+  ];
+  assert.deepEqual(
+    hfVariants(names.map((name) => ({ name, size: 100 }))).map((v) => v.id),
+    [names[2]],
+  );
+});
