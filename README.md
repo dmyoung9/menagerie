@@ -1,8 +1,8 @@
-<p align="center"><img src="frontend/public/logo.png" alt="Menagerie" width="520"></p>
+<p align="center"><img src="docs/assets/menagerie-gateway-hero.jpg" alt="Six animals gathered around a glowing gold gateway" width="520"></p>
 
 # Menagerie
 
-**Your models. One home. One endpoint.**
+**Intelligence, unleashed.**
 
 Menagerie is a dashboard for running AI models on your own hardware. Download a
 model, choose the engine that runs it, and connect your client through one
