@@ -62,7 +62,7 @@ function FitBadge({
   return (
     <span
       className={
-        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium ' +
+        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-sans text-xs font-medium ' +
         color
       }
       title={reason ? label + ' · ' + reason : label}
