@@ -95,7 +95,9 @@ def with_capability(runtime):
     return runtime | {
         "capabilities": caps
         | {
-            "flags": sorted(flags | {expert_activity.OPTION}),
+            "flags": sorted(
+                flags | {expert_activity.OPTION, "menagerie-expert-lfm2moe"}
+            ),
             "mechanisms": caps.get("mechanisms", {}) | {"expert_activity": True},
         }
     }

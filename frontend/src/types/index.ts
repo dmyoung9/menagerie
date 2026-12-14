@@ -268,6 +268,7 @@ export type Deployment = {
   name: string;
   engine_pool?: boolean;
   max_loaded?: number;
+  expert_activity_enabled?: boolean;
   runtime_observation?: {
     residency: string;
     resolved?: Record<string, number>;

@@ -37,6 +37,7 @@ from . import (
     adapters,
     deployment_sets,
     event_origins,
+    expert_activity,
     host,
     lifecycle,
     model_library,
@@ -354,7 +355,26 @@ def create_app(
             appearances = deployment_appearances()
         result = []
         for unit in units:
+            capture_caps = {}
+            if unit.get("engine_pool") and unit.get("runtime_id"):
+                try:
+                    capture_caps = native_expert_sampler.with_capability(
+                        store.get("runtime", unit["runtime_id"])
+                    ).get("capabilities", {})
+                except KeyError:
+                    pass
             for d in unit["members"]:
+                capture_enabled = False
+                if capture_caps.get("mechanisms", {}).get("expert_activity"):
+                    try:
+                        profile = d["profile_snapshot"]
+                        capture_enabled = expert_activity.enabled(
+                            profile,
+                            store.get("artifact", profile["artifact_id"]),
+                            capture_caps,
+                        )
+                    except KeyError:
+                        pass
                 appearance = appearances.get(d["id"], {})
                 published = deployment_sets.member_visible(d, unit, settings)
                 result.append(
@@ -366,6 +386,7 @@ def create_app(
                         "unit_id": unit["id"],
                         "unit_name": unit["name"],
                         "engine_pool": bool(unit.get("engine_pool")),
+                        "expert_activity_enabled": capture_enabled,
                         "inflight": manager.inflight.get(d["id"], 0),
                         "historical_requests": totals.get(d["id"], 0),
                         "member_availability": not unit["multi_model"]

@@ -43,6 +43,7 @@ def test_packaged_sampler_uses_stock_engine_and_falls_back_when_abi_changes(
     augmented = sampler.with_capability(runtime)
     assert augmented["executable"] == runtime["executable"]
     assert augmented["capabilities"]["mechanisms"]["expert_activity"]
+    assert "menagerie-expert-lfm2moe" in augmented["capabilities"]["flags"]
     assert sampler.environment(runtime, [], {}) == {}
     assert sampler.environment(runtime, ["bad,alias"], {}) == {}
     assert sampler.environment(runtime | {"trust": False}, ["model"], {}) == {}

@@ -128,3 +128,15 @@ test('a hybrid model omits its leading dense layers without renumbering routing'
   await pickOption(picker, '23');
   await expect(card.getByText('Most selected in layer 23')).toBeVisible();
 });
+
+test('default-on sampling shows its empty card before the first report', async ({
+  page,
+  fixture,
+}) => {
+  fixture.registry.deployments[0].expert_activity_enabled = true;
+  await page.goto('/#/deployments/ready');
+  const activity = page.getByRole('region', { name: 'Expert activity' });
+  await expect(
+    activity.getByText('No samples yet', { exact: true }),
+  ).toBeVisible();
+});
