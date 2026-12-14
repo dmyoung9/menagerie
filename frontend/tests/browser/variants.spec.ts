@@ -291,7 +291,7 @@ test('new deployment members get common defaults and a nested Drawer without sub
     .click();
   const wizard = page.getByRole('dialog');
   const runtime = wizard.getByLabel('Runtime', { exact: true });
-  if (await runtime.count()) await pickOption(runtime, 'pool:shared');
+  await pickOption(runtime, 'pool:shared');
   await wizard.getByLabel('Deployment name').fill('New variant member');
   await wizard
     .getByRole('button', { name: 'Deploy model', exact: true })
