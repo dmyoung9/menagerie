@@ -238,6 +238,9 @@ async def test_request_filter_happens_before_limit_and_logs_scope_to_run(tmp_pat
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
         assert len((await client.get("/api/history/requests")).json()) == 300
+        compact = (await client.get("/api/history/requests?limit=4")).json()
+        assert [row["id"] for row in compact] == ["300", "299", "298", "297"]
+        assert (await client.get("/api/history/requests?limit=301")).status_code == 422
         rows = (
             await client.get("/api/history/requests?deployment_id=deployment")
         ).json()

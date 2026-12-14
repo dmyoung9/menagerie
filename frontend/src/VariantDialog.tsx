@@ -1,12 +1,10 @@
+import { InfiniteFooter } from '@/components/infinite-footer';
 import { FileTypeChip } from '@/components/file-inventory';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CapabilityBadges } from '@/components/capability-badges';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { FieldSet, FieldLegend } from '@/components/ui/field';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/workspace';
@@ -30,6 +28,7 @@ import type { api as request } from './ui';
 import { readApi } from './ui';
 import { array } from './decode';
 import { catalogFiles, catalogRevision, catalogModel } from './contracts';
+import { repoPath } from './navigation';
 type Props = {
   source: 'hf';
   starter?: { revision: string; file: string };
@@ -69,7 +68,14 @@ export function VariantDialog({
     [related, setRelated] = useState<CatalogModel[] | null>(null),
     [relatedBusy, setRelatedBusy] = useState(false);
   const [projector, setProjector] = useState<string | null>(null);
-  const variants = useMemo(() => (data ? hfVariants(data.files) : []), [data]);
+  const variants = useMemo(
+    () =>
+      data ? hfVariants(data.files, data.bundle_map?.['Model snapshot']) : [],
+    [data],
+  );
+  const unidentifiedSnapshot =
+    data?.files.some((file) => file.name.endsWith('.safetensors')) &&
+    !data.bundle_map?.['Model snapshot'];
   // Don't change the checked file or reorder rows during a live VRAM update.
   const [budget] = useState(() =>
     variantBudget(host, settings?.gpu_headroom_mib, settings?.sample_seconds),
@@ -121,14 +127,19 @@ export function VariantDialog({
   const selectedDraft = drafts.find((item) => item.name === draftChoice);
   const matchesVariant = (item: (typeof projectors)[number]) =>
     Boolean(selected && item.matched_weights?.includes(selected.id));
+  // A projector matched to a different set of weights is not a choice for
+  // this build. Unmatched files remain labeled manual choices.
+  const availableProjectors = projectors.filter(
+    (item) => !item.matched_weights?.length || matchesVariant(item),
+  );
   const { associated, recommended } = projectorForBuild(
-    projectors,
+    availableProjectors,
     selected?.id,
   );
   const projectorChoice = projector ?? recommended?.name ?? '';
   const selectedProjector =
     selected?.format === 'GGUF'
-      ? projectors.find((file) => file.name === projectorChoice)
+      ? availableProjectors.find((file) => file.name === projectorChoice)
       : undefined;
   const includedFiles = selected
     ? [
@@ -204,6 +215,11 @@ export function VariantDialog({
         repo: name,
         revision: data.revision,
         filename: selected.id,
+        ...(revision === 'main' ||
+        (refs.some((ref) => ref.name === revision && ref.kind === 'branch') &&
+          !refs.some((ref) => ref.name === revision && ref.kind === 'tag'))
+          ? { upstream_ref: revision }
+          : {}),
         ...(selectedProjector ? { projector: selectedProjector.name } : {}),
         ...(selectedDraft ? { draft: selectedDraft.name } : {}),
       });
@@ -247,33 +263,34 @@ export function VariantDialog({
         {source === 'hf' && (
           <label className="variant-revision">
             Revision
-            <NativeSelect
+            <ChoicePicker
+              label="Revision"
               disabled={loading || submitting}
               value={revision}
-              onChange={(e) => {
+              onValueChange={(pickedValue) => {
                 setRelated(null);
-                setRevision(e.target.value);
+                setRevision(pickedValue);
               }}
             >
               {starter && (
-                <NativeSelectOption value={starter.revision}>
+                <PickerOption value={starter.revision}>
                   Checked version · {starter.revision.slice(0, 7)}
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {pinnedRevision && pinnedRevision !== starter?.revision && (
-                <NativeSelectOption value={pinnedRevision}>
+                <PickerOption value={pinnedRevision}>
                   Linked commit · {pinnedRevision.slice(0, 7)}
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {!refs.some((r) => r.name === 'main') && (
-                <NativeSelectOption value="main">main</NativeSelectOption>
+                <PickerOption value="main">main</PickerOption>
               )}
               {refs.map((r) => (
-                <NativeSelectOption key={r.kind + ':' + r.name} value={r.name}>
+                <PickerOption key={r.kind + ':' + r.name} value={r.name}>
                   {r.name} · {r.kind}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </label>
         )}
         {error && (
@@ -296,6 +313,19 @@ export function VariantDialog({
                 <p>
                   No primary downloadable weights were found in this repository.
                   Try a linked quantization below.
+                </p>
+              )}
+              {unidentifiedSnapshot && (
+                <p className="text-sm text-muted-foreground">
+                  No Safetensors snapshot could be identified.{' '}
+                  <a
+                    href={'#/' + repoPath(name, { revision: data.revision })}
+                    className="underline"
+                    onClick={close}
+                  >
+                    Browse repository files
+                  </a>{' '}
+                  to inspect published weights and adapters separately.
                 </p>
               )}
               {data.capabilities && (
@@ -391,41 +421,39 @@ export function VariantDialog({
                   {visible.length === 0 && (
                     <p>No available builds match this filter.</p>
                   )}
-                  {visible.length > limit && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setLimit((count) => count + 8)}
-                    >
-                      Show more builds ({visible.length - limit} remaining)
-                    </Button>
-                  )}
+                  <InfiniteFooter
+                    more={visible.length > limit}
+                    progress={limit}
+                    load={() => setLimit((count) => count + 8)}
+                    label="more builds"
+                  />
                 </FieldSet>
               )}
               {source === 'hf' &&
                 selected?.format === 'GGUF' &&
-                !!projectors.length && (
+                !!availableProjectors.length && (
                   <label className="variant-companion">
                     <span>
                       <FileTypeChip role="Projector candidate" /> Multimodal
                       projector
                     </span>
-                    <NativeSelect
+                    <ChoicePicker
+                      label="Multimodal projector"
                       value={projectorChoice}
                       disabled={submitting}
-                      onChange={(e) => setProjector(e.target.value)}
+                      onValueChange={(pickedValue) => setProjector(pickedValue)}
                     >
-                      <NativeSelectOption value="">
+                      <PickerOption value="">
                         Do not download a projector
-                      </NativeSelectOption>
-                      {[...projectors]
+                      </PickerOption>
+                      {[...availableProjectors]
                         .sort(
                           (a, b) =>
                             Number(matchesVariant(b)) -
                             Number(matchesVariant(a)),
                         )
                         .map((d) => (
-                          <NativeSelectOption key={d.name} value={d.name}>
+                          <PickerOption key={d.name} value={d.name}>
                             {d.name} · {byteSize(d.size)}
                             {(d.modalities ?? [])
                               .map(
@@ -446,9 +474,9 @@ export function VariantDialog({
                                 : matchesVariant(d)
                                   ? ' · Matching filename'
                                   : ''}
-                          </NativeSelectOption>
+                          </PickerOption>
                         ))}
-                    </NativeSelect>
+                    </ChoicePicker>
                     <small>
                       {recommended?.match_reason
                         ? `${recommended.match_reason}. Runtime compatibility is not yet verified.`
@@ -466,20 +494,23 @@ export function VariantDialog({
                       <FileTypeChip role="Drafting head candidate" /> MTP draft
                       head (optional)
                     </span>
-                    <NativeSelect
+                    <ChoicePicker
+                      label="MTP draft head (optional)"
                       value={selectedDraft?.name || ''}
                       disabled={submitting}
-                      onChange={(event) => setDraftChoice(event.target.value)}
+                      onValueChange={(pickedValue) =>
+                        setDraftChoice(pickedValue)
+                      }
                     >
-                      <NativeSelectOption value="">
+                      <PickerOption value="">
                         Download without a draft head
-                      </NativeSelectOption>
+                      </PickerOption>
                       {drafts.map((draft) => (
-                        <NativeSelectOption key={draft.name} value={draft.name}>
+                        <PickerOption key={draft.name} value={draft.name}>
                           {draft.name} · {byteSize(draft.size)}
-                        </NativeSelectOption>
+                        </PickerOption>
                       ))}
-                    </NativeSelect>
+                    </ChoicePicker>
                     <small>
                       Download this only if you want to try MTP. It won’t turn
                       it on.

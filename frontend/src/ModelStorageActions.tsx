@@ -26,9 +26,11 @@ const removal = d.object({
 export function ModelStorageActions({
   model,
   refresh,
+  restoreLabel = 'Re-download model files',
 }: {
   model: Artifact;
   refresh: () => void;
+  restoreLabel?: string;
 }) {
   const { confirm, confirmation } = useConfirmation();
   const [busy, setBusy] = useState(false);
@@ -94,11 +96,7 @@ export function ModelStorageActions({
         disabled={busy}
         onClick={() => void act()}
       >
-        {busy
-          ? 'Working…'
-          : missing
-            ? 'Re-download model files'
-            : 'Review file removal'}
+        {busy ? 'Working…' : missing ? restoreLabel : 'Review file removal'}
       </Button>
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}

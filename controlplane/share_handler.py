@@ -47,7 +47,7 @@ def open_link(uri, dashboard):
     target = destination(uri, dashboard)
     if not webbrowser.open(target, new=2):
         raise RuntimeError(
-            "Couldn't open a browser. Paste the link into Menagerie instead."
+            "Couldn't open your default browser. Check your browser settings and try again."
         )
     return {"opened": True}
 

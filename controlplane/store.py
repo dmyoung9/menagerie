@@ -70,7 +70,15 @@ class Store:
               id TEXT PRIMARY KEY,ts REAL NOT NULL,deployment_id TEXT NOT NULL,
               data TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS requests_time ON requests(ts);
+            CREATE INDEX IF NOT EXISTS requests_history ON requests(ts,id);
+            CREATE INDEX IF NOT EXISTS requests_deployment_history ON requests(deployment_id,ts,id);
             CREATE INDEX IF NOT EXISTS events_time ON events(ts);
+            CREATE INDEX IF NOT EXISTS events_origin_identity ON events(deployment_id,seq)
+              WHERE kind IN ('deployment_created', 'deployment_removed', 'pool_deleted')
+                OR (kind = 'job' AND json_extract(data, '$.operation') = 'shared_deployment_import'
+                    AND json_extract(data, '$.state') = 'SUCCEEDED');
+            CREATE INDEX IF NOT EXISTS events_origin_cascade ON events(seq)
+              WHERE kind IN ('delete', 'pool_deleted');
             CREATE TABLE IF NOT EXISTS request_totals(
               deployment_id TEXT PRIMARY KEY, completed INTEGER NOT NULL);
             """)
@@ -173,6 +181,8 @@ class Store:
             with self.connect() as c:
                 return self.delete(kind, ident, c)
         cur = c.execute("DELETE FROM objects WHERE kind=? AND id=?", (kind, ident))
+        if kind == "deployment" and cur.rowcount:
+            self.delete("deployment_appearance", ident, c)
         return cur.rowcount
 
     def event(self, kind, data, deployment=None, c=None):
@@ -185,12 +195,50 @@ class Store:
         )
         return cur.lastrowid
 
+    def daemon_ready(self):
+        """Record an actual ready daemon while its caller owns the instance lock."""
+        with self.transaction() as c:
+            previous = c.execute(
+                "SELECT data FROM events WHERE kind='daemon' ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+            last = json.loads(previous["data"]) if previous else {}
+            data = {"state": "ready", "lifecycle_version": 1}
+            # An intervening legacy start breaks the tracked lifecycle chain:
+            # legacy daemons did not write a stop, so no outcome can be inferred.
+            if (
+                type(last.get("lifecycle_version")) is int
+                and last["lifecycle_version"] == 1
+            ):
+                operation = last.get("operation_id")
+                if (
+                    last.get("state") == "stopped"
+                    and isinstance(operation, str)
+                    and operation
+                ):
+                    data["operation_id"] = operation
+                elif last.get("state") == "ready":
+                    data.update(operation_id=uid(), unexpected_stop=True)
+            self.event("daemon", data, c=c)
+
+    def daemon_stopped(self):
+        self.event(
+            "daemon",
+            {"state": "stopped", "lifecycle_version": 1, "operation_id": uid()},
+        )
+
     def events(self, after=0, limit=500):
         with self.connect() as c:
             rows = c.execute(
                 "SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?", (after, limit)
             ).fetchall()
         return [dict(r) | {"data": json.loads(r["data"])} for r in rows]
+
+    def recent_event_cursor(self, count=100):
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT seq FROM events ORDER BY seq DESC LIMIT ?", (count,)
+            ).fetchall()
+        return max(0, rows[-1][0] - 1) if rows else 0
 
     def history(self, kind, ident):
         with self.connect() as c:

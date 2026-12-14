@@ -102,3 +102,37 @@ async def test_cleanup_endpoint_requires_token_idle_and_unreferenced_app_storage
         assert res.json()["removed"] == 1
         assert not removable.exists() and referenced.exists()
         assert store.get("artifact", "registered")["local_path"] == str(referenced)
+
+
+@pytest.mark.skipif(
+    not storage_usage.partial_reclaim_supported(), reason="protected deletion required"
+)
+async def test_startup_reclaims_legacy_partials_but_keeps_protected_files(tmp_path):
+    import asyncio
+
+    from filelock import FileLock
+
+    lockdir, blobdir = paths(tmp_path)
+    partial = make_partial(blobdir, "a", old=False)
+    legacy = blobdir / ("b" * 64 + ".0123abcd.incomplete")
+    legacy.write_bytes(b"gone")
+    active = blobdir / ("c" * 64 + ".0123abcd.incomplete")
+    active.write_bytes(b"still downloading")
+    retained = make_partial(blobdir, "d", old=False)
+    complete = blobdir / ("a" * 64)
+    complete.write_bytes(b"weights")
+    unknown = blobdir / ("a" * 64 + ".anything.incomplete")
+    unknown.write_bytes(b"not recognized")
+    app = create_app(tmp_path)
+    store = app.state.store
+    store.put("template", {"id": "protected", "local_path": str(retained)})
+
+    with FileLock(lockdir / ("c" * 64 + ".lock")):
+        async with app.router.lifespan_context(app):
+            async with asyncio.timeout(3):
+                while partial.exists() or legacy.exists():
+                    await asyncio.sleep(0.01)
+            assert active.read_bytes() == b"still downloading"
+            assert retained.read_bytes() == b"1234"
+            assert complete.read_bytes() == b"weights"
+            assert unknown.read_bytes() == b"not recognized"

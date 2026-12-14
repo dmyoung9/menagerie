@@ -1,8 +1,5 @@
 import { FieldGroup, FieldSet, FieldLegend } from '@/components/ui/field';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
 import { Button } from '@/components/ui/button';
@@ -43,33 +40,32 @@ export function Placement({
       {part !== 'network' && (
         <Field label="GPU">
           {host.gpus?.length ? (
-            <NativeSelect
+            <ChoicePicker
+              label="GPU"
               value={value.gpu ?? ''}
-              onChange={(e) =>
+              onValueChange={(pickedValue) =>
                 change({
                   ...value,
-                  gpu: e.target.value === '' ? null : Number(e.target.value),
+                  gpu: pickedValue === '' ? null : Number(pickedValue),
                 })
               }
             >
-              <NativeSelectOption value="">
-                Engine-selected devices
-              </NativeSelectOption>
+              <PickerOption value="">Engine-selected devices</PickerOption>
               {value.gpu !== null &&
                 !host.gpus.some((g: GpuSnapshot) => g.index === value.gpu) && (
-                  <NativeSelectOption value={value.gpu}>
+                  <PickerOption value={value.gpu}>
                     GPU {value.gpu} (unavailable)
-                  </NativeSelectOption>
+                  </PickerOption>
                 )}
               {host.gpus.map((g: GpuSnapshot) => (
-                <NativeSelectOption key={g.index} value={g.index}>
+                <PickerOption key={g.index} value={g.index}>
                   {g.name} · GPU {g.index} ·{' '}
                   {typeof g.free_mib === 'number'
                     ? memory(g.free_mib) + ' free'
                     : 'capacity unknown'}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           ) : (
             <Input
               type="number"
@@ -152,20 +148,20 @@ export function Duration({
   return (
     <Field label="Unload after idle">
       <div className="control-pair">
-        <NativeSelect
+        <ChoicePicker
           aria-label="Idle duration"
           value={presets.includes(value) ? value : 'custom'}
-          onChange={(e) =>
-            change(e.target.value === 'custom' ? 600 : Number(e.target.value))
+          onValueChange={(pickedValue) =>
+            change(pickedValue === 'custom' ? 600 : Number(pickedValue))
           }
         >
           {presets.map((n) => (
-            <NativeSelectOption key={n} value={n}>
+            <PickerOption key={n} value={n}>
               {n ? `${n / 60} minutes` : 'Never'}
-            </NativeSelectOption>
+            </PickerOption>
           ))}
-          <NativeSelectOption value="custom">Custom seconds</NativeSelectOption>
-        </NativeSelect>
+          <PickerOption value="custom">Custom seconds</PickerOption>
+        </ChoicePicker>
         {!presets.includes(value) && (
           <NumberControl
             label="Custom idle duration in seconds"
@@ -338,7 +334,7 @@ export function RuntimeControl({
         }
       >
         <div className="control-pair">
-          <NativeSelect
+          <ChoicePicker
             aria-label="GPU layer mode"
             disabled={disabled}
             value={
@@ -348,26 +344,22 @@ export function RuntimeControl({
                   ? current
                   : 'custom'
             }
-            onChange={(e) =>
+            onValueChange={(pickedValue) =>
               update(
                 key,
-                e.target.value === 'default'
+                pickedValue === 'default'
                   ? undefined
-                  : e.target.value === 'all' || e.target.value === 'auto'
-                    ? e.target.value
+                  : pickedValue === 'all' || pickedValue === 'auto'
+                    ? pickedValue
                     : '0',
               )
             }
           >
-            <NativeSelectOption value="default">
-              Engine default
-            </NativeSelectOption>
-            <NativeSelectOption value="all">GPU-resident</NativeSelectOption>
-            <NativeSelectOption value="auto">Automatic fit</NativeSelectOption>
-            <NativeSelectOption value="custom">
-              CPU/RAM offload (slower)
-            </NativeSelectOption>
-          </NativeSelect>
+            <PickerOption value="default">Engine default</PickerOption>
+            <PickerOption value="all">GPU-resident</PickerOption>
+            <PickerOption value="auto">Automatic fit</PickerOption>
+            <PickerOption value="custom">CPU/RAM offload (slower)</PickerOption>
+          </ChoicePicker>
           {current !== undefined && current !== 'all' && current !== 'auto' && (
             <NumberControl
               label="GPU layer count"
@@ -387,21 +379,21 @@ export function RuntimeControl({
     return (
       <Field key={key} label={label} hint={f.description}>
         <div className="exact-control">
-          <NativeSelect
+          <ChoicePicker
             aria-label={label}
             disabled={disabled}
             value={current === undefined ? '' : String(current)}
-            onChange={(e) =>
+            onValueChange={(pickedValue) =>
               update(
                 key,
-                e.target.value === '' ? undefined : e.target.value === 'true',
+                pickedValue === '' ? undefined : pickedValue === 'true',
               )
             }
           >
-            <NativeSelectOption value="">Engine default</NativeSelectOption>
-            <NativeSelectOption value="true">Enabled</NativeSelectOption>
-            <NativeSelectOption value="false">Disabled</NativeSelectOption>
-          </NativeSelect>
+            <PickerOption value="">Engine default</PickerOption>
+            <PickerOption value="true">Enabled</PickerOption>
+            <PickerOption value="false">Disabled</PickerOption>
+          </ChoicePicker>
           {reset}
         </div>
       </Field>
@@ -410,7 +402,7 @@ export function RuntimeControl({
     return (
       <Field key={key} label={label} hint={f.description}>
         <div className="exact-control">
-          <NativeSelect
+          <ChoicePicker
             aria-label={label}
             disabled={disabled}
             value={
@@ -418,19 +410,35 @@ export function RuntimeControl({
                 ? String(current)
                 : ''
             }
-            onChange={(e) => update(key, e.target.value || undefined)}
+            onValueChange={(pickedValue) =>
+              update(key, pickedValue || undefined)
+            }
           >
-            <NativeSelectOption value="">
-              Unspecified · engine default
-            </NativeSelectOption>
+            <PickerOption value="">Unspecified · engine default</PickerOption>
             {current !== undefined && !f.choices.includes(String(current)) && (
-              <NativeSelectOption value={String(current)}>
+              <PickerOption value={String(current)}>
                 {String(current)} · saved value not advertised
-              </NativeSelectOption>
+              </PickerOption>
             )}
             {(f.choices || []).map((v: string) => (
-              <NativeSelectOption
+              <PickerOption
                 key={v}
+                reason={
+                  key === 'cache-type-v' &&
+                  value['flash-attn'] === 'off' &&
+                  v !== 'f16'
+                    ? 'Requires flash attention.'
+                    : key === 'flash-attn' &&
+                        v === 'off' &&
+                        !['f16', undefined].includes(
+                          (value['cache-type-v'] ??
+                            schema['cache-type-v']?.engine_default ??
+                            schema['cache-type-v']?.default) as
+                            string | undefined,
+                        )
+                      ? 'Set V cache to f16 first.'
+                      : undefined
+                }
                 disabled={
                   (key === 'cache-type-v' &&
                     value['flash-attn'] === 'off' &&
@@ -445,9 +453,9 @@ export function RuntimeControl({
                 }
               >
                 {v}
-              </NativeSelectOption>
+              </PickerOption>
             ))}
-          </NativeSelect>
+          </ChoicePicker>
           {reset}
         </div>
       </Field>

@@ -3,7 +3,7 @@ import hashlib
 import httpx
 import pytest
 
-from controlplane import model_storage, storage_usage
+from controlplane import model_storage, storage_usage, templates
 from controlplane.api import create_app
 from controlplane.store import Store
 
@@ -137,7 +137,7 @@ def test_shared_snapshot_external_models_and_stale_reviews_are_protected(tmp_pat
     second.mkdir()
     link = second / names[0]
     link.symlink_to(original.resolve())
-    with pytest.raises(ValueError, match="Another snapshot"):
+    with pytest.raises(ValueError, match="Another model version"):
         model_storage.remove(store, model, preview["token"])
     link.unlink()
     store.put(
@@ -311,11 +311,16 @@ def test_batch_rechecks_companion_references_after_review(tmp_path):
     assert pointer.is_file()
 
 
+@pytest.mark.parametrize("shared", [False, True])
 async def test_file_removal_api_review_is_read_only_and_execution_rechecks_idle(
     tmp_path,
+    shared,
 ):
     store, _, snapshot, _ = inventory(tmp_path)
     pointer = _companion(store, snapshot, "companion", "mmproj.gguf")
+    payload = (
+        _publish_shared(store, pointer, "b" * 64)[1] if shared else pointer.resolve()
+    )
     origin = "http://127.0.0.1:8017"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
@@ -346,6 +351,152 @@ async def test_file_removal_api_review_is_read_only_and_execution_rechecks_idle(
         )
         assert done.status_code == 200, done.text
         assert done.json()["removed"] == 1 and not pointer.is_file()
+        assert done.json()["bytes"] == len(b"companion") and not payload.exists()
         assert (await client.get("/api/models")).json()[0]["companion_files"][0][
             "status"
         ] == "not_downloaded"
+
+
+def _publish_shared(store, pointer, xet_hash):
+    shared = pytest.importorskip("huggingface_hub.utils._shared_blobs")
+    alias = pointer.resolve()
+    hub = store.root / "models" / "hf"
+    assert shared.publish_blob_to_shared_store(
+        blob_path=alias,
+        xet_hash=xet_hash,
+        cache_dir=hub,
+        expected_size=alias.stat().st_size,
+    )
+    return alias, pointer.resolve()
+
+
+def test_shared_companion_delete_reclaims_last_copy(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path)
+    projector = _companion(store, snapshot, "projector", "mmproj.gguf")
+    alias, payload = _publish_shared(store, projector, "b" * 64)
+    review, _ = model_storage.batch_plan(store, model, ["projector"])
+    assert review["allowed"] == [
+        {"id": "projector", "name": "mmproj.gguf", "bytes": payload.stat().st_size}
+    ]
+    result = model_storage.batch_remove(store, model, ["projector"], review["token"])
+    assert result == {"removed": 1, "bytes": len(b"projector"), "skipped": 0}
+    assert not alias.is_symlink()
+    assert not projector.exists() and not payload.exists()
+    assert (snapshot / names[0]).is_file()
+    assert store.get("downloaded_file", "projector")["status"] == "not_downloaded"
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_delete_shared_companion_does_not_break_another_repo(tmp_path, recorded):
+    store, model, snapshot, _ = inventory(tmp_path)
+    projector = _companion(store, snapshot, "projector", "mmproj.gguf")
+    alias, payload = _publish_shared(store, projector, "b" * 64)
+    other_repo = snapshot.parents[2] / "models--example--other"
+    another = other_repo / "snapshots" / REV / "projector.gguf"
+    another.parent.mkdir(parents=True)
+    other_alias = other_repo / "blobs" / ("1" * 64)
+    other_alias.parent.mkdir()
+    other_alias.symlink_to(payload)
+    another.symlink_to(other_alias)
+    if recorded:
+        store.put(
+            "downloaded_file",
+            {
+                "id": "another-projector",
+                "status": "downloaded",
+                "local_path": str(another),
+            },
+        )
+    review, _ = model_storage.batch_plan(store, model, ["projector"])
+    assert review["allowed"][0]["bytes"] == 0
+    result = model_storage.batch_remove(store, model, ["projector"], review["token"])
+    assert result == {"removed": 1, "bytes": 0, "skipped": 0}
+    assert not alias.is_symlink() and not projector.exists()
+    assert another.read_bytes() == b"projector"
+    assert payload.is_file()
+
+
+def test_shared_companion_cannot_delete_alias_used_by_deployment(tmp_path):
+    store, model, snapshot, _ = inventory(tmp_path)
+    projector = _companion(store, snapshot, "projector", "mmproj.gguf")
+    alias, payload = _publish_shared(store, projector, "b" * 64)
+    review, _ = model_storage.batch_plan(store, model, ["projector"])
+    assert review["allowed"]
+    store.put(
+        "deployment",
+        {"id": "in-use", "name": "Fixture vision", "projector": str(projector)},
+    )
+    with pytest.raises(ValueError, match="file set changed"):
+        model_storage.batch_remove(store, model, ["projector"], review["token"])
+    blocked, _ = model_storage.batch_plan(store, model, ["projector"])
+    assert blocked["blocked"][0]["deployments"] == [
+        {"id": "in-use", "name": "Fixture vision"}
+    ]
+    assert projector.is_file() and alias.is_symlink() and payload.is_file()
+
+
+def test_shared_weights_group_marks_model_for_restore(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    _, payload = _publish_shared(store, snapshot / names[0], "b" * 64)
+    review, _, _ = model_storage.plan(store, model)
+    assert review["bytes"] == (len(CONTENT) + 1) * 2
+    result = model_storage.remove(store, model, review["token"])
+    assert result == {"removed": 2, "bytes": (len(CONTENT) + 1) * 2, "skipped": 0}
+    assert not payload.exists()
+    assert set(store.get("artifact", "model")["storage_missing"]) == {
+        "weight-0",
+        "weight-1",
+    }
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_embedded_template_provenance_does_not_pin_its_own_weights(tmp_path, batch):
+    store, model, snapshot, names = inventory(tmp_path)
+    pointer = snapshot / names[0]
+    _, payload = _publish_shared(store, pointer, "b" * 64)
+    content = "{{ messages }}"
+    model = store.put(
+        "artifact",
+        model
+        | {
+            "local_path": str(payload),
+            "metadata": {"tokenizer.chat_template": content},
+        },
+    )
+    acquire = store.get("downloaded_file", "weight-0")
+    store.put("downloaded_file", acquire | {"local_path": str(payload)})
+    template = templates.persist_embedded_assets(store, model)[0]
+
+    # Another template, even with identical contents, may be a real user.
+    other = store.put("template", template | {"id": "other", "artifact_id": "other"})
+    review, _, _ = model_storage.plan(store, model)
+    assert review["bytes"] == 0
+    store.delete("template", other["id"])
+
+    available = payload.stat().st_size
+    if batch:
+        review, _ = model_storage.batch_plan(store, model, ["weights"])
+        assert review["allowed"][0]["bytes"] == available
+        result = model_storage.batch_remove(store, model, ["weights"], review["token"])
+    else:
+        review, _, _ = model_storage.plan(store, model)
+        assert review["bytes"] == available
+        result = model_storage.remove(store, model, review["token"])
+    assert result == {"removed": 1, "bytes": available, "skipped": 0}
+    assert not payload.exists()
+    assert store.get("template", template["id"])["content"] == content
+    assert store.get("artifact", model["id"])["storage_missing"] == ["weight-0"]
+
+
+def test_reject_foreign_blob_without_changing_registry(tmp_path):
+    store, model, snapshot, _ = inventory(tmp_path)
+    projector = _companion(store, snapshot, "projector", "mmproj.gguf")
+    alias = projector.resolve()
+    unmanaged = tmp_path / "unmanaged"
+    unmanaged.write_bytes(b"must stay")
+    alias.unlink()
+    alias.symlink_to(unmanaged)
+    review, _ = model_storage.batch_plan(store, model, ["projector"])
+    assert not review["allowed"]
+    assert review["blocked"] and unmanaged.read_bytes() == b"must stay"
+    assert store.get("downloaded_file", "projector")["status"] == "downloaded"

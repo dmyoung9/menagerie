@@ -75,6 +75,11 @@ export function deploymentPresentation(
       !transition &&
       model.member_availability !== false &&
       memory !== 'Loaded',
+    canUnloadModel:
+      pooled === true &&
+      model.state === 'READY' &&
+      !transition &&
+      (memory === 'Loaded' || memory === 'Sleeping'),
     canToggle: !changePending && model.member_availability !== false,
   };
 }

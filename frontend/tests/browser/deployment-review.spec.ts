@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import { test, expect, openAdvanced, openIdentity, openCard } from './fixtures';
 import AxeBuilder from '@axe-core/playwright';
 import { deploymentDraft } from '../../src/contracts';
@@ -129,7 +130,7 @@ for (const width of [1440, 576, 320]) {
     ).toHaveCount(0);
     const model = config.locator('[data-settings-section="model"]');
     const engineField = model.locator('[data-slot="field"]').filter({
-      has: page.getByRole('combobox', { name: 'Engine', exact: true }),
+      has: page.getByLabel('Engine', { exact: true }),
     });
     await expect(
       engineField.getByRole('button', {
@@ -146,7 +147,7 @@ for (const width of [1440, 576, 320]) {
       model.getByRole('combobox', { name: 'Projector', exact: true }),
     ).toHaveCount(0);
     await expect(
-      model.getByRole('combobox', { name: 'MTP head', exact: true }),
+      model.getByLabel('MTP head', { exact: true }),
     ).toHaveCount(0);
     await imageInput.click();
     const imagePicker = page.getByRole('dialog', {
@@ -170,8 +171,8 @@ for (const width of [1440, 576, 320]) {
       exact: true,
     });
     await expect(
-      draftPanel.getByRole('combobox', { name: 'MTP head', exact: true }),
-    ).toHaveValue('');
+      draftPanel.getByLabel('MTP head', { exact: true }),
+    ).toHaveAttribute('data-value', '');
     await expect(
       draftPanel.getByLabel('Maximum draft tokens', { exact: true }),
     ).toHaveCount(0);
@@ -187,7 +188,9 @@ for (const width of [1440, 576, 320]) {
               button.compareDocumentPosition(
                 button
                   .closest('[data-settings-section="model"]')!
-                  .querySelector('select[id]:not([required])')!,
+                  .querySelector(
+                    '[aria-label="Model capabilities"]',
+                  )!,
               ) & Node.DOCUMENT_POSITION_FOLLOWING
             ),
         ),
@@ -305,9 +308,7 @@ for (const width of [1440, 576, 320]) {
       await config.getByLabel(key, { exact: true }).fill(value);
     }
     await draftTrigger.click();
-    await draftPanel
-      .getByRole('combobox', { name: 'MTP head', exact: true })
-      .selectOption('embedded');
+    await pickOption(draftPanel.getByLabel('MTP head', { exact: true }), 'embedded');
     await expect(
       config.getByLabel('MTP / draft model path', { exact: true }),
     ).toHaveCount(0);
@@ -406,9 +407,10 @@ test('template defaults stay quiet while missing selected templates remain actio
     .getByRole('alert')
     .filter({ hasText: 'Selected template is unavailable.' });
   await expect(warning).toBeVisible();
-  await page
-    .getByRole('combobox', { name: 'Chat template', exact: true })
-    .selectOption('inherit-model');
+  await pickOption(
+    page.getByLabel('Chat template', { exact: true }),
+    'inherit-model',
+  );
   await expect(warning).toHaveCount(0);
   await expect(page.getByText(/^Effective:/)).toHaveCount(0);
   await expect(
@@ -439,7 +441,7 @@ test('discard resets typed controls, invalid raw edits and the navigation guard'
   await expect(
     page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }),
   ).toBeEnabled();
-  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
 });
 
@@ -472,14 +474,10 @@ test('model rows show availability and keep settings and failure logs accessible
   idle.state = 'FAILED';
   idle.inflight = 2;
   await page.goto('/#/deployments');
-  await expect(
-    page.getByRole('columnheader', { name: 'Client access', exact: true }),
-  ).toBeVisible();
-  const row = page.getByRole('row').filter({
-    has: page.getByRole('link', { name: 'Example idle', exact: true }),
-  });
-  await expect(row.getByRole('cell').nth(1)).toContainText('Listed');
-  await expect(row.getByRole('cell').nth(2)).toHaveText('Load failed');
+  await expect(page.getByLabel('Configured deployments')).toBeVisible();
+  const row = page.getByRole('article', { name: 'Example idle', exact: true });
+  await expect(row.getByLabel('Client access')).toContainText('Available');
+  await expect(row.getByLabel('Model memory')).toHaveText('Load failed');
   // The failure log link now lives inside the member's Actions menu.
   await row.getByRole('button', { name: 'Actions for Example idle' }).click();
   const menu = page.getByRole('menu');

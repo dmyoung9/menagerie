@@ -1,8 +1,7 @@
-import {
-  clientModelId,
-  deploymentPresentation,
-  runtimeOwner,
-} from './deployment-presentation';
+import { PagedCardGrid } from './components/paged-card-grid';
+import { DeploymentName } from '@/components/deployment-icon';
+import { CodeBlock } from '@/components/ui/code-block';
+import { deploymentPresentation } from './deployment-presentation';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,10 +21,7 @@ import {
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { FieldSet, FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Card,
@@ -53,10 +49,9 @@ import {
   telemetryStale,
   type Registry,
 } from './ui';
-import { ActivityFeed } from './Views';
 import { ResourceHistory } from '@/components/resource-history';
 import { EmbeddedEditor } from '@/components/embedded-editor';
-import { RequestHistory } from '@/components/request-history';
+import { DeploymentEvents } from '@/components/deployment-events';
 import { DeploymentPerformance } from '@/components/deployment-performance';
 import { DeploymentLiveUsage } from '@/components/deployment-live-usage';
 import { go, repoPath } from './navigation';
@@ -65,14 +60,7 @@ import { editable } from './editor-state';
 import { Duration, Placement } from './FormControls';
 import { NumberControl } from './NumberControl';
 import { useConfirmation } from '@/hooks/use-confirmation';
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-} from '@/components/ui/select';
+
 import { Switch } from '@/components/ui/switch';
 import { SettingsSection } from '@/components/settings-section';
 import { CardAdvanced } from '@/components/card-advanced';
@@ -226,7 +214,7 @@ export function PoolSection({
                 <TableRow>
                   <TableHead>Status</TableHead>
                   <TableHead>Model</TableHead>
-                  <TableHead>Availability</TableHead>
+                  <TableHead>Model memory</TableHead>
                   <TableHead className="numeric">
                     VRAM (GiB)
                     {stale && (
@@ -252,7 +240,9 @@ export function PoolSection({
                       <Status value={state(member)} />
                     </TableCell>
                     <TableCell>
-                      <a href={`#/deployments/${member.id}`}>{member.name}</a>
+                      <a href={`#/deployments/${member.id}`}>
+                        <DeploymentName deployment={member} />
+                      </a>
                       <small className="muted">
                         <code>{member.alias}</code>
                       </small>
@@ -263,18 +253,7 @@ export function PoolSection({
                     <TableCell>
                       {member.member_availability === false
                         ? 'Unavailable'
-                        : !member.enabled
-                          ? 'Disabled'
-                          : member.runtime_observation?.residency ===
-                                'resident' || member.state === 'READY'
-                            ? 'Loaded'
-                            : ['STARTING', 'LOADING', 'QUEUED'].includes(
-                                  member.state,
-                                )
-                              ? 'Loading'
-                              : member.state === 'STOPPING'
-                                ? 'Unloading'
-                                : 'Not loaded'}
+                        : deploymentPresentation(member, d).memory}
                     </TableCell>
                     <TableCell className="numeric">
                       {gib(host.deployments?.[member.id]?.gpu_mib)}
@@ -343,123 +322,7 @@ export function PoolSection({
   );
 }
 
-/** Model tasks first; process-wide controls live in the runtime-pool disclosure. */
-export function ConfiguredModels({
-  rows,
-  pools,
-  actions,
-  connect,
-}: {
-  rows: Deployment[];
-  pools: DeploymentSet[];
-  connect: (alias: string) => void;
-  actions: DeploymentActions;
-}) {
-  return (
-    <div className="table-wrap">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Model</TableHead>
-            <TableHead>Client access</TableHead>
-            <TableHead>Model memory</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((model) => {
-            const owner = runtimeOwner(model, pools);
-            const display = deploymentPresentation(model, owner);
-            const alias = clientModelId(model);
-            return (
-              <TableRow key={model.id}>
-                <TableCell>
-                  <a href={`#/deployments/${model.id}`}>{model.name}</a>
-                  <small className="muted">
-                    <code>{alias}</code>
-                  </small>
-                  {model.changes_pending && (
-                    <p className="muted">Changes pending</p>
-                  )}
-                </TableCell>
-                <TableCell>
-                  {display.clientLabel}
-                  {display.clientHint && (
-                    <small className="block muted">{display.clientHint}</small>
-                  )}
-                </TableCell>
-                <TableCell>
-                  <Status value={display.memory} />
-                </TableCell>
-                <TableCell>
-                  <div className="actions">
-                    {!model.enabled && display.canToggle ? (
-                      <Button
-                        variant="outline"
-                        onClick={() => actions.enable(model, true)}
-                      >
-                        Enable
-                      </Button>
-                    ) : display.canLoad ? (
-                      <Button
-                        variant="outline"
-                        onClick={() => actions.load('deployments', model)}
-                      >
-                        Load model
-                      </Button>
-                    ) : display.published ? (
-                      <Button variant="outline" onClick={() => connect(alias)}>
-                        Connect
-                      </Button>
-                    ) : null}
-                    <Menu label={'Actions for ' + model.name}>
-                      <DropdownMenuItem
-                        render={
-                          <a href={`#/deployments/${model.id}/configuration`} />
-                        }
-                      >
-                        Edit settings
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        render={<a href={`#/deployments/${model.id}/logs`} />}
-                      >
-                        Logs
-                      </DropdownMenuItem>
-                      {model.enabled && (
-                        <DropdownMenuItem
-                          disabled={!display.canToggle}
-                          onClick={() => actions.enable(model, false)}
-                        >
-                          Disable for clients
-                        </DropdownMenuItem>
-                      )}
-                      {owner &&
-                        !display.published &&
-                        owner.enabled === false && (
-                          <DropdownMenuItem
-                            render={<a href={`#/deployments/${owner.id}`} />}
-                          >
-                            Manage shared runtime
-                          </DropdownMenuItem>
-                        )}
-                      {display.published && display.canLoad && (
-                        <DropdownMenuItem onClick={() => connect(alias)}>
-                          Connect client
-                        </DropdownMenuItem>
-                      )}
-                    </Menu>
-                  </div>
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
+export { ConfiguredModels } from './DeploymentCards';
 
 export function DeploymentSetEditor({
   initial,
@@ -647,10 +510,11 @@ export function DeploymentSetEditor({
                     editing.
                   </p>
                   <Field label="Shared installed engine">
-                    <NativeSelect
+                    <ChoicePicker
+                      label="Shared installed engine"
                       value={value.runtime_id ?? ''}
-                      onChange={async (e) => {
-                        const runtimeId = e.target.value;
+                      onValueChange={async (pickedValue) => {
+                        const runtimeId = pickedValue;
                         if (
                           !(await confirm(
                             'Change the shared engine? Engine-specific options for every pool member will be reset.',
@@ -681,14 +545,11 @@ export function DeploymentSetEditor({
                               )),
                         )
                         .map((runtime) => (
-                          <NativeSelectOption
-                            key={runtime.id}
-                            value={runtime.id}
-                          >
+                          <PickerOption key={runtime.id} value={runtime.id}>
                             {runtime.name}
-                          </NativeSelectOption>
+                          </PickerOption>
                         ))}
-                    </NativeSelect>
+                    </ChoicePicker>
                   </Field>
                   <Field label="Shared device">
                     <Placement
@@ -742,29 +603,16 @@ export function DeploymentSetEditor({
                 </Field>
               )}
               <Field label="Mode">
-                <Select
+                <ChoicePicker
+                  label="Mode"
                   disabled={busy || value.engine_pool}
-                  items={[
-                    { value: 'on-demand', label: 'On demand' },
-                    { value: 'pinned', label: 'Pinned' },
-                    { value: 'evictable', label: 'Evictable' },
-                  ]}
                   value={value.residency}
-                  onValueChange={(next) => {
-                    if (next) set('residency', next);
-                  }}
+                  onValueChange={(next) => set('residency', next)}
                 >
-                  <SelectTrigger aria-label="Mode" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="on-demand">On demand</SelectItem>
-                      <SelectItem value="pinned">Pinned</SelectItem>
-                      <SelectItem value="evictable">Evictable</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+                  <PickerOption value="on-demand">On demand</PickerOption>
+                  <PickerOption value="pinned">Pinned</PickerOption>
+                  <PickerOption value="evictable">Evictable</PickerOption>
+                </ChoicePicker>
               </Field>
               {value.residency === 'on-demand' && (
                 <Duration
@@ -844,20 +692,24 @@ export function DeploymentSetEditor({
             </Alert>
           )}
           <div className="dialog-actions configuration-save-bar">
-            <span className="muted" role="status">
-              {changed ? 'Unsaved changes' : 'All changes saved'}
-            </span>
-            <Button
-              variant="outline"
-              type="button"
-              disabled={busy || !changed}
-              onClick={() => {
-                reset();
-                setError('');
-              }}
-            >
-              Discard
-            </Button>
+            {(!proposed || changed) && (
+              <>
+                <span className="muted" role="status">
+                  {changed ? 'Unsaved changes' : 'All changes saved'}
+                </span>
+                <Button
+                  variant="outline"
+                  type="button"
+                  disabled={busy || !changed}
+                  onClick={() => {
+                    reset();
+                    setError('');
+                  }}
+                >
+                  Discard
+                </Button>
+              </>
+            )}
             {initial && (
               <PendingChanges
                 deploymentId={initial.id}
@@ -912,6 +764,9 @@ export function MultiDeploymentDetail({
   metricsDelayed,
   actions,
   events,
+  focusedRequest,
+  eventFilterType,
+  eventFilterOutcome,
   saved,
 }: {
   d: DeploymentSet;
@@ -921,6 +776,9 @@ export function MultiDeploymentDetail({
   metricsDelayed?: boolean;
   actions: DeploymentActions;
   events: OperationEvent[];
+  focusedRequest?: string;
+  eventFilterType?: string;
+  eventFilterOutcome?: string;
   saved: () => void;
 }) {
   const logQuery = new URLSearchParams(window.location.hash.split('?')[1]);
@@ -1040,7 +898,7 @@ export function MultiDeploymentDetail({
         </Alert>
       )}
       <Tabs
-        items={['Models', 'Configuration', 'Activity', 'Requests', 'Logs']}
+        items={['Models', 'Configuration', 'Events', 'Logs']}
         value={tab}
         onChange={(t) => go(`deployments/${d.id}/${t.toLowerCase()}`)}
       />
@@ -1056,20 +914,21 @@ export function MultiDeploymentDetail({
           />
         </>
       )}
-      {tab === 'Requests' && (
-        <RequestHistory deploymentId={d.id} deployments={data.deployments} />
-      )}
       {tab === 'Models' && (
         <>
           <DeploymentLiveUsage pool={d} host={host} delayed={metricsDelayed} />
           <div className="stats">
             <Card className="mb-5 min-w-0 gap-0 p-5 flex flex-col gap-3">
               <CardHeader className="p-0 pb-3">
-                <CardDescription>Models ready</CardDescription>
+                <CardDescription>Models loaded</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3 p-0">
                 <strong>
-                  {d.members.filter((m) => m.state === 'READY').length}{' '}
+                  {
+                    d.members.filter(
+                      (m) => deploymentPresentation(m, d).memory === 'Loaded',
+                    ).length
+                  }{' '}
                   <small>/ {d.members.length}</small>
                 </strong>
               </CardContent>
@@ -1083,7 +942,7 @@ export function MultiDeploymentDetail({
               </CardContent>
             </Card>
           </div>
-          <div className="model-grid">
+          <PagedCardGrid className="model-grid">
             {d.members.map((m) => {
               const artifact =
                 data.models?.find(
@@ -1093,10 +952,13 @@ export function MultiDeploymentDetail({
                 <Card
                   className="mb-5 min-w-0 gap-0 p-0 library-card"
                   key={m.id}
+                  data-make-room-item={m.id}
                 >
                   <CardContent className="p-0">
-                    <Status value={state(m)} />
-                    <h2>{m.name}</h2>
+                    <Status value={deploymentPresentation(m, d).memory} />
+                    <h2>
+                      <DeploymentName deployment={m} />
+                    </h2>
                     <dl className="properties">
                       <dt>API model</dt>
                       <dd>
@@ -1166,7 +1028,7 @@ export function MultiDeploymentDetail({
                 </Card>
               );
             })}
-          </div>
+          </PagedCardGrid>
         </>
       )}
       {tab === 'Models' &&
@@ -1211,42 +1073,46 @@ export function MultiDeploymentDetail({
           </CardContent>
         </Card>
       )}
-      {tab === 'Activity' && (
-        <Card className="mb-5 min-w-0 gap-0 p-0">
-          <CardContent className="p-0">
-            <ActivityFeed
-              events={events.filter(
-                (e) =>
-                  e.deployment_id === d.id ||
-                  (typeof e.deployment_id === 'string' &&
-                    d.member_ids.includes(e.deployment_id)),
-              )}
-              deployments={[...(data.deployments || []), d]}
-            />
-          </CardContent>
-        </Card>
+      {tab === 'Events' && (
+        <DeploymentEvents
+          scopeId={d.id}
+          members={d.members}
+          pool={d}
+          data={data}
+          events={events}
+          request={focusedRequest}
+          filterType={eventFilterType}
+          filterOutcome={eventFilterOutcome}
+          refresh={saved}
+        />
       )}
       {tab === 'Logs' && (
-        <Card className="mb-5 min-w-0 gap-0 p-5">
-          <CardContent className="p-0">
-            <Field label="Model">
-              <NativeSelect
-                value={requestedMember || logMember}
-                onChange={(e) => {
-                  setLogMember(e.target.value);
-                  go(`deployments/${d.id}/logs`);
-                }}
-              >
-                {d.members.map((m) => (
-                  <NativeSelectOption key={m.id} value={m.id}>
-                    {m.name}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </Field>
-            <pre tabIndex={0}>{logs || 'Loading logs…'}</pre>
-          </CardContent>
-        </Card>
+        <div className="mb-5 min-w-0 space-y-3">
+          <Field label="Model">
+            <ChoicePicker
+              label="Model"
+              value={requestedMember || logMember}
+              onValueChange={(pickedValue) => {
+                setLogMember(pickedValue);
+                go(`deployments/${d.id}/logs`);
+              }}
+            >
+              {d.members.map((m) => (
+                <PickerOption key={m.id} value={m.id}>
+                  {m.name}
+                </PickerOption>
+              ))}
+            </ChoicePicker>
+          </Field>
+          <CodeBlock
+            key={JSON.stringify([requestedMember || logMember, logRun])}
+            followTail
+            title="Deployment logs"
+            text={logs}
+            copyLabel="Copy deployment logs"
+            placeholder="Loading logs…"
+          />
+        </div>
       )}
     </>
   );

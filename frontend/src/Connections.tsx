@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Code2, Plug } from 'lucide-react';
+import { CodeBlock } from '@/components/ui/code-block';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -8,10 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { clientModelId } from './deployment-presentation';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { backup } from './contracts';
@@ -66,20 +64,21 @@ export function Connections({
               <Field>
                 <FieldLabel htmlFor={modelInput}>Model ID</FieldLabel>
                 <div className="copy-value">
-                  <NativeSelect
+                  <ChoicePicker
+                    label="Model ID"
                     id={modelInput}
                     value={alias}
-                    onChange={(e) => setChosen(e.target.value)}
+                    onValueChange={(pickedValue) => setChosen(pickedValue)}
                   >
-                    <NativeSelectOption value="" disabled>
+                    <PickerOption value="" disabled>
                       Select a model
-                    </NativeSelectOption>
+                    </PickerOption>
                     {available.map((d) => (
-                      <NativeSelectOption key={d.id} value={clientModelId(d)}>
+                      <PickerOption key={d.id} value={clientModelId(d)}>
                         {clientModelId(d)}
-                      </NativeSelectOption>
+                      </PickerOption>
                     ))}
-                  </NativeSelect>
+                  </ChoicePicker>
                   {alias && <CopyButton value={alias} label="Copy model ID" />}
                 </div>
               </Field>
@@ -105,10 +104,14 @@ export function Connections({
                 <summary className="cursor-pointer font-medium">
                   Example request
                 </summary>
-                <div className="code-block mt-2">
-                  <CopyButton value={request} label="Copy example request" />
-                  <pre>{request}</pre>
-                </div>
+                <CodeBlock
+                  className="mt-2"
+                  title="Shell"
+                  language="bash"
+                  text={request}
+                  copyLabel="Copy example request"
+                  defaultWrap
+                />
               </details>
             )}
           </CardContent>
@@ -160,13 +163,14 @@ function OpenCodeIntegration({ endpoint }: { endpoint: string }) {
           <li>
             On the machine running the OpenCode server, install the plugin:
             {pluginCommand && (
-              <div className="code-block mt-2">
-                <CopyButton
-                  value={pluginCommand}
-                  label="Copy plugin install command"
-                />
-                <pre>{pluginCommand}</pre>
-              </div>
+              <CodeBlock
+                className="mt-2"
+                title="Shell"
+                language="bash"
+                text={pluginCommand}
+                copyLabel="Copy plugin install command"
+                defaultWrap
+              />
             )}
             <p className="mt-1 text-muted-foreground">
               Using a source checkout? Run <code>.venv/bin/menagerie</code>{' '}

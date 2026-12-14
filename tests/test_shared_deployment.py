@@ -202,8 +202,21 @@ async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
 
     assert len(calls) == 1
     assert len(store.list("deployment")) == 1
-    assert len(store.list("deployment_set")) == 1
+    pools = store.list("deployment_set")
+    assert len(pools) == 1
     await app.state.manager.close()
+    events = store.events()
+    origins = [event for event in events if event["kind"] == "deployment_created"]
+    assert [
+        (event["deployment_id"], event["data"]["resource"]) for event in origins
+    ] == [(pools[0]["id"], "pool")]
+    assert any(
+        event["kind"] == "job"
+        and event["deployment_id"] == saved["id"]
+        and event["data"]["operation"] == "shared_deployment_import"
+        and event["data"]["state"] == "SUCCEEDED"
+        for event in events
+    )
 
 
 @pytest.mark.asyncio

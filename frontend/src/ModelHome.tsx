@@ -1,3 +1,5 @@
+import { MakeRoom } from './components/make-room';
+import { DeploymentName } from '@/components/deployment-icon';
 import { ArrowRight, ArrowUpRight, Compass, Link2, Server } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -173,17 +175,27 @@ export function ModelHome({
             <h2 id="home-deployments">Deployments</h2>
             <span className="muted">{resident} loaded in memory</span>
           </div>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <MakeRoom
+            className="grid gap-3 md:grid-cols-2 xl:grid-cols-3"
+            surface="grid"
+            order={(available ? listed : entries)
+              .slice(0, 6)
+              .map(({ model }) => model.id)}
+          >
             {(available ? listed : entries)
               .slice(0, 6)
               .map(({ model, view }) => (
-                <Card key={model.id} className="min-w-0">
+                <Card
+                  key={model.id}
+                  data-make-room-item={model.id}
+                  className="min-w-0"
+                >
                   <CardContent className="flex h-full min-w-0 flex-col items-start gap-3">
                     <a
                       href={`#/deployments/${model.id}`}
                       className="max-w-full break-words font-heading text-lg font-medium underline-offset-4 hover:underline"
                     >
-                      {model.name}
+                      <DeploymentName deployment={model} />
                     </a>
                     <div className="flex flex-wrap gap-2 text-xs">
                       <span className="rounded-full bg-secondary px-2.5 py-1">
@@ -208,7 +220,7 @@ export function ModelHome({
                   </CardContent>
                 </Card>
               ))}
-          </div>
+          </MakeRoom>
           {(available ? listed : entries).length > 6 && (
             <a
               href="#/deployments"

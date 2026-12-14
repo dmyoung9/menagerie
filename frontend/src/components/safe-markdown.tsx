@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import rehypeSlug from 'rehype-slug';
+import { CodeBlock } from '@/components/ui/code-block';
 import './safe-markdown.css';
 import { repoRawBaseFor, resolveSafeUrl } from './safe-markdown-core';
 
@@ -166,6 +167,34 @@ export const SafeMarkdownArticle = memo(function SafeMarkdownArticle({
                 loading="lazy"
                 referrerPolicy="no-referrer"
                 className="safe-md-image"
+              />
+            );
+          },
+          pre({ children, node }) {
+            const code = node?.children[0];
+            if (
+              node?.children.length !== 1 ||
+              code?.type !== 'element' ||
+              code.tagName !== 'code' ||
+              !code.children.every((child) => child.type === 'text')
+            ) {
+              return <pre>{children}</pre>;
+            }
+            const classes = code.properties.className;
+            const tag = Array.isArray(classes)
+              ? classes.find(
+                  (value): value is string =>
+                    typeof value === 'string' &&
+                    /^language-[\w+-]{1,32}$/.test(value),
+                )
+              : undefined;
+            const text = code.children.map((child) => child.value).join('');
+            return (
+              <CodeBlock
+                className="safe-md-code-block"
+                text={text}
+                language={tag?.slice('language-'.length)}
+                lineNumbers={Boolean(tag && text.trimEnd().includes('\n'))}
               />
             );
           },

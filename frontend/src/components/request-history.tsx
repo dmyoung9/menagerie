@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   Table,
@@ -11,12 +11,9 @@ import {
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import { Empty, readApi, message, number } from '@/ui';
+import { StatusBadge } from '@/components/label-patterns';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
+import { Empty, number } from '@/ui';
 import { timestamp } from '@/lib/formatters';
 import {
   requestDuration,
@@ -27,40 +24,37 @@ import {
   sortRequests,
   type RequestSortField,
 } from '@/lib/request-timeline';
-import { historyRequest } from '@/contracts';
-import { array } from '@/decode';
+import { useRequestHistory } from '@/hooks/use-request-history';
 import type { HistoryRequest, Deployment } from '@/types';
 
 function RequestOutcome({ row }: { row: HistoryRequest }) {
   const value = requestOutcome(row);
   return (
-    <Badge
-      variant={
+    <StatusBadge
+      tone={
         value === 'failed'
-          ? 'destructive'
+          ? 'failed'
           : value === 'complete'
-            ? 'default'
-            : 'secondary'
+            ? 'success'
+            : 'cancelled'
       }
     >
       {requestOutcomes[value]}
-    </Badge>
+    </StatusBadge>
   );
 }
 
 export function RequestHistory({
   deploymentId,
   deployments = [],
+  initialSearch = '',
 }: {
   deploymentId?: string;
+  initialSearch?: string;
   deployments?: Deployment[];
 }) {
-  const [loaded, setLoaded] = useState<{
-    scope?: string;
-    rows: HistoryRequest[];
-  }>();
-  const [error, setError] = useState<{ scope?: string; text: string }>();
-  const [search, setSearch] = useState('');
+  const { rows, error: failure, loaded } = useRequestHistory(deploymentId);
+  const [search, setSearch] = useState(initialSearch);
   const [model, setModel] = useState('');
   const [outcome, setOutcome] = useState('');
   const [windowSeconds, setWindowSeconds] = useState('');
@@ -68,41 +62,7 @@ export function RequestHistory({
     field: 'ts',
     desc: true,
   });
-  const rows = loaded?.scope === deploymentId ? (loaded?.rows ?? []) : [];
-  const failure = error?.scope === deploymentId ? error?.text : undefined;
   const isGlobal = !deploymentId;
-
-  useEffect(() => {
-    let alive = true;
-    let busy = false;
-    async function load() {
-      if (busy) return;
-      busy = true;
-      try {
-        const data = await readApi(
-          '/api/history/requests' +
-            (deploymentId
-              ? `?deployment_id=${encodeURIComponent(deploymentId)}`
-              : ''),
-          array(historyRequest),
-        );
-        if (alive) {
-          setLoaded({ scope: deploymentId, rows: data });
-          setError(undefined);
-        }
-      } catch (e) {
-        if (alive) setError({ scope: deploymentId, text: message(e) });
-      } finally {
-        busy = false;
-      }
-    }
-    void load();
-    const timer = setInterval(load, 5000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [deploymentId]);
 
   const byId = new Map(deployments.map((d) => [d.id, d]));
   const modelName = (row: HistoryRequest) =>
@@ -146,7 +106,7 @@ export function RequestHistory({
     (max, row) => Math.max(max, requestPhases(row)?.total ?? 0),
     0,
   );
-  const loading = !failure && (!loaded || loaded.scope !== deploymentId);
+  const loading = !failure && !loaded;
 
   function sortBy(field: RequestSortField) {
     setSort((prev) => ({
@@ -199,55 +159,55 @@ export function RequestHistory({
           {isGlobal && (
             <label className="min-w-36 grow space-y-1 text-xs sm:grow-0">
               <span>Deployment / model</span>
-              <NativeSelect
+              <ChoicePicker
+                label="Deployment / model"
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                onValueChange={(pickedValue) => setModel(pickedValue)}
               >
-                <NativeSelectOption value="">All models</NativeSelectOption>
+                <PickerOption value="">All models</PickerOption>
                 {modelChoices.map(([id, name]) => (
-                  <NativeSelectOption key={id} value={id}>
+                  <PickerOption key={id} value={id}>
                     {name}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-              </NativeSelect>
+              </ChoicePicker>
             </label>
           )}
           <label className="min-w-24 grow space-y-1 text-xs sm:grow-0">
             <span>Outcome</span>
-            <NativeSelect
+            <ChoicePicker
+              label="Outcome"
               value={outcome}
-              onChange={(e) => setOutcome(e.target.value)}
+              onValueChange={(pickedValue) => setOutcome(pickedValue)}
             >
-              <NativeSelectOption value="">All outcomes</NativeSelectOption>
+              <PickerOption value="">All outcomes</PickerOption>
               {Object.entries(requestOutcomes).map(([id, name]) => (
-                <NativeSelectOption key={id} value={id}>
+                <PickerOption key={id} value={id}>
                   {name}
-                </NativeSelectOption>
+                </PickerOption>
               ))}
-            </NativeSelect>
+            </ChoicePicker>
           </label>
           <label className="min-w-24 grow space-y-1 text-xs sm:grow-0">
             <span>Time range</span>
-            <NativeSelect
+            <ChoicePicker
+              label="Time range"
               value={windowSeconds}
-              onChange={(e) => setWindowSeconds(e.target.value)}
+              onValueChange={(pickedValue) => setWindowSeconds(pickedValue)}
             >
-              <NativeSelectOption value="">Any time</NativeSelectOption>
-              <NativeSelectOption value="3600">Past hour</NativeSelectOption>
-              <NativeSelectOption value="86400">
-                Past 24 hours
-              </NativeSelectOption>
-              <NativeSelectOption value="604800">
-                Past 7 days
-              </NativeSelectOption>
-            </NativeSelect>
+              <PickerOption value="">Any time</PickerOption>
+              <PickerOption value="3600">Past hour</PickerOption>
+              <PickerOption value="86400">Past 24 hours</PickerOption>
+              <PickerOption value="604800">Past 7 days</PickerOption>
+            </ChoicePicker>
           </label>
           <label className="grow space-y-1 text-xs lg:hidden">
             <span>Sort by</span>
-            <NativeSelect
+            <ChoicePicker
+              label="Sort by"
               value={sort.field + (sort.desc ? ':desc' : ':asc')}
-              onChange={(e) => {
-                const [field, direction] = e.target.value.split(':');
+              onValueChange={(pickedValue) => {
+                const [field, direction] = pickedValue.split(':');
                 setSort({
                   field: field as RequestSortField,
                   desc: direction === 'desc',
@@ -258,10 +218,7 @@ export function RequestHistory({
                 ['ts', 'latency', 'prompt_tokens', 'output_tokens'] as const
               ).map((field) =>
                 (['desc', 'asc'] as const).map((order) => (
-                  <NativeSelectOption
-                    key={field + order}
-                    value={field + ':' + order}
-                  >
+                  <PickerOption key={field + order} value={field + ':' + order}>
                     {requestSortFields[field]} ·{' '}
                     {field === 'ts'
                       ? order === 'desc'
@@ -270,10 +227,10 @@ export function RequestHistory({
                       : order === 'desc'
                         ? 'highest'
                         : 'lowest'}
-                  </NativeSelectOption>
+                  </PickerOption>
                 )),
               )}
-            </NativeSelect>
+            </ChoicePicker>
           </label>
           {hasFilters && (
             <Button
@@ -431,6 +388,44 @@ export function RequestHistory({
         ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+/** The event header already shows the request identity, time and outcome. */
+export function RequestEventFacts({ row }: { row: HistoryRequest }) {
+  return (
+    <div className="mt-2 space-y-2 border-t pt-2">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0">
+          <dt className="text-muted-foreground">Prompt tokens</dt>
+          <dd className="font-medium tabular-nums">
+            <TokenCount
+              value={row.data.prompt_tokens}
+              cached={row.data.cached_prompt_tokens}
+            />
+          </dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-muted-foreground">Output tokens</dt>
+          <dd className="font-medium tabular-nums">
+            <TokenCount value={row.data.output_tokens} />
+          </dd>
+        </div>
+        <div className="col-span-2 min-w-0 sm:col-span-1">
+          <dt className="text-muted-foreground">Timing</dt>
+          <dd>
+            <RequestTiming row={row} scale={requestPhases(row)?.total ?? 0} />
+          </dd>
+        </div>
+      </dl>
+      {row.data.error && (
+        <p className="text-muted-foreground [overflow-wrap:anywhere]">
+          {requestOutcome(row) === 'cancelled'
+            ? 'The client cancelled this request before it finished.'
+            : row.data.error}
+        </p>
+      )}
+    </div>
   );
 }
 

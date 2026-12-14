@@ -10,13 +10,18 @@ import {
   AlertDialogAction,
 } from '@/components/ui/alert-dialog';
 
+type Choice = { label: string; actionLabel: string; onChoose: () => void };
+type Options = { title?: string; cancel?: string; choice?: Choice };
+
 export function useConfirmation() {
   const [description, setDescription] = useState('');
   const [label, setLabel] = useState('Continue');
-  const [labels, setLabels] = useState<{ title?: string; cancel?: string }>({});
+  const [labels, setLabels] = useState<Options>({});
+  const [checked, setChecked] = useState(false);
   const pending = useRef<((accepted: boolean) => void) | null>(null);
   useEffect(() => () => pending.current?.(false), []);
   const finish = (accepted: boolean) => {
+    if (accepted && checked) labels.choice?.onChoose();
     pending.current?.(accepted);
     pending.current = null;
     setDescription('');
@@ -24,11 +29,12 @@ export function useConfirmation() {
   const confirm = (
     message: string,
     actionLabel = 'Continue',
-    options: { title?: string; cancel?: string } = {},
+    options: Options = {},
   ) =>
     new Promise<boolean>((resolve) => {
       pending.current?.(false);
       pending.current = resolve;
+      setChecked(false);
       setDescription(message);
       setLabel(actionLabel);
       setLabels(options);
@@ -47,12 +53,23 @@ export function useConfirmation() {
           </AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {labels.choice && (
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={checked}
+              onChange={(e) => setChecked(e.target.checked)}
+            />
+            {labels.choice.label}
+          </label>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel onClick={() => finish(false)}>
             {labels.cancel ?? 'Cancel'}
           </AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={() => finish(true)}>
-            {label}
+            {checked && labels.choice ? labels.choice.actionLabel : label}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

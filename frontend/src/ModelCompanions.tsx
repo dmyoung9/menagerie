@@ -3,10 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Capabilities } from './Capabilities';
 import { CapabilityIntelligence } from './CapabilityIntelligence';
 import { FieldSet, FieldLegend } from '@/components/ui/field';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { Dialog, Field } from './ui';
 import {
   AudioLines,
@@ -359,40 +356,39 @@ export function ModelCompanions({
         <FieldSet className="model-settings-group">
           <FieldLegend>MTP</FieldLegend>
           <Field label="MTP head">
-            <NativeSelect
+            <ChoicePicker
+              label="MTP head"
               value={head}
-              onChange={(e) =>
-                setDraft(selectMtp(config, e.target.value, draftKey))
+              onValueChange={(next) =>
+                setDraft(selectMtp(config, next, draftKey))
               }
             >
-              <NativeSelectOption value="">None</NativeSelectOption>
+              <PickerOption value="">None</PickerOption>
               {embedded && (
-                <NativeSelectOption value="embedded">
-                  Embedded
-                </NativeSelectOption>
+                <PickerOption value="embedded">Embedded</PickerOption>
               )}
               {head === 'embedded' && !embedded && (
-                <NativeSelectOption value="embedded" disabled>
+                <PickerOption value="embedded" disabled>
                   Configured embedded head (metadata unavailable)
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {head === 'configured' && (
-                <NativeSelectOption value="configured" disabled>
+                <PickerOption value="configured" disabled>
                   Configured speculative decoding
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {path && !heads.some((h) => h.path === path) && (
-                <NativeSelectOption value={path}>
+                <PickerOption value={path}>
                   Configured head (not in matching inventory)
-                </NativeSelectOption>
+                </PickerOption>
               )}
               {(schema['spec-draft-model'] || schema['model-draft']) &&
                 heads.map((h) => (
-                  <NativeSelectOption key={h.path} value={h.path}>
+                  <PickerOption key={h.path} value={h.path}>
                     {h.name}
-                  </NativeSelectOption>
+                  </PickerOption>
                 ))}
-            </NativeSelect>
+            </ChoicePicker>
           </Field>
           <CompanionFiles
             role="draft-head"

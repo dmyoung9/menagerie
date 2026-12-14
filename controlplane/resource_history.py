@@ -141,6 +141,62 @@ def fit_worker_evidence(runs, fingerprint, config, hardware):
     )
 
 
+def discover_fit_evidence(store, settings, host, repo, revision, sha256, context):
+    """Match repeat native worker readings against complete current execution identities."""
+    from .resources import profile_hash
+
+    hardware = fit_hardware(host)
+    if hardware is None:
+        return None
+    artifacts = {
+        a["id"]: a
+        for a in store.list("artifact")
+        if a.get("source") == "huggingface"
+        and (a.get("repo") or "").casefold() == repo.casefold()
+        and a.get("source_revision") == revision
+        and a.get("sha256") == sha256
+    }
+    if not artifacts:
+        return None
+    runs = retained(store, settings)
+    candidates = []
+    for deployment in store.list("deployment"):
+        profile = deployment.get("profile_snapshot") or {}
+        artifact = artifacts.get(profile.get("artifact_id"))
+        config = profile.get("config") or {}
+        if (
+            artifact is None
+            or not profile.get("runtime_id")
+            or config.get("ctx-size", config.get("max-model-len")) != context
+            or config.get("parallel", 1) != 1
+            or config.get("mmproj")
+            or config.get("draft")
+            or config.get("model-draft")
+        ):
+            continue
+        try:
+            runtime = store.get("runtime", profile["runtime_id"])
+        except KeyError:
+            continue
+        if not (runtime.get("capabilities") or {}).get("sha256"):
+            continue
+        fingerprint = profile_hash(profile, artifact, runtime, deployment.get("gpu", 0))
+        match = fit_worker_evidence(runs, fingerprint, config, hardware)
+        if match and match["sample_count"] >= 2:
+            candidates.append(
+                match
+                | {
+                    "deployment": deployment["name"],
+                    "engine": runtime["name"],
+                }
+            )
+    return max(
+        candidates,
+        key=lambda result: (result["sample_count"], result["gpu_mib"]),
+        default=None,
+    )
+
+
 def observed_context(observation):
     placement = observation.get("placement") or {}
     memory = observation.get("memory") or {}

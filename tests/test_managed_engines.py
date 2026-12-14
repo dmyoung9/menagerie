@@ -1,6 +1,8 @@
+import asyncio
 import hashlib
 import io
 import tarfile
+import threading
 from types import SimpleNamespace
 
 import httpx
@@ -8,6 +10,7 @@ import pytest
 
 from controlplane import adapters, host
 from controlplane import managed_engines as engines
+from controlplane.api import create_app
 from controlplane.jobs import Jobs
 from controlplane.store import Store
 
@@ -119,7 +122,9 @@ async def test_vllm_probe_reads_full_serve_help(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_install_verifies_probes_and_preserves_existing_install(tmp_path):
+async def test_install_verifies_probes_and_preserves_existing_install(
+    tmp_path, monkeypatch
+):
     store = Store(tmp_path)
     content = archive()
     recipe = {
@@ -148,7 +153,25 @@ async def test_install_verifies_probes_and_preserves_existing_install(tmp_path):
             manager=SimpleNamespace(client=client),
             progress=lambda *args: progress.append(args),
         )
-        runtime = await engines.install(jobs, "job", recipe["id"])
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+        unpack = engines.unpack
+
+        def paused_unpack(archive_path, root):
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(3), "Extraction blocked the progress reader"
+            return unpack(archive_path, root)
+
+        monkeypatch.setattr(engines, "unpack", paused_unpack)
+        install = asyncio.create_task(engines.install(jobs, "job", recipe["id"]))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            assert progress[-1] == ("job", "Verified SHA-256; extracting engine")
+            assert not install.done()
+        finally:
+            release.set()
+        runtime = await install
         assert progress[0] == (
             "job",
             "Downloading",
@@ -242,3 +265,64 @@ def test_cuda_host_probes_parse_toolkit_and_compute_capability_output():
     assert host.cuda_release("command not found") is None
     assert host.compute_capabilities("12.0\n8.6\n") == [(8, 6), (12, 0)]
     assert host.compute_capabilities("") == []
+
+
+@pytest.mark.asyncio
+async def test_install_job_keeps_recipe_identity_and_allows_retry_after_failure(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path)
+    store = app.state.store
+    for recipe in ("first-cuda", "first-cpu"):
+        store.put(
+            "engine_recipe", {"id": recipe, "engine": "llama.cpp", "version": "test"}
+        )
+    releases = {key: asyncio.Event() for key in ("first-cuda", "first-cpu")}
+    attempts = []
+
+    async def install(_jobs, job_id, recipe_id):
+        attempts.append((job_id, recipe_id))
+        await releases[recipe_id].wait()
+        raise ValueError("Driver unavailable")
+
+    monkeypatch.setattr(engines, "install", install)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        client.headers["X-Menagerie-Token"] = (await client.get("/api/status")).json()[
+            "csrf_token"
+        ]
+
+        async def submit(recipe):
+            response = await client.post(
+                "/api/engines/install", json={"recipe_id": recipe}
+            )
+            assert response.status_code == 200
+            return response.json()
+
+        try:
+            first = await submit("first-cuda")
+            assert first["engine_recipe_id"] == "first-cuda"
+            assert (await submit("first-cuda"))["id"] == first["id"]
+            unrelated = await submit("first-cpu")
+            assert unrelated["id"] != first["id"]
+            releases["first-cuda"].set()
+            async with asyncio.timeout(2):
+                while store.get("job", first["id"])["state"] != "FAILED":
+                    await asyncio.sleep(0)
+            failed = store.get("job", first["id"])
+            assert failed["engine_recipe_id"] == "first-cuda"
+            assert failed["error"] == "Driver unavailable"
+            assert store.get("job", unrelated["id"])["state"] == "RUNNING"
+            retry = await submit("first-cuda")
+            assert retry["id"] != first["id"]
+            assert retry["engine_recipe_id"] == "first-cuda"
+        finally:
+            for event in releases.values():
+                event.set()
+            await asyncio.gather(*app.state.manager.tasks)
+            await app.state.manager.client.aclose()
+
+    assert [recipe_id for _, recipe_id in attempts].count("first-cuda") == 2
+    assert not store.list("runtime")
+    assert not store.list("artifact")

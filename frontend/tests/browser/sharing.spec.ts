@@ -1,11 +1,17 @@
 import { test, expect } from './fixtures';
-import { decodeShare } from '../../src/share-links';
+import { decodeShare, encodeShare } from '../../src/share-links';
 
 const repo = 'example-labs/Sparrow-GGUF';
 const sha = 'b'.repeat(64);
 const revision = 'a'.repeat(40);
 
-test('model detail offers a Hub link and a recipient-instance link', async ({
+// The installed handler maps a validated share to this local dashboard URL.
+function handlerLandingPage(link: string) {
+  const { pathname, search } = new URL(link);
+  return '/#' + pathname + search;
+}
+
+test('model detail links to the repository and copies a recipient-instance link', async ({
   page,
   fixture,
   context,
@@ -13,14 +19,18 @@ test('model detail offers a Hub link and a recipient-instance link', async ({
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   Object.assign(fixture.registry.models[0], {
     repo,
+    source: 'huggingface',
     source_revision: revision,
   });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value: undefined });
+  });
   await page.goto('/#/models/installed/model');
-  await page.getByRole('button', { name: 'Copy Hugging Face link' }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    'https://huggingface.co/' + repo,
-  );
-  await page.getByRole('button', { name: 'Copy Menagerie link' }).click();
+  const header = page.locator('.installed-hero');
+  await expect(
+    header.getByRole('button', { name: 'Explore repository' }),
+  ).toBeVisible();
+  await header.getByRole('button', { name: 'Copy', exact: true }).click();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   expect(link).toBe(
     'menagerie://open/models/repo/' +
@@ -31,9 +41,13 @@ test('model detail offers a Hub link and a recipient-instance link', async ({
   );
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.goto('/#/deployments');
-  await page.getByRole('button', { name: 'Open shared link' }).click();
-  await page.getByRole('textbox', { name: 'Shared Menagerie link' }).fill(link);
-  await page.getByRole('button', { name: 'Open here' }).click();
+  await expect(
+    page.getByRole('link', { name: 'Compare models' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Open shared link' }),
+  ).toHaveCount(0);
+  await page.goto(handlerLandingPage(link));
   await expect(page).toHaveURL(new RegExp('/#/models/repo/' + repo));
 });
 
@@ -89,9 +103,13 @@ test('sharing writes nothing until explicit import queues the server job and ope
   });
   await page.goto('/#/deployments');
   await page.reload();
-  await page.getByRole('button', { name: 'Open shared link' }).click();
-  await page.getByRole('textbox', { name: 'Shared Menagerie link' }).fill(link);
-  await page.getByRole('button', { name: 'Open here' }).click();
+  await expect(
+    page.getByRole('link', { name: 'Compare models' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Open shared link' }),
+  ).toHaveCount(0);
+  await page.goto(handlerLandingPage(link));
   await expect(page.getByText('Exact model files found')).toBeVisible();
   await expect(page.getByText('Matching engine installed')).toBeVisible();
   expect(submissions).toEqual([]);
@@ -99,10 +117,64 @@ test('sharing writes nothing until explicit import queues the server job and ope
     .getByRole('textbox', { name: 'Deployment name' })
     .fill('Imported Sparrow');
   await page.getByRole('button', { name: 'Import deployment' }).click();
-  await expect(page).toHaveURL(/#\/activity\/events/);
-  await expect(page.getByText(imported.name, { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/events(?:\?|$)/);
+  await expect(
+    page.getByRole('heading', { name: imported.name, exact: true }),
+  ).toBeVisible();
   expect(submissions).toEqual([{ name: 'Imported Sparrow', share: parsed }]);
   expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
     false,
   );
+});
+
+test('an oversized shared deployment can open the Discover guide without importing anything', async ({
+  page,
+  fixture,
+}) => {
+  const payload = encodeShare({
+    v: 2,
+    kind: 'deployment',
+    name: 'Oversized fixture',
+    model: { repo, revision, sha256: sha, bytes: 64 * 1024 ** 3 },
+    runtime: { engine: 'llama.cpp', source: 'llama.cpp' },
+    config: { 'ctx-size': 32768 },
+    policy: {
+      idle_timeout: 300,
+      queue_timeout: 10,
+      priority: 50,
+      allow_eviction: false,
+    },
+    omitted: false,
+  });
+  await page.goto('/#/share?deployment=' + payload);
+  await expect(page.getByText('Weights exceed one GPU')).toBeVisible();
+  await page
+    .getByRole('link', { name: 'Find a different model for this computer' })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'What can I run?' }),
+  ).toBeVisible();
+  await page.goBack();
+  await expect(
+    page.getByRole('heading', { name: 'Oversized fixture' }),
+  ).toBeVisible();
+  expect(
+    fixture.writes.some((w) => w.path === '/api/shared-deployments/import'),
+  ).toBe(false);
+});
+
+test('invalid handler landing page offers no in-app paste fallback', async ({
+  page,
+  fixture,
+}) => {
+  await page.goto('/#/share?deployment=invalid');
+  await expect(
+    page.getByRole('heading', { name: 'Invalid deployment link' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Open shared link' }),
+  ).toHaveCount(0);
+  expect(
+    fixture.writes.some((w) => w.path === '/api/shared-deployments/import'),
+  ).toBe(false);
 });

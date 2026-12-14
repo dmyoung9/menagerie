@@ -14,7 +14,8 @@ export function projectorForBuild(projectors: Dependency[], id?: string) {
     !!id && item.matched_weights?.includes(id);
   const associated = projectors.filter(matches);
   const preferred = projectors.filter(
-    (item) => item.suggested && (matches(item) || !item.matched_weights),
+    (item) =>
+      item.suggested && (matches(item) || !item.matched_weights?.length),
   );
   const options = [...new Set([...associated, ...preferred])];
   const best =
@@ -80,7 +81,7 @@ function projectorBudget(dependencies: readonly Dependency[], id: string) {
     ? [recommended]
     : options.length
       ? options
-      : projectors;
+      : projectors.filter((item) => !item.matched_weights?.length);
   if (
     companions.some((item) => !positive(item.size)) ||
     dependencies.some(

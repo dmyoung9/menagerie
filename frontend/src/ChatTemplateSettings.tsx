@@ -1,8 +1,5 @@
 import { Field } from '@/components/workspace';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import type { Artifact, TemplateSelection } from './types';
 import {
   effectiveTemplate,
@@ -54,21 +51,22 @@ export function ChatTemplateSettings({
 
   return (
     <Field label={label}>
-      <NativeSelect
+      <ChoicePicker
+        label={label}
         value={
           override && override.source !== 'automatic'
             ? (override.asset_id ?? INHERIT)
             : INHERIT
         }
-        onChange={(e) => pick(e.target.value)}
+        onValueChange={(pickedValue) => pick(pickedValue)}
       >
-        <NativeSelectOption value={INHERIT}>{inheritLabel}</NativeSelectOption>
+        <PickerOption value={INHERIT}>{inheritLabel}</PickerOption>
         {templates.map((t) => (
-          <NativeSelectOption key={t.id} value={t.id}>
+          <PickerOption key={t.id} value={t.id}>
             {templateKindLabel(t.kind)} · {t.name}
-          </NativeSelectOption>
+          </PickerOption>
         ))}
-      </NativeSelect>
+      </ChoicePicker>
       {unavailable && (
         <p className="error-text" role="alert">
           Selected template is unavailable. Choose another template.

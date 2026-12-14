@@ -3,10 +3,7 @@ import { Field, message } from './ui';
 import type { Deployment } from './types';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { FieldGroup } from '@/components/ui/field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { streamCompletion } from './completionStream';
@@ -53,17 +50,18 @@ export function TestPrompt({ deployments }: { deployments: Deployment[] }) {
           <p>Load an enabled deployment and wait for Ready to test it here.</p>
         )}
         <Field label="Test model">
-          <NativeSelect
+          <ChoicePicker
+            label="Test model"
             disabled={busy || !available.length}
             value={selected}
-            onChange={(e) => setAlias(e.target.value)}
+            onValueChange={(pickedValue) => setAlias(pickedValue)}
           >
             {available.map((d) => (
-              <NativeSelectOption key={d.id} value={d.alias}>
+              <PickerOption key={d.id} value={d.alias}>
                 {d.alias}
-              </NativeSelectOption>
+              </PickerOption>
             ))}
-          </NativeSelect>
+          </ChoicePicker>
         </Field>
         <Field label="Test prompt">
           <Textarea

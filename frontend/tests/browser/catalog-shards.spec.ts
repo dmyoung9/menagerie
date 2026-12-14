@@ -1,4 +1,5 @@
-import { test, expect } from './fixtures';
+import { openPicker, pickOption } from './pick-option';
+import { test, expect, chooseDiscoverVariant } from './fixtures';
 
 // Preserve the split/single-variant behavior formerly checked against live
 // upstream repositories. Both the supplier listing and download are fixtures.
@@ -28,11 +29,11 @@ for (const width of [1440, 390])
       await page
         .getByRole('textbox', { name: 'Catalog search' })
         .fill('fixture');
-      await page.getByRole('button', { name: 'Search catalog' }).click();
+      await page.getByRole('button', { name: 'Search', exact: true }).click();
       await expect(
-        page.getByLabel('Open fixture/model supplier page', { exact: true }),
-      ).toHaveAttribute('href', 'https://huggingface.co/fixture/model');
-      await page.getByRole('button', { name: 'Choose variant' }).click();
+        page.getByLabel('Open fixture/model', { exact: true }),
+      ).toHaveAttribute('href', /#\/models\/repo\/fixture\/model/);
+      await chooseDiscoverVariant(page);
       const dialog = page.getByRole('dialog');
       await expect(
         dialog.getByRole('radio', { name: /model-7B-BF16\.gguf/ }),
@@ -108,12 +109,12 @@ test('selects the recommended multimodal companion on the first download', async
   );
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
-    projector,
-  );
+  await expect(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+  ).toHaveAttribute('data-value', projector);
   await dialog.getByRole('button', { name: 'Download', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(
@@ -130,6 +131,7 @@ test('advertises published capabilities but never guesses between matching compa
         {
           id: 'fixture/model',
           tags: ['gguf'],
+          pipeline_tag: 'image-text-to-text',
           capabilities: {
             input: ['text', 'image'],
             output: ['audio'],
@@ -161,12 +163,15 @@ test('advertises published capabilities but never guesses between matching compa
   );
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
-  await expect(page.getByText('Image input', { exact: true })).toBeVisible();
-  await expect(page.getByText('Audio output', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(
+    page.getByText('Image-Text-to-Text', { exact: true }),
+  ).toBeVisible();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
+  await expect(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+  ).toHaveAttribute('data-value', '');
   await expect(
     dialog.getByText(/Several files match this variant/),
   ).toBeVisible();
@@ -212,16 +217,19 @@ test('a draft head is optional and can be downloaded separately from the project
   );
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
-    projector,
-  );
+  await expect(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+  ).toHaveAttribute('data-value', projector);
   const draft = dialog.getByLabel('MTP draft head (optional)');
-  await expect(draft).toHaveValue('');
-  await draft.selectOption(head);
-  await dialog.getByLabel('Multimodal projector').selectOption('');
+  await expect(draft).toHaveAttribute('data-value', '');
+  await pickOption(draft, head);
+  await pickOption(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+    '',
+  );
   await dialog.getByRole('button', { name: 'Download', exact: true }).click();
   await expect(dialog).toBeHidden();
   const body = fixture.writes.find(
@@ -271,8 +279,8 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('radio')).toHaveCount(7);
   await expect(
@@ -285,15 +293,17 @@ test('lists nonstandard and unknown quant builds by exact path, without inventin
     name: /custom-artifact.*Quant not identified/,
   });
   await unknown.check();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue('');
+  await expect(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+  ).toHaveCount(0);
   await dialog
     .getByRole('textbox', { name: 'Filter builds' })
     .fill('silver IQ4-XS');
   await expect(dialog.getByRole('radio')).toHaveCount(1);
   await dialog.getByRole('radio', { name: /silver-build/ }).check();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
-    files[3].name,
-  );
+  await expect(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+  ).toHaveAttribute('data-value', files[3].name);
   expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
     true,
   );
@@ -335,20 +345,22 @@ test('recommends a build for the sampled GPU and lets you override it', async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('radio').first()).toHaveAccessibleName(
     /Q4_K_M.*Recommended for this GPU/,
   );
   await expect(dialog.getByRole('radio', { name: /Q4_K_M/ })).toBeChecked();
-  await expect(dialog.getByLabel('Multimodal projector')).toHaveValue(
-    projector,
-  );
+  await expect(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+  ).toHaveAttribute('data-value', projector);
   await expect(
     dialog.getByText(/Long contexts or added companions/),
   ).toBeVisible();
-  expect(fixture.writes).toEqual([]);
+  expect(
+    fixture.writes.filter((write) => write.path !== '/api/downloads/manifest'),
+  ).toEqual([]);
   if (process.env.MENAGERIE_PICKER_CAPTURE)
     await dialog.screenshot({ path: process.env.MENAGERIE_PICKER_CAPTURE });
   await dialog.getByRole('radio', { name: /Q6_K/ }).check();
@@ -376,8 +388,8 @@ test('does not preselect a build from stale hardware readings', async ({
   );
   await page.goto('/#/models/discover');
   await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-  await page.getByRole('button', { name: 'Search catalog' }).click();
-  await page.getByRole('button', { name: 'Choose variant' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await chooseDiscoverVariant(page);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('radio')).toHaveCount(2);
   await expect(dialog.locator('input[type=radio]:checked')).toHaveCount(0);
@@ -388,4 +400,121 @@ test('does not preselect a build from stale hardware readings', async ({
   await expect(
     dialog.getByRole('button', { name: 'Download', exact: true }),
   ).toBeEnabled();
+});
+
+test('a projector explicitly matched to other weights is not offered for this build', async ({
+  page,
+}) => {
+  const variant = 'fixture-Q4_K_M.gguf';
+  const other = 'fixture-Q8_0.gguf';
+  const correct = 'mmproj-this-model.gguf';
+  const wrong = 'mmproj-other-model.gguf';
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'a'.repeat(40),
+        files: [
+          { name: variant, size: 1024 },
+          { name: other, size: 1200 },
+        ],
+        capabilities: {
+          input: ['text', 'image'],
+          evidence: [],
+          dependencies: [
+            {
+              name: correct,
+              size: 128,
+              kind: 'projector',
+              matched_weights: [variant],
+            },
+            {
+              name: wrong,
+              size: 128,
+              kind: 'projector',
+              matched_weights: [other],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/#/models/discover');
+  await chooseDiscoverVariant(page);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: /fixture-Q4_K_M/ }).check();
+  await expect(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+  ).toHaveAttribute('data-value', correct);
+  await expect(
+    (
+      await openPicker(
+        dialog.getByLabel('Multimodal projector', { exact: true }),
+      )
+    ).filter({
+      hasText: /mmproj-other-model/,
+    }),
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('radio', { name: /fixture-Q8_0/ }).check();
+  await expect(
+    dialog.getByLabel('Multimodal projector', { exact: true }),
+  ).toHaveAttribute('data-value', wrong);
+  await expect(
+    (
+      await openPicker(
+        dialog.getByLabel('Multimodal projector', { exact: true }),
+      )
+    ).filter({
+      hasText: /mmproj-this-model/,
+    }),
+  ).toHaveCount(0);
+});
+
+test('Safetensors picker uses published bundle members and refuses missing indexed shards', async ({
+  page,
+  fixture,
+}) => {
+  const shards = [
+    'model-00001-of-00002.safetensors',
+    'model-00002-of-00002.safetensors',
+  ];
+  const required = ['config.json', 'model.safetensors.index.json', ...shards];
+  let incomplete = true;
+  await page.route('**/api/catalog/hf/files?*', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'b'.repeat(40),
+        files: [...required, 'adapter_model.safetensors']
+          .filter((name) => !incomplete || name !== shards[1])
+          .map((name) => ({ name, size: 1024 })),
+        bundle_map: { 'Model snapshot': required },
+      },
+    }),
+  );
+  await page.goto('/#/models/discover');
+  await chooseDiscoverVariant(page);
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByRole('button', { name: 'Download', exact: true }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByText('The published snapshot is missing required files'),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close dialog' }).click();
+  incomplete = false;
+  await chooseDiscoverVariant(page);
+  await expect(dialog.getByText('4 files included')).toBeVisible();
+  await dialog.getByText('4 files included').click();
+  await expect(dialog.getByText(shards[1], { exact: true })).toBeVisible();
+  await expect(dialog.getByText('adapter_model.safetensors')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Download', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        fixture.writes.find((write) => write.path === '/api/downloads')?.body,
+    )
+    .toMatchObject({
+      revision: 'b'.repeat(40),
+      filename: '__safetensors__',
+    });
 });

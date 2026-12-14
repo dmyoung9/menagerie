@@ -1,0 +1,46 @@
+import {
+  AudioLines,
+  BookOpen,
+  Bot,
+  Compass,
+  FlaskConical,
+  Image,
+  MessagesSquare,
+  PenTool,
+  Puzzle,
+  Server,
+  Sparkles,
+  Terminal,
+} from 'lucide-react';
+
+export const deploymentIcons = [
+  { id: 'deployment', label: 'Deployment', Icon: Server },
+  { id: 'conversation', label: 'Chat bubbles', Icon: MessagesSquare },
+  { id: 'vision', label: 'Image', Icon: Image },
+  { id: 'audio', label: 'Waveform', Icon: AudioLines },
+  { id: 'pen', label: 'Pen nib', Icon: PenTool },
+  { id: 'book', label: 'Open book', Icon: BookOpen },
+  { id: 'research', label: 'Flask', Icon: FlaskConical },
+  { id: 'compass', label: 'Compass', Icon: Compass },
+  { id: 'robot', label: 'Robot', Icon: Bot },
+  { id: 'puzzle', label: 'Puzzle piece', Icon: Puzzle },
+  { id: 'code', label: 'Terminal', Icon: Terminal },
+  { id: 'sparkles', label: 'Sparkles', Icon: Sparkles },
+] as const;
+
+export const deploymentColors = [
+  { id: null, label: 'White', hex: '#ffffff', check: 'black' },
+  { id: 'red', label: 'Red', hex: '#f87171', check: 'black' },
+  { id: 'orange', label: 'Orange', hex: '#fb923c', check: 'black' },
+  { id: 'yellow', label: 'Yellow', hex: '#facc15', check: 'black' },
+  { id: 'green', label: 'Green', hex: '#4ade80', check: 'black' },
+  { id: 'blue', label: 'Blue', hex: '#60a5fa', check: 'black' },
+  { id: 'purple', label: 'Purple', hex: '#c084fc', check: 'black' },
+  { id: 'dark-gray', label: 'Dark gray', hex: '#606774', check: 'white' },
+  { id: 'dark-red', label: 'Dark red', hex: '#b52e43', check: 'white' },
+  { id: 'dark-orange', label: 'Dark orange', hex: '#a84310', check: 'white' },
+  { id: 'dark-yellow', label: 'Dark yellow', hex: '#8e6313', check: 'white' },
+  { id: 'dark-green', label: 'Dark green', hex: '#18734a', check: 'white' },
+  { id: 'dark-blue', label: 'Dark blue', hex: '#2453ad', check: 'white' },
+  { id: 'dark-purple', label: 'Dark purple', hex: '#7542a3', check: 'white' },
+] as const;

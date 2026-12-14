@@ -554,6 +554,12 @@ async def test_live_membership_changes_are_rejected_and_members_can_be_separated
                 headers=headers,
             )
             assert deleted.status_code == 200, deleted.text
+            pool_removed = next(
+                event for event in store.events() if event["kind"] == "pool_deleted"
+            )
+            assert pool_removed["deployment_id"] == unit["id"]
+            assert pool_removed["data"]["members"] == ["b"]
+            assert pool_removed["data"]["member_ids"] == ["b"]
             assert store.list("deployment_set") == []
             assert store.list("deployment") == []
             assert "weights" in {d["id"] for d in store.list("artifact")}

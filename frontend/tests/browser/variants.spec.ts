@@ -1,3 +1,4 @@
+import { pickOption } from './pick-option';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, openIdentity, openCard } from './fixtures';
 import { deploymentDraft } from '../../src/contracts';
@@ -93,13 +94,15 @@ test('selecting legacy blank Instant as default persists its configured thinking
     name: 'Edit Instant',
     exact: true,
   });
-  await expect(drawer.getByLabel('Thinking', { exact: true })).toHaveValue(
+  await expect(drawer.getByLabel('Thinking', { exact: true })).toHaveAttribute(
+    'data-value',
     'false',
   );
   await drawer.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page
-    .getByLabel('Default reasoning level', { exact: true })
-    .selectOption('instant');
+  await pickOption(
+    page.getByLabel('Default reasoning level', { exact: true }),
+    'instant',
+  );
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect
     .poll(
@@ -288,7 +291,7 @@ test('new deployment members get common defaults and a nested Drawer without sub
     .click();
   const wizard = page.getByRole('dialog');
   const runtime = wizard.getByLabel('Runtime', { exact: true });
-  if (await runtime.count()) await runtime.selectOption('pool:shared');
+  if (await runtime.count()) await pickOption(runtime, 'pool:shared');
   await wizard.getByLabel('Deployment name').fill('New variant member');
   await wizard
     .getByRole('button', { name: 'Deploy model', exact: true })
@@ -380,9 +383,10 @@ test('guided destination changes and JSON preserve additional template controls'
     .click();
   const drawer = page.getByRole('dialog', { name: 'Edit Low', exact: true });
   await drawer.getByRole('button', { name: 'Effort', exact: true }).click();
-  await drawer
-    .getByLabel('Send through', { exact: true })
-    .selectOption('template');
+  await pickOption(
+    drawer.getByLabel('Send through', { exact: true }),
+    'template',
+  );
   await drawer.getByLabel('Effort value', { exact: true }).fill('max');
   await expect(
     drawer.getByLabel('Request overrides', { exact: true }),
@@ -521,9 +525,9 @@ for (const width of [1440, 576, 320]) {
     await drawer
       .getByRole('button', { name: 'Thinking toggle', exact: true })
       .click();
-    await expect(drawer.getByLabel('Thinking', { exact: true })).toHaveValue(
-      'false',
-    );
+    await expect(
+      drawer.getByLabel('Thinking', { exact: true }),
+    ).toHaveAttribute('data-value', 'false');
     await drawer.getByRole('button', { name: 'Apply changes' }).click();
     await expect(drawer).toBeHidden();
     await expect(
@@ -538,9 +542,10 @@ for (const width of [1440, 576, 320]) {
     await drawer
       .getByRole('button', { name: 'Token budget', exact: true })
       .click();
-    await drawer
-      .getByLabel('Request field', { exact: true })
-      .selectOption('thinking_budget');
+    await pickOption(
+      drawer.getByLabel('Request field', { exact: true }),
+      'thinking_budget',
+    );
     await drawer.getByLabel('Token budget', { exact: true }).fill('-1');
     await drawer.getByText('Prompt prefix', { exact: true }).click();
     await drawer
@@ -591,9 +596,10 @@ for (const width of [1440, 576, 320]) {
       'data-variant',
       'research',
     );
-    await page
-      .getByLabel('Default reasoning level', { exact: true })
-      .selectOption('research');
+    await pickOption(
+      page.getByLabel('Default reasoning level', { exact: true }),
+      'research',
+    );
     await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
     await expect
       .poll(
@@ -659,7 +665,7 @@ for (const width of [1440, 576, 320]) {
     await expect(custom).toHaveCount(0);
     await expect(
       page.getByLabel('Default reasoning level', { exact: true }),
-    ).toHaveValue('');
+    ).toHaveAttribute('data-value', '');
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await openCard(page, 'variants');
     await expect(custom).toBeChecked();
@@ -708,7 +714,7 @@ test('existing mappings, order, IDs and disabled default survive unrelated saves
   );
   await expect(
     page.getByLabel('Default reasoning level', { exact: true }),
-  ).toHaveValue('private-level');
+  ).toHaveAttribute('data-value', 'private-level');
   // A resource preview can precede Save; select the saved request by endpoint.
   await expect
     .poll(() =>

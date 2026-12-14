@@ -11,10 +11,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
+import { ChoicePicker, PickerOption } from '@/components/choice-picker';
 import { appUpdates } from './contracts';
 import { api, date, message, waitForToken } from './ui';
 import type { AppUpdateSnapshot } from './types';
@@ -243,24 +240,23 @@ export function AppUpdates({
                     Stable excludes prereleases.
                   </p>
                 </div>
-                <NativeSelect
+                <ChoicePicker
+                  label="Release channel"
                   className="w-full sm:w-36"
                   id="app-update-channel"
                   aria-describedby="app-update-channel-description"
                   value={data.channel}
                   disabled={saving}
-                  onChange={(event) =>
+                  onValueChange={(pickedValue) =>
                     void change('preferences', {
-                      channel: event.target.value,
+                      channel: pickedValue,
                       background: data.background,
                     })
                   }
                 >
-                  <NativeSelectOption value="stable">Stable</NativeSelectOption>
-                  <NativeSelectOption value="preview">
-                    Include previews
-                  </NativeSelectOption>
-                </NativeSelect>
+                  <PickerOption value="stable">Stable</PickerOption>
+                  <PickerOption value="preview">Include previews</PickerOption>
+                </ChoicePicker>
               </div>
               <div className="flex items-center justify-between gap-3 border-t pt-3">
                 <div className="min-w-0">

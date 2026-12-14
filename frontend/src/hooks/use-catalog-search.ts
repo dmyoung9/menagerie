@@ -11,6 +11,7 @@ export type CatalogSelection = {
 export type CatalogResults = CatalogSelection & {
   rows: CatalogModel[];
   nextOffset: number | null;
+  total?: number;
 };
 
 export function useCatalogSearch() {

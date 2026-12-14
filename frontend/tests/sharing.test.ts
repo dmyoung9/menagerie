@@ -7,7 +7,6 @@ import {
   matchingArtifact,
   matchingBuild,
   modelLinks,
-  pastedSharePath,
   portableLink,
   sharedFileGroups,
 } from '../src/share-links.ts';
@@ -117,7 +116,7 @@ test('a deployed model round trips only reviewed, portable fields', () => {
   });
 });
 
-test('untrusted payloads fail closed; pasted links contribute only a validated path', () => {
+test('untrusted share payloads fail closed', () => {
   const raw = (obj: object) =>
     Buffer.from(JSON.stringify(obj)).toString('base64url');
   assert.equal(decodeShare(raw({ ...make(), v: 2 })), undefined);
@@ -152,29 +151,13 @@ test('untrusted payloads fail closed; pasted links contribute only a validated p
     modelLinks('samples/Example', revision)?.huggingFace,
     'https://huggingface.co/samples/Example',
   );
-  assert.equal(
-    pastedSharePath(
-      'http://other.test/#/models/repo/samples/Example?returnTo=deployments',
-    ),
-    'models/repo/samples/Example?view=about',
-  );
-  assert.equal(
-    pastedSharePath(
-      'http://other.test/#/share?deployment=' + encodeShare(make()),
-    ),
-    'share?deployment=' + encodeShare(make()),
-  );
 });
 
-test('portable shares have no recipient address and paste into the current app', () => {
+test('portable shares contain no recipient address', () => {
   const model = modelLinks('samples/Example', revision)!;
   assert.equal(portableLink(model.path), 'menagerie://open/' + model.path);
-  assert.equal(pastedSharePath(portableLink(model.path)), model.path);
   const path = 'share?deployment=' + encodeShare(make());
-  assert.equal(pastedSharePath(portableLink(path)), path);
-  assert.equal(pastedSharePath('menagerie://elsewhere/' + path), null);
-  assert.equal(pastedSharePath('menagerie://name@open/' + path), null);
-  assert.equal(pastedSharePath('menagerie://open/settings'), null);
+  assert.equal(portableLink(path), 'menagerie://open/' + path);
 });
 
 test('registry ids are local and neither a look-alike quant nor a different fork counts as a match', () => {

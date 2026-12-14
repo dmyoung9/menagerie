@@ -13,7 +13,7 @@ test('configuration is inline, guards navigation and saves with the expected rev
   const name = page.getByLabel('Display name', { exact: true });
   await openIdentity(page);
   await name.fill('Changed name');
-  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('Discard unsaved changes?');
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -34,7 +34,7 @@ test('configuration is inline, guards navigation and saves with the expected rev
   await expect(
     page.getByRole('heading', { name: 'Changed name', exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
   await expect(confirm).toBeHidden();
 });
 
@@ -43,7 +43,7 @@ test('requests are scoped to deployment; unloaded process usage is not reported'
   fixture,
 }) => {
   fixture.sets = [];
-  await page.route('**/api/history/requests?deployment_id=idle', (route) =>
+  await page.route('**/api/history/requests?deployment_id=idle*', (route) =>
     route.fulfill({
       json: [
         {
@@ -67,15 +67,12 @@ test('requests are scoped to deployment; unloaded process usage is not reported'
   await expect(
     page.getByRole('heading', { name: 'Performance', exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Requests', exact: true }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  const timeline = page.getByRole('region', { name: 'Deployment events' });
+  await expect(timeline.getByText('20', { exact: true })).toBeVisible();
   await expect(
-    page.getByRole('cell', { name: '20', exact: true }),
+    timeline.getByRole('heading', { name: 'Inference request', exact: true }),
   ).toBeVisible();
-  await expect(
-    page
-      .getByRole('table', { name: 'Requests' })
-      .getByRole('columnheader', { name: 'Model' }),
-  ).toHaveCount(0);
 });
 
 test('installed variants show installed chips, file details and accessible capability icons', async ({
@@ -91,7 +88,7 @@ test('installed variants show installed chips, file details and accessible capab
   }));
   await page.goto('/#/models/installed');
   await page
-    .getByRole('button', { name: 'Details', exact: true })
+    .getByRole('link', { name: 'Open example/model', exact: true })
     .first()
     .click();
   const dialog = page.getByRole('region', { name: 'Installed model details' });
@@ -161,7 +158,9 @@ test('installed model details show acquired companions and confirmed deletion', 
   const companion = dialog
     .getByRole('row')
     .filter({ hasText: 'example.mmproj' });
-  await expect(companion).toContainText('Projector');
+  await expect(
+    companion.locator('.pattern-chip[data-file-role="projector"]'),
+  ).toHaveText('Projector');
   await expect(
     dialog
       .getByRole('row')
@@ -278,7 +277,7 @@ test('events consolidate jobs and show lifecycle steps with resource links', asy
       deployment_id: 'idle',
     },
   ];
-  await page.route('**/api/events/stream', (route) =>
+  await page.route('**/api/events/stream?*', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
       body: [
@@ -318,12 +317,14 @@ test('events consolidate jobs and show lifecycle steps with resource links', asy
     }),
   );
   await page.goto('/#/activity/operations');
-  await expect(page).toHaveURL(/\/activity\/events$/);
+  await expect(
+    page.getByRole('heading', { name: 'Events', exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Sessions', exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByText('Load Example idle', { exact: true }),
+    page.getByRole('heading', { name: 'Load Example idle', exact: true }),
   ).toHaveCount(1);
   await expect(
     page
@@ -368,8 +369,15 @@ test('engine rows expose all source actions in the toolbar and downloads identif
       },
     }),
   );
-  await page.goto('/#/settings');
-  await expect(page.locator('.engine-row')).toHaveCount(2);
+  await page.goto('/#/engines');
+  await expect(
+    page.getByRole('article', { name: 'Example engine installed' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await expect(
+    page.getByRole('region', { name: 'Install engines' }).getByRole('article'),
+  ).toHaveCount(1);
+  await page.getByText('Advanced install options', { exact: true }).click();
   await expect(
     page.getByRole('button', { name: 'Register existing engine', exact: true }),
   ).toBeVisible();

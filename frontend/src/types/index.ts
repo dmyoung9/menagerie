@@ -153,10 +153,12 @@ export type Artifact = {
   format: string;
   repo?: string | null;
   source_revision?: string | null;
+  upstream_ref?: string | null;
   source?: string;
   architecture?: string | null;
   size_bytes?: number;
   quantization?: string | null;
+  quantization_label?: string | null;
   local_path?: string;
   sha256?: string | null;
   metadata?: ArtifactMetadata;
@@ -253,6 +255,9 @@ export type DeploymentLifecycle = {
   last_stop_reason?: string | null;
 };
 export type Deployment = {
+  icon?: string | null;
+  icon_color?: string | null;
+  appearance_revision?: number;
   unit_name?: string;
   member_availability?: boolean;
   changes_pending?: boolean;
@@ -464,6 +469,7 @@ export type AppStatus = {
   latest_request_throughput?: ModelRequestThroughput | null;
   current_request_throughput?: ModelRequestThroughput | null;
   model_request_throughput?: ModelRequestThroughput[];
+  model_request_queue?: Record<string, number>;
   deployments: Deployment[];
   serving_deployments?: ServingDeployment[];
   settings: HostSettings;
@@ -495,10 +501,13 @@ export type SourceBuildPlan = {
 };
 export type Job = {
   operation?: string;
+  engine_recipe_id?: string;
   deployment_id?: string;
   model_id?: string;
   repo?: string;
   filename?: string;
+  file_names?: string[];
+  selected?: string[];
   download_selection?: {
     source_revision: string;
     projector?: string;
@@ -656,7 +665,7 @@ export type LaunchModal = {
 };
 export type ModalState =
   | { type: 'wizard'; modelId?: string; poolId?: string }
-  | { type: 'pool-wizard' }
+  | { type: 'pool-wizard'; engineId?: string }
   | {
       type: 'deployment-set';
       row?: DeploymentSet;
@@ -689,6 +698,7 @@ export type CatalogModel = {
 };
 export type CatalogFiles = {
   revision: string;
+  bundle_map?: { 'Model snapshot'?: string[] };
   files: import('../variants').CatalogFile[];
   capabilities?: {
     input: string[];
@@ -741,8 +751,13 @@ export type ManifestGroup = {
 };
 
 export type RepositoryManifest = {
+  pipeline_tag?: string | null;
+  likes?: number | null;
+  downloads?: number | null;
+  tags?: string[];
   repo: string;
   revision: string;
+  gated?: boolean | string | null;
   files: ManifestFile[];
   groups: ManifestGroup[];
   selected?: string[];
@@ -761,6 +776,7 @@ export type DeploymentActions = {
   enable: (row: LaunchTarget, enabled: boolean) => void;
   stop: (kind: LaunchKind, row: LaunchTarget) => void;
   load: (kind: LaunchKind, row: LaunchTarget) => void;
+  unloadModel: (row: Deployment) => void;
   edit: EditAction;
 };
 export type LaunchPlan = {
@@ -786,8 +802,10 @@ export type HistoryRequest = {
     error?: string | null;
   } & UnknownRecord;
 };
+export type DecodeSample = { ts: number; rate: number; segment: number };
 export type ModelRequestThroughput = RequestThroughput & {
   deployment_id: string;
+  trend?: DecodeSample[];
 };
 export type RequestThroughput = {
   ts: number;
@@ -801,7 +819,7 @@ export type DeploymentThroughput = {
   current: ModelRequestThroughput | null;
   last: ModelRequestThroughput | null;
   sampled_at: number;
-  trend: { ts: number; rate: number; segment: number }[];
+  trend: DecodeSample[];
 };
 export type DeploymentLive = {
   deployment_id: string;

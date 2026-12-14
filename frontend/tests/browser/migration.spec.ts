@@ -1,5 +1,12 @@
+import { pickOption } from './pick-option';
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, navigate, openIdentity } from './fixtures';
+import {
+  test,
+  expect,
+  navigate,
+  openIdentity,
+  chooseDiscoverVariant,
+} from './fixtures';
 import * as contracts from '../../src/contracts';
 import { recordValue } from '../../src/decode';
 
@@ -9,7 +16,7 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
 }) => {
   await page.goto('/#/overview');
   await expect(
-    page.getByText('Unload Example idle', { exact: true }),
+    page.getByRole('heading', { name: 'Unload Example idle', exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('heading', { name: '2 models available to clients' }),
@@ -50,7 +57,8 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
 });
 
 test('dialogs trap and restore focus', async ({ page }) => {
-  await page.goto('/#/settings/engines');
+  await page.goto('/#/engines/discover');
+  await page.getByText('Advanced install options', { exact: true }).click();
   const trigger = page.getByRole('button', {
     name: 'Register existing engine',
     exact: true,
@@ -220,7 +228,7 @@ test('deployment form keeps edits after a failed save and shares a selected runt
 
   await dialog.getByLabel('Deployment name', { exact: true }).fill('Pair');
   const pick = dialog.getByLabel('Runtime', { exact: true });
-  if (await pick.count()) await pick.selectOption('pool:buffered-pair');
+  if (await pick.count()) await pickOption(pick, 'pool:buffered-pair');
   await dialog.getByLabel('Context per request').fill('32768');
   await dialog.getByRole('button', { name: 'Customize deployment' }).click();
   const editor = page.getByRole('region', { name: 'Configure deployment' });
@@ -283,8 +291,7 @@ test('deployment form keeps edits after a failed save and shares a selected runt
     .getByLabel('Deployment name', { exact: true })
     .fill('Second member');
   const secondPick = wizard.getByLabel('Runtime', { exact: true });
-  if (await secondPick.count())
-    await secondPick.selectOption('pool:' + pool.id);
+  if (await secondPick.count()) await pickOption(secondPick, 'pool:' + pool.id);
   await wizard
     .getByRole('button', {
       name: 'Deploy model',
@@ -341,8 +348,8 @@ for (const width of [1440, 390])
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await page.goto('/#/models/discover');
     await page.getByRole('textbox', { name: 'Catalog search' }).fill('fixture');
-    await page.getByRole('button', { name: 'Search catalog' }).click();
-    await page.getByRole('button', { name: 'Choose variant' }).click();
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await chooseDiscoverVariant(page);
     const dialog = page.getByRole('dialog');
     const download = dialog.getByRole('button', {
       name: 'Download',
@@ -435,17 +442,17 @@ test('engine-reset confirmation is cancellable and recovery retains its existing
   await page.goto('/#/deployments/pool/configuration');
   const engine = page.getByLabel('Shared installed engine', { exact: true });
   const confirm = page.getByRole('alertdialog');
-  await engine.selectOption('engine-two');
+  await pickOption(engine, 'engine-two');
   await expect(confirm).toContainText('Engine-specific options');
   await page.keyboard.press('Escape');
   await expect(confirm).toBeHidden();
-  await expect(engine).toHaveValue('engine');
-  await engine.selectOption('engine-two');
+  await expect(engine).toHaveAttribute('data-value', 'engine');
+  await pickOption(engine, 'engine-two');
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(engine).toHaveValue('engine');
-  await engine.selectOption('engine-two');
+  await expect(engine).toHaveAttribute('data-value', 'engine');
+  await pickOption(engine, 'engine-two');
   await confirm.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(engine).toHaveValue('engine-two');
+  await expect(engine).toHaveAttribute('data-value', 'engine-two');
   await page
     .getByRole('button', { name: 'Apply and Reload', exact: true })
     .click();
@@ -532,7 +539,8 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   fixture,
 }) => {
   // Full-screen registration has no outside to click; Escape closes it.
-  await page.goto('/#/settings/engines');
+  await page.goto('/#/engines/discover');
+  await page.getByText('Advanced install options', { exact: true }).click();
   await page
     .getByRole('button', { name: 'Register existing engine', exact: true })
     .first()
@@ -541,11 +549,14 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
 
-  // The centered engine details dialog still dismisses on a backdrop click.
+  // The centered build information dialog still dismisses on a backdrop click.
   await page
-    .getByRole('button', { name: 'Details', exact: true })
-    .first()
+    .getByRole('button', { name: 'Installed (1)', exact: true })
     .click();
+  await page
+    .getByRole('button', { name: 'Actions for Example engine' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Build information' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.locator('[data-slot="dialog-overlay"]').click({
     position: { x: 8, y: 8 },
@@ -608,7 +619,7 @@ for (const width of [1440, 390])
       'Overview',
       'Models',
       'Deployments',
-      'Activity',
+      'Events',
       'Settings',
     ]) {
       await navigate(page, name);
@@ -700,13 +711,15 @@ test('an automatically suggested runtime can be changed and the selected downloa
       name: 'Images Projector attached mmproj-fixture-Q8_0.gguf',
     }),
   ).toBeVisible();
-  await dialog.getByLabel('Engine', { exact: true }).selectOption('mainline');
+  await pickOption(dialog.getByLabel('Engine', { exact: true }), 'mainline');
   await dialog.getByRole('button', { name: 'Customize deployment' }).click();
   const editor = page.getByRole('region', { name: 'Configure deployment' });
-  await expect(editor.getByLabel('Runtime', { exact: true })).toHaveValue(
+  await expect(editor.getByLabel('Runtime', { exact: true })).toHaveAttribute(
+    'data-value',
     'new',
   );
-  await expect(editor.getByLabel('Engine', { exact: true })).toHaveValue(
+  await expect(editor.getByLabel('Engine', { exact: true })).toHaveAttribute(
+    'data-value',
     'mainline',
   );
   await editor

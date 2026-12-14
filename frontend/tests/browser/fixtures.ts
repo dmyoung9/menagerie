@@ -24,6 +24,7 @@ export type Fixture = {
   latestThroughput?: AppStatus['latest_request_throughput'];
   currentThroughput?: AppStatus['current_request_throughput'];
   modelThroughput?: AppStatus['model_request_throughput'];
+  modelQueue?: AppStatus['model_request_queue'];
   writes: { path: string; body: unknown }[];
   sets: DeploymentSet[];
   unexpected: string[];
@@ -33,6 +34,8 @@ export type Fixture = {
   releaseSave: () => void;
   conflictSave: boolean;
   jobCounter: number;
+  gatedRepository?: boolean | string;
+  downloadFailure?: string;
 };
 
 export async function openAdvanced(page: Page) {
@@ -261,6 +264,15 @@ export const test = base.extend<{ fixture: Fixture }>({
         const request = route.request(),
           url = new URL(request.url()),
           path = url.pathname;
+        if (
+          url.origin === 'https://huggingface.co' &&
+          path.startsWith('/api/avatars/')
+        ) {
+          return route.fulfill({
+            status: 404,
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          });
+        }
         const body: unknown =
           request.method() === 'POST' ? request.postDataJSON() : null;
         const send = (value: unknown, status = 200) =>
@@ -298,6 +310,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             latest_request_throughput: fixture.latestThroughput,
             current_request_throughput: fixture.currentThroughput,
             model_request_throughput: fixture.modelThroughput,
+            model_request_queue: fixture.modelQueue,
             settings: {
               gpu_headroom_mib: 2048,
               ram_headroom_mib: 4096,
@@ -329,6 +342,12 @@ export const test = base.extend<{ fixture: Fixture }>({
           return send({ endpoint: 'http://127.0.0.1:8001/v1' });
         if (/^\/api\/deployments\/[^/]+\/live$/.test(path))
           return send({ error: 'Push unavailable in baseline fixture' }, 503);
+        if (path === '/api/events/history')
+          return route.fulfill({
+            json: { events: [], requests: [], next: null },
+          });
+        if (path === '/api/events/origins')
+          return route.fulfill({ json: { origins: {} } });
         if (path === '/api/events/stream')
           return route.fulfill({
             contentType: 'text/event-stream',
@@ -691,6 +710,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             stops: [],
             plan_token: 'review-token',
           });
+        if (path.endsWith('/unload-model')) return send({ state: 'QUEUED' });
         if (path.endsWith('/load-model')) {
           const job = {
             id: `job-${++fixture.jobCounter}`,
@@ -781,7 +801,7 @@ export const test = base.extend<{ fixture: Fixture }>({
             {
               id: 'fixture/model',
               downloads: 100,
-              gated: null,
+              gated: fixture.gatedRepository ?? null,
               tags: ['gguf'],
             },
           ]);
@@ -800,6 +820,10 @@ export const test = base.extend<{ fixture: Fixture }>({
           const manifest = {
             repo: b.repo || 'fixture/model',
             revision: rev,
+            gated: fixture.gatedRepository,
+            likes: 1150,
+            downloads: 410000,
+            pipeline_tag: 'image-text-to-text',
             files: [
               {
                 name: 'model-7B-Q4_K_M-00001-of-00002.gguf',
@@ -1003,13 +1027,44 @@ export const test = base.extend<{ fixture: Fixture }>({
             id: `job-${++fixture.jobCounter}`,
             revision: 1,
             name: 'Download files from ' + (b.repo || ''),
-            state: 'QUEUED',
+            state: fixture.downloadFailure ? 'FAILED' : 'QUEUED',
             operation: 'download_files',
             repo: b.repo,
             created_at: fixture.host.ts,
+            ...(fixture.downloadFailure
+              ? { error: fixture.downloadFailure, progress: 'Download failed' }
+              : {}),
           };
           fixture.registry.jobs.push(job);
           return send(job);
+        }
+        const appearance = path.match(
+          /^\/api\/deployments\/([^/]+)\/appearance$/,
+        );
+        if (appearance) {
+          const deployment = fixture.registry.deployments.find(
+            (row) => row.id === appearance[1],
+          );
+          if (!deployment) return send({ error: 'Unknown deployment' }, 404);
+          const settings = body as {
+            icon: string | null;
+            icon_color: string | null;
+            revision: number;
+          };
+          if (settings.revision !== (deployment.appearance_revision ?? 0))
+            return send(
+              { error: 'Revision changed; refresh before saving' },
+              409,
+            );
+          deployment.icon = settings.icon;
+          deployment.icon_color = settings.icon ? settings.icon_color : null;
+          deployment.appearance_revision = settings.revision + 1;
+          return send({
+            id: deployment.id,
+            icon: deployment.icon,
+            icon_color: deployment.icon_color,
+            revision: deployment.appearance_revision,
+          });
         }
         if (path === '/api/deployments/alias/suggest') {
           const params = new URLSearchParams(url.search);
@@ -1046,4 +1101,17 @@ export async function navigate(page: Page, name: string) {
   // Wait for the Sheet's exit animation before testing the revealed page.
   await expect(page.locator('[data-mobile="true"]')).toBeHidden();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+}
+
+export async function chooseDiscoverVariant(page: Page) {
+  const files = page
+    .getByRole('group', { name: 'Model detail sections' })
+    .getByRole('button', { name: 'Files', exact: true });
+  if (!page.url().includes('/models/repo/')) {
+    await page.locator('.discover-result').first().click();
+    await files.click();
+  }
+  await page
+    .getByRole('button', { name: 'Choose variant', exact: true })
+    .click();
 }

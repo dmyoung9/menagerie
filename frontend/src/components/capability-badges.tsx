@@ -8,7 +8,7 @@ import {
   ListChecks,
   Volume2,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { InfoChip } from '@/components/label-patterns';
 import type { DiscoveredCapabilities } from '@/types';
 
 const capabilityIcons = {
@@ -31,11 +31,18 @@ export function CapabilityBadge({
   showLabel?: boolean;
 }) {
   const Icon = capabilityIcons[name as keyof typeof capabilityIcons];
+  const tone = /image|video/.test(name)
+    ? 'vision'
+    : /audio/.test(name)
+      ? 'audio'
+      : name === 'text'
+        ? 'text'
+        : 'neutral';
   return Icon ? (
-    <Badge variant="secondary" title={name} aria-label={name}>
+    <InfoChip tone={tone} title={name} aria-label={name}>
       <Icon aria-hidden="true" />
       <span className={showLabel ? 'capitalize' : 'sr-only'}>{name}</span>
-    </Badge>
+    </InfoChip>
   ) : null;
 }
 export function CapabilityBadges({

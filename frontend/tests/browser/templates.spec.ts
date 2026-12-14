@@ -115,7 +115,7 @@ test('model details opens the new-custom-template editor and saves it', async ({
   });
 
   await page.goto('/#/models');
-  await page.getByRole('button', { name: 'Details', exact: true }).click();
+  await page.locator('[data-model-card]').getByRole('link').click();
   await page
     .getByRole('button', { name: 'Chat templates', exact: true })
     .click();

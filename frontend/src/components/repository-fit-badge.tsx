@@ -1,4 +1,4 @@
-import { Check, TriangleAlert, X } from 'lucide-react';
+import { Check, CircleHelp, TriangleAlert, X } from 'lucide-react';
 import { hasFileFitBadge } from '@/variant-fit';
 
 const estimates = {
@@ -23,13 +23,23 @@ export function RepositoryFitBadge({
   quant,
   estimate,
   reason,
+  showUnavailable = false,
 }: {
   quant: string;
   estimate?: import('@/variant-fit').RepositoryWeightFit['kind'];
   reason?: string;
+  showUnavailable?: boolean;
 }) {
   const text = quant === 'Unknown' ? '—' : quant;
-  const fit = hasFileFitBadge(estimate) ? estimates[estimate] : null;
+  const fit = hasFileFitBadge(estimate)
+    ? estimates[estimate]
+    : showUnavailable
+      ? {
+          label: 'Fit estimate unavailable',
+          Icon: CircleHelp,
+          color: 'border-border bg-muted text-muted-foreground',
+        }
+      : null;
   if (!fit) return text;
   const Icon = fit.Icon;
   return (

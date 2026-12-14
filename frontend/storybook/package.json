@@ -1,0 +1,29 @@
+{
+  "name": "menagerie-storybook",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/generate-icons.mjs && storybook dev --host 127.0.0.1 --port 6006 --ci",
+    "build": "node scripts/generate-icons.mjs && storybook build --disable-telemetry",
+    "check": "node scripts/generate-icons.mjs && tsc -p tsconfig.json && node scripts/check-catalog.mjs",
+    "alongside": "concurrently --kill-others --names app,storybook \"npm --prefix .. run dev\" \"npm run dev\"",
+    "preview:smoke": "vite preview --host 127.0.0.1 --port 6007 --strictPort --config .storybook/isolated-vite.config.ts"
+  },
+  "devDependencies": {
+    "@storybook/addon-a11y": "10.6.10",
+    "@storybook/addon-docs": "10.6.10",
+    "@storybook/react-vite": "10.6.10",
+    "storybook": "10.6.10",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.7",
+    "@types/node": "22.20.5",
+    "concurrently": "9.2.1"
+  },
+  "overrides": {
+    "csstype": "3.2.3"
+  }
+}

@@ -12,3 +12,7 @@ dist/
 build/
 *.egg-info/
 plugins/opencode/node_modules/
+frontend/storybook/node_modules/
+frontend/storybook/storybook-static/
+frontend/storybook/stories/icon-registry.generated.ts
+frontend/storybook/test-results/

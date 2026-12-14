@@ -95,6 +95,9 @@ def plan(manager, ident):
         raise ValueError("No saved changes to apply")
     preview = copy.copy(manager)
     preview.store = PreviewStore(manager.store, snap)
+    # Desired rows can carry old process state. Only the applied configuration
+    # can tell us which port belongs to the runtime we're about to replace.
+    preview._review_active_ports = manager._active_serving_ports()
     affected = preview.unit(key)
     live_unit = manager.unit(key)
     from .manager import ACTIVE

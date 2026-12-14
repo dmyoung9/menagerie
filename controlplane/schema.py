@@ -83,6 +83,7 @@ class Artifact(Record):
     source: str = "local"
     repo: str | None = None
     source_revision: str | None = None
+    upstream_ref: str | None = None
     format: Literal["gguf", "safetensors", "unknown"] = "gguf"
     quantization: str | None = None
     architecture: str | None = None
@@ -177,6 +178,51 @@ class DeploymentPolicy(Record):
     queue_timeout: int = Field(default=300, ge=1, le=1800)
 
 
+DeploymentIcon = Literal[
+    "deployment",
+    "code",
+    "conversation",
+    "vision",
+    "audio",
+    "pen",
+    "book",
+    "research",
+    "compass",
+    "robot",
+    "puzzle",
+    "orbit",  # Legacy previews map this option to Terminal.
+    "sparkles",
+]
+DeploymentIconColor = Literal[
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "blue",
+    "purple",
+    "dark-gray",
+    "dark-red",
+    "dark-orange",
+    "dark-yellow",
+    "dark-green",
+    "dark-blue",
+    "dark-purple",
+    # Kept for previously saved preview appearances.
+    "teal",
+    "lime",
+    "amber",
+    "rose",
+    "violet",
+]
+
+
+class DeploymentAppearance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    icon: DeploymentIcon | None
+    icon_color: DeploymentIconColor | None = None
+    revision: int = Field(ge=0)
+
+
 class Deployment(DeploymentPolicy):
     name: str
     artifact_id: str
@@ -265,6 +311,7 @@ class ModelDownload(BaseModel):
     repo: str = Field(min_length=1)
     revision: str = Field(pattern=r"^[a-f0-9]{40}$")
     filename: str = Field(min_length=1)
+    upstream_ref: str | None = Field(default=None, max_length=160)
     projector: str | None = None
     draft: str | None = None
 

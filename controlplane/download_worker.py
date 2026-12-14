@@ -18,6 +18,7 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from multiprocessing.connection import wait
 from pathlib import Path
 
 from tqdm.auto import tqdm
@@ -433,8 +434,11 @@ async def run_transfer(method, options, report, *, target=_download_child):
     result = None
     try:
         open_pipe = True
+        # Windows PipeConnection.poll() peeks the named pipe and can raise
+        # ERROR_BROKEN_PIPE on normal EOF. wait() reports EOF as readable so
+        # recv() can drain the final message and then handle the closed writer.
         while True:
-            while open_pipe and read.poll():
+            while open_pipe and wait([read], timeout=0):
                 try:
                     kind, value = read.recv()
                 except EOFError:
@@ -446,7 +450,7 @@ async def run_transfer(method, options, report, *, target=_download_child):
                     result = (kind, value)
             if not process.is_alive():
                 # An exit can race the first poll with a final message.
-                if not open_pipe or not read.poll():
+                if not open_pipe or not wait([read], timeout=0):
                     break
                 continue
             await asyncio.sleep(0.05)

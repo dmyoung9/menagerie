@@ -18,6 +18,10 @@ terminal, not from the dashboard.
    follow the [terminal example](connections.md#test-from-a-terminal).
    A reply confirms that the model and engine are working together.
 
+If an engine install fails, **Settings → Engines** shows the error next to that
+build. Fix the reported problem and select **Retry install**, or choose another
+compatible build.
+
 If the download fails, check **Models → Downloads**. If the model fails to load,
 open the deployment's logs. Try a smaller model or a compatible CPU engine if
 the error points to GPU memory or a driver. The memory estimate is a guide, not

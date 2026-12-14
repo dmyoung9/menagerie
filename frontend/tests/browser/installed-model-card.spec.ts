@@ -98,3 +98,62 @@ test('rejects a mismatched card and treats a null card as unavailable', async ({
   ).toBeVisible();
   expect(fetches).toBe(2);
 });
+
+test('installed capability details keep publisher claims distinct from observed inference', async ({
+  page,
+  fixture,
+}) => {
+  Object.assign(fixture.registry.models[0], {
+    source: 'huggingface',
+    repo,
+    source_revision: revision,
+    discovered_capabilities: {
+      input: ['text', 'image', 'audio'],
+      findings: {
+        input_image: {
+          status: 'supported',
+          value: true,
+          evidence: [
+            {
+              source: 'model-card',
+              detail: 'Publisher describes image input',
+              confidence: 'medium',
+            },
+          ],
+        },
+        input_audio: {
+          status: 'supported',
+          value: true,
+          evidence: [
+            {
+              source: 'inference-test',
+              detail: 'Audio test returned a response',
+              confidence: 'high',
+            },
+          ],
+        },
+      },
+      recommendations: [
+        {
+          parameter: 'temperature',
+          value: 0.6,
+          compatible: null,
+          source: 'model-card',
+          detail: 'Publisher example',
+        },
+      ],
+    },
+  });
+  await page.goto('/#/models/installed/model');
+  await page.getByText('What Menagerie knows about this model').click();
+  await expect(
+    page.getByText('Indicated by metadata', { exact: false }),
+  ).toBeVisible();
+  await expect(
+    page.getByText('Verified by inference', { exact: false }),
+  ).toBeVisible();
+  await expect(
+    page.getByText('Unknown', { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText('Publisher-recommended settings')).toBeVisible();
+});
