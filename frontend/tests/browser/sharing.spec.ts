@@ -184,7 +184,9 @@ test('sharing writes nothing until explicit import queues the server job and ope
   await expect(files.getByText(/Q4_K_M · .*fit/i)).toHaveCount(2);
   await expect(files.getByRole('checkbox')).toHaveCount(0);
   await expect(files.getByRole('button')).toHaveCount(0);
-  await expect(page.getByText('Context size', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Context capacity', { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByText('Max output tokens', { exact: true }),
   ).toBeVisible();
@@ -194,6 +196,17 @@ test('sharing writes nothing until explicit import queues the server job and ope
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBe(360);
+  const weightRow = files
+    .getByRole('row')
+    .filter({ hasText: '00001-of-00002' });
+  const layout = await weightRow.evaluate((row) => {
+    const y = (cell: string) =>
+      row.querySelector(`[data-table-stack="${cell}"]`)!.getBoundingClientRect()
+        .top;
+    return { name: y('primary'), size: y('meta-end'), type: y('meta-start') };
+  });
+  expect(Math.abs(layout.name - layout.size)).toBeLessThan(3);
+  expect(layout.type).toBeGreaterThan(layout.name);
   await expect(page.getByText('Matching engine installed')).toBeVisible();
   expect(submissions).toEqual([]);
   await page

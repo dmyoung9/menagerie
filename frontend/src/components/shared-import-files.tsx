@@ -67,7 +67,7 @@ export function SharedImportFiles({
             readOnly
             key={file.name}
             name={
-              <span className="font-mono [overflow-wrap:anywhere]">
+              <span className="font-semibold [overflow-wrap:anywhere]">
                 {file.name}
               </span>
             }

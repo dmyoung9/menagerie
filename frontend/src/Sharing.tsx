@@ -18,6 +18,7 @@ import {
 import { usePortableLinkAction } from '@/hooks/use-portable-link-action';
 import { Input } from '@/components/ui/input';
 import { SharedImportFiles } from '@/components/shared-import-files';
+import { ImportedSettingRow } from '@/components/effective-setting';
 import type { RepositoryWeightFitOptions } from './variant-fit';
 import { go, repoPath } from './navigation';
 import { Field, message, readApi } from './ui';
@@ -470,6 +471,7 @@ function ImportDeployment({
     ...Object.entries(shared.config).map(([key, value]) => [
       settingLabels[key as keyof DeploymentShare['config']],
       settingValue(value),
+      key,
     ]),
     ...(shared.max_output_tokens !== undefined
       ? [['Max output tokens', settingValue(shared.max_output_tokens)]]
@@ -554,17 +556,14 @@ function ImportDeployment({
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <dl className="divide-y rounded-md border text-sm">
-              {overrides.map(([label, value]) => (
-                <div
-                  key={label}
-                  className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2"
-                >
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="break-words font-medium tabular-nums">
-                    {value}
-                  </dd>
-                </div>
+            <dl className="divide-y border-y text-sm">
+              {overrides.map(([label, value, key]) => (
+                <ImportedSettingRow
+                  key={key ?? label}
+                  name={key ?? label}
+                  fallback={label}
+                  value={value}
+                />
               ))}
             </dl>
             {shared.omitted && (
