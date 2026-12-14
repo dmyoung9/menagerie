@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Check, CircleHelp, TriangleAlert, X } from 'lucide-react';
 import { hasFileFitBadge } from '@/variant-fit';
 
@@ -57,13 +58,34 @@ export function RepositoryFitBadge({
   );
 }
 
-export function RepositoryFitLegend() {
+function FitUpdatedAt({ timestamp }: { timestamp: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const age = Math.max(0, Math.floor(now / 1000 - timestamp));
+  const elapsed =
+    age < 60
+      ? `${age}s`
+      : age < 3600
+        ? `${Math.floor(age / 60)}m`
+        : `${Math.floor(age / 3600)}h`;
+  return (
+    <time dateTime={new Date(timestamp * 1000).toISOString()}>
+      Updated {elapsed} ago
+    </time>
+  );
+}
+
+export function RepositoryFitLegend({ updatedAt }: { updatedAt?: number }) {
   return (
     <div
       className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
       aria-label="Model fit estimates"
     >
       <span className="font-medium text-foreground">Estimated fit</span>
+      {updatedAt !== undefined && <FitUpdatedAt timestamp={updatedAt} />}
       {Object.values(estimates).map(({ label, Icon, color }) => (
         <span key={label} className="inline-flex items-center gap-1">
           <Icon className={'size-3.5 rounded ' + color} aria-hidden="true" />
@@ -71,8 +93,8 @@ export function RepositoryFitLegend() {
         </span>
       ))}
       <span>
-        Uses one GPU, current free memory and a safety cushion, including a
-        projector allowance if listed. Actual context and runtime can change
+        Uses one GPU, last measured free memory and a safety cushion, including
+        a projector allowance if listed. Actual context and runtime can change
         fit.
       </span>
     </div>

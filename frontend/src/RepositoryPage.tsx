@@ -6,6 +6,7 @@ import {
   InventoryFilters,
   InventorySelectionBar,
 } from '@/components/file-inventory-view';
+import { useFileFitSnapshot } from '@/hooks/use-file-fit-snapshot';
 import { TableCell, TableRow } from '@/components/ui/table';
 import {
   RepositoryFitBadge,
@@ -418,6 +419,14 @@ export function RepositoryPage({
     () => (manifest ? buildGroupRows(manifest) : []),
     [manifest],
   );
+  const fitSnapshot = useFileFitSnapshot(
+    section === 'Files' && resolvedRevision
+      ? JSON.stringify([repo, revision, resolvedRevision])
+      : null,
+    host,
+    settings?.gpu_headroom_mib,
+    settings?.sample_seconds,
+  );
   const estimates = useMemo(() => {
     const dependencies = repositoryProjectorDependencies(rows);
     const options = {
@@ -425,16 +434,17 @@ export function RepositoryPage({
       ramHeadroomMiB: settings?.ram_headroom_mib,
       sampleSeconds: settings?.sample_seconds,
       partialOffloadSupported,
+      now: fitSnapshot?.checkedAt,
     };
     return new Map(
       rows.map((row) => [
         row.id,
-        repositoryWeightFit(row, dependencies, host, options),
+        repositoryWeightFit(row, dependencies, fitSnapshot?.host, options),
       ]),
     );
   }, [
     rows,
-    host,
+    fitSnapshot,
     settings?.gpu_headroom_mib,
     settings?.ram_headroom_mib,
     settings?.sample_seconds,
@@ -807,7 +817,9 @@ export function RepositoryPage({
                   slowly.
                 </p>
               )}
-              {showFit && <RepositoryFitLegend />}
+              {showFit && (
+                <RepositoryFitLegend updatedAt={fitSnapshot?.measuredAt} />
+              )}
               {summary && (
                 <InventorySelectionBar
                   summary={

@@ -1,3 +1,4 @@
+import { useFileFitSnapshot } from '@/hooks/use-file-fit-snapshot';
 import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -118,7 +119,16 @@ export function InstalledFileInventory({
     }
     return entries;
   }, [model]);
-  const fit = installedWeightFit(model, host, fitOptions);
+  const fitSnapshot = useFileFitSnapshot(
+    model.id,
+    host,
+    fitOptions?.gpuHeadroomMiB,
+    fitOptions?.sampleSeconds,
+  );
+  const fit = installedWeightFit(model, fitSnapshot?.host, {
+    ...fitOptions,
+    now: fitSnapshot?.checkedAt,
+  });
   const shown = rows
     .filter(
       (r) =>
@@ -259,7 +269,9 @@ export function InstalledFileInventory({
           onChange={setQuant}
         />
       </InventoryFilters>
-      {fit.kind !== 'not-applicable' && <RepositoryFitLegend />}
+      {fit.kind !== 'not-applicable' && (
+        <RepositoryFitLegend updatedAt={fitSnapshot?.measuredAt} />
+      )}
       {valid.length > 0 && (
         <InventorySelectionBar
           summary={

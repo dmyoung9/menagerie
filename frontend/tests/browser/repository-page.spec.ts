@@ -857,7 +857,7 @@ test('model weight quant cells show actionable memory estimates without rating p
   ).toBeEnabled();
 });
 
-test('DFlash has no standalone fit badge and weight badges show unavailable then recover', async ({
+test('DFlash has no standalone fit badge and weight fit survives a telemetry gap', async ({
   page,
   fixture,
 }) => {
@@ -874,17 +874,30 @@ test('DFlash has no standalone fit badge and weight badges show unavailable then
   const model = forFile('fixture-Q4_0.gguf');
   await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
 
-  const saved = { ...fixture.host };
-  fixture.host = { ...saved, ts: saved.ts + 0.1, stale: true };
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  const unavailable = model.getByTitle(/^Fit estimate unavailable/);
-  await expect(unavailable).toBeVisible();
-  await expect(unavailable).toHaveText(/Q4/);
-  await expect(page.getByLabel('Model fit estimates')).toBeVisible();
-
-  fixture.host = { ...saved, ts: saved.ts + 0.2, stale: false };
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const legend = page.getByLabel('Model fit estimates');
+  const time = legend.locator('time');
+  await expect(time).toHaveCount(1);
+  await expect(time).toHaveText(/^Updated \d+s ago$/);
+  const measured = await time.getAttribute('datetime');
+  const saved = fixture.host;
+  fixture.host = { ...saved, ts: saved.ts + 0.1, stale: true, gpus: [] };
+  await page.waitForResponse(
+    async (response) =>
+      response.url().endsWith('/api/status') &&
+      (await response.json()).host?.stale,
+  );
+  await expect(time).toHaveAttribute('datetime', measured!);
+  await expect(time).not.toHaveText('Updated 0s ago');
   await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
+
+  fixture.host = {
+    ...saved,
+    ts: Date.now() / 1000,
+    stale: false,
+    gpus: saved.gpus.map((gpu) => ({ ...gpu, free_mib: 6000 })),
+  };
+  await expect(model.getByTitle(/^Likely partial offload/)).toBeVisible();
+  await expect(time).not.toHaveAttribute('datetime', measured!);
 });
 
 test('loads the model card from the same immutable revision as the files', async ({

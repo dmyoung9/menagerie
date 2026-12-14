@@ -540,3 +540,31 @@ test('installed Files uses the same stacked mobile row with a visible delete act
   expect(removeBox.x + removeBox.width).toBeLessThan(360);
   expect(removeBox.width).toBeGreaterThanOrEqual(44);
 });
+
+test('installed Files use the last fit reading without making one up', async ({
+  page,
+  fixture,
+}) => {
+  const saved = fixture.host;
+  fixture.registry.models[0].size_bytes = 6 * 1024 ** 3;
+  fixture.host = { ...saved, stale: true, gpus: [] };
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  const files = page.getByRole('region', { name: 'Files on this machine' });
+  const time = files.getByLabel('Model fit estimates').locator('time');
+  await expect(files.getByTitle(/^Fit estimate unavailable/)).toBeVisible();
+  await expect(time).toHaveCount(0);
+
+  fixture.host = { ...saved, ts: Date.now() / 1000 };
+  await expect(files.getByTitle(/^Likely GPU fit/)).toBeVisible();
+  await expect(time).toHaveCount(1);
+  const measured = await time.getAttribute('datetime');
+  fixture.host = { ...saved, stale: true, gpus: [] };
+  await page.waitForResponse(
+    async (response) =>
+      response.url().endsWith('/api/status') &&
+      (await response.json()).host?.stale,
+  );
+  await expect(time).toHaveAttribute('datetime', measured!);
+  await expect(files.getByTitle(/^Likely GPU fit/)).toBeVisible();
+});
