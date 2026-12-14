@@ -9,7 +9,7 @@
       "react-dom": ["./node_modules/@types/react-dom/index.d.ts"],
       "react-dom/*": ["./node_modules/@types/react-dom/*"]
     },
-    "types": ["node"]
+    "types": ["node", "vite/client"]
   },
   "include": ["stories/**/*.tsx", ".storybook/*.ts", ".storybook/*.tsx"]
 }
