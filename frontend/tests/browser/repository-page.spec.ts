@@ -875,10 +875,19 @@ test('DFlash has no standalone fit badge and weight fit survives a telemetry gap
   await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
 
   const legend = page.getByLabel('Model fit estimates');
-  const time = legend.locator('time');
-  await expect(time).toHaveCount(1);
-  await expect(time).toHaveText(/^Updated \d+s ago$/);
-  const measured = await time.getAttribute('datetime');
+  await expect(legend.locator('time')).toHaveCount(0);
+  await expect(legend.getByText(/Updated .*ago/)).toHaveCount(0);
+  for (const label of [
+    'Likely GPU fit',
+    'Likely partial offload',
+    'Unlikely to fit',
+  ]) {
+    const rowBadge = table.getByTitle(new RegExp('^' + label)).first();
+    const legendBadge = legend.getByTitle(label, { exact: true });
+    await expect(legendBadge).toHaveClass(
+      (await rowBadge.getAttribute('class'))!,
+    );
+  }
   const saved = fixture.host;
   fixture.host = { ...saved, ts: saved.ts + 0.1, stale: true, gpus: [] };
   await page.waitForResponse(
@@ -886,8 +895,6 @@ test('DFlash has no standalone fit badge and weight fit survives a telemetry gap
       response.url().endsWith('/api/status') &&
       (await response.json()).host?.stale,
   );
-  await expect(time).toHaveAttribute('datetime', measured!);
-  await expect(time).not.toHaveText('Updated 0s ago');
   await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
 
   fixture.host = {
@@ -897,7 +904,6 @@ test('DFlash has no standalone fit badge and weight fit survives a telemetry gap
     gpus: saved.gpus.map((gpu) => ({ ...gpu, free_mib: 6000 })),
   };
   await expect(model.getByTitle(/^Likely partial offload/)).toBeVisible();
-  await expect(time).not.toHaveAttribute('datetime', measured!);
 });
 
 test('loads the model card from the same immutable revision as the files', async ({

@@ -269,9 +269,7 @@ export function InstalledFileInventory({
           onChange={setQuant}
         />
       </InventoryFilters>
-      {fit.kind !== 'not-applicable' && (
-        <RepositoryFitLegend updatedAt={fitSnapshot?.measuredAt} />
-      )}
+      {fit.kind !== 'not-applicable' && <RepositoryFitLegend />}
       {valid.length > 0 && (
         <InventorySelectionBar
           summary={

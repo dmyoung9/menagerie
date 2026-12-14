@@ -551,20 +551,21 @@ test('installed Files use the last fit reading without making one up', async ({
   await page.goto('/#/models/installed/model');
   await page.getByRole('button', { name: 'Files', exact: true }).click();
   const files = page.getByRole('region', { name: 'Files on this machine' });
-  const time = files.getByLabel('Model fit estimates').locator('time');
+  const legend = files.getByLabel('Model fit estimates');
   await expect(files.getByTitle(/^Fit estimate unavailable/)).toBeVisible();
-  await expect(time).toHaveCount(0);
+  await expect(legend.locator('time')).toHaveCount(0);
 
   fixture.host = { ...saved, ts: Date.now() / 1000 };
-  await expect(files.getByTitle(/^Likely GPU fit/)).toBeVisible();
-  await expect(time).toHaveCount(1);
-  const measured = await time.getAttribute('datetime');
+  await expect(
+    files.getByRole('table').getByTitle(/^Likely GPU fit/),
+  ).toBeVisible();
   fixture.host = { ...saved, stale: true, gpus: [] };
   await page.waitForResponse(
     async (response) =>
       response.url().endsWith('/api/status') &&
       (await response.json()).host?.stale,
   );
-  await expect(time).toHaveAttribute('datetime', measured!);
-  await expect(files.getByTitle(/^Likely GPU fit/)).toBeVisible();
+  await expect(
+    files.getByRole('table').getByTitle(/^Likely GPU fit/),
+  ).toBeVisible();
 });

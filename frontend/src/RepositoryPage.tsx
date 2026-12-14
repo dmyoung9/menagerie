@@ -817,9 +817,7 @@ export function RepositoryPage({
                   slowly.
                 </p>
               )}
-              {showFit && (
-                <RepositoryFitLegend updatedAt={fitSnapshot?.measuredAt} />
-              )}
+              {showFit && <RepositoryFitLegend />}
               {summary && (
                 <InventorySelectionBar
                   summary={

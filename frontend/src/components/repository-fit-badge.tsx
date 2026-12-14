@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Check, CircleHelp, TriangleAlert, X } from 'lucide-react';
 import { hasFileFitBadge } from '@/variant-fit';
 
@@ -42,55 +42,48 @@ export function RepositoryFitBadge({
         }
       : null;
   if (!fit) return text;
-  const Icon = fit.Icon;
+  return (
+    <FitBadge fit={fit} reason={reason}>
+      {text}
+      <span className="sr-only"> · {fit.label}</span>
+    </FitBadge>
+  );
+}
+
+function FitBadge({
+  fit: { label, Icon, color },
+  reason,
+  children,
+}: {
+  fit: (typeof estimates)[keyof typeof estimates];
+  reason?: string;
+  children: ReactNode;
+}) {
   return (
     <span
       className={
         'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium ' +
-        fit.color
+        color
       }
-      title={reason ? fit.label + ' · ' + reason : fit.label}
+      title={reason ? label + ' · ' + reason : label}
     >
       <Icon className="size-3 shrink-0" aria-hidden="true" />
-      {text}
-      <span className="sr-only"> · {fit.label}</span>
+      {children}
     </span>
   );
 }
 
-function FitUpdatedAt({ timestamp }: { timestamp: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const age = Math.max(0, Math.floor(now / 1000 - timestamp));
-  const elapsed =
-    age < 60
-      ? `${age}s`
-      : age < 3600
-        ? `${Math.floor(age / 60)}m`
-        : `${Math.floor(age / 3600)}h`;
-  return (
-    <time dateTime={new Date(timestamp * 1000).toISOString()}>
-      Updated {elapsed} ago
-    </time>
-  );
-}
-
-export function RepositoryFitLegend({ updatedAt }: { updatedAt?: number }) {
+export function RepositoryFitLegend() {
   return (
     <div
       className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
       aria-label="Model fit estimates"
     >
       <span className="font-medium text-foreground">Estimated fit</span>
-      {updatedAt !== undefined && <FitUpdatedAt timestamp={updatedAt} />}
-      {Object.values(estimates).map(({ label, Icon, color }) => (
-        <span key={label} className="inline-flex items-center gap-1">
-          <Icon className={'size-3.5 rounded ' + color} aria-hidden="true" />
-          {label}
-        </span>
+      {Object.values(estimates).map((fit) => (
+        <FitBadge key={fit.label} fit={fit}>
+          {fit.label}
+        </FitBadge>
       ))}
       <span>
         Uses one GPU, last measured free memory and a safety cushion, including
