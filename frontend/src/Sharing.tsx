@@ -21,6 +21,7 @@ import { SharedImportFiles } from '@/components/shared-import-files';
 import { ImportedSettingRow } from '@/components/effective-setting';
 import type { RepositoryWeightFitOptions } from './variant-fit';
 import { go, repoPath } from './navigation';
+import { classifyFileName } from './repository-model';
 import { Field, message, readApi } from './ui';
 import { job } from './contracts';
 import * as d from './decode';
@@ -51,6 +52,7 @@ const installedFiles = d.array(
     local_path: d.nullable(d.string),
     status: d.string,
     role: d.optional(d.nullable(d.string)),
+    sha256: d.optional(d.nullable(d.string)),
   }),
 );
 const sharedFiles = d.array(
@@ -167,7 +169,13 @@ export function DeploymentShareButton({
             file.source_revision === selected.revision &&
             file.local_path === selected.path &&
             file.status === 'downloaded' &&
-            file.role === 'projector',
+            (file.role === 'projector' ||
+              // Older downloads may not have a role. Only recover the exact
+              // saved, checksummed mmproj at this repo and pinned revision.
+              // The recipient still validates the manifest, hash, and role.
+              (file.role == null &&
+                /^[0-9a-f]{64}$/.test(file.sha256 ?? '') &&
+                classifyFileName(file.name) === 'Projector candidate')),
         );
         if (active)
           setResolved({

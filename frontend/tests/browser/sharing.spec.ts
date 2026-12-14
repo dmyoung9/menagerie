@@ -75,6 +75,8 @@ for (const recipientVersion of ['b122', 'b124']) {
       recipe_id: 'd'.repeat(64),
     };
     const source = fixture.registry.deployments.find((d) => d.id === 'idle')!;
+    const legacy = recipientVersion === 'b124';
+    const projector = legacy ? 'mmproj-BF16.gguf' : 'vision/mmproj.gguf';
     source.config = { 'ctx-size': 16384, mmproj: '/installed/vision.gguf' };
     source.profile_snapshot = {
       artifact_id: 'model',
@@ -87,12 +89,13 @@ for (const recipientVersion of ['b122', 'b124']) {
       route.fulfill({
         json: [
           {
-            name: 'vision/mmproj.gguf',
+            name: projector,
             repo,
             source_revision: revision,
             local_path: '/installed/vision.gguf',
             status: 'downloaded',
-            role: 'projector',
+            role: legacy ? null : 'projector',
+            sha256: 'f'.repeat(64),
           },
         ],
       }),
@@ -104,7 +107,7 @@ for (const recipientVersion of ['b122', 'b124']) {
     const parsed = decodeShare(link.split('deployment=')[1]);
     expect(parsed?.config).toEqual({ 'ctx-size': 16384 });
     expect(parsed?.max_output_tokens).toBe(3072);
-    expect(parsed?.model.projector_path).toBe('vision/mmproj.gguf');
+    expect(parsed?.model.projector_path).toBe(projector);
     expect(parsed?.sender).toBeUndefined();
     expect(parsed?.omitted).toBe(true);
     fixture.registry.models[0].id = 'recipient-weights';
@@ -145,7 +148,7 @@ for (const recipientVersion of ['b122', 'b124']) {
             available_locally: true,
           },
           {
-            name: 'vision/mmproj.gguf',
+            name: projector,
             role: 'projector',
             size: 90 * 1048576,
             installed: false,
@@ -182,7 +185,7 @@ for (const recipientVersion of ['b122', 'b124']) {
     await expect(
       files.getByText('May reuse a matching local file'),
     ).toBeVisible();
-    await expect(files.getByText('vision/mmproj.gguf')).toBeVisible();
+    await expect(files.getByText(projector)).toBeVisible();
     await expect(files.getByText('Weights', { exact: true })).toHaveCount(2);
     await expect(files.getByText('Projector', { exact: true })).toBeVisible();
     await expect(files.getByText('400.0 MiB')).toBeVisible();
