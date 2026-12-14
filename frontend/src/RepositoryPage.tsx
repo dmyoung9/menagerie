@@ -243,7 +243,6 @@ export function RepositoryPage({
   >(() => new Map());
   const [section, setSection] = useState(initialSection);
   const [variantOpen, setVariantOpen] = useState(false);
-  const [quantGuidanceOpen, setQuantGuidanceOpen] = useState(false);
 
   const manifestSeq = useRef(0);
   const readmeSeq = useRef(0);
@@ -801,22 +800,7 @@ export function RepositoryPage({
                     setFilters({ ...filters, status: v as StatusFilter })
                   }
                 />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setQuantGuidanceOpen((o) => !o)}
-                  aria-expanded={quantGuidanceOpen}
-                >
-                  How to choose
-                </Button>
               </InventoryFilters>
-              {quantGuidanceOpen && (
-                <p className="rounded-md bg-muted/25 p-2 text-xs text-muted-foreground">
-                  Smaller quantizations use less memory but may reduce accuracy.
-                  Larger ones leave less room for context and may run more
-                  slowly.
-                </p>
-              )}
               {showFit && <RepositoryFitLegend />}
               {summary && (
                 <InventorySelectionBar

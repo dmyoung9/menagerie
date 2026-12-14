@@ -875,6 +875,13 @@ test('DFlash has no standalone fit badge and weight fit survives a telemetry gap
   await expect(model.getByTitle(/^Likely GPU fit/)).toBeVisible();
 
   const legend = page.getByLabel('Model fit estimates');
+  await expect(page.getByRole('button', { name: 'How to choose' })).toHaveCount(
+    0,
+  );
+  await expect(legend.getByText('Estimated fit', { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(legend.getByText(/Uses one GPU/)).toHaveCount(0);
   await expect(legend.locator('time')).toHaveCount(0);
   await expect(legend.getByText(/Updated .*ago/)).toHaveCount(0);
   for (const label of [

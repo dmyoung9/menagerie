@@ -79,17 +79,11 @@ export function RepositoryFitLegend() {
       className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
       aria-label="Model fit estimates"
     >
-      <span className="font-medium text-foreground">Estimated fit</span>
       {Object.values(estimates).map((fit) => (
         <FitBadge key={fit.label} fit={fit}>
           {fit.label}
         </FitBadge>
       ))}
-      <span>
-        Uses one GPU, last measured free memory and a safety cushion, including
-        a projector allowance if listed. Actual context and runtime can change
-        fit.
-      </span>
     </div>
   );
 }
