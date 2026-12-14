@@ -52,6 +52,12 @@ test('a native pool remains a pool even with one model and round-trips its polic
     .getByRole('button', { name: 'Create pool', exact: true })
     .click();
   await expect(wizard).toBeHidden();
+  // The success toast persists on navigation and can cover Deploy model.
+  const notification = page.locator('[data-sonner-toast]').filter({
+    hasText: 'Pool created',
+  });
+  await notification.getByRole('button', { name: 'Close toast' }).click();
+  await expect(notification).toBeHidden();
   // Step 2: pool creation navigates to the pool's detail page, which has no
   // page-level "New deployment" action. Members are added from the deployments
   // list, so return to it before joining the new pool.
