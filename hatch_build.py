@@ -1,5 +1,6 @@
 """Build the dashboard into wheels; runtime installations do not need Node."""
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -23,6 +24,14 @@ class CustomBuildHook(BuildHookInterface):
         build_data["force_include"][str(frontend / "src/assets/menagerie-arch.svg")] = (
             "controlplane/brand/menagerie.svg"
         )
+        if sampler := os.environ.get("MENAGERIE_EXPERT_SAMPLER_PACKAGE"):
+            for name in ("expert-capture.so", "qualification.json"):
+                asset = Path(sampler) / name
+                if not asset.is_file():
+                    raise RuntimeError(f"Missing qualified sampler asset: {name}")
+                build_data["force_include"][str(asset)] = (
+                    f"controlplane/expert_sampler_assets/{name}"
+                )
         for name in ("index.ts", "discovery.ts", "package.json", "settings.json"):
             build_data["force_include"][
                 str(Path(self.root) / "plugins/opencode" / name)

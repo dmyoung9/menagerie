@@ -6,6 +6,7 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -23,7 +24,7 @@ def request(port, path, body=None):
         return json.load(response)
 
 
-def run(engine, sampler, model, work, name, aliases=None):
+def run(engine, sampler, model, work, name, aliases=None, package=None):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -48,7 +49,28 @@ def run(engine, sampler, model, work, name, aliases=None):
     toolkit = cuda_toolkit()
     if toolkit:
         env["LD_LIBRARY_PATH"] = str(toolkit / "lib64")
-    if aliases is not None:
+    if aliases is not None and package is not None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+        from controlplane import native_expert_sampler
+
+        native_expert_sampler.ASSETS = package
+        injected = native_expert_sampler.environment(
+            {
+                "engine": "llama.cpp",
+                "execution_kind": "native",
+                "trust": True,
+                "executable": str(engine / "llama-server"),
+                "capabilities": {"flags": sorted(native_expert_sampler.ROUTER_FLAGS)},
+            },
+            [aliases],
+            env,
+        )
+        if injected.get("LD_PRELOAD") != str(package / "expert-capture.so"):
+            raise RuntimeError(
+                "Menagerie's stock engine loader did not arm the sampler"
+            )
+        env.update(injected)
+    elif aliases is not None:
         env.update(
             LD_PRELOAD=str(sampler),
             M43_CUDA_BACKEND=str(engine / "libggml-cuda.so"),
@@ -128,15 +150,23 @@ def run(engine, sampler, model, work, name, aliases=None):
         for line in text.splitlines()
         if re.search(r"^\[\s*\d+\]\s+MENAGERIE_EXPERT_V1 ", line)
     ]
-    return tokens, reports
-
-
-def qualify(engine: Path, sampler: Path, model: Path, work: Path, *, fixture=False):
-    stock_tokens, stock = run(engine, sampler, model, work, "stock")
-    off_tokens, off = run(
-        engine, sampler, model, work, "not-opted-in", "different-model"
+    return (
+        tokens,
+        reports,
+        [row.get("timings", {}).get("predicted_per_second") for row in results],
     )
-    on_tokens, reports = run(engine, sampler, model, work, "opted-in", "fixture")
+
+
+def qualify(
+    engine: Path, sampler: Path, model: Path, work: Path, *, fixture=False, package=None
+):
+    stock_tokens, stock, stock_speed = run(engine, sampler, model, work, "stock")
+    off_tokens, off, _ = run(
+        engine, sampler, model, work, "not-opted-in", "different-model", package
+    )
+    on_tokens, reports, capture_speed = run(
+        engine, sampler, model, work, "opted-in", "fixture", package
+    )
     if stock or off or not reports:
         raise RuntimeError("Only the opted-in worker should emit expert samples")
     if stock_tokens != on_tokens or stock_tokens != off_tokens:
@@ -159,6 +189,10 @@ def qualify(engine: Path, sampler: Path, model: Path, work: Path, *, fixture=Fal
             for row in report["layers"]:
                 if sum(count for _, count in row["counts"]) != steps * report["top_k"]:
                     raise RuntimeError("Incomplete routing sample")
+    print(
+        f"Short synthetic decode tokens/sec: stock {stock_speed}; sampled {capture_speed}",
+        flush=True,
+    )
     print(
         f"CUDA parity, routing counts and opt-in isolation passed ({len(reports)} reports)",
         flush=True,

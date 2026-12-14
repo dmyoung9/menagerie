@@ -113,3 +113,17 @@ runners. For CUDA inference, configure an isolated trusted runner labeled
 schedule will run the full test. Do not expose a persistent GPU runner to
 pull-request code. No sampler is installed on a production system by either
 check.
+
+## Menagerie integration
+
+Linux CUDA releases can carry the sampler alongside Menagerie, not as a
+second engine. The package is compiled against upstream stable headers and
+records the fingerprints of the two GGML libraries whose ABI it uses. It
+does not compare engine version strings or require a particular server binary. The app uses the
+installed llama.cpp executable and arms only eligible, single-slot MoE
+workers. Sampling is on by default for those deployments; turn off **Sample
+expert activity** in Deployment Configuration to opt out on the next load.
+If the package is absent or the engine libraries do not match, Menagerie
+runs normally without collecting samples. The upstream stable CI check
+moves with upstream; the app does not fetch binaries or compile code when a
+deployment is started.

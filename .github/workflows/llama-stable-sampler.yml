@@ -5,6 +5,8 @@ on:
       - '.github/workflows/llama-stable-sampler.yml'
       - 'scripts/experiments/moe/**'
       - 'tests/test_stable_sampler.py'
+      - 'controlplane/native_expert_sampler.py'
+      - 'controlplane/expert_activity.py'
   schedule:
     - cron: '27 9 * * *'
   workflow_dispatch:

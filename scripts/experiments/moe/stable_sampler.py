@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 import urllib.request
@@ -58,8 +59,6 @@ def digest(path):
 
 
 def download(url, path, expected=None):
-    import shutil
-
     with get(url) as response, path.open("xb") as output:
         shutil.copyfileobj(response, output)
     if expected is not None and digest(path) != expected:
@@ -196,11 +195,13 @@ def build(work):
         )
     files = {name: digest(engine / name) for name in ENGINE_FILES}
     manifest = {
+        "schema": 1,
         "stable": stable_tag,
         "engine_tag": asset_tag,
         "commit": commit,
         "archive_sha256": expected,
         "engine_files": files,
+        "abi_files": {name: files[name] for name in HOOKS},
         "sampler_sha256": digest(sampler),
     }
     (work / "qualification.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -220,12 +221,21 @@ def main():
         action="store_true",
         help="Run CUDA qualification with known expert picks",
     )
+    parser.add_argument(
+        "--package", type=Path, help="Stage the qualified observer for the app wheel"
+    )
     args = parser.parse_args()
     if args.model is not None and not args.model.is_file():
         parser.error("--model must be an existing GGUF file")
     output = args.directory.resolve()
     output.mkdir(mode=0o700)
     engine, sampler = build(output)
+    package = args.package or (output / "package" if args.fixture else None)
+    if package:
+        package.mkdir(parents=True)
+        shutil.copyfile(sampler, package / sampler.name)
+        shutil.copyfile(output / "qualification.json", package / "qualification.json")
+
     if args.model is not None or args.fixture:
         from stable_sampler_inference import qualify
 
@@ -240,7 +250,14 @@ def main():
             (source,) = (output / "source").glob("*/gguf-py")
             sys.path.insert(0, str(source))
             write_fixture(model)
-        qualify(engine, sampler, model, output, fixture=args.fixture)
+        # The integration test uses the same loader as the app. On CI the CUDA
+        # runtime comes from the toolkit, rather than a managed install archive.
+        if package:
+            toolkit = cuda_toolkit()
+            cuda_runtime = engine / "libcudart.so.12"
+            if not cuda_runtime.exists() and toolkit:
+                shutil.copyfile(toolkit / "lib64" / cuda_runtime.name, cuda_runtime)
+        qualify(engine, sampler, model, output, fixture=args.fixture, package=package)
 
 
 if __name__ == "__main__":

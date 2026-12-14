@@ -18,6 +18,7 @@ from . import (
     expert_activity,
     host,
     memory_placement,
+    native_expert_sampler,
     processes,
     resource_history,
     resources,
@@ -1336,21 +1337,23 @@ class Manager:
             unit = self.unit(ident)
             if unit.get("engine_pool"):
                 runtime = self.store.get("runtime", unit["runtime_id"])
-                caps = runtime.get("capabilities", {})
+                caps = native_expert_sampler.with_capability(runtime).get(
+                    "capabilities", {}
+                )
                 if caps.get("mechanisms", {}).get("expert_activity"):
                     for member in unit["members"]:
                         profile = member["profile_snapshot"]
-                        if profile["config"].get(expert_activity.OPTION) is True:
-                            artifact = self.store.get(
-                                "artifact", profile["artifact_id"]
-                            )
-                            expected = expert_activity.layout(
-                                artifact, caps.get("flags", [])
-                            )
-                            if expected:
-                                targets.append(
-                                    (member["id"], member["alias"], expected)
+                        artifact = self.store.get("artifact", profile["artifact_id"])
+                        if expert_activity.enabled(profile, artifact, caps):
+                            targets.append(
+                                (
+                                    member["id"],
+                                    member["alias"],
+                                    expert_activity.layout(
+                                        artifact, caps.get("flags", [])
+                                    ),
                                 )
+                            )
                     if targets:
                         probe = self.spawn(
                             self._push_expert_samples(
@@ -1466,29 +1469,25 @@ class Manager:
                 }
                 port_number = memory_placement.prism_worker_port(model)
                 reports = self.expert_reports.get(unit["member_ids"][0])
-                if (
-                    reports is not None
-                    and runtime.get("capabilities", {})
-                    .get("mechanisms", {})
-                    .get("expert_activity")
-                    and d["profile_snapshot"]["config"].get(expert_activity.OPTION)
-                    is True
-                ):
-                    activity = reports.for_model(
-                        d["alias"],
-                        port_number,
-                        resident=state == "loaded",
-                        observed=read_started,
+                if reports is not None:
+                    profile = d["profile_snapshot"]
+                    caps = native_expert_sampler.with_capability(runtime).get(
+                        "capabilities", {}
                     )
-                    if activity:
-                        artifact = self.store.get(
-                            "artifact", d["profile_snapshot"]["artifact_id"]
-                        )
-                        expected = expert_activity.layout(
-                            artifact, runtime.get("capabilities", {}).get("flags", [])
-                        )
-                        if expert_activity.matches(activity, expected):
-                            observation["expert_activity"] = activity
+                    if caps.get("mechanisms", {}).get("expert_activity"):
+                        artifact = self.store.get("artifact", profile["artifact_id"])
+                        if expert_activity.enabled(profile, artifact, caps):
+                            activity = reports.for_model(
+                                d["alias"],
+                                port_number,
+                                resident=state == "loaded",
+                                observed=read_started,
+                            )
+                            expected = expert_activity.layout(
+                                artifact, caps.get("flags", [])
+                            )
+                            if expert_activity.matches(activity, expected):
+                                observation["expert_activity"] = activity
                 placement = self.worker_placements.get(unit["member_ids"][0])
                 if placement is not None and observation["residency"] == "resident":
                     if port_number in placement.loaded:

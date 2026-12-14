@@ -37,6 +37,17 @@ def layout(artifact, flags):
     return None
 
 
+def enabled(profile, artifact, caps):
+    """Only qualified, single-slot MoE workers are sampled by default."""
+    config = profile.get("config", {})
+    return (
+        config.get(OPTION, True) is True
+        and config.get("parallel") == 1
+        and caps.get("mechanisms", {}).get("expert_activity", False)
+        and layout(artifact, caps.get("flags", [])) is not None
+    )
+
+
 def matches(report, expected):
     if not report or expected is None:
         return False

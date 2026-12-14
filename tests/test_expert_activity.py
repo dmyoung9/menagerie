@@ -111,7 +111,7 @@ def test_runtime_log_framing_drops_oversized_telemetry_tail():
     assert list(lines.finish()) == []
 
 
-def test_expert_option_requires_compatible_runtime_model_and_one_slot():
+def test_default_expert_sampling_requires_supported_moe_and_one_slot():
     from controlplane import adapters, runtime_protocol
 
     option = expert_activity.OPTION
@@ -133,25 +133,22 @@ def test_expert_option_requires_compatible_runtime_model_and_one_slot():
     profile = {"config": {option: True, "parallel": 1}, "raw_args": []}
     assert runtime_protocol.mechanisms(runtime, flags)["expert_activity"]
     assert not runtime_protocol.mechanisms(runtime, flags[1:])["expert_activity"]
+    caps = runtime["capabilities"] | {
+        "mechanisms": runtime_protocol.mechanisms(runtime, flags)
+    }
+    assert expert_activity.enabled({"config": {"parallel": 1}}, model, caps)
+    assert not expert_activity.enabled(
+        {"config": {option: False, "parallel": 1}}, model, caps
+    )
+    assert not expert_activity.enabled(profile, model | {"architecture": "dense"}, caps)
+    assert not expert_activity.enabled({"config": {"parallel": 2}}, model, caps)
     assert not adapters.validate_profile(profile, model, runtime)
-    assert any(
-        "these weights" in error
-        for error in adapters.validate_profile(
-            profile, model | {"architecture": "dense"}, runtime
-        )
-    )
-    assert any(
-        "one parallel slot" in error
-        for error in adapters.validate_profile(
-            profile | {"config": {option: True, "parallel": 2}}, model, runtime
-        )
-    )
-    assert any(
-        "experimental CUDA runtime" in error
-        for error in adapters.validate_profile(
-            profile, model, runtime | {"execution_kind": "docker"}
-        )
-    )
+    assert not adapters.validate_profile(
+        profile, model, runtime | {"execution_kind": "docker"}
+    )  # A saved preference never prevents ordinary serving.
+    assert adapters.validate_profile(
+        {"config": {option: "true", "parallel": 1}, "raw_args": []}, model, runtime
+    ) == ["Sample expert activity requires a boolean setting"]
 
 
 def test_router_config_arms_only_enabled_alias_and_never_passes_internal_option(
@@ -164,12 +161,22 @@ def test_router_config_arms_only_enabled_alias_and_never_passes_internal_option(
 
         def get(self, kind, key):
             if kind == "artifact":
-                return {"local_path": "/models/synthetic.gguf", "id": key}
+                return {
+                    "local_path": "/models/synthetic.gguf",
+                    "id": key,
+                    "architecture": "qwen35moe",
+                    "metadata": {
+                        "qwen35moe.block_count": 41,
+                        "qwen35moe.expert_count": 256,
+                        "qwen35moe.expert_used_count": 8,
+                    },
+                }
             return {
                 "execution_kind": "native",
                 "executable": "/bin/example",
                 "capabilities": {
-                    "mechanisms": {"router": True, "expert_activity": True}
+                    "flags": [expert_activity.OPTION],
+                    "mechanisms": {"router": True, "expert_activity": True},
                 },
             }
 
@@ -180,7 +187,10 @@ def test_router_config_arms_only_enabled_alias_and_never_passes_internal_option(
             "profile_snapshot": {
                 "artifact_id": "weights",
                 "runtime_id": "experimental",
-                "config": {expert_activity.OPTION: enabled},
+                "config": {
+                    "parallel": 1,
+                    **({expert_activity.OPTION: False} if not enabled else {}),
+                },
             },
         }
 

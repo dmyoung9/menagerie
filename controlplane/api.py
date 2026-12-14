@@ -44,6 +44,7 @@ from . import (
     model_setup,
     model_storage,
     model_updates,
+    native_expert_sampler,
     native_picker,
     pool_edit,
     runtime_protocol,
@@ -898,7 +899,8 @@ def create_app(
                     "capabilities": r.get("capabilities", {})
                     | {"schema": adapters.option_schema(r)}
                 }
-                for r in store.list("runtime")
+                for runtime in store.list("runtime")
+                for r in (native_expert_sampler.with_capability(runtime),)
             ]
         if kind == "models":
             from .capabilities import inspect
@@ -1693,7 +1695,9 @@ def create_app(
 
     @app.get("/api/runtimes/{ident}/capabilities")
     async def capabilities(ident: str):
-        runtime = store.get("runtime", ident)
+        runtime = await asyncio.to_thread(
+            native_expert_sampler.with_capability, store.get("runtime", ident)
+        )
         fingerprint = adapters.executable_fingerprint(runtime)
         key = (ident, runtime["revision"], fingerprint)
         for previous in list(runtime_schema_tasks):
