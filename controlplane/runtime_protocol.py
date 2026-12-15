@@ -131,12 +131,16 @@ def slot_token_rate(previous, current, elapsed):
     return generated / elapsed if generated else None
 
 
-def observation(store, deployment):
+def observation(store, deployment, *, records=None):
     """Operational facts never advance editable configuration revisions."""
     if deployment.get("state") not in {"READY", "DEGRADED", "LOADING"}:
         return None
     try:
-        record = store.get("runtime_observation", deployment["id"])
+        record = (
+            store.get("runtime_observation", deployment["id"])
+            if records is None
+            else records[deployment["id"]]
+        )
     except KeyError:
         return None
     return (

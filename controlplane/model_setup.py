@@ -53,19 +53,31 @@ def unit_id(store, ident):
 
 def projection(store, row):
     snapshot = desired(store, unit_id(store, row["id"]))
+    return project_member(row, proposed_members(snapshot).get(row["id"]))
+
+
+def proposed_members(snapshot):
     if snapshot:
-        for entry in snapshot["rows"]:
-            if entry["kind"] == "deployment" and entry["data"]["id"] == row["id"]:
-                return (
-                    row
-                    | entry["data"]
-                    | {
-                        "revision": row["revision"],
-                        "state": row["state"],
-                        "changes_pending": True,
-                        "active_alias": row["alias"],
-                    }
-                )
+        return {
+            entry["data"]["id"]: entry["data"]
+            for entry in snapshot["rows"]
+            if entry["kind"] == "deployment"
+        }
+    return {}
+
+
+def project_member(row, proposed):
+    if proposed is not None:
+        return (
+            row
+            | proposed
+            | {
+                "revision": row["revision"],
+                "state": row["state"],
+                "changes_pending": True,
+                "active_alias": row["alias"],
+            }
+        )
     return row
 
 

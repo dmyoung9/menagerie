@@ -18,12 +18,22 @@ POLICY_KEYS = (
 )
 
 
-def units(store):
+def units(store, *, connection=None):
+    observations = None
+    if connection is not None:
+        observations = {
+            row["id"]: row for row in store.list("runtime_observation", connection)
+        }
     members = {
-        d["id"]: d | {"runtime_observation": runtime_protocol.observation(store, d)}
-        for d in store.list("deployment")
+        d["id"]: d
+        | {
+            "runtime_observation": runtime_protocol.observation(
+                store, d, records=observations
+            )
+        }
+        for d in store.list("deployment", connection)
     }
-    sets = store.list("deployment_set")
+    sets = store.list("deployment_set", connection)
     owned = {i for s in sets for i in s["member_ids"]}
     return [
         s | {"members": [members[i] for i in s["member_ids"]], "multi_model": True}

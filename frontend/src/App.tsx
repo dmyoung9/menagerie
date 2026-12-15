@@ -43,6 +43,11 @@ import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
 import { array } from './decode';
+import {
+  liveEventLimit,
+  operationBatch,
+  samePayload,
+} from './lib/dashboard-refresh';
 import { EnginesPage } from './EnginesPage';
 import { DeploymentWizard } from './DeploymentWizard';
 import { LiveResources } from './Resources';
@@ -380,7 +385,7 @@ export default function App() {
         if (
           s[key].updatedAt !== null &&
           !s[key].error &&
-          JSON.stringify(s[key].data) === JSON.stringify(payload)
+          samePayload(s[key].data, payload)
         )
           return s;
         return {
@@ -482,7 +487,7 @@ export default function App() {
       }
     });
     const seen = new Set<number>();
-    let batch: OperationEvent[] = [];
+    const batch = operationBatch();
     let frame = 0;
     stream.addEventListener('operation', (e) => {
       let event: OperationEvent;
@@ -499,16 +504,10 @@ export default function App() {
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0;
-          const next = batch.reverse();
-          batch = [];
-          setEvents((s) => [...next, ...s].slice(0, 200));
-          if (
-            next.some(
-              (event) => event.kind === 'state' || event.kind === 'deployment',
-            )
-          )
-            due('status', 500);
-          if (next.some((event) => event.kind === 'job')) due('jobs', 500);
+          const next = batch.drain();
+          setEvents((s) => [...next.events, ...s].slice(0, liveEventLimit));
+          if (next.status) due('status', 500);
+          if (next.jobs) due('jobs', 500);
         });
     });
     return () => {
