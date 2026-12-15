@@ -411,6 +411,22 @@ class Jobs:
             task.add_done_callback(clear)
         return job
 
+    def import_step(self, ident, message):
+        self.progress(ident, message)
+        view = self.download_views.get(ident)
+        if view and view.get("state") == "RUNNING":
+            self.store.event(
+                "deployment_import_step",
+                {
+                    "operation_id": ident,
+                    "operation": "shared_deployment_import",
+                    "deployment_name": view["name"].removeprefix("Import deployment: "),
+                    "state": "RUNNING",
+                    "message": message,
+                },
+                view.get("deployment_id"),
+            )
+
     def progress(self, ident, text, transfer=None):
         view = self.download_views.get(ident)
         if view is not None:
@@ -1433,7 +1449,10 @@ class Jobs:
             return
         split = group["kind"] == "gguf_split"
         snapshot = group["kind"] == "safetensors"
-        if not snapshot and manifests.COMPANION.search(group["name"].lower()):
+        if not snapshot and (
+            manifests.COMPANION.search(group["name"].lower())
+            or any(manifests.is_draft_candidate(name) for name in names)
+        ):
             return
         if not (
             split

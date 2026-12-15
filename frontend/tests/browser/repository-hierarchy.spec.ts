@@ -313,7 +313,7 @@ test('phone file tree connects a wrapped bundle to its folder and shard rows', a
             const quant = getBox('[data-table-stack="meta-middle"]');
             const size = getBox('[data-table-stack="meta-end"]');
             const chip = getBox(
-              '[data-table-stack="meta-start"] [data-slot="badge"]',
+              '[data-table-stack="meta-start"] [data-file-role]',
             );
             const rails = [
               ...element.querySelectorAll('[data-tree-guide]'),

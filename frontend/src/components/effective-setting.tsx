@@ -1,7 +1,7 @@
 import { SetupWhy, type SetupEvidence } from '@/components/setup-suggest';
 import type { useOverrideDrawer } from '@/hooks/use-override-drawer';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowLeft, Minus, Pencil, Plus, Search } from 'lucide-react';
+import { ArrowLeft, Pencil, Plus, RotateCcw, Search } from 'lucide-react';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { Button } from './ui/button';
 import {
@@ -136,6 +136,27 @@ function settingCopy(name: string, spec: RuntimeField) {
   );
 }
 
+export function ImportedSettingRow({
+  name,
+  fallback,
+  value,
+}: {
+  name: string;
+  fallback: string;
+  value: string;
+}) {
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,max-content)] items-center gap-2 py-2">
+      <dt className="break-words text-sm text-muted-foreground">
+        {help[name]?.[0] ?? fallback}
+      </dt>
+      <dd className="min-w-0 break-words text-right text-sm tabular-nums">
+        {value}
+      </dd>
+    </div>
+  );
+}
+
 function EffectiveSetting({
   name,
   schema,
@@ -184,15 +205,11 @@ function EffectiveSetting({
           <span className="block truncate tabular-nums" title={label}>
             {label}
           </span>
-          <span className="block text-xs text-muted-foreground">
-            {isAuto && measured
-              ? measured.state === 'live'
-                ? 'Auto · Live'
-                : 'Auto · Last run'
-              : value !== undefined
-                ? 'Override'
-                : ''}
-          </span>
+          {isAuto && measured && (
+            <span className="block text-xs text-muted-foreground">
+              {measured.state === 'live' ? 'Auto · Live' : 'Auto · Last run'}
+            </span>
+          )}
           {!isAuto && measured && (
             <span className="block text-xs text-muted-foreground">
               {prettyValue(measured.value)}{' '}
@@ -228,10 +245,10 @@ function EffectiveSetting({
             size="icon-sm"
             variant="ghost"
             aria-label={`Remove ${title} override`}
-            title={`Remove ${title} override`}
+            title={`Use default for ${title}`}
             onClick={remove}
           >
-            <Minus aria-hidden="true" />
+            <RotateCcw aria-hidden="true" />
           </Button>
         )}
       </dd>

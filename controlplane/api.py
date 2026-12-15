@@ -836,17 +836,23 @@ def create_app(
                 weight_names.setdefault(
                     (owner, file.get("repo"), file.get("source_revision")), set()
                 ).add(name)
-        return [
-            row
-            | {
-                "quantization_label": file_type(row.get("metadata") or {})
+
+        def project_model(row):
+            names = weight_names.get(
+                (row["id"], row.get("repo"), row.get("source_revision")), set()
+            )
+            companions = model_storage.companion_rows(row, acquired)
+            metadata = row.get("metadata") or {}
+            if not metadata.get("projector"):
+                projector = model_storage.detected_projector(row, companions, names)
+                if projector:
+                    metadata = metadata | {"projector": projector}
+            return row | {
+                "metadata": metadata,
+                "quantization_label": file_type(metadata)
                 if row.get("format") == "gguf"
                 else None,
-                "weight_files": sorted(
-                    weight_names.get(
-                        (row["id"], row.get("repo"), row.get("source_revision")), ()
-                    )
-                ),
+                "weight_files": sorted(names),
                 "companion_files": [
                     {
                         "id": file["id"],
@@ -863,15 +869,15 @@ def create_app(
                             else file.get("status", "not_downloaded")
                         ),
                     }
-                    for file in model_storage.companion_rows(row, acquired)
+                    for file in companions
                 ],
                 "templates": [
                     _template_public(asset)
                     for asset in templates.list_template_assets(store, row.get("id"))
                 ],
             }
-            for row in store.list("artifact")
-        ]
+
+        return [project_model(row) for row in store.list("artifact")]
 
     kinds = {
         "models": "artifact",
@@ -2079,6 +2085,32 @@ def create_app(
                         store.put("deployment_set", pool, c=c)
             return model_setup.projection(store, saved)
 
+    @app.post("/api/shared-deployments/files")
+    async def shared_deployment_files(request: Request):
+        from . import shared_deployment
+
+        raw = await request.body()
+        if len(raw) > 8192:
+            raise HTTPException(413, "Shared deployment is too large")
+        try:
+            ref = shared_deployment.validate(json.loads(raw))["model"]
+            manifest = await jobs.manifest(
+                ref["repo"], ref["revision"], verify_local=True
+            )
+            _, files, roles = shared_deployment.file_plan(ref, manifest)
+        except (UnicodeError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return [
+            {
+                "name": file["name"],
+                "size": file.get("size"),
+                "installed": file["status"] == "downloaded",
+                "available_locally": bool(file.get("available_locally")),
+                "role": roles.get(file["name"], "weights"),
+            }
+            for file in files
+        ]
+
     @app.post("/api/shared-deployments/import", status_code=202)
     async def shared_deployment_import(request: Request):
         from . import shared_deployment
@@ -2115,7 +2147,7 @@ def create_app(
             artifact, runtime, config = await shared_deployment.acquire(
                 jobs, job_id, share
             )
-            jobs.progress(job_id, "Saving the deployment")
+            jobs.import_step(job_id, "Saving the deployment")
             policy = {**share["policy"], "residency": "on-demand"}
             body = Deployment.model_validate(
                 {
@@ -2129,7 +2161,7 @@ def create_app(
                     "port": None,
                     "config": config,
                     "raw_args": [],
-                    "catalog": {},
+                    "catalog": share.get("catalog", {}),
                     "enabled": True,
                     **policy,
                     "pool": {
@@ -2948,11 +2980,6 @@ def create_app(
                     "files": None,
                     "files_reason": "Menagerie does not own these files.",
                 }
-            if artifact.get("storage_missing"):
-                return review | {
-                    "files": None,
-                    "files_reason": "The downloaded weights have already been removed.",
-                }
             try:
                 require_idle_model_storage()
                 files, _, _ = await asyncio.to_thread(
@@ -3178,10 +3205,16 @@ def create_app(
         ):
             raise Conflict("A download or import still uses these files.")
         related_ids = {d["id"] for d in related}
+        current_ids = {d["id"] for d in store.list("deployment")}
+        current_units = current_ids | {d["id"] for d in store.list("deployment_set")}
         if any(
             r.get("id") not in related_ids
             and r.get("data", {}).get("artifact_id") == ident
+            # Applied history can outlive deleted pools. Keep a snapshot's
+            # protection whenever its owner or any member still exists.
             for applied in store.list("applied")
+            if applied["id"] in current_units
+            or any(row.get("id") in current_ids for row in applied.get("rows", []))
             for r in applied.get("rows", [])
         ):
             raise Conflict("An applied runtime configuration still uses these files.")
@@ -3257,6 +3290,33 @@ def create_app(
                 )
                 result["deployments_removed"] = deleted["deployments_removed"]
             store.event("model_storage_removed", {"artifact_id": ident, **result})
+            return result
+
+    @app.get("/api/storage/companions/{ident}/removal")
+    async def storage_companion_review(ident: str):
+        async with manager.lock:
+            subject = model_storage.standalone_companion(store, ident)
+            plan, _ = await asyncio.to_thread(
+                model_storage.batch_plan, store, subject, [ident]
+            )
+            return plan
+
+    @app.post("/api/storage/companions/{ident}/remove")
+    async def storage_remove_companion(
+        ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+    ):
+        async with manager.lock:
+            require_idle_model_storage()
+            subject = model_storage.standalone_companion(store, ident)
+            try:
+                result = await asyncio.to_thread(
+                    model_storage.batch_remove, store, subject, [ident], token
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise Conflict(
+                    "The file is busy or changed. Review removal again."
+                ) from exc
+            store.event("model_storage_removed", {"file_id": ident, **result})
             return result
 
     @app.get("/api/storage")

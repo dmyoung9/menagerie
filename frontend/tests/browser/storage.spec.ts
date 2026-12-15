@@ -25,8 +25,8 @@ test('the full-drive map opens details and reviews removal in Storage', async ({
             model_id: 'model',
             used_by: ['Example service'],
             bytes: removed ? 0 : size,
-            file_count: 1,
-            files: ['example.gguf'],
+            file_count: removed ? 0 : 1,
+            files: removed ? [] : ['example.gguf'],
           },
           {
             id: 'pending',
@@ -104,8 +104,14 @@ test('the full-drive map opens details and reviews removal in Storage', async ({
     .getByRole('button', { name: 'Stop and remove files', exact: true })
     .click();
   await expect(
-    page.getByRole('button', { name: 'Restore Example model' }),
+    page.getByText('Removed 256.0 MiB.', { exact: true }),
   ).toBeVisible();
+  await expect(page.getByText('Example model', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('example/incomplete')).toBeVisible();
+  await page
+    .getByRole('searchbox', { name: 'Find a file or build' })
+    .fill('Example model');
+  await expect(page.getByText('No files match this search.')).toBeVisible();
   expect(calls).toBe(1);
 });
 
@@ -539,4 +545,101 @@ test('installed Files uses the same stacked mobile row with a visible delete act
   );
   expect(removeBox.x + removeBox.width).toBeLessThan(360);
   expect(removeBox.width).toBeGreaterThanOrEqual(44);
+});
+
+test('Storage lets users review a companion with no model entry', async ({
+  page,
+}) => {
+  const label = 'mmproj-example.gguf';
+  const token = 'd'.repeat(64);
+  const size = 200 * 1024 ** 2;
+  let removed = false;
+  await page.route('**/api/storage', (route) =>
+    route.fulfill({
+      json: {
+        categories: [
+          { id: 'models', bytes: removed ? 0 : size, complete: true },
+        ],
+        items: removed
+          ? []
+          : [
+              {
+                id: 'projector',
+                category: 'models',
+                kind: 'companion',
+                label,
+                file_id: 'by-file',
+                model_id: null,
+                bytes: size,
+                file_count: 1,
+                files: [],
+              },
+            ],
+        volume: { total_bytes: 1024 ** 3, free_bytes: 400 * 1024 ** 2 },
+      },
+    }),
+  );
+  await page.route('**/api/storage/companions/by-file/removal', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({
+      json: {
+        token,
+        blocked: [],
+        allowed: [{ id: 'by-file', name: label, bytes: size }],
+      },
+    });
+  });
+  await page.route('**/api/storage/companions/by-file/remove?*', (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(new URL(route.request().url()).searchParams.get('token')).toBe(
+      token,
+    );
+    removed = true;
+    return route.fulfill({ json: { bytes: size, removed: 1, skipped: 0 } });
+  });
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.goto('/#/settings/storage');
+  const action = page.getByRole('button', { name: 'Remove… ' + label });
+  await action.click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText(label);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(removed).toBe(false);
+  await action.click();
+  await dialog
+    .getByRole('button', { name: 'Remove companion', exact: true })
+    .click();
+  await expect(
+    page.getByText('Removed 200.0 MiB.', { exact: true }),
+  ).toBeVisible();
+  await expect(action).toHaveCount(0);
+});
+
+test('installed Files use the last fit reading without making one up', async ({
+  page,
+  fixture,
+}) => {
+  const saved = fixture.host;
+  fixture.registry.models[0].size_bytes = 6 * 1024 ** 3;
+  fixture.host = { ...saved, stale: true, gpus: [] };
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  const files = page.getByRole('region', { name: 'Files on this machine' });
+  const legend = files.getByLabel('Model fit estimates');
+  await expect(files.getByTitle(/^Fit estimate unavailable/)).toBeVisible();
+  await expect(legend.locator('time')).toHaveCount(0);
+
+  fixture.host = { ...saved, ts: Date.now() / 1000 };
+  await expect(
+    files.getByRole('table').getByTitle(/^Likely GPU fit/),
+  ).toBeVisible();
+  fixture.host = { ...saved, stale: true, gpus: [] };
+  await page.waitForResponse(
+    async (response) =>
+      response.url().endsWith('/api/status') &&
+      (await response.json()).host?.stale,
+  );
+  await expect(
+    files.getByRole('table').getByTitle(/^Likely GPU fit/),
+  ).toBeVisible();
 });

@@ -383,24 +383,42 @@ def _remove_locked(
 def plan(store, artifact):
     if not storage_usage.partial_cleanup_supported():
         raise ValueError("Model file removal is not supported on this host.")
-    if artifact.get("storage_missing"):
-        raise ValueError("This model is already waiting for a download.")
     rows = _rows(store, artifact)
+    missing = artifact.get("storage_missing") or []
+    if missing and set(missing) != {row["id"] for row in rows}:
+        raise ValueError("The model’s pinned restore inventory has changed.")
     repo, root = _root(store, artifact)
     pointers = _pointers(root, artifact, rows)
     candidates = {}
     row_ids = {row["id"] for row in rows}
     for row in rows:
+        pointer = pointers[row["id"]]
+        target_row = row
+        if missing:
+            # The first attempt marks the whole set missing before unlinking.
+            # On retry, prove any leftovers with the normal managed-file
+            # checks. Already absent files never enter the deletion set.
+            if row.get("status") != "not_downloaded":
+                raise ValueError("The model’s pinned restore inventory has changed.")
+            try:
+                pointer.stat()
+            except FileNotFoundError:
+                continue
+            target_row = row | {"status": "downloaded"}
         alias, target = _target(
             store,
             root,
-            pointers[row["id"]],
-            row,
+            pointer,
+            target_row,
             error="Menagerie could not verify these downloaded weights.",
         )
+        if missing and alias.name != row["sha256"]:
+            raise ValueError("A remaining file no longer matches its pinned digest.")
         if alias in candidates:
             raise ValueError("The selected entries share a file in this model.")
         candidates[alias] = target
+    if not candidates:
+        raise ValueError("No downloaded weights remain to remove.")
     _snapshot_references(root, set(candidates), set(pointers.values()))
     plain = {path for path, target in candidates.items() if not target.canonical}
     aliases = set(candidates) - plain
@@ -493,6 +511,45 @@ def companion_rows(artifact, acquired):
     ]
 
 
+def detected_projector(artifact, companion_files, weight_names):
+    """Project a uniquely matched, still-installed projector into the wizard."""
+    if artifact.get("format") != "gguf" or not weight_names:
+        return None
+    metadata = artifact.get("metadata") or {}
+    dependencies = (metadata.get("discovery") or {}).get("dependencies") or []
+    matched = {
+        dep["name"]: dep
+        for dep in dependencies
+        if dep.get("kind") == "projector"
+        and dep.get("name")
+        and weight_names.issubset(dep.get("matched_weights") or [])
+    }
+    candidates = []
+    for row in companion_files:
+        path = row.get("local_path")
+        # Earlier standalone downloads can lack an explicit role. The pinned
+        # dependency match still has to identify the exact name as a projector.
+        if (
+            row.get("role") not in (None, "projector")
+            or row.get("status") != "downloaded"
+            or not _DIGEST.fullmatch(row.get("sha256") or "")
+            or not path
+            or not Path(path).is_file()
+            or row.get("name") not in matched
+        ):
+            continue
+        candidates.append(
+            {
+                "name": row["name"],
+                "path": path,
+                "sha256": row["sha256"],
+                "size": row.get("size_bytes"),
+                "modalities": matched[row["name"]].get("modalities", []),
+            }
+        )
+    return candidates[0] if len(candidates) == 1 else None
+
+
 class FileInUse(ValueError):
     def __init__(self, deployments):
         super().__init__(
@@ -540,6 +597,20 @@ def _companion_plan(store, artifact, row):
     if _external_references(store, None, blobs, allowed, aliases=aliases):
         raise ValueError("A saved model configuration still uses this file.")
     return _shared_reclaim_estimate(store, root.parent, alias, target, None, allowed)
+
+
+def standalone_companion(store, ident):
+    """Identify an owned, pinned companion from its download record alone."""
+    row = store.get("downloaded_file", ident)
+    subject = {
+        "source": "huggingface",
+        "repo": row.get("repo"),
+        "source_revision": row.get("source_revision"),
+        "revision": row["revision"],
+    }
+    if ident == "weights" or not companion_rows(subject, [row]):
+        raise ValueError("This file is not a managed companion.")
+    return subject
 
 
 def batch_plan(store, artifact, selected):
@@ -640,7 +711,7 @@ def batch_remove(store, artifact, selected, token):
         return _remove_locked(
             store,
             handles,
-            weight_artifact=artifact["id"],
+            weight_artifact=artifact["id"] if weights[0] else None,
             weight_rows={row["id"] for row in weights[0]},
             weight_files=set(weights[1]),
         )

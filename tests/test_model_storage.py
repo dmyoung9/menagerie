@@ -500,3 +500,152 @@ def test_reject_foreign_blob_without_changing_registry(tmp_path):
     assert not review["allowed"]
     assert review["blocked"] and unmanaged.read_bytes() == b"must stay"
     assert store.get("downloaded_file", "projector")["status"] == "downloaded"
+
+
+def test_retry_weights_removal_after_only_one_shard_was_unlinked(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    original = model_storage.plan(store, model)[0]
+    # Simulate the persisted restore point and a partial unlink.
+    model = store.put("artifact", model | {"storage_missing": ["weight-0", "weight-1"]})
+    for row in store.list("downloaded_file"):
+        store.put("downloaded_file", row | {"status": "not_downloaded"})
+    (snapshot / names[0]).resolve().unlink()
+    review = model_storage.plan(store, model)[0]
+    assert 0 < review["bytes"] < original["bytes"]
+    result = model_storage.remove(store, model, review["token"])
+    assert result == {"removed": 1, "bytes": review["bytes"], "skipped": 0}
+    assert not (snapshot / names[1]).exists()
+    assert store.get("artifact", "model")["storage_missing"] == ["weight-0", "weight-1"]
+    with pytest.raises(ValueError, match="No downloaded weights"):
+        model_storage.plan(store, store.get("artifact", "model"))
+
+
+def test_retry_refuses_a_replaced_snapshot_pointer(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path)
+    model = store.put("artifact", model | {"storage_missing": ["weight-0"]})
+    row = store.get("downloaded_file", "weight-0")
+    store.put("downloaded_file", row | {"status": "not_downloaded"})
+    target = (snapshot / names[0]).resolve().with_name("b" * 64)
+    target.write_bytes(b"unrelated")
+    (snapshot / names[0]).unlink()
+    (snapshot / names[0]).symlink_to(target)
+    with pytest.raises(ValueError, match="pinned digest"):
+        model_storage.plan(store, model)
+    assert target.is_file()
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "match",
+        "legacy-no-role",
+        "ambiguity",
+        "other-revision",
+        "wrong-weights",
+        "missing",
+        "explicit",
+    ],
+)
+async def test_deployable_model_projection_auto_selects_an_exact_managed_projector(
+    tmp_path, scenario
+):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    deps = []
+    for i in range(2 if scenario == "ambiguity" else 1):
+        name = f"mmproj-{i}.gguf"
+        path = snapshot / name
+        if scenario != "missing":
+            path.write_bytes(CONTENT)
+        deps.append(
+            {
+                "name": name,
+                "kind": "projector",
+                "matched_weights": names if scenario != "wrong-weights" else names[:1],
+                "modalities": ["image"],
+            }
+        )
+        store.put(
+            "downloaded_file",
+            {
+                "id": name,
+                "repo": model["repo"],
+                "source_revision": "b" * 40 if scenario == "other-revision" else REV,
+                "name": name,
+                **({} if scenario == "legacy-no-role" else {"role": "projector"}),
+                "status": "downloaded",
+                "local_path": str(path),
+                "sha256": hashlib.sha256(CONTENT).hexdigest(),
+                "size_bytes": len(CONTENT),
+            },
+        )
+    model["metadata"]["discovery"] = {"dependencies": deps}
+    if scenario == "explicit":
+        model["metadata"]["projector"] = {"name": "existing.gguf"}
+    store.put("artifact", model)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)),
+        base_url="http://127.0.0.1:8017",
+    ) as client:
+        for endpoint in ("/api/models", "/api/registry/models"):
+            response = await client.get(endpoint)
+            response.raise_for_status()
+            selected = response.json()[0]["metadata"].get("projector")
+            if scenario in {"match", "legacy-no-role"}:
+                assert selected["path"] == str(snapshot / "mmproj-0.gguf")
+                assert selected["modalities"] == ["image"]
+            elif scenario == "explicit":
+                assert selected == {"name": "existing.gguf"}
+            else:
+                assert selected is None
+    if scenario != "explicit":
+        assert "projector" not in store.get("artifact", model["id"])["metadata"]
+
+
+async def test_projector_downloaded_later_appears_on_next_registry_read(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path)
+    name = "mmproj-fixture-Q8_0.gguf"
+    path = snapshot / name
+    model["metadata"]["discovery"] = {
+        "dependencies": [
+            {
+                "name": name,
+                "kind": "projector",
+                "matched_weights": names,
+                "modalities": ["image"],
+            }
+        ]
+    }
+    store.put("artifact", model)
+    row = {
+        "id": "later-projector",
+        "repo": model["repo"],
+        "source_revision": REV,
+        "name": name,
+        "role": "projector",
+        "status": "downloading",
+        "local_path": str(path),
+        "size_bytes": len(CONTENT),
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)),
+        base_url="http://127.0.0.1:8017",
+    ) as client:
+
+        async def attached():
+            response = await client.get("/api/registry/models")
+            response.raise_for_status()
+            return response.json()[0]["metadata"].get("projector")
+
+        assert await attached() is None
+        store.put("downloaded_file", row)
+        assert await attached() is None
+        path.write_bytes(CONTENT)
+        row["status"] = "downloaded"
+        store.put("downloaded_file", row)
+        assert await attached() is None  # Not yet verified.
+        row["sha256"] = hashlib.sha256(CONTENT).hexdigest()
+        store.put("downloaded_file", row | {"role": "draft-head"})
+        assert await attached() is None
+        store.put("downloaded_file", row)
+        assert (await attached())["path"] == str(path)
+        assert "projector" not in store.get("artifact", model["id"])["metadata"]

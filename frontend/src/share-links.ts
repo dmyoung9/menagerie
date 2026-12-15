@@ -92,7 +92,7 @@ const repositoryGguf = z
       ),
   );
 export const shareSchema = z.strictObject({
-  v: z.union([z.literal(1), z.literal(2)]),
+  v: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   kind: z.literal('deployment'),
   name: cleanLabel,
   model: z.strictObject({
@@ -108,6 +108,7 @@ export const shareSchema = z.strictObject({
         flag: z.enum(['spec-draft-model', 'model-draft']),
       })
       .optional(),
+    projector_path: repositoryGguf.optional(),
     projector: z
       .string()
       .min(1)
@@ -117,6 +118,10 @@ export const shareSchema = z.strictObject({
   }),
   runtime: z.strictObject({
     engine: z.literal('llama.cpp'),
+    repository: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9_.-]{0,95}\/[a-z0-9][a-z0-9_.-]{0,95}$/)
+      .optional(),
     version: buildVersion.optional(),
     commit: z
       .string()
@@ -130,6 +135,7 @@ export const shareSchema = z.strictObject({
       .optional(),
   }),
   config: portableSettings,
+  max_output_tokens: int(1, 1048576).optional(),
   policy: policySchema,
   sender: z
     .strictObject({
@@ -143,9 +149,14 @@ export const shareSchema = z.strictObject({
 });
 const versionedShareSchema = shareSchema.refine(
   (share) =>
-    (share.v === 1
-      ? !share.runtime.source && !share.model.draft
-      : Boolean(share.runtime.source || share.model.draft)) &&
+    (share.v === 3 ||
+      (share.v === 1
+        ? !share.runtime.source && !share.model.draft
+        : Boolean(share.runtime.source || share.model.draft))) &&
+    (share.v === 3 ||
+      (!share.model.projector_path && share.max_output_tokens === undefined)) &&
+    (!share.runtime.repository || (share.v === 3 && !share.runtime.source)) &&
+    !(share.model.projector_path && share.model.projector) &&
     (!share.model.draft || share.config['spec-type'] === 'draft-mtp'),
   'Unsupported shared engine or draft format',
 );
@@ -206,6 +217,11 @@ export function runtimeIdentity(
     return undefined;
   return {
     engine: 'llama.cpp',
+    repository: runtime.managed?.source
+      ? undefined
+      : /^(?:https:\/\/github\.com)\/([a-z0-9][a-z0-9_.-]{0,95}\/[a-z0-9][a-z0-9_.-]{0,95})\/?$/i
+          .exec(runtime.fork_url?.replace(/\.git\/?$/, '') ?? '')?.[1]
+          .toLowerCase(),
     version: safeParse(
       buildVersion,
       runtime.version ?? runtime.capabilities.version,
@@ -224,13 +240,68 @@ export function runtimeIdentity(
   };
 }
 
+function orderedVersion(source: string | undefined, version?: string) {
+  if (!version) return undefined;
+  if (source !== 'prism') {
+    const stable = /^v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$/.exec(version);
+    if (stable) return { kind: 'stable', parts: stable.slice(1).map(Number) };
+  }
+  if (!source) return undefined;
+  const build = (
+    source === 'llama.cpp'
+      ? /^b([0-9]{1,9})$/
+      : /^prism-b([0-9]{1,9})-[a-f0-9]+$/
+  ).exec(version);
+  return build ? { kind: 'build', parts: [Number(build[1])] } : undefined;
+}
+
 export function matchingBuild(
   source: DeploymentShare['runtime'],
   runtime: Runtime,
+  order?: 'newer' | 'older',
 ) {
   const local = runtimeIdentity(runtime);
   if (!local) return false;
-  if (source.sha256 && local.sha256 === source.sha256) return true;
+  if (source.repository && source.repository !== local.repository) return false;
+  if (order) {
+    const managedMatch =
+      source.source &&
+      source.source === local.source &&
+      source.backend &&
+      source.backend === local.backend &&
+      runtime.managed?.recipe_id;
+    const customMatch = source.repository && !source.backend;
+    if ((!managedMatch && !customMatch) || !local.sha256) return false;
+    const minimum = orderedVersion(source.source, source.version);
+    const installed = orderedVersion(
+      source.source,
+      runtime.version ?? undefined,
+    );
+    if (!minimum || !installed || minimum.kind !== installed.kind) return false;
+    const first = installed.parts.findIndex(
+      (part, i) => part !== minimum.parts[i],
+    );
+    return (
+      first >= 0 &&
+      (order === 'newer'
+        ? installed.parts[first] > minimum.parts[first]
+        : installed.parts[first] < minimum.parts[first])
+    );
+  }
+  if (source.sha256 && local.sha256 === source.sha256)
+    return (['source', 'backend'] as const).every(
+      (key) => !source[key] || !local[key] || source[key] === local[key],
+    );
+  if (source.repository) {
+    if (source.commit) return source.commit === local.commit;
+    const required = orderedVersion(undefined, source.version);
+    const installed = orderedVersion(undefined, local.version);
+    return Boolean(
+      required &&
+      installed &&
+      required.parts.every((part, index) => part === installed.parts[index]),
+    );
+  }
   if (source.source)
     return (
       local.source === source.source &&
@@ -271,6 +342,7 @@ export function makeDeploymentShare(
   runtime: Runtime | undefined,
   host: HostSnapshot,
   os?: NonNullable<DeploymentShare['sender']>['os'],
+  managedProjector?: string,
 ): DeploymentShare | undefined {
   const runtimeRef = runtime && runtimeIdentity(runtime);
   if (!runtimeRef || !artifact || artifact.format !== 'gguf') return undefined;
@@ -278,13 +350,16 @@ export function makeDeploymentShare(
   const config: Record<string, unknown> = {};
   const projector = artifact.metadata?.projector;
   const sharedProjector =
-    saved.config.mmproj === projector?.path && projector
-      ? projector.name.split('/').at(-1)
-      : undefined;
-  const projectorName = safeParse(
-    shareSchema.shape.model.shape.projector,
-    sharedProjector,
-  );
+    saved.config.mmproj === projector?.path
+      ? projector?.name
+      : managedProjector;
+  const projectorName = safeParse(repositoryGguf, sharedProjector);
+  const output = saved.catalog?.model?.limit?.output;
+  const maxOutputTokens = safeParse(int(1, 1048576), output);
+  const { output: _output, ...remainingLimits } =
+    saved.catalog?.model?.limit || {};
+  const { limit: _limit, ...remainingModel } = saved.catalog?.model || {};
+  const { model: _model, ...remainingCatalog } = saved.catalog || {};
   const localDraft = artifact.metadata?.draft_head;
   const keys = ['spec-draft-model', 'model-draft'] as const;
   const flags = keys.filter((key) => Boolean(saved.config[key]));
@@ -304,7 +379,10 @@ export function makeDeploymentShare(
     deployment.template_override ||
     deployment.gpu != null ||
     (deployment.residency && deployment.residency !== 'on-demand') ||
-    Object.keys(saved.catalog || {}).length,
+    (output !== undefined && maxOutputTokens === undefined) ||
+    Object.keys(remainingLimits).length ||
+    Object.keys(remainingModel).length ||
+    Object.keys(remainingCatalog).length,
   );
   for (const [key, input] of Object.entries(saved.config)) {
     if (key === 'mmproj' && projectorName) continue;
@@ -333,7 +411,12 @@ export function makeDeploymentShare(
       : undefined;
   const name = safeParse(cleanLabel, deployment.name) ?? 'Shared deployment';
   return safeParse(shareSchema, {
-    v: runtimeRef.source || draft ? 2 : 1,
+    v:
+      projectorName || maxOutputTokens || runtimeRef.repository
+        ? 3
+        : runtimeRef.source || draft
+          ? 2
+          : 1,
     kind: 'deployment',
     name,
     model: {
@@ -342,10 +425,11 @@ export function makeDeploymentShare(
       sha256: artifact.sha256,
       bytes: safeParse(bytes, artifact.size_bytes),
       variant: safeParse(cleanLabel, artifact.name),
-      projector: projectorName,
+      projector_path: projectorName,
       draft,
     },
     runtime: runtimeRef,
+    max_output_tokens: maxOutputTokens,
     config,
     policy: {
       priority: deployment.priority ?? 50,
@@ -389,13 +473,15 @@ export function sharedFileGroups(
   );
   if (groupMatches.length !== 1) return null;
   const selected = [groupMatches[0].id];
-  if (ref.projector) {
+  if (ref.projector || ref.projector_path) {
     const projectors = manifest.groups.filter(
       (group) =>
         group.complete &&
         group.kind === 'companion' &&
         group.required.length === 1 &&
-        group.required[0].split('/').at(-1) === ref.projector,
+        (ref.projector_path
+          ? group.required[0] === ref.projector_path
+          : group.required[0].split('/').at(-1) === ref.projector),
     );
     if (projectors.length !== 1) return null;
     selected.push(projectors[0].id);

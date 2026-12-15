@@ -192,6 +192,10 @@ def parser():
             links.add_argument("uri", help="The menagerie:// link to open")
         else:
             links.add_argument("--keep-existing", action="store_true")
+    desktop = commands.add_parser(
+        "desktop", parents=[common], help="Install or open the local desktop launcher"
+    )
+    desktop.add_argument("operation", choices=("install", "open"))
     updater = commands.add_parser(
         "app-update",
         parents=[common],
@@ -237,6 +241,20 @@ def main(argv=None):
         p.error("port must be 1..65535 and timeout must be positive")
     code = 0
     try:
+        if args.action == "desktop":
+            if args.operation == "install":
+                from .desktop import install
+
+                result = install(sys.argv[0])
+            else:
+                from .launcher import run
+
+                result = {"dashboard": run("open", args.state, args.port)}
+            if args.json:
+                print(json.dumps(result, indent=2))
+            elif args.operation == "install":
+                print("Menagerie is available in your application menu.")
+            return 0
         if args.action == "app-update":
             from .app_update_install import apply_update
 

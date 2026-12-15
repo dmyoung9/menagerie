@@ -234,6 +234,11 @@ export function eventText(
   }
   if (payload.kind === 'deployment')
     return `${name} ${payload.enabled ? 'enabled' : 'disabled'} for clients`;
+  if (
+    event.kind === 'deployment_import_step' &&
+    typeof data.message === 'string'
+  )
+    return data.message;
   const detail =
     typeof data.error === 'string'
       ? data.error

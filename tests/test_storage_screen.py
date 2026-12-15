@@ -1,6 +1,6 @@
 import httpx
 import pytest
-from test_model_storage import CONTENT, inventory
+from test_model_storage import CONTENT, _companion, inventory
 
 from controlplane import storage_usage
 from controlplane.api import create_app
@@ -51,10 +51,13 @@ async def test_storage_screen_reports_named_files_and_removes_only_reviewed_weig
         assert partial.is_file()
         assert store.get("artifact", "model")["storage_missing"] == ["weight-0"]
         assert store.get("artifact", "model")["id"] == model["id"]
-        assert any(
-            row["kind"] == "missing"
-            for row in (await client.get("/api/storage")).json()["items"]
+        after = (await client.get("/api/storage")).json()["items"]
+        assert all(row["bytes"] > 0 for row in after)
+        assert not any(
+            row.get("model_id") == model["id"] and row["kind"] in {"missing", "weights"}
+            for row in after
         )
+        assert next(i for i in after if i["kind"] == "partial")["bytes"] == 10
     await app.state.manager.client.aclose()
 
 
@@ -135,3 +138,69 @@ async def test_storage_review_stops_only_the_confirmed_idle_deployment(
         assert store.get("deployment", "unrelated")["state"] == "READY"
         assert not (snapshot / names[0]).is_file()
     await manager.client.aclose()
+
+
+async def test_deleted_runtime_history_no_longer_blocks_review_but_existing_unit_does(
+    tmp_path,
+):
+    store, _, snapshot, names = inventory(tmp_path)
+    history = {
+        "id": "old-pool",
+        "rows": [{"id": "old", "data": {"artifact_id": "model"}}],
+    }
+    store.put("applied", history)
+    app = create_app(store.root)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8017"
+    ) as client:
+        path = "/api/storage/models/model/removal"
+        review = await client.get(path)
+        assert review.status_code == 200, review.text
+        assert review.json()["bytes"] > 0
+        store.put("deployment_set", {"id": "old-pool", "member_ids": []})
+        blocked = await client.get(path)
+        assert blocked.status_code == 409
+        assert "applied runtime" in blocked.json()["error"]
+        assert (snapshot / names[0]).is_file()
+    await app.state.manager.client.aclose()
+
+
+async def test_storage_can_remove_a_pinned_projector_after_its_last_model_is_removed(
+    tmp_path,
+):
+    store, _, snapshot, names = inventory(tmp_path)
+    pointer = _companion(store, snapshot, "standalone-projector", "mmproj.gguf")
+    store.delete("artifact", "model")
+    app = create_app(store.root)
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=origin
+    ) as client:
+        items = (await client.get("/api/storage")).json()["items"]
+        row = next(item for item in items if item["kind"] == "companion")
+        assert row["model_id"] is None
+        assert row["file_id"] == "standalone-projector"
+        path = "/api/storage/companions/standalone-projector"
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        headers = {"Origin": origin, "X-Menagerie-Token": token}
+        plan = (await client.get(path + "/removal")).json()
+        assert plan["allowed"][0]["bytes"] == pointer.stat().st_size
+        url = path + "/remove?token=" + plan["token"]
+
+        store.put("profile", {"id": "still-using-projector", "projector": str(pointer)})
+        assert (await client.post(url, json={}, headers=headers)).status_code == 409
+        assert pointer.is_file()
+        store.delete("profile", "still-using-projector")
+        assert (await client.post(url, json={})).status_code == 403
+        result = await client.post(url, json={}, headers=headers)
+        assert result.status_code == 200, result.text
+        assert not pointer.is_file()
+        assert (snapshot / names[0]).is_file()
+        assert not any(
+            item.get("file_id") == row["file_id"]
+            for item in (await client.get("/api/storage")).json()["items"]
+        )
+        assert (
+            await client.get("/api/storage/companions/weight-0/removal")
+        ).status_code == 400
+    await app.state.manager.client.aclose()

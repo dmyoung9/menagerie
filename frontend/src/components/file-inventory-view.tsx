@@ -259,6 +259,38 @@ export function FileEntriesTable<K extends string>({
   );
 }
 
+/** The repository inventory, without selection or per-file actions. */
+export function RequiredFileEntriesTable({
+  children,
+  label,
+}: {
+  children: ReactNode;
+  label: string;
+}) {
+  return (
+    <FileInventoryTable
+      label={label}
+      containerProps={{ className: 'required-file-inventory' }}
+    >
+      <TableHeader role="rowgroup">
+        <TableRow role="row">
+          {['File', 'Type', 'Quant', 'Size', 'Availability'].map((title) => (
+            <TableHead
+              key={title}
+              role="columnheader"
+              data-table-stack="desktop-only"
+              className={title === 'Size' ? 'text-right' : undefined}
+            >
+              {title}
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody role="rowgroup">{children}</TableBody>
+    </FileInventoryTable>
+  );
+}
+
 export function FileEntryRow({
   selection,
   name,
@@ -270,6 +302,7 @@ export function FileEntryRow({
   actions,
   secondary = false,
   suggested = false,
+  readOnly = false,
 }: {
   selection?: {
     label: string;
@@ -286,6 +319,7 @@ export function FileEntryRow({
   actions?: ReactNode;
   secondary?: boolean;
   suggested?: boolean;
+  readOnly?: boolean;
 }) {
   return (
     <TableRow
@@ -300,22 +334,24 @@ export function FileEntryRow({
             : undefined
       }
     >
-      <TableCell
-        role="cell"
-        data-table-stack="select"
-        className="px-0 text-center"
-      >
-        <div className="flex justify-center">
-          {selection && (
-            <Checkbox
-              aria-label={selection.label}
-              checked={selection.checked}
-              disabled={selection.disabled}
-              onCheckedChange={selection.onChange}
-            />
-          )}
-        </div>
-      </TableCell>
+      {!readOnly && (
+        <TableCell
+          role="cell"
+          data-table-stack="select"
+          className="px-0 text-center"
+        >
+          <div className="flex justify-center">
+            {selection && (
+              <Checkbox
+                aria-label={selection.label}
+                checked={selection.checked}
+                disabled={selection.disabled}
+                onCheckedChange={selection.onChange}
+              />
+            )}
+          </div>
+        </TableCell>
+      )}
       <TableCell
         role="cell"
         data-table-stack="primary"
@@ -351,14 +387,16 @@ export function FileEntryRow({
           {downloaded}
         </TableCell>
       )}
-      <TableCell
-        role="cell"
-        data-table-stack="action"
-        data-stack-with-status={downloaded ? '' : undefined}
-        className="px-0"
-      >
-        <div className="flex justify-center">{actions}</div>
-      </TableCell>
+      {!readOnly && (
+        <TableCell
+          role="cell"
+          data-table-stack="action"
+          data-stack-with-status={downloaded ? '' : undefined}
+          className="px-0"
+        >
+          <div className="flex justify-center">{actions}</div>
+        </TableCell>
+      )}
     </TableRow>
   );
 }
