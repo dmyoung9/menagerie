@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildGroupRows, summaryFor } from '../src/repository-model.ts';
-import { chooseDownloadBundle } from '../src/download-suggestion.ts';
+import {
+  chooseDownloadBundle,
+  companionRepository,
+} from '../src/download-suggestion.ts';
 import type {
   ManifestFile,
   ManifestGroup,
@@ -85,6 +88,27 @@ const suggest = (
     now: 100000,
   });
 const w1 = 'variant-a/model-Q4_K_M-00001-of-00002.gguf';
+
+test('a complete draft or adapter snapshot is not a standalone deployment', () => {
+  for (const [tag, names] of [
+    ['draft-model', ['config.json', 'model.safetensors']],
+    ['lora', ['adapter_config.json', 'adapter_model.safetensors']],
+  ] as const) {
+    const m = manifest(
+      names.map((n) => file(n)),
+      [group('snapshot', [...names], 'safetensors')],
+    );
+    m.tags = tag === 'lora' ? ['peft', tag] : [tag];
+    assert.match(companionRepository(m)!, /draft model|adapter/);
+    assert.equal(suggest(m, '', [vllm]), undefined);
+  }
+  const m = manifest(
+    [file('model.gguf')],
+    [group('model.gguf', ['model.gguf'])],
+  );
+  m.tags = ['speculative-decoding', 'lora'];
+  assert.deepEqual(suggest(m)?.groups, ['model.gguf']);
+});
 
 test('rank a device-specific packing and integrated head, budget image input separately', () => {
   const packs = ['PTQ1_0', 'PQ2_0', 'Q2_0'].flatMap((q) => [

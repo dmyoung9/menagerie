@@ -3,7 +3,11 @@ import {
   SuggestAction,
   type SetupEvidence,
 } from '@/components/setup-suggest';
-import { chooseDownloadBundle, needsPrism } from '@/download-suggestion';
+import {
+  chooseDownloadBundle,
+  companionRepository,
+  needsPrism,
+} from '@/download-suggestion';
 import { InfiniteFooter } from '@/components/infinite-footer';
 import {
   FileEntriesTable,
@@ -828,6 +832,8 @@ export function RepositoryPage({
                     });
                   if (!match) {
                     setSuggestedFile(undefined);
+                    const companion = manifest && companionRepository(manifest);
+                    if (companion) return companion;
                     if (
                       rows.some(
                         (row) =>

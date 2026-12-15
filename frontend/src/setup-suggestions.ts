@@ -47,7 +47,18 @@ const setupHint = d.object<SetupHint>({
 });
 export type PublishedSetupProfile = { label: string; hints: SetupHint[] };
 const guide = d.object({
-  key: d.oneOf('ceiling', 'output', 'mode', 'efforts', 'tools', 'image'),
+  key: d.oneOf(
+    'ceiling',
+    'output',
+    'mode',
+    'efforts',
+    'tools',
+    'image',
+    'approx_context',
+    'temperature_bound',
+    'effort_options',
+    'vision',
+  ),
   value: d.union(d.string, d.number),
   quote: d.string,
   source_url: d.string,

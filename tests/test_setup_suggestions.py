@@ -14,6 +14,87 @@ def card(content):
     return PinnedModelCard("fixture/model", PIN, "readme.md", content)
 
 
+def test_approximate_capacity_bounds_and_unordered_efforts_are_display_only():
+    from controlplane.setup_suggestions import publisher_guidance
+
+    model = card(
+        "Supports a 256k context window.\n"
+        "Use a **temperature below 0.1** for production.\n"
+        "Adjust the reasoning effort (low, medium, high) to suit your use case."
+    )
+    assert extract(model) == ([], False)
+    assert {v["key"]: v["value"] for v in publisher_guidance(model)} == {
+        "approx_context": "256K",
+        "temperature_bound": "0.1",
+        "effort_options": "low, medium, high",
+    }
+
+
+def test_general_starting_temperature_does_not_overrule_production_bound():
+    from controlplane.setup_suggestions import hint_result
+
+    model = card(
+        "Use a temperature below 0.1 for production.\n"
+        "We recommend starting with a temperature of 0.1 for general use."
+    )
+    result = hint_result(model, extract(model)[0])
+    assert result["hints"] == []
+    assert result["guidance"][0]["value"] == "0.1"
+    assert result["profiles"][0]["hints"][0]["value"] == 0.1
+
+
+def test_task_specific_recipes_keep_all_four_scopes_and_avoid_engine_list():
+    from controlplane.setup_suggestions import (
+        published_profiles,
+        publisher_guidance,
+        publisher_settings,
+    )
+
+    model = card(
+        "We recommend engines such as SGLang, KTransformers or vLLM.\n"
+        "For `vllm`, you can use\n```sh\nserver --port 1234\n```\n"
+        "> We recommend the following sampling parameters:\n"
+        "> - Thinking mode for general tasks: temperature=1.0, top_k=20\n"
+        "> - Thinking mode for precise coding tasks (e.g. WebDev): temperature=0.6, top_k=20\n"
+        "> - Instruct (or non-thinking) mode for general tasks: temperature=0.7, top_k=20\n"
+        "> - Instruct (or non-thinking) mode for reasoning tasks: temperature=1.0, top_k=40\n"
+        "\nWe recommend an output length of 32,768 tokens for most queries. "
+        "For benchmarking try 81,920 tokens.\n"
+    )
+    assert {
+        item["label"]: [h["value"] for h in item["hints"]]
+        for item in published_profiles(model)
+    } == {
+        "Thinking · general": [1, 20],
+        "Thinking · precise coding": [0.6, 20],
+        "Non-thinking · general": [0.7, 20],
+        "Non-thinking · reasoning": [1, 40],
+    }
+    assert extract(model) == ([], False)
+    assert "engine" not in publisher_settings(model, assisted=True)
+    assert [(v["key"], v["value"]) for v in publisher_guidance(model)] == [
+        ("output", 32768)
+    ]
+
+
+def test_labeled_sampling_tuple_and_prose_effort_do_not_require_helper():
+    from controlplane.setup_suggestions import publisher_guidance
+
+    model = card(
+        "**Sampling parameters:** `temperature=0.1, top_p=1.0, top_k=50, min_p=0.0, repetition_penalty=1.1`.\n"
+        "The model uses `xhigh` reasoning effort by default; use `medium` for shorter responses. `low` reasoning effort is not supported.\n"
+        "## Training example\n**Sampling parameters:** temperature=1.4"
+    )
+    assert {h.key: h.value for h in extract(model)[0]} == {
+        "temp": 0.1,
+        "top-p": 1,
+        "top-k": 50,
+        "min-p": 0,
+        "repeat-penalty": 1.1,
+    }
+    assert [v["value"] for v in publisher_guidance(model)] == ["xhigh,medium"]
+
+
 @pytest.mark.asyncio
 async def test_model_only_interpretation_is_reviewable_not_a_default():
     from types import SimpleNamespace

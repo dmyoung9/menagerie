@@ -131,6 +131,7 @@ def _supported(line):
 
 
 # Conditions and examples describe a particular launch, not universal settings.
+_INLINE_MARKUP = str.maketrans("", "", "`*")
 MODE = re.compile(
     r"\b(?:non[- ]?thinking|thinking mode|reasoning mode|audio output|speech output|"
     r"instruct mode|for (?:thinking|reasoning|coding|math|creative writing|agentic|speech|audio|"
@@ -217,6 +218,11 @@ def publisher_settings(card, *, assisted=False, review=False):
         if not 4 <= len(line) <= 320 or not _supported(line):
             continue
         section = " ".join(h for _, h in headings)
+        # A training setting is not a competing deployment recipe.
+        if re.search(
+            r"\b(?:training|benchmarks?|examples?|evaluation)\b", section, re.I
+        ):
+            continue
         if re.search(r"\b(?:PTQ1_0|PQ2_0)\b", line, re.I):
             # These have fork-specific constraints; don't suggest a single
             # runtime for an unspecified variant.
@@ -225,7 +231,7 @@ def publisher_settings(card, *, assisted=False, review=False):
         # a row from that table must still stay scoped.
         here = bool(
             MODE.search(section)
-            or MODE.search(line)
+            or MODE.search(line.translate(_INLINE_MARKUP))
             or section_scope
             or (line.startswith("|") and prev_scope)
         )
@@ -242,7 +248,17 @@ def publisher_settings(card, *, assisted=False, review=False):
             allowed = (
                 explicit
                 or (review and key in SAMPLING)
-                or (key in SAMPLING and SAMPLING_SECTION.search(section))
+                or (
+                    key in SAMPLING
+                    and (
+                        SAMPLING_SECTION.search(section)
+                        or re.match(
+                            r"^(?:[-*>]\s*)*sampling (?:parameters|settings)\s*:",
+                            line,
+                            re.I,
+                        )
+                    )
+                )
                 or (assisted and key == "engine" and EXPLICIT_ENGINE.search(line))
                 or (
                     assisted
@@ -255,7 +271,9 @@ def publisher_settings(card, *, assisted=False, review=False):
                 )
             )
             if key == "engine" and re.search(
-                r"\b(?:fork|build|version|release|v[0-9]|b[0-9]{4,})\b", line, re.I
+                r"\b(?:fork|build|version|release|v[0-9]|b[0-9]{4,}|such as|sglang|ktransformers)\b",
+                line,
+                re.I,
             ):
                 # A build constraint cannot be represented by the generic picker.
                 continue
@@ -330,24 +348,22 @@ MODE_START = re.compile(
 def published_profiles(card):
     """Keep publisher sampling values scoped to the mode they describe."""
     profiles = {}
-    previous = []
+    recipe_list = False
     headings = []
     for line in card_prose(card):
         if header := re.match(r"^(#{1,6})\s+(.+)", line):
             depth = len(header[1])
             headings = [(n, h) for n, h in headings if n < depth]
             headings.append((depth, header[2]))
-            previous.clear()
+            recipe_list = False
             continue
         if not line:
+            recipe_list = False
             continue
-        local = " ".join(previous[-3:])
-        previous.append(line)
-        previous = previous[-3:]
         # A publisher can recommend a tuple, then warn about a different
         # configuration in the next sentence. Ground each candidate in its
         # own clause so a warning cannot invalidate (or supply) a value.
-        clauses = re.split(r"(?<=[.)])\s+(?=[A-Z*])", line)
+        clauses = re.split(r"(?<!e\.g\.)(?<=[.)])\s+(?=[A-Z*])", line)
         lead = clauses[0]
         section = " ".join(h for _, h in headings)
         if re.search(
@@ -356,14 +372,25 @@ def published_profiles(card):
             continue
         pieces = []
         match = MODE_START.match(lead)
+        if not match:
+            recipe_list = bool(
+                RECOMMEND.search(lead)
+                and (SAMPLING_SECTION.search(lead) or lead.endswith(":"))
+            )
         if match and (
-            RECOMMEND.search(local)
+            recipe_list
             or RECOMMEND.search(lead)
             or re.match(r"^[,: ]+use\b", lead[match.end() :], re.I)
             or SAMPLING_SECTION.search(section)
         ):
             mode = "thinking" if match[1].lower() == "thinking" else "non-thinking"
-            pieces.append((mode, lead))
+            task = re.match(
+                r"\s+for ([a-z][a-z -]{0,42}) tasks?\b", lead[match.end() :], re.I
+            )
+            label = MODE_LABELS[mode]
+            if task:
+                label += " · " + task[1].lower()
+            pieces.append((label, lead))
         elif not MODE.search(lead) and (
             SAMPLING_SECTION.search(section) or RECOMMEND.search(lead)
         ):
@@ -379,13 +406,13 @@ def published_profiles(card):
             )
             if parent:
                 mode = "thinking" if parent[1].lower() == "thinking" else "non-thinking"
-                pieces.append((mode, lead))
+                pieces.append((MODE_LABELS[mode], lead))
         if re.search(r"\brecommended sampling\b", lead, re.I):
             for clause in clauses:
                 if re.search(r"\bfor text output\b", clause, re.I):
-                    pieces.append(("text", clause))
+                    pieces.append((MODE_LABELS["text"], clause))
                 if re.search(r"\bfor (?:speech|audio) output\b", clause, re.I):
-                    pieces.append(("speech", clause))
+                    pieces.append((MODE_LABELS["speech"], clause))
         for mode, content in pieces:
             if not 4 <= len(content) <= 320 or not _supported(content):
                 continue
@@ -395,7 +422,7 @@ def published_profiles(card):
                     values.setdefault(key, {}).setdefault(value, content)
     return [
         {
-            "label": MODE_LABELS[mode],
+            "label": mode,
             "hints": [
                 {"key": key, "value": value, "quote": quote, "source_url": card.url}
                 for key, choices in values.items()
@@ -442,7 +469,38 @@ def publisher_guidance(card):
         def offer(key, value, quote=line):
             facts.setdefault(key, {}).setdefault(value, quote)
 
-        clean = re.sub(r"[`*]", "", line)
+        clean = line.translate(_INLINE_MARKUP)
+        # Keep approximate limits and inequalities as written. In particular,
+        # "below 0.1" is not an instruction to set temperature to 0.1.
+        if _supported(clean):
+            if bound := re.search(
+                r"\btemperature (below|under|less than) ([01](?:\.\d+)?)\b", clean, re.I
+            ):
+                offer("temperature_bound", bound[2])
+            if approx := re.search(
+                r"\b(?:context (?:length|window):\s*|supports (?:a )?)(\d{1,4}k)\s+(?:tokens|context window)\b",
+                clean,
+                re.I,
+            ):
+                offer("approx_context", approx[1].upper())
+            if options := re.search(
+                r"\breasoning effort\s*\(((?:low|medium|high|xhigh|max)(?:,\s*(?:low|medium|high|xhigh|max))+)\)",
+                clean.lower(),
+            ):
+                offer("effort_options", options[1])
+            if re.search(
+                r"\b(?:analyze images|takes text, images, and video as input)\b",
+                clean,
+                re.I,
+            ):
+                offer("vision", "Image input")
+        # A publisher may state the default in prose instead of a table.
+        if effort := re.search(
+            r"\buses (low|medium|high|xhigh|max) reasoning effort by default(?: \([^)]{1,60}\))?;\s*use (low|medium|high|xhigh|max) for\b",
+            clean.lower(),
+        ):
+            if _supported(clean[: effort.end()]):
+                offer("efforts", f"{effort[1]},{effort[2]}")
         unsupported.update(
             re.findall(
                 r"\b(low|medium|high|xhigh|max)\s+reasoning effort is (?:not supported|unsupported)",
@@ -468,7 +526,7 @@ def publisher_guidance(card):
             ):
                 offer("mode", "Thinking")
             if re.search(
-                r"\b(?:supports? (?:tools?|tool calling)|(?:server|inference|deployment)[,:] (?:function|tool) calling|tool calling (?:is )?(?:available|supported|enabled))\b",
+                r"\b(?:supports? (?:tools?|tool calling)|native (?:capabilities for )?function calling|(?:server|inference|deployment)[,:] (?:function|tool) calling|tool calling (?:is )?(?:available|supported|enabled))\b",
                 clean,
                 re.I,
             ):
@@ -484,6 +542,14 @@ def publisher_guidance(card):
             ):
                 if 0 < int(match[1]) <= 1048576:
                     offer("output", int(match[1]))
+            if general := re.search(
+                r"\brecommend (?:using )?an output length of (\d{1,3}(?:,\d{3})+|\d{1,7}) tokens for most (?:queries|requests)\b",
+                clean,
+                re.I,
+            ):
+                output = int(general[1].replace(",", ""))
+                if 0 < output <= 1048576:
+                    offer("output", output)
         if re.search(r"\b(?:not|never|avoid|example|benchmark|training)\b", pair, re.I):
             continue
         if match := re.search(
@@ -500,7 +566,19 @@ def publisher_guidance(card):
     for key, choices in facts.items():
         if len(choices) != 1:
             continue
+        if {
+            "approx_context": "ceiling",
+            "effort_options": "efforts",
+            "vision": "image",
+        }.get(key) in facts:
+            continue
         value, quote = next(iter(choices.items()))
+        if key == "effort_options":
+            value = ", ".join(
+                level for level in re.split(r",\s*", value) if level not in unsupported
+            )
+            if not value:
+                continue
         if key == "efforts":
             levels = value.split(",")
             if levels[0] in unsupported:
@@ -525,6 +603,17 @@ def hint_result(card, hints, used=False):
         result["profiles"] = profiles
     if guidance := list(publisher_guidance(card)):
         result["guidance"] = guidance
+        # A general starting point may violate a separate production bound.
+        # Preserve both citations but require an explicit choice in that case.
+        for guide in guidance:
+            if guide["key"] != "temperature_bound":
+                continue
+            for hint in result["hints"][:]:
+                if hint["key"] == "temp" and hint["value"] >= float(guide["value"]):
+                    result["hints"].remove(hint)
+                    result.setdefault("profiles", []).append(
+                        {"label": "General starting point", "hints": [hint]}
+                    )
     return result
 
 

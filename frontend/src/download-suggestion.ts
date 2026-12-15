@@ -293,9 +293,26 @@ function devicePreference(lines: string[], options: Options) {
   return { value, quote, mtp, vendor };
 }
 
+/** The snapshot may be complete as a download but unusable on its own. */
+export function companionRepository(manifest: RepositoryManifest) {
+  const tags = new Set(manifest.tags?.map((tag) => tag.toLowerCase()));
+  const names = new Set(manifest.files.map((file) => file.name));
+  if (tags.has('draft-model') || tags.has('speculative-decoding-draft'))
+    return 'The publisher identifies this as a speculative draft model. Choose the target model first and check that the engine supports this draft format.';
+  if (
+    tags.has('peft') &&
+    (tags.has('lora') || tags.has('qlora')) &&
+    names.has('adapter_config.json') &&
+    !names.has('model.safetensors') &&
+    !names.has('model.safetensors.index.json') &&
+    !manifest.files.some((file) => /\.gguf$/i.test(file.name))
+  )
+    return 'This repository contains a LoRA adapter. Download its compatible base model first; the adapter cannot run by itself.';
+}
+
 export function chooseDownloadBundle(options: Options) {
   const { manifest, rows, runtimes, card, quant } = options;
-  if (manifest.gated) return;
+  if (manifest.gated || companionRepository(manifest)) return;
   const prose = cardLines(card);
   const preference = devicePreference(prose, options);
   const lines = prose.filter(

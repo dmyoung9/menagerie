@@ -177,6 +177,11 @@ function PlanReview({
             ? value
             : undefined;
         const summary = {
+          approx_context: `Published context: ${value} tokens. Check the exact limit in model metadata.`,
+          temperature_bound: `Publisher guidance: temperature below ${value}. Review when this applies.`,
+          effort_options: `Publisher reasoning options: ${value}. Check the template before enabling variants.`,
+          vision:
+            'The publisher describes image input. Check model and engine support before enabling it.',
           ceiling: `Publisher context limit: ${value} tokens. This may exceed available memory.`,
           output: `Suggested client output limit: ${value} tokens. Leave room for the prompt.`,
           efforts: `Reasoning: model default (${efforts[0]})${efforts.length > 1 ? ` and ${efforts.slice(1).join(', ')}` : ''}.`,
