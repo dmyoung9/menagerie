@@ -21,17 +21,14 @@ for (const [key, name] of Object.entries({
   mkdirSync(env[key]);
 }
 env.MENAGERIE_FIXTURE_ENV_DIR = root;
+// Keep React diagnostics enabled even when bundling the fixture application.
+env.NODE_ENV = 'development';
 const server = spawn(
   process.execPath,
   [
-    'node_modules/vite/bin/vite.js',
-    '--host',
-    '127.0.0.1',
-    '--port',
-    '8049',
-    '--strictPort',
-    '--mode',
-    'fixture',
+    'tests/fixture-server.mjs',
+    process.argv[2] ?? '8049',
+    process.env.MENAGERIE_TEST_DEV === '1' ? 'dev' : 'bundle',
   ],
   { env, stdio: 'inherit' },
 );
