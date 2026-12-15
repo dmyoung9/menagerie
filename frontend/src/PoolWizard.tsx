@@ -18,7 +18,7 @@ const PORT_MAX = 65535;
 const RESERVED_PORTS = new Set([8001, 8017]);
 
 /**
- * The "New pool" entry point. A pool is the deployment unit: one native
+ * The "New runtime" entry point. A pool is the deployment unit: one native
  * runtime installation, one device and one serving port shared by its model
  * members. This wizard creates an empty engine pool — no members are added
  * here; models join it through "New deployment".
@@ -108,7 +108,7 @@ export function PoolWizard({
   if (suspended) return null;
   return (
     <Dialog
-      title={initialEngineId ? 'New runtime variant' : 'New pool'}
+      title={initialEngineId ? 'New runtime variant' : 'New runtime'}
       close={close}
       busy={busy}
       wide
@@ -129,10 +129,7 @@ export function PoolWizard({
           void save();
         }}
       >
-        <SettingsSection
-          name="pool"
-          title={initialEngineId ? 'Runtime' : 'Pool'}
-        >
+        <SettingsSection name="pool" title="Runtime">
           <Field label="Name">
             <Input
               required
@@ -160,11 +157,11 @@ export function PoolWizard({
               </ChoicePicker>
             ) : (
               <div className="empty">
-                <h3>No pool-ready engines</h3>
+                <h3>No engines support model routing</h3>
                 <p className="muted">
-                  A pool needs a native runtime that advertises model routing.
+                  A shared runtime needs an engine that supports model routing.
                   Install one on Engines. You'll return here when installation
-                  finishes, with your pool settings preserved.
+                  finishes, with your runtime settings preserved.
                 </p>
               </div>
             )}
@@ -201,8 +198,8 @@ export function PoolWizard({
         <SettingsSection name="policy" title="Availability policy">
           <Field label="Mode">
             <p className="muted">
-              On demand — required for runtime pools. Loads when requested and
-              unloads after idle.
+              On demand is required for shared runtimes. Loads when requested
+              and unloads after idle.
             </p>
           </Field>
           <Duration value={idleTimeout} change={(v) => setIdleTimeout(v)} />
@@ -261,13 +258,7 @@ export function PoolWizard({
             disabled={busy || incomplete}
             className="mt-5 w-full"
           >
-            {initialEngineId
-              ? busy
-                ? 'Creating runtime…'
-                : 'Create runtime'
-              : busy
-                ? 'Creating pool…'
-                : 'Create pool'}
+            {busy ? 'Creating runtime…' : 'Create runtime'}
           </Button>
         )}
       </form>

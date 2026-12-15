@@ -235,9 +235,21 @@ test('deployment form keeps edits after a failed save and shares a selected runt
   await editor
     .getByRole('button', { name: 'Compatibility', exact: true })
     .click();
-  const tools = editor.getByRole('button', { name: 'Tools', exact: true });
-  if ((await tools.getAttribute('aria-pressed')) !== 'true')
-    await tools.click();
+  await editor
+    .getByRole('button', { name: 'Client declarations', exact: true })
+    .click();
+  const declarations = page.getByRole('dialog', {
+    name: 'Client declarations',
+    exact: true,
+  });
+  const tools = declarations.getByRole('checkbox', {
+    name: 'Tools',
+    exact: true,
+  });
+  await tools.check();
+  await declarations
+    .getByRole('button', { name: 'Close dialog', exact: true })
+    .click();
   // Failed input: alias collision keeps the form intact.
   fixture.failSave = true;
   await editor
@@ -562,13 +574,24 @@ test('wizard select and switch drafts are discarded without writes; outside dism
   await editor
     .getByRole('button', { name: 'Compatibility', exact: true })
     .click();
-  const tools = editor.getByRole('button', { name: 'Tools', exact: true });
-  const initial = await tools.getAttribute('aria-pressed');
+  await editor
+    .getByRole('button', { name: 'Client declarations', exact: true })
+    .click();
+  const declarations = page.getByRole('dialog', {
+    name: 'Client declarations',
+    exact: true,
+  });
+  const tools = declarations.getByRole('checkbox', {
+    name: 'Tools',
+    exact: true,
+  });
+  const initial = await tools.isChecked();
   await tools.click();
-  await expect(tools).toHaveAttribute(
-    'aria-pressed',
-    initial === 'true' ? 'false' : 'true',
-  );
+  if (initial) await expect(tools).not.toBeChecked();
+  else await expect(tools).toBeChecked();
+  await declarations
+    .getByRole('button', { name: 'Close dialog', exact: true })
+    .click();
   await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await page
@@ -683,9 +706,11 @@ test('an automatically suggested runtime can be changed and the selected downloa
   await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Example engine');
-  await expect(dialog).toContainText(
-    'Image input is on with mmproj-fixture-Q8_0.gguf',
-  );
+  await expect(
+    dialog.getByRole('button', {
+      name: 'Images Projector attached mmproj-fixture-Q8_0.gguf',
+    }),
+  ).toBeVisible();
   await pickOption(dialog.getByLabel('Engine', { exact: true }), 'mainline');
   await dialog.getByRole('button', { name: 'Customize deployment' }).click();
   const editor = page.getByRole('region', { name: 'Configure deployment' });
@@ -700,17 +725,33 @@ test('an automatically suggested runtime can be changed and the selected downloa
   await editor
     .getByRole('button', { name: 'Compatibility', exact: true })
     .click();
-  await expect(editor.getByLabel('Projector', { exact: true })).toHaveAttribute(
-    'data-value',
-    '/models/mmproj-fixture.gguf',
-  );
-  const images = editor.getByRole('button', { name: 'Images', exact: true });
-  await expect(images).toHaveAttribute('aria-pressed', 'true');
-  const projector = editor.getByLabel('Projector', { exact: true });
-  await pickOption(projector, '');
-  await expect(images).toHaveAttribute('aria-pressed', 'false');
-  await pickOption(projector, '/models/mmproj-fixture.gguf');
-  await expect(images).toHaveAttribute('aria-pressed', 'true');
+  const attached = editor.getByRole('button', {
+    name: 'Images Projector attached mmproj-fixture-Q8_0.gguf',
+  });
+  await attached.click();
+  const picker = page.getByRole('dialog', { name: 'Image input', exact: true });
+  await picker
+    .getByRole('button', { name: 'Remove projector', exact: true })
+    .click();
+  const detached = editor.getByRole('button', {
+    name: 'Images Needs projector',
+    exact: true,
+  });
+  await detached.click();
+  await picker
+    .getByText('Use a projector file on this computer', { exact: true })
+    .click();
+  await picker
+    .getByRole('textbox', { name: 'Projector file path' })
+    .fill('/models/mmproj-fixture.gguf');
+  await picker
+    .getByRole('button', { name: 'Use this file', exact: true })
+    .click();
+  await expect(
+    editor.getByRole('button', {
+      name: 'Images Projector attached mmproj-fixture-Q8_0.gguf',
+    }),
+  ).toBeVisible();
   await editor
     .getByRole('button', { name: 'Deploy model', exact: true })
     .click();

@@ -64,8 +64,19 @@ test('projectors and MTP heads use matching inventory and None clears both draft
     extension: 'keep',
   });
   await page.goto('/#/deployments/idle/configuration');
-  const head = page.getByLabel('MTP head', { exact: true });
-  const projector = page.getByLabel('Projector', { exact: true });
+  const projector = page
+    .getByRole('region', { name: 'Model capabilities' })
+    .getByRole('button', { name: /^Images/ });
+  await projector.click();
+  const picker = page.getByRole('dialog', { name: 'Image input', exact: true });
+  await picker.getByRole('button', { name: /Matching projector/ }).click();
+  await expect(projector).toContainText('Matching projector');
+  await page.getByRole('button', { name: /^Draft settings/ }).click();
+  const draft = page.getByRole('dialog', {
+    name: 'Draft settings',
+    exact: true,
+  });
+  const head = draft.getByLabel('MTP head', { exact: true });
   await expect(head).toHaveAttribute('data-value', '/old/custom.gguf');
   await expect(await openPicker(head)).toHaveText([
     'None',
@@ -74,24 +85,21 @@ test('projectors and MTP heads use matching inventory and None clears both draft
     'Matching head',
   ]);
   await page.keyboard.press('Escape');
-  await expect(projector).toHaveAttribute('data-value', '');
-  await pickOption(projector, '/models/projector.gguf');
   await pickOption(head, '/models/head.gguf');
   await expect(
-    page.getByLabel('Maximum draft tokens', { exact: true }),
+    draft.getByLabel('Maximum draft tokens', { exact: true }),
   ).toBeEnabled();
   await pickOption(head, 'embedded');
   await expect(
-    page.getByLabel('Maximum draft tokens', { exact: true }),
+    draft.getByLabel('Maximum draft tokens', { exact: true }),
   ).toHaveValue('3');
   await pickOption(head, '');
   await expect(
-    page.getByLabel('Maximum draft tokens', { exact: true }),
-  ).toBeDisabled();
-  await expect(
-    page.getByLabel('Minimum draft tokens', { exact: true }),
-  ).toBeDisabled();
-  await pickOption(projector, '');
+    draft.getByLabel('Maximum draft tokens', { exact: true }),
+  ).toHaveCount(0);
+  await draft.getByRole('button', { name: 'Done', exact: true }).click();
+  await projector.click();
+  await picker.getByRole('button', { name: 'Remove projector' }).click();
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect
     .poll(
@@ -122,6 +130,7 @@ test('a model name containing MTP does not offer Embedded without GGUF evidence'
     'spec-draft-model': { type: 'string' },
   });
   await page.goto('/#/deployments/idle/configuration');
+  await page.getByRole('button', { name: /^Draft settings/ }).click();
   await expect(
     await openPicker(page.getByLabel('MTP head', { exact: true })),
   ).toHaveText(['None']);
@@ -328,15 +337,20 @@ for (const width of [1440, 576, 320]) {
     });
     await openCard(page, 'model');
     await openCard(page, 'generation');
+    const draftTrigger = page.getByRole('button', { name: /^Draft settings/ });
+    const draftDialog = page.getByRole('dialog', {
+      name: 'Draft settings',
+      exact: true,
+    });
+    await draftTrigger.click();
+    await expect(range).toHaveCount(0);
+    await pickOption(
+      draftDialog.getByLabel('MTP head', { exact: true }),
+      'embedded',
+    );
     await expect(range.locator('[data-slot="slider"]')).toHaveCount(1);
-    await expect(minimum).toBeDisabled();
-    await expect(maximum).toBeDisabled();
     await expect(minInput).toHaveValue('0');
     await expect(maxInput).toHaveValue('3');
-    await expect(
-      page.getByRole('button', { name: 'Discard', exact: true }),
-    ).toBeDisabled();
-    await pickOption(page.getByLabel('MTP head', { exact: true }), 'embedded');
     await minimum.focus();
     await page.keyboard.press('ArrowRight');
     await expect(minInput).toHaveValue('1');
@@ -357,13 +371,9 @@ for (const width of [1440, 576, 320]) {
     await expect(range.getByRole('alert')).toBeVisible();
     await expect(minInput).toBeVisible();
     await expect(maxInput).toBeVisible();
-    const writesBefore = fixture.writes.filter(
-      (w) => w.path === '/api/model-setups?expected=1',
-    ).length;
-    await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
-    expect(
-      fixture.writes.filter((w) => w.path === '/api/model-setups?expected=1'),
-    ).toHaveLength(writesBefore);
+    await expect(
+      draftDialog.getByRole('button', { name: 'Done', exact: true }),
+    ).toBeDisabled();
     await minInput.fill('1');
     await maxInput.fill('8');
     await expect(minimum).toHaveAttribute('aria-valuenow', '1');
@@ -385,6 +395,9 @@ for (const width of [1440, 576, 320]) {
           .analyze()
       ).violations,
     ).toEqual([]);
+    await draftDialog
+      .getByRole('button', { name: 'Done', exact: true })
+      .click();
     await expect(
       page.getByRole('slider', { name: 'Top-p range', exact: true }),
     ).toHaveCount(1);
@@ -404,11 +417,13 @@ for (const width of [1440, 576, 320]) {
     ).config;
     expect(saved).toMatchObject({ [keys[0]]: 1, [keys[1]]: 8 });
     await openCard(page, 'model');
-    await pickOption(page.getByLabel('MTP head', { exact: true }), '');
-    await expect(minimum).toBeDisabled();
-    await expect(maximum).toBeDisabled();
-    await page.getByRole('button', { name: 'Discard', exact: true }).click();
-    await openCard(page, 'model');
+    await draftTrigger.click();
+    await pickOption(draftDialog.getByLabel('MTP head', { exact: true }), '');
+    await expect(range).toHaveCount(0);
+    await draftDialog
+      .getByRole('button', { name: 'Cancel', exact: true })
+      .click();
+    await draftTrigger.click();
     await expect(minInput).toHaveValue('1');
     await expect(maxInput).toHaveValue('8');
     await expect(minimum).toBeEnabled();
@@ -440,6 +455,11 @@ test('only advertises the installed speculative modes and switching to lookup re
     'spec-draft-model': '/models/head.gguf',
   });
   await page.goto('/#/deployments/idle/configuration');
+  await page.getByRole('button', { name: /^Draft settings/ }).click();
+  const draftPanel = page.getByRole('dialog', {
+    name: 'Draft settings',
+    exact: true,
+  });
   const mode = page.getByLabel('Speculative decoding method', { exact: true });
   await expect(mode).toHaveAttribute('data-value', 'draft-mtp');
   await expect(page.getByLabel('MTP head source')).toHaveAttribute(
@@ -456,6 +476,7 @@ test('only advertises the installed speculative modes and switching to lookup re
   await pickOption(mode, 'ngram-simple');
   await expect(page.getByText(/No extra file/)).toBeVisible();
   await expect(page.getByLabel('MTP head source')).toHaveCount(0);
+  await draftPanel.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
   await expect
     .poll(

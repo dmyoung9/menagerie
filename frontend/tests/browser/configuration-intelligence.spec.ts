@@ -111,12 +111,27 @@ test('capability warnings retain manual controls and recommendations need explic
   );
   await page.goto('/#/deployments/idle/configuration');
   await page.locator('[data-settings-section="model"] summary').click();
+  await page
+    .getByRole('button', { name: 'Client declarations', exact: true })
+    .click();
+  const declarations = page.getByRole('dialog', {
+    name: 'Client declarations',
+    exact: true,
+  });
+  await declarations
+    .getByText('Model and engine evidence', { exact: true })
+    .click();
   await expect(
-    page.getByText('Image input: unsupported', { exact: true }),
+    declarations.getByText('Image input: unsupported', { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText('Choose a compatible projector; launch remains available.'),
+    declarations.getByText(
+      'Choose a compatible projector; launch remains available.',
+    ),
   ).toBeVisible();
+  await declarations
+    .getByRole('button', { name: 'Close dialog', exact: true })
+    .click();
   await expect(
     page.getByRole('button', { name: 'Discard', exact: true }),
   ).toBeDisabled();
