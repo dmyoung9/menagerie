@@ -1,5 +1,6 @@
 """Read-only, cited setup recommendations. Model cards are untrusted data."""
 
+import asyncio
 import json
 import math
 import re
@@ -98,26 +99,25 @@ def _values(key, line):
 KEYS = (*LIMITS, "quant", "engine", "reasoning")
 
 
-def excerpts(card):
+def excerpts(card, candidates=None):
     # Give a small CPU model only actionable lines; no history, hardware IDs,
     # URLs or other context are needed for extraction.
-    return [
-        line
-        for line in card.sample.splitlines()
-        if 4 <= len(line) <= 320
-        and (
-            RECOMMEND.search(line)
-            or any(
-                re.search(p, line, re.I)
-                for p in (
-                    *ALIASES.values(),
-                    r"\breasoning\b",
-                    r"\bllama\.cpp\b",
-                    r"\bvllm\b",
-                )
-            )
-        )
-    ][:24]
+    # Prioritize unresolved evidence from anywhere in the pinned document.
+    # The indices seen by the model must refer to exactly this bounded list.
+    lines = []
+    remaining = 2600
+    for line in candidates if candidates is not None else card_prose(card):
+        if not 4 <= len(line) <= 320 or not _supported(line):
+            continue
+        if candidates is None and not any(list(_values(k, line)) for k in KEYS):
+            continue
+        size = len(line.encode())
+        if size <= remaining:
+            lines.append(line)
+            remaining -= size
+        if len(lines) == 24:
+            break
+    return lines
 
 
 def _supported(line):
@@ -151,11 +151,11 @@ NAMED_SETTING = re.compile(
 )
 
 
-def card_prose(card):
+def card_prose(card, *, preserve_lines=False):
     """Yield source lines outside fenced blocks, comments and front matter."""
     fence = None
     comment = False
-    lines = iter(card.text.splitlines())
+    lines = iter(card.text.splitlines(keepends=preserve_lines))
     first = next(lines, None)
     if first is None:
         return
@@ -177,14 +177,18 @@ def card_prose(card):
             continue
         if comment or "<!--" in line:
             comment = "-->" not in line.rsplit("<!--", 1)[-1]
+            if preserve_lines:
+                yield ""
             continue
         if marker := re.match(r"^(`{3,}|~{3,})(?=\s|[^`~]|$)", line):
             fence = marker[1]
+            if preserve_lines:
+                yield ""
             continue
-        yield line
+        yield raw_line if preserve_lines else line
 
 
-def publisher_settings(card, *, assisted=False):
+def publisher_settings(card, *, assisted=False, review=False):
     """Read the entire card; require unambiguous, applicable original evidence."""
     headings = []
     facts = {}
@@ -237,13 +241,14 @@ def publisher_settings(card, *, assisted=False):
                 continue
             allowed = (
                 explicit
+                or (review and key in SAMPLING)
                 or (key in SAMPLING and SAMPLING_SECTION.search(section))
                 or (assisted and key == "engine" and EXPLICIT_ENGINE.search(line))
                 or (
                     assisted
                     and key in SAMPLING
                     and re.search(
-                        r"^\s*(?:[-*]\s*)?(?:For local inference,\s*)?use\s+",
+                        r"^\s*(?:[-*]\s*)?(?:For local inference,\s*)?(?:use|try|start with|set|we use|we found|our preferred|good results with)\s+",
                         line,
                         re.I,
                     )
@@ -269,24 +274,21 @@ def publisher_settings(card, *, assisted=False):
     }
 
 
-def extract(card, raw=None):
-    """Apply verified facts only; never credit a model for repeating the rules."""
-    direct = publisher_settings(card)
+def selected_evidence(raw, lines, candidates):
+    """The helper can select citations, but it cannot supply their values."""
     if not isinstance(raw, str) or len(raw) > 4000:
-        return list(direct.values()), False
+        return {}
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):
-        return list(direct.values()), False
+        return {}
     if (
         not isinstance(data, dict)
         or set(data) != {"hints"}
         or not isinstance(data["hints"], list)
     ):
-        return list(direct.values()), False
-    lines = excerpts(card)
-    admissible = publisher_settings(card, assisted=True)
-    used = False
+        return {}
+    selected = {}
     for claim in data["hints"][:12]:
         if not isinstance(claim, dict) or set(claim) != {"key", "line"}:
             continue
@@ -297,11 +299,19 @@ def extract(card, raw=None):
             or not 1 <= index <= len(lines)
         ):
             continue
-        hint = admissible.get(key)
-        if hint and key not in direct and lines[index - 1].strip() == hint.quote:
-            direct[key] = hint
-            used = True
-    return list(direct.values()), used
+        hint = candidates.get(key)
+        if hint and lines[index - 1].strip() == hint.quote:
+            selected[key] = hint
+    return selected
+
+
+def extract(card, raw=None):
+    direct = publisher_settings(card)
+    candidates = publisher_settings(card, assisted=True)
+    extra = selected_evidence(
+        raw, excerpts(card), {k: h for k, h in candidates.items() if k not in direct}
+    )
+    return list((direct | extra).values()), bool(extra)
 
 
 MODE_LABELS = {
@@ -398,16 +408,123 @@ def published_profiles(card):
     ]
 
 
+def publisher_guidance(card):
+    """Separate opt-in limits and client declarations from automatic settings."""
+    facts = {}
+    unsupported = set()
+    previous = ""
+    ignored_depth = None
+    for raw in card_prose(card, preserve_lines=True):
+        line = raw.strip()
+        if heading := re.match(r"^(#{1,6})\s+(.+)", line):
+            depth = len(heading[1])
+            if ignored_depth is None or depth <= ignored_depth:
+                ignored_depth = (
+                    depth
+                    if re.search(
+                        r"\b(?:examples?|benchmarks?|training|evaluation)\b",
+                        heading[2],
+                        re.I,
+                    )
+                    else None
+                )
+        if ignored_depth or not line or len(line) > 480 or line.startswith("#"):
+            previous = ""
+            continue
+        # Keep original line breaks for citations; never read fenced examples.
+        pair = (
+            (previous + raw).strip()
+            if previous and re.search(r"\bcontext\b", previous, re.I)
+            else line
+        )
+        previous = raw
+
+        def offer(key, value, quote=line):
+            facts.setdefault(key, {}).setdefault(value, quote)
+
+        clean = re.sub(r"[`*]", "", line)
+        unsupported.update(
+            re.findall(
+                r"\b(low|medium|high|xhigh|max)\s+reasoning effort is (?:not supported|unsupported)",
+                clean.lower(),
+            )
+        )
+        if re.match(r"^\|?\s*reasoning efforts?\s*[:|]", clean, re.I) and _supported(
+            line
+        ):
+            levels = re.findall(r"\b(low|medium|high|xhigh|max)\b", clean.lower())
+            default = re.search(
+                r"\b(low|medium|high|xhigh|max)\s*\(default\b", clean.lower()
+            )
+            if default and levels:
+                offer("efforts", ",".join(dict.fromkeys([default[1], *levels])))
+        if not re.search(
+            r"\b(?:not|never|avoid|example|benchmark|training)\b", clean, re.I
+        ):
+            if re.search(
+                r"\b(?:thinks by default|thinking (?:mode )?is (?:enabled )?by default|thinking mode by default)\b",
+                clean,
+                re.I,
+            ):
+                offer("mode", "Thinking")
+            if re.search(
+                r"\b(?:supports? (?:tools?|tool calling)|(?:server|inference|deployment)[,:] (?:function|tool) calling|tool calling (?:is )?(?:available|supported|enabled))\b",
+                clean,
+                re.I,
+            ):
+                offer("tools", "Tool calling")
+            if re.search(r"\bimage input\b", clean, re.I) and re.search(
+                r"\b(?:mmproj|projector)\b", clean, re.I
+            ):
+                offer("image", "Image input with projector")
+            if match := re.search(
+                r"(?:-n|--n-predict|max[_ -](?:new|output)[_ -]tokens)\s*[:= ]+\s*(\d+)\b\s+(?:leaves room|allows room|is recommended)",
+                clean,
+                re.I,
+            ):
+                if 0 < int(match[1]) <= 1048576:
+                    offer("output", int(match[1]))
+        if re.search(r"\b(?:not|never|avoid|example|benchmark|training)\b", pair, re.I):
+            continue
+        if match := re.search(
+            r"\bcontext(?: length| size| window)?[, :|]*\s*(?:up\s+to\s+)?(\d{4,7})\b(?![.,]\d|[Kk])",
+            pair,
+            re.I,
+        ):
+            if 512 <= int(match[1]) <= 1048576 and re.search(
+                r"\b(?:up\s+to|maximum|max|limit|supports?|context (?:window|length))\b",
+                pair,
+                re.I,
+            ):
+                offer("ceiling", int(match[1]), pair)
+    for key, choices in facts.items():
+        if len(choices) != 1:
+            continue
+        value, quote = next(iter(choices.items()))
+        if key == "efforts":
+            levels = value.split(",")
+            if levels[0] in unsupported:
+                continue
+            value = ",".join(v for v in levels if v not in unsupported)
+        yield {"key": key, "value": value, "quote": quote, "source_url": card.url}
+
+
+def cited(card, hints):
+    return [
+        {"key": h.key, "value": h.value, "quote": h.quote, "source_url": card.url}
+        for h in hints
+    ]
+
+
 def hint_result(card, hints, used=False):
     result = {
         "method": "local-model" if used else "rules",
-        "hints": [
-            {"key": h.key, "value": h.value, "quote": h.quote, "source_url": card.url}
-            for h in hints
-        ],
+        "hints": cited(card, hints),
     }
     if profiles := published_profiles(card):
         result["profiles"] = profiles
+    if guidance := list(publisher_guidance(card)):
+        result["guidance"] = guidance
     return result
 
 
@@ -429,11 +546,36 @@ class SuggestionService:
         card = PinnedModelCard(repo, revision, *source)
         # Independently scan the full pinned card. Only run the existing
         # optional helper when it can add an independently checked fact.
-        base = publisher_settings(card)
-        extra_keys = publisher_settings(card, assisted=True).keys() - base.keys()
-        raw = await self.helper.extract(excerpts(card)) if extra_keys else ""
-        hints, used = extract(card, raw) if raw else (list(base.values()), False)
-        result = hint_result(card, hints, used)
+        base = await asyncio.to_thread(publisher_settings, card)
+        assisted = (
+            await asyncio.to_thread(publisher_settings, card, assisted=True)
+            if key[2] == "ready"
+            else {}
+        )
+        # Let the model interpret unfamiliar phrasing. The numeric values still
+        # come from the card, and these weaker claims require explicit review.
+        review = {
+            k: h
+            for k, h in (
+                await asyncio.to_thread(publisher_settings, card, review=True)
+                if key[2] == "ready"
+                else {}
+            ).items()
+            if k in SAMPLING and k not in base and k not in assisted
+        }
+        candidates = {k: h for k, h in (assisted | review).items() if k not in base}
+        lines = excerpts(card, dict.fromkeys(h.quote for h in candidates.values()))
+        raw = await self.helper.extract(lines) if lines else ""
+        selected = selected_evidence(raw, lines, candidates)
+        extras = [h for k, h in selected.items() if k in review]
+        base.update({k: h for k, h in selected.items() if k in assisted})
+        result = await asyncio.to_thread(
+            hint_result, card, base.values(), bool(selected)
+        )
+        if extras:
+            result.setdefault("profiles", []).append(
+                {"label": "Local helper · review", "hints": cited(card, extras)}
+            )
         if raw is not None or key[2] != "ready":
             self._cache[key] = result
             while len(self._cache) > 128:

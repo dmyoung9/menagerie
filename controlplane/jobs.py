@@ -762,6 +762,10 @@ class Jobs:
                 ):
                     if modalities:
                         companion["modalities"] = modalities
+                        # header_modalities requires a CLIP header and an
+                        # explicit encoder flag, including for mmproj-* names
+                        # skipped by the alternate-filename probe.
+                        companion["status"] = "header-confirmed"
                 # Nothing here proves the caller selected the compatible
                 # engine, or that all modes (e.g. video) work.
                 if set(unique_primary) == set(primary_weights(result["files"])) and any(

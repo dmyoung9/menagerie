@@ -17,6 +17,7 @@ type Options = {
   settings?: Partial<HostSettings>;
   card?: string | null;
   quant?: SetupHint;
+  images?: boolean;
   now?: number;
 };
 type Extra = {
@@ -51,6 +52,12 @@ function cardLines(card?: string | null) {
       const marker = line.match(/^(`{3,}|~{3,})/);
       if (marker) fence = marker[1];
       if (marker || !line || line.length > 420) {
+        if (!marker && line.length > 420 && line.length <= 4096)
+          out.push(
+            ...line
+              .split(/(?<=[.!?])\s+/)
+              .filter((sentence) => sentence.length <= 420),
+          );
         previous = '';
         continue;
       }
@@ -88,6 +95,7 @@ const quantFromFilename = (name: string) =>
   name
     .replace(/\.gguf$/i, '')
     .replace(/-\d{5}-of-\d{5}$/i, '')
+    .replace(/[-_.]mtp$/i, '')
     .match(
       /(?:^|[/_.-])((?:PTQ1_0|PQ2_0|IQ\d+|Q\d+)(?:_[A-Z0-9]+){0,3}|BF16|F16|F32)$/i,
     )?.[1];
@@ -107,6 +115,8 @@ const draft = /\b(?:draft|mtp|speculative)\b/i;
 const engineNames =
   /\b(?:prism(?:\s*ml)?|llama\.cpp|vllm|sglang|transformers|mlx|ollama)\b/i;
 const specialQuants = ['PTQ1_0', 'PQ2_0'];
+export const needsPrism = (name: string) =>
+  specialQuants.some((q) => quantIn(name, q));
 const restrictedFormats =
   /(?:^|[\W_])(?:NVFP4|MXFP4(?:_MOE)?|GPTQ|AWQ)(?=$|[\W_])/i;
 
@@ -121,11 +131,16 @@ function backendRequirement(
     ...filenames.flatMap((name) => quantFromFilename(name) ?? []),
     ...(weight.quantization !== 'Unknown' ? [weight.quantization] : []),
   ];
-  const named = lines.filter(
-    (line) =>
-      /`|\.gguf\b|\.safetensors\b/.test(line) &&
-      (namesIn(line, filenames, bases) || marks.some((q) => quantIn(line, q))),
-  );
+  const named = lines
+    .flatMap((line) => line.split(/;\s+|\.\s+(?=[A-Z])/))
+    .filter(
+      (line) =>
+        /`|\.gguf\b|\.safetensors\b|\b(?:requires?|runs on|needs?)\b/i.test(
+          line,
+        ) &&
+        (namesIn(line, filenames, bases) ||
+          marks.some((q) => quantIn(line, q))),
+    );
   const positiveClaims = named.filter(
     (line) =>
       (requires.test(line) ||
@@ -133,7 +148,8 @@ function backendRequirement(
           line,
         )) &&
       engineNames.test(line) &&
-      !negative.test(line),
+      !negative.test(line) &&
+      !/\b(?:rejects?|incompatible|does not)\b/i.test(line),
   );
   const unknown = positiveClaims.some(
     (line) =>
@@ -147,8 +163,8 @@ function backendRequirement(
   });
   return {
     prism:
-      filenames.some((n) => specialQuants.some((q) => quantIn(n, q))) ||
-      positiveClaims.some((line) => /\bprism\b/i.test(line)),
+      filenames.some(needsPrism) ||
+      positiveClaims.some((line) => /\bprism(?:ml)?\b/i.test(line)),
     stock: positiveClaims.some((line) => /\bstock llama\.cpp\b/i.test(line)),
     vllm: positiveClaims.some(
       (line) => /\bvllm\b/i.test(line) && requires.test(line),
@@ -166,10 +182,11 @@ function runtimeFits(
 ) {
   const formats = runtime.capabilities?.formats ?? runtime.formats;
   const prism = runtime.managed?.source === 'prism';
-  const build = (runtime.capabilities?.version ?? runtime.version)?.match(
-    /(?:\bb|\bbuild\s+|^)(\d{3,})\b/i,
+  const build = (runtime.capabilities?.version || runtime.version)?.match(
+    /(?:\bb|\b(?:build|version)[: ]+\s*|^)(\d{3,})\b/i,
   )?.[1];
   return (
+    runtime.trust !== false &&
     !!formats?.some((f) => f.toLowerCase() === format) &&
     !requirement.unknown &&
     !(requirement.prism && (requirement.stock || requirement.vllm)) &&
@@ -241,15 +258,52 @@ function fit(
     };
 }
 
+// A device-specific preference only applies to the named packing, not every
+// quant mentioned later in the same paragraph (often benchmark comparisons).
+function devicePreference(lines: string[], options: Options) {
+  const gpu =
+    options.host &&
+    variantBudget(
+      options.host,
+      options.settings?.gpu_headroom_mib,
+      options.settings?.sample_seconds,
+      options.now,
+    );
+  const vendor = gpu?.gpu?.match(/\b(NVIDIA|AMD|Intel|Apple)\b/i)?.[1];
+  if (!vendor) return;
+  const preferences = new Map<string, string>();
+  for (const line of lines) {
+    const hit = line
+      .replace(/[*`]/g, '')
+      .match(
+        /^(?:[-#> ]+)?([A-Z]+\d+(?:_[A-Z0-9]+){1,4})\s+(?:is\s+)?(?:the pick|recommended|preferred|best)\s+(?:on|for)\s+(NVIDIA|AMD|Intel|Apple)\b/i,
+      );
+    if (hit && hit[2].toLowerCase() === vendor.toLowerCase())
+      preferences.set(hit[1].toUpperCase(), line);
+  }
+  if (preferences.size !== 1) return;
+  const [value, quote] = [...preferences][0];
+  const mtp = lines.find(
+    (line) =>
+      /\bMTP variants? include\b.*\bdraft head\b/i.test(line) &&
+      /\b(?:speeds? up|faster|accelerates?)\b/i.test(line) &&
+      new RegExp(`\\b${vendor}\\b`, 'i').test(line) &&
+      !negative.test(line),
+  );
+  return { value, quote, mtp, vendor };
+}
+
 export function chooseDownloadBundle(options: Options) {
   const { manifest, rows, runtimes, card, quant } = options;
   if (manifest.gated) return;
-  const lines = cardLines(card).filter(
+  const prose = cardLines(card);
+  const preference = devicePreference(prose, options);
+  const lines = prose.filter(
     (line) =>
       requires.test(line) ||
       optional.test(line) ||
       engineNames.test(line) ||
-      /\b(?:mtp|mmproj)\b|\.(?:gguf|safetensors)\b/i.test(line),
+      /\b(?:mtp|mmproj)\b|\.(?:gguf|safetensors)\b|^\[b\d+\]/i.test(line),
   );
   if (lines.length > 1024) return;
   const bases = new Map<string, number>();
@@ -330,7 +384,10 @@ export function chooseDownloadBundle(options: Options) {
         row.files.some(
           (f) =>
             fileMeta.get(f.name)?.mtp === 'built-in' ||
-            /(?:^|[/_.-])MTP(?:[_.-]|$)/i.test(f.name),
+            (/(?:^|[_.-])MTP(?:[_.-]|$)/i.test(f.name.split('/').at(-1)!) &&
+              lines.some((line) =>
+                /\bMTP variants? include\b.*\bdraft head\b/i.test(line),
+              )),
         ) ||
         lines.some(
           (line) =>
@@ -515,13 +572,58 @@ export function chooseDownloadBundle(options: Options) {
         else includes.push(...required);
       }
       if (missingRequired) return [];
+      const vision = ({ row: extra }: Extra) =>
+        extra.type === 'Projector candidate' &&
+        ready(extra) &&
+        associated(extra, 'projector') &&
+        extra.files.every(({ name }) =>
+          dependencies.some(
+            (dep) =>
+              dep.name === name &&
+              matched(dep) &&
+              dep.status === 'header-confirmed' &&
+              dep.modalities?.some((m) => ['image', 'input_image'].includes(m)),
+          ),
+        );
+      const imageOptions = excludes.filter(vision);
+      const hasProjector = includes.some(
+        (item) => item.row.type === 'Projector candidate',
+      );
+      if (!hasProjector && imageOptions.length) {
+        const preferred = imageOptions.filter((item) => item.recommended);
+        const compact = imageOptions.filter(
+          (item) =>
+            quantFromFilename(item.row.files[0].name)?.toUpperCase() === 'Q8_0',
+        );
+        const pick = preferred.length
+          ? preferred
+          : compact.length
+            ? compact
+            : imageOptions;
+        if (pick.length === 1) {
+          const extra = pick[0];
+          extra.recommended = true;
+          extra.reason = preferred.length
+            ? extra.reason
+            : 'Matched vision projector for image input.' +
+              (compact.length &&
+              imageOptions.some((item) => item.row.size! > extra.row.size!)
+                ? ' Q8 is a space-saving alternative to higher precision.'
+                : '');
+          if (options.images) {
+            includes.push(extra);
+            excludes.splice(excludes.indexOf(extra), 1);
+          }
+        }
+      }
+      if (options.images && !includes.some(vision)) return [];
       const groups = [row.id, ...includes.map(({ row }) => row.id)];
       const summary = summaryFor(manifest, groups);
       if (
         summary.allDownloaded ||
         (row.available_locally &&
           includes.every((extra) => extra.row.available_locally)) ||
-        (positive(options.host?.disk_free_gib) &&
+        (options.host?.disk_free_gib != null &&
           summary.size! > options.host.disk_free_gib * GiB)
       )
         return [];
@@ -544,8 +646,27 @@ export function chooseDownloadBundle(options: Options) {
             options,
           );
           if (!placement) return [];
-          const evidence =
-            named.length === 1 && named[0].id === row.id ? quant : undefined;
+          const preferred =
+            preference &&
+            placement.rank !== 1 &&
+            row.files.some((f) => quantIn(f.name, preference.value))
+              ? preference
+              : undefined;
+          const accelerate = !!(
+            preferred?.mtp &&
+            integratedMtp &&
+            schema?.['spec-type']?.choices?.includes('draft-mtp')
+          );
+          const evidence: SetupHint | undefined = preferred
+            ? {
+                key: 'quant',
+                value: preferred.value,
+                quote: preferred.quote,
+                source_url: `https://huggingface.co/${manifest.repo}/blob/${manifest.revision}/README.md`,
+              }
+            : named.length === 1 && named[0].id === row.id
+              ? quant
+              : undefined;
           return [
             {
               row,
@@ -575,7 +696,7 @@ export function chooseDownloadBundle(options: Options) {
                     runtime,
                     options,
                   ) ||
-                  (positive(options.host?.disk_free_gib) &&
+                  (options.host?.disk_free_gib != null &&
                     withExtra.size! > options.host.disk_free_gib * GiB)
                 )
                   return {
@@ -587,9 +708,22 @@ export function chooseDownloadBundle(options: Options) {
                 return extra;
               }),
               integratedMtp,
+              accelerate,
+              devicePreferred: !!preferred,
+              runtime,
               placement,
               evidence,
-              reason: placement.reason,
+              reason: [
+                preferred &&
+                  `The publisher prefers ${preferred.value} on ${preferred.vendor}.`,
+                accelerate &&
+                  'The publisher reports faster decoding with the included draft head. This engine offers draft-mtp.',
+                requirement.minBuild &&
+                  `Requires build b${requirement.minBuild} or later.`,
+                placement.reason,
+              ]
+                .filter(Boolean)
+                .join(' '),
               label: evidence
                 ? String(evidence.value)
                 : (quantFromFilename(row.files[0].name) ??
@@ -604,8 +738,10 @@ export function chooseDownloadBundle(options: Options) {
     })
     .sort(
       (a, b) =>
+        Number(b.devicePreferred) - Number(a.devicePreferred) ||
         Number(!a.evidence) - Number(!b.evidence) ||
         a.placement.rank - b.placement.rank ||
+        Number(b.accelerate) - Number(a.accelerate) ||
         b.row.size! - a.row.size!,
     );
   // Two equally plausible builds without a publisher preference are not a

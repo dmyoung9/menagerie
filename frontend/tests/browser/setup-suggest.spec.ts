@@ -4,6 +4,68 @@ const pin = 'a'.repeat(40);
 const url = (repo: string) =>
   `https://huggingface.co/${repo}/blob/${pin}/README.md`;
 
+test('publisher limits and reasoning variants require a choice and survive into the new deployment', async ({
+  page,
+  fixture,
+}) => {
+  const model = fixture.registry.models[0];
+  model.repo = 'fixture/model';
+  model.source_revision = pin;
+  await page.route('**/api/setup-suggestions/card?*', (route) =>
+    route.fulfill({
+      json: {
+        method: 'rules',
+        helper: 'needs-runtime',
+        download_bytes: 100,
+        hints: [],
+        guidance: [
+          ['ceiling', 262144],
+          ['output', 16384],
+          ['efforts', 'xhigh,medium'],
+        ].map(([key, value]) => ({
+          key,
+          value,
+          quote: `Publisher: ${value}`,
+          source_url: url('fixture/model'),
+        })),
+      },
+    }),
+  );
+  await page.goto('/#/models/installed/model');
+  await page.getByRole('button', { name: 'Deploy model', exact: true }).click();
+  await page.getByRole('button', { name: 'Customize deployment' }).click();
+  const editor = page.getByRole('region', { name: 'Configure deployment' });
+  await editor.getByRole('button', { name: 'Suggest', exact: true }).click();
+  const review = editor.getByRole('region', { name: 'Deployment suggestions' });
+  await expect(review).toContainText('262144');
+  await review.getByRole('button', { name: 'Try 32768 per request' }).click();
+  await review.getByRole('button', { name: 'Use output limit' }).click();
+  await review.getByRole('button', { name: 'Use publisher variants' }).click();
+  expect(fixture.writes.some((w) => w.path === '/api/model-setups')).toBe(
+    false,
+  );
+  await editor
+    .getByRole('button', { name: 'Deploy model', exact: true })
+    .click();
+  await expect
+    .poll(
+      () => fixture.writes.find((w) => w.path === '/api/model-setups')?.body,
+    )
+    .toMatchObject({
+      config: { 'ctx-size': 32768 },
+      catalog: {
+        model: { limit: { output: 16384 } },
+        reasoning: {
+          presets: expect.arrayContaining([
+            expect.objectContaining({ id: 'low', enabled: false }),
+            expect.objectContaining({ id: 'medium', enabled: true }),
+            expect.objectContaining({ id: 'xhigh', enabled: false }),
+          ]),
+        },
+      },
+    });
+});
+
 test('Suggest selects a pinned compatible file and never downloads or replaces a user selection', async ({
   page,
   fixture,

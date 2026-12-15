@@ -14,6 +14,88 @@ def card(content):
     return PinnedModelCard("fixture/model", PIN, "readme.md", content)
 
 
+@pytest.mark.asyncio
+async def test_model_only_interpretation_is_reviewable_not_a_default():
+    from types import SimpleNamespace
+
+    prose = "The sweet spot for conversational use was temperature=0.72."
+    jobs = SimpleNamespace(
+        hf_readme=AsyncMock(
+            return_value=("README", prose + "\nAvoid top_k=3.\n```sh\ntop_p=0.1\n```")
+        )
+    )
+    helper = SimpleNamespace(
+        status=lambda: "ready",
+        extract=AsyncMock(
+            return_value='{"hints":[{"key":"temp","line":1},{"key":"top-p","line":1}]}'
+        ),
+    )
+    result = await SuggestionService(jobs, helper).card("fixture/model", PIN)
+    helper.extract.assert_awaited_once_with([prose])
+    assert result["hints"] == []
+    assert result["profiles"] == [
+        {
+            "label": "Local helper · review",
+            "hints": [
+                {
+                    "key": "temp",
+                    "value": 0.72,
+                    "quote": prose,
+                    "source_url": card(prose).url.removesuffix("readme.md") + "README",
+                }
+            ],
+        }
+    ]
+
+
+def test_publisher_guidance_keeps_capacity_and_client_settings_out_of_defaults():
+    from controlplane.setup_suggestions import publisher_guidance
+
+    model = card(
+        "| Context length | 262K tokens |\n"
+        "| Reasoning efforts | `xhigh` (default, most accurate) or `medium` or `low` |\n"
+        "`low` reasoning effort is not supported.\n"
+        "```bash\nexample -c 32768 -n 42\n```\n"
+        "Set the context, up\nto 262144. `-n 16384` leaves room for reasoning.\n"
+        "It thinks by default. For the server, tool calling, and\n"
+        "image input with a projector, see the manual."
+    )
+    guidance = list(publisher_guidance(model))
+    assert {g["key"]: g["value"] for g in guidance} == {
+        "ceiling": 262144,
+        "efforts": "xhigh,medium",
+        "output": 16384,
+        "tools": "Tool calling",
+        "image": "Image input with projector",
+        "mode": "Thinking",
+    }
+    assert all(g["quote"] in model.text for g in guidance)
+    assert extract(model) == ([], False)
+
+
+@pytest.mark.asyncio
+async def test_helper_receives_late_unresolved_evidence_instead_of_intro():
+    from types import SimpleNamespace
+
+    late = "Start with temperature=0.65."
+    jobs = SimpleNamespace(
+        hf_readme=AsyncMock(
+            return_value=("README", "Recommended top-k: 10.\n" * 1200 + late)
+        )
+    )
+    helper = SimpleNamespace(
+        status=lambda: "ready",
+        extract=AsyncMock(return_value='{"hints":[{"key":"temp","line":1}]}'),
+    )
+    result = await SuggestionService(jobs, helper).card("fixture/model", PIN)
+    helper.extract.assert_awaited_once_with([late])
+    assert result["method"] == "local-model"
+    assert {h["key"]: h["value"] for h in result["hints"]} == {
+        "top-k": 10,
+        "temp": 0.65,
+    }
+
+
 def test_rules_only_offer_bounded_unambiguous_values():
     model = card(
         "Recommended Q4_K_M for local use.\n"

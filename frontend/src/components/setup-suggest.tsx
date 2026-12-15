@@ -1,4 +1,5 @@
 import { Sparkles } from 'lucide-react';
+import { contextTarget, setupAdvice, type DraftPlan } from '@/setup-plan';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,6 +20,7 @@ import {
   setupResult,
   setupSourceKey,
   type PublishedSetupProfile,
+  type PublisherGuide,
   type SetupHint,
   type SetupKey,
   type SetupSource,
@@ -144,6 +146,118 @@ export function SetupPrimaryButton({
   );
 }
 
+function PlanReview({
+  plan,
+  guidance,
+}: {
+  plan: DraftPlan;
+  guidance: PublisherGuide[];
+}) {
+  const field = plan.schema['ctx-size'] ? 'ctx-size' : 'max-model-len';
+  const context = plan.config[field];
+  const advice = setupAdvice(plan);
+  return (
+    <section
+      aria-label="Deployment suggestions"
+      className="grid min-w-0 basis-full gap-2 rounded-md border p-3 text-sm"
+    >
+      {guidance.map(({ key, value, quote, source_url }) => {
+        const link = safeSource(source_url);
+        const target =
+          key === 'ceiling' && typeof value === 'number'
+            ? contextTarget(plan, value)
+            : undefined;
+        const efforts = key === 'efforts' ? String(value).split(',') : [];
+        const output =
+          key === 'output' &&
+          typeof value === 'number' &&
+          Number.isSafeInteger(value) &&
+          value > 0 &&
+          value <= 1048576
+            ? value
+            : undefined;
+        const summary = {
+          ceiling: `Publisher context limit: ${value} tokens. This may exceed available memory.`,
+          output: `Suggested client output limit: ${value} tokens. Leave room for the prompt.`,
+          efforts: `Reasoning: model default (${efforts[0]})${efforts.length > 1 ? ` and ${efforts.slice(1).join(', ')}` : ''}.`,
+          mode: `Publisher default: ${value}. Choose its sampling recipe under Publisher presets.`,
+          tools:
+            'Publisher describes tool calling. Review Tools in Client declarations.',
+          image:
+            'For image input, attach a vision projector under Images. Check the client declaration separately.',
+        }[key];
+        return (
+          <div key={key} className="flex min-w-0 flex-wrap items-center gap-2">
+            <details className="min-w-0">
+              <summary>{summary}</summary>
+              <blockquote className="break-words text-muted-foreground">
+                {quote}
+              </blockquote>
+              {link && (
+                <a
+                  className="underline"
+                  href={link}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open pinned model card
+                </a>
+              )}
+            </details>
+            {target && context === undefined && plan.setContext && (
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                onClick={() => plan.setContext?.(target)}
+              >
+                Try {target} per request
+              </Button>
+            )}
+            {output &&
+              plan.output === undefined &&
+              plan.setOutput &&
+              (context === undefined ||
+                (typeof context === 'number' &&
+                  context / plan.slots > output)) && (
+                <Button
+                  variant="outline"
+                  type="button"
+                  size="sm"
+                  onClick={() => plan.setOutput?.(output)}
+                >
+                  Use output limit
+                </Button>
+              )}
+            {efforts.length > 0 &&
+              plan.setEfforts &&
+              efforts.every((id) =>
+                ['low', 'medium', 'high', 'xhigh', 'max'].includes(id),
+              ) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => plan.setEfforts?.(efforts.slice(1))}
+                >
+                  Use publisher variants
+                </Button>
+              )}
+          </div>
+        );
+      })}
+      <details>
+        <summary>Memory and performance advice</summary>
+        <ul className="list-disc ps-5">
+          {advice.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
 export function SuggestAction({
   source,
   requestScope = '',
@@ -152,6 +266,7 @@ export function SuggestAction({
   showProfiles = true,
   publisher,
   profileUnavailable,
+  plan,
 }: {
   source?: SetupSource;
   requestScope?: string;
@@ -164,6 +279,7 @@ export function SuggestAction({
     selected?: string;
   };
   profileUnavailable?: string;
+  plan?: DraftPlan;
 }) {
   const key = setupSourceKey(source);
   const scope = key + '|' + requestScope;
@@ -171,6 +287,10 @@ export function SuggestAction({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [profiles, setProfiles] = useState<PublishedSetupProfile[]>([]);
+  const [review, setReview] = useState<{
+    scope: string;
+    guidance: PublisherGuide[];
+  }>();
   const [helper, setHelper] = useState<ReturnType<typeof setupHelper>>();
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
@@ -178,6 +298,7 @@ export function SuggestAction({
   }, [scope, onHints, disabled]);
   useEffect(() => {
     setStatus('');
+    setReview(undefined);
     setProfiles([]);
     setBusy(false);
     return () => controller.current?.abort();
@@ -188,6 +309,7 @@ export function SuggestAction({
     const abort = new AbortController();
     controller.current = abort;
     setBusy(true);
+    setReview(undefined);
     setProfiles([]);
     setStatus('Reading the pinned model card…');
     try {
@@ -208,6 +330,7 @@ export function SuggestAction({
         download_bytes: result.download_bytes,
       });
       if (showProfiles) setProfiles(result.profiles ?? []);
+      if (showProfiles) setReview({ scope, guidance: result.guidance ?? [] });
       setStatus(latest.current.onHints(result));
     } catch (error) {
       if (!abort.signal.aborted) setStatus(message(error));
@@ -308,6 +431,16 @@ export function SuggestAction({
                         </div>
                       ))}
                     </dl>
+                    <details className="mt-2 text-sm">
+                      <summary>Review source excerpts</summary>
+                      {[...new Set(profile.hints.map((h) => h.quote))].map(
+                        (quote) => (
+                          <blockquote className="break-words" key={quote}>
+                            {quote}
+                          </blockquote>
+                        ),
+                      )}
+                    </details>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                       {link && (
                         <a
@@ -358,6 +491,9 @@ export function SuggestAction({
         <p role="status" className="m-0 text-sm text-muted-foreground">
           {status}
         </p>
+      )}
+      {plan && review?.scope === scope && (
+        <PlanReview plan={plan} guidance={review.guidance} />
       )}
       {helper && helper.status !== 'ready' && !busy && (
         <Drawer>

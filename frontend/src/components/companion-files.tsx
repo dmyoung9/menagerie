@@ -111,8 +111,9 @@ export function CompanionFiles({
       .toLowerCase()
       .replace(/\.(gguf|mmproj)$/, '')
       .replace(/-\d{5}-of-\d{5}$/, '')
+      .replace(/[-_.]mtp$/, '')
       .replace(
-        /(?:[-_.](?:ud|qad))?[-_.](?:i?q\d+(?:[_-](?:k|\d|nl))?|pq\d+_[01]|tq\d+_[01]|mxfp4|nvfp4|bf16|f16|f32)(?:[_-](?:xxs|xs|xl|s|m|l))?$/,
+        /(?:[-_.](?:ud|qad))?[-_.](?:i?q\d+(?:[_-](?:k|\d|nl))?|pq\d+_[01]|p?tq\d+_[01]|mxfp4|nvfp4|bf16|f16|f32)(?:[_-](?:xxs|xs|xl|s|m|l))?$/,
         '',
       )
       .replace(
@@ -126,12 +127,16 @@ export function CompanionFiles({
       .map(modelStem)
       .filter(Boolean),
   );
-  const acceptsProjector = (modes?: string[]) =>
-    selection?.modality !== 'Video' ||
-    !modes?.length ||
-    modes.some((mode) =>
-      ['image', 'video', 'input_image', 'input_video'].includes(mode),
-    );
+  const acceptsProjector = (modes?: string[]) => {
+    if (!selection?.modality || !modes?.length) return true;
+    const allowed =
+      selection.modality === 'Audio'
+        ? ['audio']
+        : selection.modality === 'Video'
+          ? ['image', 'video']
+          : ['image'];
+    return modes.some((mode) => allowed.includes(mode.replace(/^input_/, '')));
+  };
   const usable = files.filter(
     (file) =>
       file.status === 'downloaded' &&
@@ -302,6 +307,7 @@ export function CompanionFiles({
           {screen === 'download' && model?.repo ? (
             <>
               <RepositoryPage
+                companionPicker
                 repo={model.repo}
                 revision={model.source_revision || ''}
                 jobs={jobs}

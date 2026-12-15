@@ -144,7 +144,10 @@ def is_projector(name):
 
 
 def _identity(stem):
-    stem = _QUANT.sub("", _SHARD.sub("", stem))
+    stem = _SHARD.sub("", stem)
+    # A bundled prediction head can follow the packing in a weight filename.
+    base = re.sub(r"[-_.]mtp$", "", stem, flags=re.I)
+    stem = _QUANT.sub("", base if _QUANT.search(base) else stem)
     return re.sub(r"[-_.]+", "-", stem.casefold()).strip("-")
 
 

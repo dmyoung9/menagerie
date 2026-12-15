@@ -46,15 +46,24 @@ const setupHint = d.object<SetupHint>({
   source_url: d.string,
 });
 export type PublishedSetupProfile = { label: string; hints: SetupHint[] };
+const guide = d.object({
+  key: d.oneOf('ceiling', 'output', 'mode', 'efforts', 'tools', 'image'),
+  value: d.union(d.string, d.number),
+  quote: d.string,
+  source_url: d.string,
+});
+export type PublisherGuide = ReturnType<typeof guide>;
 export const setupResult = d.object<{
   method: 'rules' | 'local-model';
   hints: SetupHint[];
   profiles?: PublishedSetupProfile[];
+  guidance?: PublisherGuide[];
   helper: ReturnType<typeof helperState>;
   download_bytes: number;
 }>({
   method: d.oneOf('rules', 'local-model'),
   hints: d.array(setupHint),
+  guidance: d.optional(d.array(guide)),
   profiles: d.optional(
     d.array(
       d.object<PublishedSetupProfile>({

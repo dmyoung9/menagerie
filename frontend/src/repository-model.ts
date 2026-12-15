@@ -64,7 +64,7 @@ export function classifyFileName(name: string): RepoType {
     if (/(?:^|[-_.])mmproj(?:[-_.]|$)/.test(stem)) return 'Projector candidate';
     if (/^dflash2?(?:[-_.]|$)/.test(stem)) return 'Draft model';
     if (
-      /^(?:mtp|dflash)(?:[-_.]|$)/.test(stem) ||
+      /^mtp(?:[-_.]|$)/.test(stem) ||
       /(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)/.test(stem) ||
       /(?:^|[-_.])draft(?:[-_.]|$)/.test(stem)
     )
@@ -129,6 +129,8 @@ export function groupQuantization(group: ManifestGroup): string {
 /** Extract a quantization label from a single file name. */
 export function detectQuant(name: string): string {
   const stem = name.replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/i, '');
+  const packing = stem.match(/(?:^|[-_/])(P?T?Q\d+_[01])(?=$|[-.])/i);
+  if (packing && /^[PT]/i.test(packing[1])) return packing[1].toUpperCase();
   const fp4 = stem.match(/(?:^|[-_/])(NVFP4|MXFP4(?:_MOE)?)(?=$|[-_.])/i);
   if (fp4) return fp4[1].toUpperCase();
   const m = stem.match(

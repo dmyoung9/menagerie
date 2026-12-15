@@ -136,6 +136,7 @@ export function ConfigurationFields({
   set,
   onValid,
   recommendation,
+  previewMember,
   modelFields,
   placementFields,
   formPath = 'config',
@@ -155,6 +156,7 @@ export function ConfigurationFields({
   set: (value: DeploymentDraft) => void;
   onValid: (valid: boolean) => void;
   recommendation?: RuntimeRecommendation;
+  previewMember?: import('./types').ResourcePreviewMember;
   modelFields?: ReactNode;
   placementFields?: ReactNode;
   formPath?: ConfigPath;
@@ -542,6 +544,42 @@ export function ConfigurationFields({
         suggestionTarget &&
         createPortal(
           <SuggestAction
+            plan={{
+              model: artifact,
+              runtime,
+              host: data.host?.[0],
+              preview: previewMember,
+              schema,
+              config: value.config,
+              slots:
+                contextSetting === 'ctx-size' &&
+                typeof value.config.parallel === 'number'
+                  ? value.config.parallel
+                  : 1,
+              output: catalog.model?.limit?.output,
+              setOutput: (output) =>
+                set({
+                  ...value,
+                  catalog: {
+                    ...catalog,
+                    model: {
+                      ...catalog.model,
+                      limit: { ...catalog.model?.limit, output },
+                    },
+                  },
+                }),
+              setContext: contextSetting
+                ? (tokens) =>
+                    setConfig(
+                      contextSetting,
+                      tokens *
+                        (contextSetting === 'ctx-size' &&
+                        typeof value.config.parallel === 'number'
+                          ? value.config.parallel
+                          : 1),
+                    )
+                : undefined,
+            }}
             source={source}
             requestScope={draftScope}
             onHints={setup.apply}
@@ -1826,6 +1864,7 @@ export function Editor(props: EditorProps) {
                     }))
                   }
                   recommendation={preview.data?.members?.[0]?.recommendation}
+                  previewMember={preview.data?.members?.[0]}
                   search={search}
                   availability={availability}
                   forecast={!wide && forecast}

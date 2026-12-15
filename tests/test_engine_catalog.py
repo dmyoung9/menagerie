@@ -32,6 +32,13 @@ def test_publisher_alone_does_not_force_fork():
     hint = recommend({"format": "gguf", "repo": "prism-ml/ordinary-model"})
     assert hint["engine"] == "llama.cpp"
     assert "source" not in hint
+    assert "source" not in recommend(
+        {
+            "format": "gguf",
+            "repo": "fixture/ternary-bonsai",
+            "weight_files": ["ordinary-Q2_0-mtp.gguf"],
+        }
+    )
 
 
 def test_sources_share_protocols_and_declare_supported_systems():

@@ -178,3 +178,10 @@ def test_dflash_auxiliary_and_ternary_variant_identity():
         {"name": "MTP/dflash-Ternary-27B-Q8_0.gguf", "size": 100},
     ]
     assert projectors(model_files, media_input=True)[0]["matched_weights"] == [pack]
+
+
+def test_vision_projector_matches_same_checkpoint_with_and_without_embedded_head():
+    weights = ["sample-PTQ1_0-mtp.gguf", "sample-PQ2_0.gguf"]
+    files = [{"name": n, "size": 100} for n in [*weights, "other-Q4_0.gguf"]]
+    files.append({"name": "sample-mmproj-Q8_0.gguf", "size": 20, "role": "projector"})
+    assert projectors(files, media_input=True)[0]["matched_weights"] == sorted(weights)

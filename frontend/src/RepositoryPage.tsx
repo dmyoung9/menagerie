@@ -3,7 +3,7 @@ import {
   SuggestAction,
   type SetupEvidence,
 } from '@/components/setup-suggest';
-import { chooseDownloadBundle } from '@/download-suggestion';
+import { chooseDownloadBundle, needsPrism } from '@/download-suggestion';
 import { InfiniteFooter } from '@/components/infinite-footer';
 import {
   FileEntriesTable,
@@ -116,6 +116,7 @@ interface RepositoryPageProps {
   partialOffloadSupported?: boolean;
   runtimes?: readonly Runtime[];
   runtimesLoading?: boolean;
+  companionPicker?: boolean;
   /** Optional: let the App refresh slices when a job finishes. */
   onJobFinished?: (repo: string) => void;
   onDownloadAccepted?: (job: Job) => void;
@@ -219,6 +220,7 @@ export function RepositoryPage({
   partialOffloadSupported,
   runtimes = [],
   runtimesLoading = false,
+  companionPicker = false,
   jobs = [],
   onJobFinished,
   onDownloadAccepted,
@@ -556,7 +558,9 @@ export function RepositoryPage({
     return row.kind === 'gguf_split' || row.kind === 'safetensors';
   }
 
-  const suggestionScope = JSON.stringify([repo, resolvedRevision]);
+  const [imageScope, setImageScope] = useState('');
+  const images = imageScope === JSON.stringify([repo, resolvedRevision]);
+  const suggestionScope = JSON.stringify([repo, resolvedRevision, images]);
   const fileSuggestion =
     suggestedFile?.scope === suggestionScope ? suggestedFile : undefined;
   function markSelectionEdited() {
@@ -776,8 +780,31 @@ export function RepositoryPage({
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
+              {!companionPicker &&
+                rows.some((row) => row.type === 'Projector candidate') && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={images}
+                      onChange={(event) => {
+                        setImageScope(
+                          event.target.checked
+                            ? JSON.stringify([repo, resolvedRevision])
+                            : '',
+                        );
+                        setSuggestedFile(undefined);
+                      }}
+                    />
+                    Include a matching projector for image input in suggestions
+                  </label>
+                )}
               <SuggestAction
-                source={{ repo, revision: resolvedRevision }}
+                requestScope={suggestionScope}
+                source={
+                  companionPicker
+                    ? undefined
+                    : { repo, revision: resolvedRevision }
+                }
                 disabled={Boolean(
                   manifest?.gated ||
                   manifestLoading ||
@@ -791,6 +818,7 @@ export function RepositoryPage({
                     manifest &&
                     chooseDownloadBundle({
                       manifest,
+                      images,
                       rows,
                       runtimes,
                       host,
@@ -800,6 +828,21 @@ export function RepositoryPage({
                     });
                   if (!match) {
                     setSuggestedFile(undefined);
+                    if (
+                      rows.some(
+                        (row) =>
+                          row.type === 'Model weights' &&
+                          row.files.some((file) => needsPrism(file.name)),
+                      ) &&
+                      !runtimes.some(
+                        (runtime) => runtime.managed?.source === 'prism',
+                      )
+                    )
+                      return 'No complete bundle verified. PTQ1_0 and PQ2_0 require the PrismML llama.cpp fork. Check Engines or review the publisher’s stock build requirements.';
+                    if (!runtimes.length)
+                      return 'No engines available to check. Install a compatible engine under Engines, then try Suggest again.';
+                    if (images)
+                      return 'No complete bundle with a verified image projector fits the current engine and memory checks. Review projectors manually or suggest without image input.';
                     return 'No complete compatible download could be verified for the installed engines and current memory budget. You can still choose files manually.';
                   }
                   const protect =
@@ -887,6 +930,13 @@ export function RepositoryPage({
                       selected.
                     </p>
                   )}
+                  {fileSuggestion.bundle.excludes
+                    .filter((item) => item.recommended)
+                    .map(({ row, reason }) => (
+                      <p key={row.id} className="break-words">
+                        Optional: {row.name} · {reason}
+                      </p>
+                    ))}
                   {fileSuggestion.bundle.excludes.length > 0 && (
                     <details>
                       <summary className="cursor-pointer">

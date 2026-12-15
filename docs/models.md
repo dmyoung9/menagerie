@@ -68,6 +68,15 @@ Suggest keeps your manual selection and shows the suggested bundle as an
 alternative. Nothing downloads until you select **Download selected**.
 Memory estimates do not guarantee that a model will run at a given context size.
 
+For image input, check **Include a matching projector for image input in
+suggestions** before choosing **Suggest**. This asks for a verified vision
+projector and counts it against the budget. When several projectors match,
+Menagerie prefers a publisher recommendation, then a single Q8 option.
+Without that choice, optional files stay unchecked. A publisher's packing
+preference for your GPU can outrank a larger file. Check the engine named
+in the explanation, especially when the same repository offers files for
+different builds.
+
 ### Suggest deployment settings
 
 In an installed model's full deployment editor, **Suggest** fills supported
@@ -80,3 +89,16 @@ Nothing is saved until you save the deployment.
 
 The optional local helper can help read model cards. Suggest works without
 it, and does not use your past requests.
+
+In the full editor, expand a recommendation to read its source. A published
+context limit is a maximum, not a target. **Try … per request** uses the
+lower applicable model and engine limits. Review **Memory and performance
+advice** after changing context or concurrency. A smaller context, smaller
+physical batch, or lower-precision cache may help when memory is tight.
+The output limit is a client setting; leave space for the prompt.
+
+In a new draft, **Use publisher variants** keeps the model's default effort
+and offers the other published efforts as choices. Check tools and media in
+**Client declarations**. A card describes intended use, not tested support.
+For a second sampling recipe, create another deployment using the same
+installed weights and a distinct API model ID.

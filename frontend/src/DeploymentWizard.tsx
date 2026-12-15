@@ -12,6 +12,7 @@ import {
 } from '@/setup-suggestions';
 import { reasoningOptions, setReasoningOptions } from './capabilityOptions';
 import { artifactLimits } from './artifact-metadata';
+import { OutputLimit } from './Capabilities';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, Cpu, Settings2, X } from 'lucide-react';
 import {
@@ -860,6 +861,50 @@ export function DeploymentWizard({
   const content = (
     <>
       <SuggestAction
+        plan={
+          workspace && runtime
+            ? {
+                model: artifact,
+                runtime,
+                host: data.host?.[0],
+                preview: resources.data?.members?.[0],
+                schema,
+                config,
+                slots: schema.parallel ? concurrency : 1,
+                output: catalog.model?.limit?.output,
+                setOutput: (output) =>
+                  changeCatalog({
+                    ...catalog,
+                    model: {
+                      ...catalog.model,
+                      limit: { ...catalog.model?.limit, output },
+                    },
+                  }),
+                setContext: (tokens) => {
+                  setup.mark('context');
+                  setContext(String(tokens));
+                },
+                setEfforts:
+                  !catalog.reasoning?.default_mode &&
+                  JSON.stringify(catalog.reasoning?.presets) ===
+                    JSON.stringify(defaultReasoningOptions()) &&
+                  manualCaps.reasoning === undefined
+                    ? (levels) => {
+                        const next = setReasoningOptions(
+                          catalog,
+                          defaultReasoningOptions().map((mode) => ({
+                            ...mode,
+                            enabled: levels.includes(mode.id),
+                          })),
+                        );
+                        next.model.capabilities.reasoning = { supported: true };
+                        setup.mark('reasoning');
+                        changeCatalog(next);
+                      }
+                    : undefined,
+              }
+            : undefined
+        }
         source={source}
         requestScope={scope}
         onHints={setup.apply}
@@ -1036,6 +1081,11 @@ export function DeploymentWizard({
                   title="Sampling"
                   description="Blank controls use engine defaults. Clients can override these per request."
                 >
+                  <OutputLimit
+                    compact
+                    catalog={catalog}
+                    change={changeCatalog}
+                  />
                   {generation.length ? (
                     <div className="grid items-start gap-4 sm:grid-cols-2">
                       {generation.map((key) => (

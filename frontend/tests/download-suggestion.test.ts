@@ -85,6 +85,77 @@ const suggest = (
     now: 100000,
   });
 const w1 = 'variant-a/model-Q4_K_M-00001-of-00002.gguf';
+
+test('rank a device-specific packing and integrated head, budget image input separately', () => {
+  const packs = ['PTQ1_0', 'PQ2_0', 'Q2_0'].flatMap((q) => [
+    `example-${q}.gguf`,
+    `example-${q}-mtp.gguf`,
+  ]);
+  const images = ['example-mmproj-BF16.gguf', 'example-mmproj-Q8_0.gguf'];
+  const names = [...packs, ...images];
+  const m = manifest(
+    names.map((name, i) =>
+      file(name, [3, 3.2, 4, 4.2, 5, 5.2, 1, 0.5][i] * gib),
+    ),
+    names.map((name) => group(name, [name])),
+    images.map((name) => ({
+      ...dep(name, 'projector', packs),
+      modalities: ['input_image'],
+    })),
+  );
+  const card = [
+    'The MTP variants include a draft head that speeds up decode on NVIDIA GPUs.',
+    '**PTQ1_0** is the pick on NVIDIA GPUs. PQ2_0 is ahead on some prompts.',
+    'Runs on stock llama.cpp: `Q2_0`; `PTQ1_0` is under review.',
+    '`PTQ1_0` and `PQ2_0` need the kernels in the',
+    '[PrismML-Eng/llama.cpp](https://example.test) fork. Stock llama.cpp rejects them.',
+    '`Q2_0` runs on stock llama.cpp from release',
+    '[b11556](https://example.test) onward.',
+  ].join('\n');
+  const runtime = {
+    ...llama,
+    managed: { source: 'prism' },
+    capabilities: {
+      ...llama.capabilities,
+      schema: {
+        ...llama.capabilities?.schema,
+        'spec-type': { choices: ['draft-mtp'] },
+      },
+    },
+  };
+  const options = {
+    manifest: m,
+    rows: buildGroupRows(m),
+    card,
+    runtimes: [llama, runtime],
+    now: 100000,
+    host: { ...host, gpus: [{ ...host.gpus[0], name: 'NVIDIA GPU' }] },
+  };
+  assert.deepEqual(chooseDownloadBundle(options)?.groups, [packs[1]]);
+  const result = chooseDownloadBundle({ ...options, images: true });
+  assert.deepEqual(result?.groups, [packs[1], images[1]]);
+  assert.equal(result?.runtime.managed?.source, 'prism');
+  assert.equal(
+    chooseDownloadBundle({
+      ...options,
+      runtimes: [
+        {
+          ...llama,
+          capabilities: { ...llama.capabilities, version: 'b11000' },
+        },
+      ],
+    }),
+    undefined,
+  );
+  assert.equal(
+    chooseDownloadBundle({
+      ...options,
+      images: true,
+      host: { ...options.host, disk_free_gib: 3.4 },
+    }),
+    undefined,
+  );
+});
 const w2 = 'variant-a/model-Q4_K_M-00002-of-00002.gguf';
 const proj = 'variant-a/mmproj-Q8_0.gguf';
 const other = 'variant-b/mmproj-Q8_0.gguf';
@@ -293,7 +364,7 @@ test('DFlash artifacts are never proposed as primary weights and ties prefer a l
     names.map((name, i) => file(name, i === 3 ? gib : 2 * gib)),
     names.map((name) => group(name, [name])),
   );
-  assert.equal(buildGroupRows(m)[0].type, 'Drafting head candidate');
+  assert.equal(buildGroupRows(m)[0].type, 'Draft model');
   const picked = suggest(
     m,
     '<li>MTP (optional) is built into every quant for faster inference.</li>',
