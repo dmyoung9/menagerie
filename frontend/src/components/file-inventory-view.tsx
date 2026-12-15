@@ -89,8 +89,12 @@ export function InventorySelectionBar({
   summary,
   onClear,
   children,
+  sticky = 'top',
+  clearDisabled,
 }: {
   summary: ReactNode;
+  sticky?: 'top' | 'bottom' | false;
+  clearDisabled?: boolean;
   onClear: () => void;
   children: ReactNode;
 }) {
@@ -98,12 +102,24 @@ export function InventorySelectionBar({
     <div
       aria-label="Selected file actions"
       role="group"
-      className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-md border bg-card p-2 shadow-sm"
+      className={
+        'flex flex-wrap items-center gap-2 rounded-md border bg-card p-2 ' +
+        (sticky === 'top'
+          ? 'sticky top-2 z-10 shadow-sm'
+          : sticky === 'bottom'
+            ? 'sticky bottom-2 z-10 shadow-sm'
+            : '')
+      }
     >
       <span className="flex-1 basis-40 text-xs" role="status">
         {summary}
       </span>
-      <Button variant="ghost" size="sm" onClick={onClear}>
+      <Button
+        variant={sticky === 'top' ? 'ghost' : 'outline'}
+        size="sm"
+        onClick={onClear}
+        disabled={clearDisabled}
+      >
         Clear selection
       </Button>
       {children}
@@ -285,6 +301,7 @@ export function FileEntryRow({
   downloaded,
   actions,
   secondary = false,
+  suggested = false,
   readOnly = false,
 }: {
   selection?: {
@@ -301,13 +318,21 @@ export function FileEntryRow({
   downloaded?: ReactNode;
   actions?: ReactNode;
   secondary?: boolean;
+  suggested?: boolean;
   readOnly?: boolean;
 }) {
   return (
     <TableRow
       role="row"
       data-state={selection?.checked ? 'selected' : undefined}
-      className={secondary ? 'bg-muted/20 text-muted-foreground' : undefined}
+      data-setup-applied={suggested || undefined}
+      className={
+        suggested
+          ? 'setup-suggested-row'
+          : secondary
+            ? 'bg-muted/20 text-muted-foreground'
+            : undefined
+      }
     >
       {!readOnly && (
         <TableCell

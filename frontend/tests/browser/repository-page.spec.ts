@@ -245,8 +245,8 @@ test('renders the repository page, README card, and files table', async ({
   ).toBeAttached();
   await expect(table).not.toContainText('Not downloaded');
   await expect(
-    table.getByRole('button', {
-      name: 'Download tokenizer.model',
+    table.getByRole('checkbox', {
+      name: 'Select tokenizer.model',
       exact: true,
     }),
   ).toBeVisible();
@@ -293,8 +293,10 @@ test('selects files with an indeterminate select-all and downloads them', async 
   await expect(selectAll(page)).not.toHaveAttribute('data-checked');
   await expect(selectAll(page)).not.toHaveAttribute('data-indeterminate');
   await expect(
-    page.getByRole('group', { name: 'Selected file actions' }),
-  ).toHaveCount(0);
+    page
+      .getByRole('group', { name: 'Selected file actions' })
+      .getByRole('button', { name: 'Download selected' }),
+  ).toBeDisabled();
 
   // Select-all selects every visible group (6 required files in total).
   await selectAll(page).click();
@@ -311,8 +313,10 @@ test('selects files with an indeterminate select-all and downloads them', async 
   await expect(selectAll(page)).not.toHaveAttribute('data-checked');
   await expect(selectAll(page)).not.toHaveAttribute('data-indeterminate');
   await expect(
-    page.getByRole('group', { name: 'Selected file actions' }),
-  ).toHaveCount(0);
+    page
+      .getByRole('group', { name: 'Selected file actions' })
+      .getByRole('button', { name: 'Download selected' }),
+  ).toBeDisabled();
 
   // One group selected -> indeterminate select-all.
   await page
@@ -586,8 +590,10 @@ test('guards revision changes when a selection is in flight', async ({
     page.getByText('Change revision?', { exact: true }),
   ).toBeHidden();
   await expect(
-    page.getByRole('group', { name: 'Selected file actions' }),
-  ).toHaveCount(0);
+    page
+      .getByRole('group', { name: 'Selected file actions' })
+      .getByRole('button', { name: 'Download selected' }),
+  ).toBeDisabled();
   await expect
     .poll(
       () =>
@@ -666,19 +672,16 @@ test('mobile model cards render mixed Markdown and publisher HTML safely', async
   ).toBeLessThanOrEqual(360);
 });
 
-test('a repository download icon queues only its row', async ({
+test('the repository footer downloads just the selected file', async ({
   page,
   fixture,
 }) => {
   await page.goto(`/#/models/repo/${REPO}?revision=main`);
   await page
-    .getByRole('checkbox', {
-      name: 'Select model-7B-Q4_K_M and all required files',
-    })
-    .click();
-  await page
-    .getByRole('button', { name: 'Download tokenizer.model', exact: true })
-    .click();
+    .getByRole('checkbox', { name: 'Select tokenizer.model', exact: true })
+    .check();
+  const footer = page.getByRole('group', { name: 'Selected file actions' });
+  await footer.getByRole('button', { name: 'Download selected' }).click();
   await expect
     .poll(
       () => fixture.writes.find((w) => w.path === '/api/downloads/files')?.body,
@@ -686,7 +689,7 @@ test('a repository download icon queues only its row', async ({
     .toMatchObject({ selected: ['tokenizer.model'] });
 });
 
-test('Discover groups repository folders and shows batch actions above the shared table only on selection', async ({
+test('Discover groups repository folders and keeps batch actions below the shared table', async ({
   page,
   fixture,
 }) => {
@@ -704,7 +707,9 @@ test('Discover groups repository folders and shows batch actions above the share
   const close = (path: string) =>
     table.getByRole('button', { name: 'Collapse ' + path, exact: true });
   await expect(open('decoders')).toHaveAttribute('aria-expanded', 'false');
-  await expect(actions).toHaveCount(0);
+  await expect(
+    actions.getByRole('button', { name: 'Download selected' }),
+  ).toBeDisabled();
   await expect(pick).toHaveCount(0);
   await open('decoders').click();
   await open('decoders/dong').click();
@@ -716,7 +721,7 @@ test('Discover groups repository folders and shows batch actions above the share
         !!(
           bar.compareDocumentPosition(
             document.querySelector('[aria-label="Repository files"]')!,
-          ) & Node.DOCUMENT_POSITION_FOLLOWING
+          ) & Node.DOCUMENT_POSITION_PRECEDING
         ),
     ),
   ).toBe(true);
@@ -771,29 +776,34 @@ test('auxiliary roles in Discover are distinct and a detached MTP remains downlo
   expect(fills.every(Boolean)).toBe(true);
   expect(new Set(fills).size).toBe(roles.length);
   await expect(
-    table.getByRole('button', { name: 'Download mtp/mtp-fixture-Q8_0.gguf' }),
+    table.getByRole('checkbox', { name: 'Select mtp/mtp-fixture-Q8_0.gguf' }),
   ).toBeVisible();
 });
 
-test('repository selection actions remain visible when scrolling a long file list', async ({
+test('repository selection actions stay at the bottom on long file lists', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1200, height: 740 });
   await page.goto('/#/models/repo/fixture/long-folders?revision=main');
   await page
     .getByRole('checkbox', { name: 'Select config.json', exact: true })
-    .click();
+    .check();
   const bar = page.getByRole('group', { name: 'Selected file actions' });
-  await expect(bar).toBeVisible();
-  await page.mouse.move(800, 620);
-  await page.mouse.wheel(0, 830);
-  await expect
-    .poll(async () => (await bar.boundingBox())?.y)
-    .toBeGreaterThanOrEqual(0);
-  await expect.poll(async () => (await bar.boundingBox())?.y).toBeLessThan(155);
   await expect(
     bar.getByRole('button', { name: 'Clear selection' }),
-  ).toBeVisible();
+  ).toBeEnabled();
+  await expect(bar).toHaveCSS('position', 'sticky');
+  expect(
+    await bar.evaluate((node) => parseFloat(getComputedStyle(node).bottom)),
+  ).toBeGreaterThan(0);
+  expect(
+    await bar.evaluate(
+      (node) =>
+        document
+          .querySelector('[aria-label="Repository files"]')!
+          .compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ),
+  ).toBeTruthy();
 });
 
 test('confirmed identical model files share a local check without hiding either repository path', async ({
@@ -822,8 +832,9 @@ test('confirmed identical model files share a local check without hiding either 
   await expect(direct).toBeVisible();
   await expect(other).toHaveCount(0);
   await root
-    .getByRole('button', { name: 'Download mtp-fixture.gguf', exact: true })
-    .click();
+    .getByRole('checkbox', { name: 'Select mtp-fixture.gguf', exact: true })
+    .check();
+  await page.getByRole('button', { name: 'Download selected' }).click();
   await expect
     .poll(
       () => fixture.writes.find((w) => w.path === '/api/downloads/files')?.body,
@@ -851,8 +862,8 @@ test('model weight quant cells show actionable memory estimates without rating p
     forFile('mmproj-F16.gguf').getByTitle(/(GPU fit|offload|fit)/),
   ).toHaveCount(0);
   await expect(
-    forFile('fixture-Q8_0.gguf').getByRole('button', {
-      name: 'Download fixture-Q8_0.gguf',
+    forFile('fixture-Q8_0.gguf').getByRole('checkbox', {
+      name: 'Select fixture-Q8_0.gguf',
     }),
   ).toBeEnabled();
 });

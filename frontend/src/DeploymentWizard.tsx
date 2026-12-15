@@ -1,3 +1,18 @@
+import { SuggestAction, SetupField } from '@/components/setup-suggest';
+import {
+  useDraftSuggestions,
+  type SetupBindings,
+} from '@/hooks/use-draft-suggestions';
+import {
+  allowedNumber,
+  samplingKeys,
+  setupLabels,
+  suggestedEngine,
+  type SetupKey,
+} from '@/setup-suggestions';
+import { reasoningOptions, setReasoningOptions } from './capabilityOptions';
+import { artifactLimits } from './artifact-metadata';
+import { OutputLimit } from './Capabilities';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, Cpu, Settings2, X } from 'lucide-react';
 import {
@@ -16,8 +31,7 @@ import { Button } from '@/components/ui/button';
 import { FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { ChoicePicker, PickerOption } from '@/components/choice-picker';
-import { Capabilities } from './Capabilities';
-import { Variants } from './ReasoningVariants';
+import { DefaultReasoning, Variants } from './ReasoningVariants';
 import { defaultReasoningOptions } from './capabilityOptions';
 import { useResourcePreview } from './hooks/use-resource-preview';
 import { DraftResources } from './Resources';
@@ -330,7 +344,96 @@ export function DeploymentWizard({
     delete model.capabilities;
     setManualCatalog({ ...next, model });
   };
+  const source = { repo: artifact?.repo, revision: artifact?.source_revision };
+  const scope = JSON.stringify([artifact?.id, source.revision, choice]);
+  const bindings: SetupBindings = {};
+  const contextMax = artifactLimits(artifact).context;
+  const availableContext =
+    resources.data?.members?.[0]?.recommendation?.context_recommended_max;
+  if (schema[ctx]) {
+    bindings.context = {
+      label: 'Context per request',
+      current: context ? Number(context) : undefined,
+      resolve: (next) => {
+        if (typeof next !== 'number') return;
+        const slots = schema.parallel ? concurrency : 1;
+        const bound =
+          typeof availableContext === 'number' && availableContext > 0
+            ? Math.floor(availableContext / slots)
+            : next;
+        const candidate = Math.min(next, contextMax ?? next, bound);
+        const total = candidate * slots;
+        return Number.isSafeInteger(total) &&
+          total > 0 &&
+          allowedNumber(total, schema[ctx])
+          ? candidate
+          : undefined;
+      },
+      reason: availableContext
+        ? 'This value accounts for the current resource estimate and configured concurrency.'
+        : undefined,
+    };
+  }
+  if (choice === 'new' && !owner) {
+    bindings.engine = {
+      label: 'Engine',
+      current: runtime?.id,
+      resolve: (value) =>
+        suggestedEngine(value, artifact?.format, options.engines),
+      display: (id) =>
+        options.engines.find((engine) => engine.id === id)?.name ?? String(id),
+      advisory: !!runtime,
+      reason: runtime
+        ? 'Use the engine picker to review engine changes. Switching can reset engine-specific settings.'
+        : undefined,
+    };
+  }
+  if (workspace) {
+    for (const key of samplingKeys) {
+      const current = draft.config[key];
+      if (schema[key])
+        bindings[key] = {
+          label: setupLabels[key],
+          current: typeof current === 'number' ? current : undefined,
+          resolve: (next) =>
+            allowedNumber(next, schema[key]) ? next : undefined,
+        };
+    }
+    bindings.reasoning = {
+      label: 'Default reasoning level',
+      current: catalog.reasoning?.default_mode,
+      resolve: (next) =>
+        reasoningOptions(catalog).some(
+          (mode) => mode.id === next && mode.enabled,
+        )
+          ? next
+          : undefined,
+    };
+  }
+  const setup = useDraftSuggestions(scope, bindings, (patch) => {
+    const next = { ...draft.config };
+    for (const key of samplingKeys) {
+      if (!Object.hasOwn(patch, key)) continue;
+      const val = patch[key];
+      if (val === undefined) delete next[key];
+      else next[key] = val;
+    }
+    if (samplingKeys.some((key) => Object.hasOwn(patch, key))) setConfig(next);
+    if (typeof patch.context === 'number') setContext(String(patch.context));
+    if (typeof patch.engine === 'string') setRuntimeId(patch.engine);
+    if (typeof patch.reasoning === 'string') {
+      const next = setReasoningOptions(catalog, reasoningOptions(catalog));
+      next.reasoning.default_mode = patch.reasoning;
+      changeCatalog(next);
+    }
+  });
+  const editSampling = (config: DeploymentDraft['config']) => {
+    for (const key of samplingKeys)
+      if (config[key] !== draft.config[key]) setup.mark(key);
+    setConfig(config);
+  };
   const resetEngine = () => {
+    setup.reset();
     setConfig({});
     setContext('');
     setParallel('');
@@ -469,32 +572,34 @@ export function DeploymentWizard({
         !key.startsWith('spec-draft-n-'),
     ),
   );
-  const imageEvidence =
-    findings?.model.input_image?.status === 'supported' ||
-    artifact?.discovered_capabilities?.findings?.input_image?.status ===
-      'supported' ||
-    artifact?.discovered_capabilities?.input?.includes('image') ||
-    Boolean(artifact?.metadata?.projector || config.mmproj);
-  const projector = schema.mmproj ? (
-    <ModelCompanions
-      model={artifact}
-      models={data.models || []}
-      value={{
-        ...draft,
-        config: {
-          ...draft.config,
-          ...(projectorPath ? { mmproj: projectorPath } : {}),
-        },
-      }}
-      schema={{ mmproj: schema.mmproj }}
-      change={(d) =>
-        setProjectorChoice(
-          typeof d.config.mmproj === 'string' ? d.config.mmproj : '',
-        )
-      }
-      allowProjectorPath
-    />
-  ) : null;
+  const modelCapabilities =
+    artifact && runtime ? (
+      <ModelCompanions
+        model={artifact}
+        models={data.models || []}
+        value={{
+          ...draft,
+          catalog,
+          config: { ...draft.config, mmproj: projectorPath || '' },
+        }}
+        schema={schema}
+        change={(next) => {
+          const { mmproj, ...settings } = next.config;
+          const path = typeof mmproj === 'string' ? mmproj : '';
+          if (path !== (projectorPath || '')) setProjectorChoice(path);
+          if (JSON.stringify(settings) !== JSON.stringify(draft.config))
+            setConfig(settings);
+        }}
+        allowProjectorPath
+        showCapabilities
+        preview={findings}
+        declarations={{
+          catalog,
+          change: changeCatalog,
+          valid: (key, valid) => setInvalid((v) => ({ ...v, [key]: !valid })),
+        }}
+      />
+    ) : null;
   const blocked =
     !available ||
     busy ||
@@ -662,37 +767,40 @@ export function DeploymentWizard({
       )}
       {artifact && options.engines.length > 0 && (
         <div className="space-y-2">
-          <Field
-            label="Engine"
-            hint={
-              owner
-                ? 'Choose another engine to create a separate runtime.'
-                : options.running.length
-                  ? 'A compatible runtime is running. Choose an engine to create a separate runtime without unloading it.'
-                  : 'Menagerie will create a separate runtime for this deployment.'
-            }
-          >
-            <ChoicePicker
+          <SetupField {...setup.field('engine')}>
+            <Field
               label="Engine"
-              value={runtime?.id ?? ''}
-              onValueChange={(pickedValue) => {
-                setPlacement('new');
-                setRuntimeId(pickedValue);
-                resetEngine();
-              }}
+              hint={
+                owner
+                  ? 'Choose another engine to create a separate runtime.'
+                  : options.running.length
+                    ? 'A compatible runtime is running. Choose an engine to create a separate runtime without unloading it.'
+                    : 'Menagerie will create a separate runtime for this deployment.'
+              }
             >
-              {(!runtime || options.engines.length > 1) && (
-                <PickerOption value="" disabled>
-                  Choose an installed engine
-                </PickerOption>
-              )}
-              {options.engines.map((r) => (
-                <PickerOption key={r.id} value={r.id}>
-                  {r.name}
-                </PickerOption>
-              ))}
-            </ChoicePicker>
-          </Field>
+              <ChoicePicker
+                label="Engine"
+                value={runtime?.id ?? ''}
+                onValueChange={(pickedValue) => {
+                  setPlacement('new');
+                  setRuntimeId(pickedValue);
+                  resetEngine();
+                  setup.mark('engine');
+                }}
+              >
+                {(!runtime || options.engines.length > 1) && (
+                  <PickerOption value="" disabled>
+                    Choose an installed engine
+                  </PickerOption>
+                )}
+                {options.engines.map((r) => (
+                  <PickerOption key={r.id} value={r.id}>
+                    {r.name}
+                  </PickerOption>
+                ))}
+              </ChoicePicker>
+            </Field>
+          </SetupField>
           <Button
             type="button"
             variant="outline"
@@ -728,25 +836,92 @@ export function DeploymentWizard({
         </label>
       )}
       {!workspace && schema[ctx] && (
-        <Field
-          label="Context per request"
-          hint="Leave blank to use the engine default."
-        >
-          <Input
-            type="number"
-            min={1}
-            step={1}
-            placeholder="Engine default"
-            value={context}
-            aria-invalid={invalidContext}
-            onChange={(e) => setContext(e.target.value)}
-          />
-        </Field>
+        <SetupField {...setup.field('context')} edit={undefined}>
+          <Field
+            label="Context per request"
+            hint="Leave blank to use the engine default."
+          >
+            <Input
+              type="number"
+              min={1}
+              step={1}
+              placeholder="Engine default"
+              value={context}
+              aria-invalid={invalidContext}
+              onChange={(e) => {
+                setup.mark('context');
+                setContext(e.target.value);
+              }}
+            />
+          </Field>
+        </SetupField>
       )}
     </>
   );
   const content = (
     <>
+      <SuggestAction
+        plan={
+          workspace && runtime
+            ? {
+                model: artifact,
+                runtime,
+                host: data.host?.[0],
+                preview: resources.data?.members?.[0],
+                budget: resources.data,
+                suggestedContext: setup.field('context').applied,
+                schema,
+                config,
+                slots: schema.parallel ? concurrency : 1,
+                output: catalog.model?.limit?.output,
+                setOutput: (output) =>
+                  changeCatalog({
+                    ...catalog,
+                    model: {
+                      ...catalog.model,
+                      limit: { ...catalog.model?.limit, output },
+                    },
+                  }),
+                setContext: (tokens) => {
+                  setup.mark('context');
+                  setContext(String(tokens));
+                },
+                setEfforts:
+                  !catalog.reasoning?.default_mode &&
+                  JSON.stringify(catalog.reasoning?.presets) ===
+                    JSON.stringify(defaultReasoningOptions()) &&
+                  manualCaps.reasoning === undefined
+                    ? (levels) => {
+                        const next = setReasoningOptions(
+                          catalog,
+                          defaultReasoningOptions().map((mode) => ({
+                            ...mode,
+                            enabled: levels.includes(mode.id),
+                          })),
+                        );
+                        next.model.capabilities.reasoning = { supported: true };
+                        setup.mark('reasoning');
+                        changeCatalog(next);
+                      }
+                    : undefined,
+              }
+            : undefined
+        }
+        source={source}
+        requestScope={scope}
+        onHints={setup.apply}
+        publisher={
+          workspace
+            ? {
+                apply: setup.applyPreset,
+                supports: setup.presetSupports,
+                selected: setup.selectedPreset,
+              }
+            : undefined
+        }
+        profileUnavailable="Open Customize deployment to apply supported sampling presets."
+        disabled={busy || suspended}
+      />
       {error && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>{error}</AlertDescription>
@@ -778,30 +953,7 @@ export function DeploymentWizard({
               ) : (
                 <div className="space-y-4">{identityFields}</div>
               ))}
-            {!workspace && projector && imageEvidence && (
-              <Alert>
-                <AlertDescription>
-                  {projectorPath
-                    ? catalog.model?.capabilities?.input?.includes('image')
-                      ? selectedDownloadedProjector && downloadedProjector
-                        ? `Image input is on with ${downloadedProjector.name}. `
-                        : 'Image input is on. '
-                      : 'A projector is selected, but image input is off. '
-                    : 'This model has an image input option. '}
-                  <button
-                    type="button"
-                    className="underline underline-offset-2"
-                    onClick={() => {
-                      setSection('Compatibility');
-                      openWorkspace();
-                    }}
-                  >
-                    {projectorPath ? 'Change projector' : 'Choose a projector'}
-                  </button>
-                  {!projectorPath && ' to enable it.'}
-                </AlertDescription>
-              </Alert>
-            )}
+            {!workspace && modelCapabilities}
             {workspace &&
               artifact &&
               runtime &&
@@ -814,20 +966,28 @@ export function DeploymentWizard({
                   >
                     <div className="grid gap-x-5 sm:grid-cols-2">
                       {schema[ctx] && (
-                        <Field
-                          label="Context per request"
-                          hint="Tokens per request. Blank uses the engine default."
+                        <SetupField
+                          {...setup.field('context')}
+                          edit={undefined}
                         >
-                          <Input
-                            type="number"
-                            min={1}
-                            step={1}
-                            placeholder="Engine default"
-                            value={context}
-                            aria-invalid={invalidContext}
-                            onChange={(e) => setContext(e.target.value)}
-                          />
-                        </Field>
+                          <Field
+                            label="Context per request"
+                            hint="Tokens per request. Blank uses the engine default."
+                          >
+                            <Input
+                              type="number"
+                              min={1}
+                              step={1}
+                              placeholder="Engine default"
+                              value={context}
+                              aria-invalid={invalidContext}
+                              onChange={(e) => {
+                                setup.mark('context');
+                                setContext(e.target.value);
+                              }}
+                            />
+                          </Field>
+                        </SetupField>
                       )}
                       {schema.parallel && (
                         <Field
@@ -923,17 +1083,23 @@ export function DeploymentWizard({
                   title="Sampling"
                   description="Blank controls use engine defaults. Clients can override these per request."
                 >
+                  <OutputLimit
+                    compact
+                    catalog={catalog}
+                    change={changeCatalog}
+                  />
                   {generation.length ? (
                     <div className="grid items-start gap-4 sm:grid-cols-2">
                       {generation.map((key) => (
-                        <RuntimeControl
-                          key={key}
-                          configKey={key}
-                          schema={schema}
-                          value={draft.config}
-                          change={setConfig}
-                          compact
-                        />
+                        <SetupField key={key} {...setup.field(key as SetupKey)}>
+                          <RuntimeControl
+                            configKey={key}
+                            schema={schema}
+                            value={draft.config}
+                            change={editSampling}
+                            compact
+                          />
+                        </SetupField>
                       ))}
                     </div>
                   ) : (
@@ -951,28 +1117,20 @@ export function DeploymentWizard({
                     />
                   )}
                 </SettingsSection>
-                <Variants catalog={catalog} change={changeCatalog} />
-                {(schema['spec-type'] ||
-                  schema['spec-draft-model'] ||
-                  schema['model-draft']) && (
-                  <SettingsSection
-                    name="speculative"
-                    title="Speculative decoding"
-                    description="Use a draft model or built-in prediction for faster generation when supported."
-                  >
-                    <ModelCompanions
-                      model={artifact}
-                      models={data.models || []}
-                      value={draft}
-                      schema={Object.fromEntries(
-                        Object.entries(schema).filter(
-                          ([key]) => key !== 'mmproj',
-                        ),
-                      )}
-                      change={(d) => setConfig(d.config)}
-                    />
-                  </SettingsSection>
-                )}
+                <SetupField {...setup.field('reasoning')}>
+                  <DefaultReasoning
+                    catalog={catalog}
+                    change={(next) => {
+                      setup.mark('reasoning');
+                      changeCatalog(next);
+                    }}
+                  />
+                </SetupField>
+                <Variants
+                  catalog={catalog}
+                  change={changeCatalog}
+                  showDefault={false}
+                />
               </>
             )}
             {workspace &&
@@ -985,37 +1143,7 @@ export function DeploymentWizard({
                     title="Client capabilities"
                     description="What your clients can send to this deployment and what they can expect back."
                   >
-                    {projector}
-                    <p className="muted" role="status">
-                      {evidencePending
-                        ? 'Checking model and runtime evidence…'
-                        : selectedDownloadedProjector &&
-                            detected.input?.includes('image')
-                          ? 'Image input is suggested because you downloaded a projector with these weights. Not verified by a request.'
-                          : findings
-                            ? 'Suggested from the model and engine metadata. Not verified by a request.'
-                            : 'Engine capability check unavailable. Using model metadata.'}
-                    </p>
-                    {findings?.warnings.map((warning) => (
-                      <p key={warning} className="muted">
-                        {warning}
-                      </p>
-                    ))}
-                    <Capabilities
-                      catalog={catalog}
-                      change={changeCatalog}
-                      valid={(key, valid) =>
-                        setInvalid((v) => ({ ...v, [key]: !valid }))
-                      }
-                      showOutputLimit={false}
-                      imageInputUnavailable={
-                        !schema.mmproj
-                          ? 'The selected engine does not advertise projector support.'
-                          : !projectorPath
-                            ? 'Choose a projector to enable image input.'
-                            : undefined
-                      }
-                    />
+                    {modelCapabilities}
                   </SettingsSection>
                   <SettingsSection
                     name="prompt-format"

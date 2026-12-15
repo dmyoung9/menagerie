@@ -108,7 +108,7 @@ SOURCES = [
     },
 ]
 
-TERNARY = re.compile(r"(?:PTQ1_0|PQ2_0)|ternary[-_ ]bonsai", re.I)
+TERNARY = re.compile(r"(?:^|[\W_])(?:PTQ1_0|PQ2_0)(?=$|[\W_])", re.I)
 
 
 def source(ident):
@@ -132,7 +132,12 @@ def sources(system=None):
 
 
 def recommend(artifact):
-    names = " ".join(str(artifact.get(k, "")) for k in ("name", "repo", "local_path"))
+    names = (
+        " ".join(artifact.get("weight_files") or [])
+        or str(artifact.get("local_path") or artifact.get("name", ""))
+        .replace("\\", "/")
+        .rsplit("/", 1)[-1]
+    )
     format = artifact.get("format", "unknown").lower()
     # A format alone cannot prove architecture/backend compatibility. These are
     # recommendations; unrecognized artifacts retain manual engine selection.

@@ -309,6 +309,45 @@ def test_downloaded_file_key_is_repo_revision_path():
     ) != manifests.downloaded_file_key("o", "r", "g")
 
 
+@pytest.mark.asyncio
+async def test_jobs_manifest_preserves_pinned_companion_and_mtp_evidence():
+    from unittest.mock import AsyncMock, Mock
+
+    from controlplane.jobs import Jobs
+
+    weights = "target-MTP-Q4_K_M.gguf"
+    projector = "visual-projector-Q8_0.gguf"
+    revision = "a" * 40
+    dependencies = [
+        {
+            "name": projector,
+            "size": 100,
+            "kind": "projector",
+            "status": "header-confirmed",
+            "matched_weights": [weights],
+        }
+    ]
+    jobs = object.__new__(Jobs)
+    jobs.hf_files = AsyncMock(
+        return_value={
+            "revision": revision,
+            "files": [
+                {"name": weights, "size": 100, "mtp": "built-in"},
+                {"name": projector, "size": 100, "role": "projector"},
+            ],
+            "capabilities": {"dependencies": dependencies},
+        }
+    )
+    jobs.store = Mock()
+    jobs.store.list.return_value = []
+    result = await jobs.manifest("demo/model", revision)
+    jobs.hf_files.assert_awaited_once_with("demo/model", revision)
+    assert result["dependencies"] == dependencies
+    assert result["files"][0]["mtp"] == "built-in"
+    assert result["files"][1]["role"] == "projector"
+    assert result["groups"][1]["kind"] == "companion"
+
+
 def test_dflash_can_be_downloaded_as_a_companion_not_a_standalone_model():
     companion = "dflash-fixture-Q8_0.gguf"
     base = "fixture-MTP-Q4_K_M.gguf"

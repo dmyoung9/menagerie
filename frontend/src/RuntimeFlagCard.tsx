@@ -1,3 +1,4 @@
+import { SetupField } from '@/components/setup-suggest';
 import { useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { SettingsSection } from '@/components/settings-section';
@@ -44,6 +45,7 @@ export function RuntimeFlagCard({
   exclude = [],
   showAdvanced = true,
   showEmpty = true,
+  suggestion,
 }: {
   name: string;
   title: string;
@@ -63,6 +65,9 @@ export function RuntimeFlagCard({
   exclude?: string[];
   showAdvanced?: boolean;
   showEmpty?: boolean;
+  suggestion?: (
+    key: string,
+  ) => Omit<Parameters<typeof SetupField>[0], 'children'>;
 }) {
   const [selected, setSelected] = useState<string[] | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -128,18 +133,27 @@ export function RuntimeFlagCard({
             </p>
           )}
           <ItemGroup aria-label={`${title} flag items`}>
-            {main.map((key) => (
-              <RuntimeFlagField
-                key={key}
-                flag={key}
-                schema={schema}
-                value={value}
-                change={change}
-                host={host}
-                disabled={disabled}
-                formPath={formPath}
-              />
-            ))}
+            {main.map((key) => {
+              const editor = (
+                <RuntimeFlagField
+                  key={key}
+                  flag={key}
+                  schema={schema}
+                  value={value}
+                  change={change}
+                  host={host}
+                  disabled={disabled}
+                  formPath={formPath}
+                />
+              );
+              return suggestion ? (
+                <SetupField key={key} {...suggestion(key)}>
+                  {editor}
+                </SetupField>
+              ) : (
+                editor
+              );
+            })}
           </ItemGroup>
           {collapsed.length > 0 &&
             (showAdvanced ? (

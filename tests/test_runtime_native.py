@@ -197,6 +197,107 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(tmp_pat
         await manager.close()
 
 
+async def test_gateway_forwards_inline_video_and_publishes_loaded_model_support(
+    tmp_path,
+):
+    app = create_app(tmp_path / "state")
+    store, manager = app.state.store, app.state.manager
+    await seed(store, tmp_path)
+    manager.host = baseline()
+    for member in store.list("deployment"):
+        store.put(
+            "deployment", member | {"residency": "on-demand", "gpu": None, "port": None}
+        )
+    store.put(
+        "deployment_set",
+        {
+            "id": "pool",
+            "name": "Pool",
+            "engine_pool": True,
+            "runtime_id": "runtime",
+            "gpu": None,
+            "port": port(),
+            "max_loaded": 2,
+            "member_ids": ["a", "b"],
+            "residency": "on-demand",
+            "idle_timeout": 60,
+            "priority": 50,
+            "enabled": True,
+            "queue_timeout": 15,
+            "allow_eviction": False,
+        },
+    )
+    # Raw inline base64 must arrive at the engine, not become an image URL or
+    # a persisted part of Menagerie request history. The fixture does not decode.
+    data = "AAECAwQFBgc="
+    body = {
+        "model": "a",
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_video", "input_video": {"data": data}},
+                    {"type": "text", "text": "Describe the clip."},
+                ],
+            }
+        ],
+    }
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+
+            async def video_metadata():
+                rows = (await client.get("/v1/models")).json()["data"]
+                return {
+                    row["id"]: row.get("architecture", {}).get("input_modalities")
+                    for row in rows
+                }
+
+            before = await video_metadata()
+            assert before.get("a") is None
+            for stream in (False, True):
+                res = await client.post(
+                    "/v1/chat/completions", json=body | {"stream": stream}
+                )
+                assert res.status_code == 200, res.text
+                assert (
+                    "[DONE]" in res.text
+                    if stream
+                    else res.json()["choices"][0]["message"]["content"]
+                    == "fixture response"
+                )
+            d = store.get("deployment", "a")
+            assert await manager.ready(d)
+            assert (
+                "input_video" in runtime_protocol.observation(store, d)["capabilities"]
+            )
+            await manager.ready(store.get("deployment", "b"))
+            assert await video_metadata() == {
+                "a": ["text", "image", "video"],
+                "b": None,
+            }
+            status = (await client.get("/api/status")).json()
+            headers = {"X-Menagerie-Token": status["csrf_token"]}
+            preview = {"configuration": d["profile_snapshot"], "deployment_id": "a"}
+            res = await client.post(
+                "/api/capabilities/preview", json=preview, headers=headers
+            )
+            assert res.json()["effective"]["input_video"]["status"] == "supported"
+            changed = preview | {
+                "configuration": d["profile_snapshot"] | {"config": {"ctx-size": 8192}}
+            }
+            res = await client.post(
+                "/api/capabilities/preview", json=changed, headers=headers
+            )
+            assert res.json()["effective"]["input_video"]["status"] != "supported"
+            assert data not in (await client.get("/api/history/requests")).text
+            await manager.stop("pool")
+            assert (await video_metadata()).get("a") is None
+    finally:
+        await manager.close()
+
+
 async def test_native_idle_has_one_owner_and_device_visibility_is_optional(tmp_path):
     app = create_app(tmp_path / "state")
     store, manager = app.state.store, app.state.manager

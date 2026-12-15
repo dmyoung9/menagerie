@@ -530,8 +530,10 @@ export default function App() {
     };
   }, [fetchSlice]);
   useEffect(() => {
-    if (page === 'models')
+    if (page === 'models') {
       void fetchSlice(route[1] === 'downloads' ? 'jobs' : 'models', false);
+      if (route[1] === 'repo') void fetchSlice('runtimes', false);
+    }
     if (page === 'engines') {
       void fetchSlice('runtimes', false);
       void fetchSlice('jobs', false);
@@ -1125,7 +1127,7 @@ export default function App() {
                         >
                           {engineDetour.target === 'model'
                             ? 'Return to deployment'
-                            : 'Return to pool setup'}
+                            : 'Return to runtime setup'}
                         </Button>
                       )}
                       {suspendedWizard &&
@@ -1321,6 +1323,11 @@ export default function App() {
                       host={host}
                       settings={status?.settings}
                       partialOffloadSupported={partialOffloadSupported}
+                      runtimes={data.runtimes}
+                      runtimesLoading={
+                        slices.runtimes.updatedAt === null &&
+                        !slices.runtimes.error
+                      }
                       jobs={jobs}
                       initialSection={
                         hashQuery.view === 'about' ? 'About' : 'Files'
@@ -1562,17 +1569,17 @@ export default function App() {
                           </Empty>
                         )}
                         <details className="mt-5">
-                          <summary>Advanced: runtime pools</summary>
+                          <summary>Advanced: runtimes</summary>
                           <p className="muted">
                             Shared engine, device and restart settings.
-                            Unloading a pool affects all of its models.
+                            Unloading a runtime affects all of its deployments.
                           </p>
                           <Button
                             variant="outline"
                             type="button"
                             onClick={() => newPool()}
                           >
-                            New pool
+                            New runtime
                           </Button>
                           {pools.map((pool) => (
                             <PoolSection
@@ -1750,7 +1757,7 @@ export default function App() {
           data={data}
           close={close}
           saved={(id) => {
-            completed('Pool saved', affectedSlices('deployment_set'));
+            completed('Runtime saved', affectedSlices('deployment_set'));
             go(id ? 'deployments/' + id : 'deployments');
           }}
         />
@@ -1781,13 +1788,10 @@ export default function App() {
               await refreshSlices(affectedSlices('deployment_set'));
               open({ ...suspendedWizard, poolId: id });
               setSuspendedWizard(null);
-              setNotice('Pool created');
+              setNotice('Runtime created');
             } else {
               const engineId = modal?.type === 'pool-wizard' && modal.engineId;
-              completed(
-                engineId ? 'Runtime created' : 'Pool created',
-                affectedSlices('deployment_set'),
-              );
+              completed('Runtime created', affectedSlices('deployment_set'));
               if (!engineId) go('deployments/' + id);
             }
           }}

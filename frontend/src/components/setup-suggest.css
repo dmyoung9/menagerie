@@ -1,0 +1,61 @@
+.setup-primary,
+.setup-action,
+.setup-field,
+.setup-why,
+.setup-suggested-row {
+  --setup-ink: light-dark(#5e39a6, #dccbff);
+  --setup-edge: light-dark(#8258bf, #a186d0);
+  --setup-tint: light-dark(#f4edff, #302442);
+}
+.setup-primary[data-slot='button'] {
+  color: light-dark(#fff, #25133e);
+  background-color: light-dark(#7139c5, #c99bff);
+  border-color: transparent;
+}
+.setup-primary[data-slot='button']:hover {
+  background-color: light-dark(#602cb0, #dab8ff);
+}
+.setup-primary[data-slot='button']:focus-visible {
+  outline: 2px solid var(--setup-edge);
+  outline-offset: 2px;
+}
+.setup-why[data-slot='button'] {
+  color: var(--setup-ink);
+  max-width: 100%;
+}
+.setup-field[data-setup-applied='true']
+  :is(
+    input:not([aria-invalid='true']),
+    [role='combobox']:not([aria-invalid='true'])
+  ) {
+  background-color: var(--setup-tint);
+  border-color: var(--setup-edge);
+}
+.setup-suggested-row[data-setup-applied='true'] {
+  background-color: var(--setup-tint);
+  box-shadow: inset 3px 0 var(--setup-edge);
+}
+
+.configuration-suggest-target {
+  grid-column: 1 / -1;
+}
+.configuration-suggest-target:empty {
+  display: none;
+}
+[data-setting][data-setup-applied='true'] {
+  border-inline-start: 3px solid light-dark(#8258bf, #a186d0);
+  padding-inline-start: 0.375rem;
+  background-color: light-dark(#f4edff, #302442);
+}
+
+.setup-preset-trigger[data-slot='button'] {
+  color: var(--setup-ink);
+  border-color: var(--setup-edge);
+}
+.setup-preset-card[data-selected='true'] {
+  border-color: light-dark(#8258bf, #a186d0);
+  background-color: light-dark(#f4edff, #302442);
+}
+.setup-preset-selected {
+  color: light-dark(#5e39a6, #dccbff);
+}

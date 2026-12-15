@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 
 _SHARD = re.compile(r"-\d{5}-of-\d{5}$", re.I)
 _QUANT = re.compile(
-    r"(?:^|[-_.])(?:ud[-_.])?(?:i?q\d+(?:[_-](?:k|\d|nl))?|pq\d+_[01]|tq\d+_[01]|mxfp4(?:_moe)?|nvfp4|f8_e4m3|bf16|f(?:p)?16|f32)(?:[_-](?:xxs|xs|xl|s|m|l))?$",
+    r"(?:^|[-_.])(?:ud[-_.])?(?:i?q\d+(?:[_-](?:k|\d|nl))?|p?tq\d+_[01]|pq\d+_[01]|mxfp4(?:_moe)?|nvfp4|f8_e4m3|bf16|f(?:p)?16|f32)(?:[_-](?:xxs|xs|xl|s|m|l))?$",
     re.I,
 )
 _PROJECTOR = re.compile(r"^mmproj(?:[-_.]|$)", re.I)
@@ -106,7 +106,8 @@ def inspectable_variant(name):
 
 
 _DRAFT = re.compile(
-    r"^(?:mtp|dflash2?)(?:[-_.]|$)|(?:^|[-_.])mtp[-_.]only(?:[-_.]|$)", re.I
+    r"^(?:mtp|dflash2?)(?:[-_.]|$)|(?:^|[-_.])(?:mtp[-_.]only|draft)(?:[-_.]|$)",
+    re.I,
 )
 
 
@@ -143,7 +144,10 @@ def is_projector(name):
 
 
 def _identity(stem):
-    stem = _QUANT.sub("", _SHARD.sub("", stem))
+    stem = _SHARD.sub("", stem)
+    # A bundled prediction head can follow the packing in a weight filename.
+    base = re.sub(r"[-_.]mtp$", "", stem, flags=re.I)
+    stem = _QUANT.sub("", base if _QUANT.search(base) else stem)
     return re.sub(r"[-_.]+", "-", stem.casefold()).strip("-")
 
 

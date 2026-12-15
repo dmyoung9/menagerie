@@ -53,3 +53,79 @@ Clearing a partial download means those bytes must be downloaded again on retry.
 It does not remove installed models or deployments.
 
 Next: [create a deployment](forms.md) or [check which features a model supports](model-capabilities.md).
+
+### Suggest files to download
+
+On a pinned Hugging Face model's **Files** page, select **Suggest**. Menagerie
+checks the model card, the available files, your installed engines, and the
+current memory estimate. It selects a compatible set of weights, including
+all required shards and files in the bundle. It includes required companion
+files only when it can match them to those weights. Review any optional or
+unverified projectors and draft heads separately. When the weights already
+include MTP, there is no need to add a separate head.
+
+Suggest keeps your manual selection and shows the suggested bundle as an
+alternative. Nothing downloads until you select **Download selected**.
+Memory estimates do not guarantee that a model will run at a given context size.
+
+For image input, check **Include a matching projector for image input in
+suggestions** before choosing **Suggest**. This asks for a verified vision
+projector and counts it against the budget. When several projectors match,
+Menagerie prefers a publisher recommendation, then a single Q8 option.
+Without that choice, optional files stay unchecked. A publisher's packing
+preference for your GPU can outrank a larger file. Check the engine named
+in the explanation, especially when the same repository offers files for
+different builds.
+
+### Suggest deployment settings
+
+In an installed model's full deployment editor, **Suggest** fills supported
+settings you have not set. Select **Publisher presets** to review mode-specific
+settings, then choose the preset to apply to your draft. Applying a sampling
+preset does not change the model's reasoning or output mode. Violet fields
+show suggested values, and **Why this suggestion?** shows their source.
+Changing a value keeps it from being overwritten by later suggestions.
+Nothing is saved until you save the deployment.
+
+The optional local helper can help read model cards. Suggest works without
+it, and does not use your past requests.
+
+In the full editor, expand a recommendation to read its source. A published
+context limit is a maximum, not a target. **Try … per request** uses the
+lower applicable model and engine limits. Review **Memory and performance
+advice** after changing context or concurrency. A smaller context, smaller
+physical batch, or lower-precision cache may help when memory is tight.
+The output limit is a client setting; leave space for the prompt.
+
+In a new draft, **Use publisher variants** keeps the model's default effort
+and offers the other published efforts as choices. Check tools and media in
+**Client declarations**. A card describes intended use, not tested support.
+For a second sampling recipe, create another deployment using the same
+installed weights and a distinct API model ID.
+
+### Choose a local helper
+
+Select **Suggest**, then **Local helper setup**. Choose **Rules only** to
+skip inference, or select an installed helper. **Download and use** downloads
+only the named helper and checks its size and SHA-256. Your choice applies
+to subsequent suggestions in this browser. The helpers use a managed
+llama.cpp CPU build and run separately from deployments.
+
+| Helper | Download | Available RAM needed | Use |
+| --- | ---: | ---: | --- |
+| SmolLM2 135M Q4_K_M | 106 MB | 640 MiB | Find individual settings |
+| Qwen3.5 2B Q8_0 | 2,013 MB | 3,584 MiB | Compare recipes and GPU packing advice |
+| NuExtract3 4B Q4_K_M | 2,784 MB | 6,144 MiB | Compare recipes and GPU packing advice with a larger model |
+
+Qwen and NuExtract choose among short excerpts from the pinned model card.
+Expand **Review source excerpts** in **Publisher presets** to see what the
+publisher actually wrote. A helper pick can still refer to the wrong task.
+Select a preset to try it in your draft. The helper may decline to choose.
+If it is busy, low on memory, or unavailable, the ordinary rules still work.
+If the CPU build is missing, install it in **Engines**, then try again.
+
+When model metadata, file sizes and fresh telemetry are available, **Try
+estimated context** offers a per-request value for one device. It accounts
+for concurrent requests, KV precision, known companions, configured headroom
+and a runtime allowance. Mixed placement, unknown sizes or automatic slot
+counts can prevent an estimate. Check actual memory use after loading.
