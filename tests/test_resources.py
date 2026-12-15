@@ -12,34 +12,37 @@ from controlplane.resources import estimate, preview
 def fixture(tmp_path):
     app = create_app(tmp_path)
     store, manager = app.state.store, app.state.manager
-    store.put(
-        "artifact",
-        {
-            "id": "weights",
-            "name": "Example",
-            "local_path": "/unused.gguf",
-            "format": "gguf",
-            "size_bytes": 4 * 1024**3,
-            "architecture": "llama",
-            "metadata": {
-                "llama.block_count": 32,
-                "llama.context_length": 32768,
-                "llama.attention.head_count_kv": 8,
-                "llama.attention.key_length": 128,
+    with store.transaction() as c:
+        store.put(
+            "artifact",
+            {
+                "id": "weights",
+                "name": "Example",
+                "local_path": "/unused.gguf",
+                "format": "gguf",
+                "size_bytes": 4 * 1024**3,
+                "architecture": "llama",
+                "metadata": {
+                    "llama.block_count": 32,
+                    "llama.context_length": 32768,
+                    "llama.attention.head_count_kv": 8,
+                    "llama.attention.key_length": 128,
+                },
             },
-        },
-    )
-    store.put(
-        "runtime",
-        {
-            "id": "runtime",
-            "name": "Engine",
-            "engine": "llama.cpp",
-            "execution_kind": "native",
-            "executable": "/never/executed",
-            "capabilities": {"flags": ["ctx-size", "parallel", "gpu-layers"]},
-        },
-    )
+            c=c,
+        )
+        store.put(
+            "runtime",
+            {
+                "id": "runtime",
+                "name": "Engine",
+                "engine": "llama.cpp",
+                "execution_kind": "native",
+                "executable": "/never/executed",
+                "capabilities": {"flags": ["ctx-size", "parallel", "gpu-layers"]},
+            },
+            c=c,
+        )
     manager.host = {
         "ts": time.time(),
         "gpus": [

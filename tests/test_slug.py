@@ -21,6 +21,7 @@ from controlplane.slug import (
     resolve_alias,
     slug,
 )
+from controlplane.store import Store
 
 ALIAS_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,159}$")
 
@@ -239,8 +240,7 @@ async def test_suggest_alias_endpoint_rejects_empty_name(tmp_path):
 # ----------------------------------- identifier mode --------------------
 
 
-def _seed(app, **fields):
-    store = app.state.store
+def _seed(store, **fields):
     row = Deployment(id="member", port=8120, **fields).model_dump(exclude_none=True)
     row.update(state="STOPPED")
     store.put("deployment", row)
@@ -248,9 +248,12 @@ def _seed(app, **fields):
 
 
 def test_new_deployment_defaults_to_generated_mode(tmp_path):
-    app = create_app(tmp_path)
     row = _seed(
-        app, name="Example", artifact_id="w", runtime_id="r", alias="example-8b"
+        Store(tmp_path),
+        name="Example",
+        artifact_id="w",
+        runtime_id="r",
+        alias="example-8b",
     )
     assert row["identifier_mode"] == "generated"
     # The stored alias is preserved verbatim (not recomputed from the name).
@@ -258,9 +261,8 @@ def test_new_deployment_defaults_to_generated_mode(tmp_path):
 
 
 def test_custom_mode_is_persisted_and_alias_is_stable(tmp_path):
-    app = create_app(tmp_path)
     row = _seed(
-        app,
+        Store(tmp_path),
         name="Example",
         artifact_id="w",
         runtime_id="r",
@@ -275,8 +277,7 @@ def test_custom_mode_is_persisted_and_alias_is_stable(tmp_path):
 
 
 def test_legacy_deployment_without_mode_is_treated_as_generated(tmp_path):
-    app = create_app(tmp_path)
-    store = app.state.store
+    store = Store(tmp_path)
     row = Deployment(
         id="legacy",
         name="Legacy",
