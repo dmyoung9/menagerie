@@ -196,11 +196,13 @@ export function ConfiguredModels({
               </div>
             </a>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span aria-label="Client access">
-                <StatusBadge tone={display.published ? 'success' : 'neutral'}>
-                  {display.published ? 'Available' : display.clientLabel}
-                </StatusBadge>
-              </span>
+              {!display.published && (
+                <span aria-label="Client access">
+                  <StatusBadge tone="neutral">
+                    {display.clientLabel}
+                  </StatusBadge>
+                </span>
+              )}
               <span aria-label="Model memory">
                 <Status value={display.memory} />
               </span>

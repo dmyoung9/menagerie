@@ -23,7 +23,7 @@ test('listed, resident, and disabled are independent; load and connection use th
     name: 'Example ready',
     exact: true,
   });
-  await expect(readyRow.getByLabel('Client access')).toContainText('Available');
+  await expect(readyRow.getByLabel('Client access')).toHaveCount(0);
   await expect(readyRow.getByLabel('Model memory')).toHaveText('Unloaded');
   await expect(
     readyRow.getByRole('button', { name: 'Load model' }),

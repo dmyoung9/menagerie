@@ -2,6 +2,7 @@ import { PagedCardGrid } from './components/paged-card-grid';
 import { DeploymentName } from '@/components/deployment-icon';
 import { CodeBlock } from '@/components/ui/code-block';
 import { deploymentPresentation } from './deployment-presentation';
+import { StatusBadge } from '@/components/label-patterns';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -173,7 +174,11 @@ export function PoolSection({
         <div className="min-w-0">
           <CardTitle className="flex flex-wrap items-center gap-2">
             <a href={`#/deployments/${d.id}`}>{d.name}</a>
-            <Status value={runtimeStatus} />
+            {runtimeStatus === 'Running' ? (
+              <StatusBadge tone="success">Running</StatusBadge>
+            ) : (
+              <Status value={runtimeStatus} />
+            )}
           </CardTitle>
           <CardDescription>{meta}</CardDescription>
           {d.changes_pending && <p className="muted">Changes pending</p>}
@@ -227,7 +232,6 @@ export function PoolSection({
               <TableHeader>
                 <TableRow>
                   <TableHead>Model</TableHead>
-                  <TableHead>Model memory</TableHead>
                   <TableHead className="numeric">
                     VRAM (GiB)
                     {stale && (
@@ -260,11 +264,6 @@ export function PoolSection({
                       {member.changes_pending && (
                         <p className="muted">Changes pending</p>
                       )}
-                    </TableCell>
-                    <TableCell>
-                      {member.member_availability === false
-                        ? 'Unavailable'
-                        : deploymentPresentation(member, d).memory}
                     </TableCell>
                     <TableCell className="numeric">
                       {gib(host.deployments?.[member.id]?.gpu_mib)}

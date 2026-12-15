@@ -140,11 +140,14 @@ test('a cold request marks only the requested model as loading', async ({
   await expect(model('Example idle')).toHaveText('Loaded');
 
   await page.getByText('Advanced: runtime pools', { exact: true }).click();
-  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  const running = page.getByText('Running', { exact: true });
+  await expect(running).toHaveAttribute('data-tone', 'success');
+  await expect(running.locator('svg.lucide-check')).toBeVisible();
+  await expect(page.getByText('Available', { exact: true })).toHaveCount(0);
   await expect(
     page.getByRole('columnheader', { name: 'Status', exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole('columnheader', { name: 'Model memory', exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
 });
