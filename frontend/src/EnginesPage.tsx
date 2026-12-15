@@ -256,6 +256,7 @@ export function EnginesPage({
       />
       {view === 'Discover' ? (
         <EngineCatalog
+          key={recipeId ?? 'discover'}
           cards
           headingId="install-engine"
           initialRecipe={recipeId}

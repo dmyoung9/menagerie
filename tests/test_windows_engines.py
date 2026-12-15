@@ -146,6 +146,7 @@ async def test_windows_zip_install_probe_and_failed_download_cleanup(
         with pytest.raises(FileExistsError):
             await engines.install(jobs, "job", "fixture")
         engines.remove(store, runtime)
+        store.delete("runtime", runtime["id"])
         recipe["assets"][0]["sha256"] = "0" * 64
         store.put("engine_recipe", recipe)
         with pytest.raises(ValueError, match="verification"):

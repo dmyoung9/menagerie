@@ -3,7 +3,7 @@
 Menagerie runs the model. Send your first prompt from a connected app or the
 terminal, not from the dashboard.
 
-1. Open **Settings → Engines** and install a **llama.cpp** engine. An engine is
+1. Open **Engines → Discover** and install a **llama.cpp** engine. An engine is
    the program that runs the model. Choose a CPU build if you want to start
    without a GPU driver. Choose a CUDA build only if your NVIDIA driver meets
    the engine's requirements.
@@ -18,7 +18,12 @@ terminal, not from the dashboard.
    follow the [terminal example](connections.md#test-from-a-terminal).
    A reply confirms that the model and engine are working together.
 
-If an engine install fails, **Settings → Engines** shows the error next to that
+**Engines → Discover** shows the latest stable release from each supplier.
+Select **Check for updates** to refresh the list. Updates replace the installed
+build for that supplier and backend, without changing runtime assignments.
+Stop deployments that use the engine before updating it.
+
+If an engine install fails, **Engines → Discover** shows the error next to that
 build. Fix the reported problem and select **Retry install**, or choose another
 compatible build.
 

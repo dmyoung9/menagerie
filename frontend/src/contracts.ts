@@ -820,6 +820,7 @@ export const engineCatalog = d.object<T.EngineReleaseCatalog>({
         d.object<T.EngineRelease>({
           id: d.string,
           version: d.string,
+          stable_version: opt(d.string),
           backend: d.string,
           requirements: opt(d.string),
           source: opt(d.string),
