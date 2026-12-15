@@ -28,6 +28,25 @@ must not silently use external services.
   external-file retention, busy-state refusal and directory-link/junction guards.
   Never exercise those options against a daily-driver installation for a test.
 
+### Browser fixture modes
+
+From `frontend/`, `npm run test:ui` builds the dashboard and the effects harness
+once in a private temporary directory, then serves them on loopback. React
+development diagnostics stay enabled. The fixture build does not use or replace
+`dist/`. Restart the run to pick up edits.
+
+For a small selection or interactive editing, skip the up-front bundle:
+
+```sh
+MENAGERIE_TEST_DEV=1 npm run test:ui -- catalog-search
+```
+
+If another checkout is using port 8049, set `MENAGERIE_TEST_PORT` to an unused
+port from 1024 to 65535. Both modes refuse to reuse an existing server and
+keep browser contexts, API fixtures and network isolation per test.
+
+### Test output and isolation
+
 Run commands from [development](development.md). Screenshots/traces from the
 maintained browser suite contain fixtures only and stay under ignored
 `frontend/test-results/`. They must never be produced from a personal browser

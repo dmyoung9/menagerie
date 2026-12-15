@@ -33,12 +33,16 @@ test('observed resources, SSE events, polling and exact preset stay integrated',
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/#\/deployments\/ready$/);
   await navigate(page, 'Overview');
-  const tokens = await page.evaluate(() => ({
-    primary: getComputedStyle(document.documentElement)
-      .getPropertyValue('--primary')
-      .trim(),
-    font: getComputedStyle(document.body).fontFamily,
-  }));
+  const tokens = await page.evaluate(() => {
+    // CSS bundlers may spell the same lightness as 43.2% or 0.432.
+    // Resolve the token as a color before comparing its exact components.
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--primary)';
+    document.body.append(probe);
+    const primary = getComputedStyle(probe).color;
+    probe.remove();
+    return { primary, font: getComputedStyle(document.body).fontFamily };
+  });
   expect(tokens.primary).toBe('oklch(0.432 0.095 166.913)');
   expect(tokens.font).toContain('Public Sans');
   fixture.registry.deployments.push({
