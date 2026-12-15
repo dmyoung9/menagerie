@@ -70,6 +70,14 @@ every mode. In particular, video input can stay unverified until the model loads
 | LFM3-Omni    | `POST /v1/chat/completions` for media input and text output; `WS /v1/realtime?model=<published-alias>` for streamed text and speech on loopback. |
 | D1 / D1 Omni | `POST /v1/systemone` for typed decisions. Decision-only models are listed on `/v1/models` but not presented as OpenCode chat models.             |
 
+For video in an API client, a chat message may contain
+`{"type":"input_video","input_video":{"data":"<raw base64 clip>"}}`.
+Menagerie passes that part through to the selected engine. The engine build must
+support decoding video, and the loaded model and projector must accept it.
+Menagerie lists `video` in `/v1/models` under `architecture.input_modalities`
+only after the loaded engine reports it. This reports engine support, not the
+result of a video inference test. An unloaded model may not report it yet.
+
 Use a llama.cpp build that supports the exact model and native endpoint. For an
 Omni realtime client, request `output_modalities: ["text", "audio"]` with
 `response.create`. Read the interleaved text and base64 PCM16 audio events until

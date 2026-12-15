@@ -56,8 +56,8 @@ test('legacy engine deep links work and mobile nav closes after selection', asyn
 
 test('the pool wizard engine detour preserves the draft', async ({ page }) => {
   await page.goto('/#/deployments');
-  await page.getByText('Advanced: runtime pools', { exact: true }).click();
-  await page.getByRole('button', { name: 'New pool', exact: true }).click();
+  await page.getByText('Advanced: runtimes', { exact: true }).click();
+  await page.getByRole('button', { name: 'New runtime', exact: true }).click();
   const wizard = page.getByRole('dialog');
   await wizard
     .getByRole('textbox', { name: 'Name', exact: true })
@@ -66,13 +66,13 @@ test('the pool wizard engine detour preserves the draft', async ({ page }) => {
     .getByRole('button', { name: 'Install engine', exact: true })
     .click();
   await expect(page).toHaveURL(/#\/engines\/discover$/);
-  await page.getByRole('button', { name: 'Return to pool setup' }).click();
+  await page.getByRole('button', { name: 'Return to runtime setup' }).click();
   await expect(page).toHaveURL(/#\/deployments$/);
   await expect(
     wizard.getByRole('textbox', { name: 'Name', exact: true }),
   ).toHaveValue('Draft pool');
   await expect(
-    wizard.getByRole('button', { name: 'Create pool', exact: true }),
+    wizard.getByRole('button', { name: 'Create runtime', exact: true }),
   ).toBeVisible();
 });
 

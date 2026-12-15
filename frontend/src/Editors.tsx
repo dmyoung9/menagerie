@@ -4,7 +4,6 @@ import {
   EffectiveSettingGroup,
   type SettingObservation,
 } from '@/components/effective-setting';
-import { usesDraftTokenRange } from './companion-options';
 import {
   ATTENTION_KEYS,
   BATCH_KEYS,
@@ -29,7 +28,7 @@ import { Duration, Placement, RuntimeControl } from './FormControls';
 import { RuntimeFlagCard } from './RuntimeFlagCard';
 import { DraftResources } from './Resources';
 import { useResourcePreview } from './hooks/use-resource-preview';
-import { Capabilities, OutputLimit } from './Capabilities';
+import { OutputLimit } from './Capabilities';
 import { DefaultReasoning, Variants } from './ReasoningVariants';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import { useSuggestedAlias } from '@/hooks/use-suggested-alias';
@@ -65,16 +64,13 @@ import type {
   RuntimeRecommendation,
 } from './types';
 import { ChatTemplateSettings } from './ChatTemplateSettings';
-import { ModelCompanions, MtpTuning } from './ModelCompanions';
+import { ModelCompanions } from './ModelCompanions';
 import { NumberControl } from './NumberControl';
 import { byteSize, quantization } from './variants';
 import type { RuntimeCapabilities } from './types';
 import { DraftFormProvider, useDraftForm } from './use-draft-form';
 import type { ConfigPath } from './draft-form';
-import {
-  CapabilityIntelligence,
-  SamplingRecommendations,
-} from './CapabilityIntelligence';
+import { SamplingRecommendations } from './CapabilityIntelligence';
 import { capabilityPreview } from './contracts';
 import type { CapabilityPreview, TemplateSelection } from './types';
 
@@ -349,7 +345,6 @@ export function ConfigurationFields({
     ...batchKeys,
   ];
   const advancedGenerationKeys = generationKeys.filter((key) => key !== 'temp');
-  const modelTuningKeys = MODEL_TUNING_KEYS.filter((key) => schema[key]);
   const knownConfigKeys = new Set([
     ...Object.keys(schema),
     ...(schema['spec-type'] ? MODEL_COMPONENT_KEYS : []),
@@ -538,23 +533,20 @@ export function ConfigurationFields({
           value={value}
           schema={schema}
           change={set}
+          showCapabilities
+          allowProjectorPath
+          preview={capabilityData}
+          declarations={{
+            catalog,
+            change: (next) => set({ ...value, catalog: next }),
+            valid,
+          }}
         />
         <CardAdvanced
-          title={
-            effectiveContext === undefined
-              ? 'Capabilities, tuning & model details'
-              : 'Model details & capabilities'
-          }
-          overrides={[
-            ...overrides(modelTuningKeys),
-            ...(catalog.model?.capabilities ? ['client declarations'] : []),
-          ]}
+          title="Model details"
           forceOpen={Boolean(
             query &&
-            matches(
-              'capabilities evidence declarations mtp draft',
-              ...describe(modelTuningKeys),
-            ),
+            matches('architecture file size quantization training context'),
           )}
         >
           {artifact && (
@@ -577,23 +569,6 @@ export function ConfigurationFields({
               </dd>
             </dl>
           )}
-          {modelTuningKeys.length > 0 && (
-            <MtpTuning
-              schema={schema}
-              value={value.config}
-              change={(config) => set({ ...value, config })}
-              disabled={!usesDraftTokenRange(value.config)}
-            />
-          )}
-          <Capabilities
-            key={value.artifact_id + ':' + value.runtime_id}
-            catalog={catalog}
-            change={(catalog) => set({ ...value, catalog })}
-            valid={valid}
-            showOutputLimit={false}
-          />
-          {/* Keep asynchronous evidence below the controls it describes. */}
-          <CapabilityIntelligence preview={capabilityData} />
         </CardAdvanced>
         <p className="text-muted-foreground text-sm">
           Startup settings apply on the next load.

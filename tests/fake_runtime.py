@@ -40,6 +40,7 @@ models = (
     [s for s in presets.sections() if s != "*"] if args.models_preset else [args.alias]
 )
 loaded = set()
+video_seen = set()
 if args.fail:
     print("Fixture engine error: CUDA out of memory", file=sys.stderr, flush=True)
     raise SystemExit(42)
@@ -77,6 +78,15 @@ class Handler(BaseHTTPRequestHandler):
                             "status": {
                                 "value": "loaded" if name in loaded else "unloaded"
                             },
+                            **(
+                                {
+                                    "architecture": {
+                                        "input_modalities": ["text", "image", "video"]
+                                    }
+                                }
+                                if name in video_seen
+                                else {}
+                            ),
                             "memory": {
                                 "status": "measured",
                                 "min": {
@@ -102,6 +112,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        parts = [
+            part
+            for message in body.get("messages", [])
+            if isinstance(message.get("content"), list)
+            for part in message["content"]
+            if isinstance(part, dict) and part.get("type") == "input_video"
+        ]
+        if parts:
+            if parts != [
+                {"type": "input_video", "input_video": {"data": "AAECAwQFBgc="}}
+            ]:
+                return self.send({"error": "fixture video bytes changed"}, 400)
+            video_seen.add(body.get("model"))
         if args.models_preset:
             if body.get("model") not in models:
                 return self.send({"error": "unknown model"}, 404)

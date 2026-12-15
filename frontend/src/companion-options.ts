@@ -1,6 +1,10 @@
 import type { Artifact, JsonValue } from './types/index.ts';
 
-export type CompanionOption = { name: string; path: string };
+export type CompanionOption = {
+  name: string;
+  path: string;
+  modalities?: string[];
+};
 
 export function hasEmbeddedMtp(model?: Artifact): boolean {
   const meta = model?.metadata || {};
