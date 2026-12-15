@@ -793,7 +793,15 @@ class Manager:
             "impact": "Stops lose KV caches. Failed replacement launches attempt to restore stopped deployments.",
         }
 
-    async def activate(self, ids, override=False, authorized_stops=None, token=None):
+    async def activate(
+        self,
+        ids,
+        override=False,
+        authorized_stops=None,
+        token=None,
+        *,
+        model_target=None,
+    ):
         if not ids or len(set(ids)) != len(ids):
             raise Conflict("Select distinct models or deployments to load")
         timeout = max(self.unit(i)["queue_timeout"] for i in ids)
@@ -809,7 +817,11 @@ class Manager:
                         )
                         if not any(self.inflight.get(i, 0) for i in stops):
                             return await self._activate_locked(
-                                expanded, override, stops, token
+                                expanded,
+                                override,
+                                stops,
+                                token,
+                                model_target=model_target,
                             )
                         self.request_changed.clear()
                     await self.wait_for_requests()
@@ -825,7 +837,7 @@ class Manager:
         async with self.lock:
             if ident in self.member_unloading:
                 raise Conflict("Model is unloading; retry after it finishes")
-        await self.activate([ident], token=token)
+        await self.activate([ident], token=token, model_target=ident)
         async with self.lock:
             if ident in self.member_unloading:
                 raise Conflict("Model is unloading; retry after it finishes")
@@ -951,7 +963,13 @@ class Manager:
         return facts.get("residency") == "unloaded"
 
     async def _activate_locked(
-        self, ids, override=False, authorized_stops=None, token=None
+        self,
+        ids,
+        override=False,
+        authorized_stops=None,
+        token=None,
+        *,
+        model_target=None,
     ):
         # Every caller owns self.lock, including request admission. No request
         # can slip between selecting victims and reserving its member slot.
@@ -1006,6 +1024,9 @@ class Manager:
         from .activity import operation_id
 
         operation_token = operation_id.set(operation_id.get() or activation["id"])
+        track_target = unit.get("engine_pool") and model_target in unit["member_ids"]
+        if track_target:
+            self.router_start_targets[unit["id"]] = model_target
         try:
             for i in authorized_stops or []:
                 d = self.store.get("deployment", i)
@@ -1113,6 +1134,8 @@ class Manager:
                     )
             raise
         finally:
+            if track_target:
+                self.router_start_targets.pop(unit["id"], None)
             operation_id.reset(operation_token)
         self.store.put(
             "activation",
@@ -1750,16 +1773,11 @@ class Manager:
                             if any(self.inflight.get(i, 0) for i in victims):
                                 self.request_changed.clear()
                             else:
-                                pooled = unit.get("engine_pool")
-                                if pooled:
-                                    self.router_start_targets[unit["id"]] = d["id"]
-                                try:
-                                    await self._activate_locked(
-                                        unit["member_ids"], authorized_stops=victims
-                                    )
-                                finally:
-                                    if pooled:
-                                        self.router_start_targets.pop(unit["id"], None)
+                                await self._activate_locked(
+                                    unit["member_ids"],
+                                    authorized_stops=victims,
+                                    model_target=d["id"],
+                                )
                                 unit = self.unit(d["id"])
                         if not held and all(
                             m["state"] == "READY" for m in unit["members"]

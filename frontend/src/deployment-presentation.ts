@@ -38,7 +38,8 @@ export function deploymentPresentation(
   else if (model.state === 'STOPPING') memory = 'Unloading';
   else if (failed) memory = 'Load failed';
   else if (
-    model.router_start_target === false &&
+    pooled &&
+    model.router_start_target !== true &&
     transition &&
     noResidentWeights
   )

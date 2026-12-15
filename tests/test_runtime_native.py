@@ -113,8 +113,9 @@ def test_schema_inspection_closes_its_read_only_handle(tmp_path, monkeypatch):
         inspected[0].execute("SELECT 1")
 
 
+@pytest.mark.parametrize("manual", [False, True], ids=["request", "load-button"])
 async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, manual
 ):
     app = create_app(tmp_path / "state")
     store, manager = app.state.store, app.state.manager
@@ -158,7 +159,12 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(
             await start(ident, activation_id)
 
         monkeypatch.setattr(manager, "_start", pause_initial_start)
-        cold = asyncio.create_task(manager.acquire("b"))
+        if manual:
+            cold = asyncio.create_task(
+                manager.load_model("b", manager.plan(["b"])["plan_token"])
+            )
+        else:
+            cold = asyncio.create_task(manager.acquire("b"))
         try:
             await asyncio.wait_for(starting.wait(), 3)
             async with httpx.AsyncClient(
@@ -179,7 +185,12 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(
                 } == {"a": False, "b": True}
         finally:
             proceed.set()
-            manager.release(await cold)
+            result = await cold
+            if manual:
+                assert result == {"model_id": "b", "residency": "resident"}
+                await manager.unload_model("b")
+            else:
+                manager.release(result)
         assert manager.router_start_targets == {}
         first = await manager.acquire("a")
         manager.release(first)
