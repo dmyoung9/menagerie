@@ -80,6 +80,19 @@ Verified files remain in the cache; retry is explicit and partial-byte reuse
 depends on the transfer backend. Cancelling the parent coroutine alone is not
 sufficient to stop Hub's blocking or native transfer code.
 
+Linux HTTP downloads with range writeback use storage completion rather than a
+fixed transfer rate. Per file, the writer submits one 1 MiB window while filling
+the next. A full queue (up to 1 MiB of read-ahead) blocks the network reader.
+These bounds cover the worker's own pipeline, not kernel or network buffers.
+Filesystems without range writeback still use the pressure-based fallback.
+
+Run `uv run --no-sync python -m pytest -qs tests/bench_download_writeback.py`
+on Linux for a temporary 96 MiB loopback transfer and a separate Stop probe
+with a paused sender. It checks the completed bytes and reports worker speed,
+concurrent in-process status latency and host-wide NVMe flush counters.
+The test replaces repository discovery and registration. It measures neither
+CDN throughput nor browser paint time. Compare on the same filesystem.
+
 ### Serving deployment contracts
 
 `deployment` records retain per-model process/history identities; `deployment_set`

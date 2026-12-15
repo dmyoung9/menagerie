@@ -407,7 +407,6 @@ def test_http_sink_bounds_pending_writes_without_host_psi_throttling(
     monkeypatch.setattr(download_worker, "WRITEBACK_WINDOW", 4)
     monkeypatch.setattr(download_worker, "WRITE_CHUNK", 2)
     writes = []
-    delays = []
 
     class NoFallback:
         def consume(self, _size):
@@ -419,9 +418,7 @@ def test_http_sink_bounds_pending_writes_without_host_psi_throttling(
             assert fd == f.fileno()
             writes.append((offset, length, flags))
 
-        sink = download_worker._BoundedDownloadFile(
-            f, sync, NoFallback(), sleep=delays.append
-        )
+        sink = download_worker._BoundedDownloadFile(f, sync, NoFallback())
         assert sink.write(b"x" * 11) == 11
         assert writes == [
             (0, 4, download_worker.SYNC_START),
@@ -434,8 +431,42 @@ def test_http_sink_bounds_pending_writes_without_host_psi_throttling(
             (8, 3, download_worker.SYNC_START),
             (8, 3, download_worker.SYNC_WAIT),
         ]
-        assert sum(delays) == pytest.approx(11 / download_worker.HTTP_WRITE_LIMIT)
         assert (tmp_path / "part").read_bytes() == b"x" * 11
+
+
+def test_slow_writeback_stops_the_producer_with_bounded_data(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    waiting = threading.Event()
+    release = threading.Event()
+    window = download_worker.WRITEBACK_WINDOW
+    path = tmp_path / "pending"
+
+    def sync(fd, offset, length, flags):
+        if flags == download_worker.SYNC_WAIT and offset == 0:
+            waiting.set()
+            assert release.wait(5)
+
+    with path.open("wb") as file, ThreadPoolExecutor(max_workers=1) as producer:
+        sink = download_worker._BoundedDownloadFile(file, sync, None)
+        queue = download_worker._QueuedDownloadFile(sink)
+        payload = b"x" * (4 * download_worker.MIB)
+        try:
+            writing = producer.submit(queue.write, payload)
+            assert waiting.wait(2)
+            # The first writeback has stalled. Only one additional window
+            # can reach the file, and the producer cannot accept all 4 MiB.
+            assert path.stat().st_size == 2 * window <= 2 * download_worker.MIB
+            assert not writing.done()
+            assert queue.tell() <= 3 * download_worker.MIB
+        finally:
+            release.set()
+            try:
+                writing.result(timeout=5)
+                queue.finish()
+            finally:
+                queue.close_writer()
+        assert path.stat().st_size == len(payload)
 
 
 def test_http_sink_range_restart_and_fallback(tmp_path, monkeypatch):
@@ -457,9 +488,7 @@ def test_http_sink_range_restart_and_fallback(tmp_path, monkeypatch):
 
     path = tmp_path / "part"
     with path.open("w+b") as f:
-        sink = download_worker._BoundedDownloadFile(
-            f, sync, Fallback(), sleep=lambda _: None
-        )
+        sink = download_worker._BoundedDownloadFile(f, sync, Fallback())
         sink.write(b"aaaa")
         sink.seek(0)
         sink.truncate()
@@ -641,7 +670,6 @@ def test_curl_concatenates_exact_sequential_ranges(monkeypatch):
                 sink,
                 {"expected_size": len(original)},
                 hub_origin=url,
-                rate=1024 * 1024,
                 chunk_size=4,
             )
         finally:

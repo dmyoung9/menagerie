@@ -27,10 +27,9 @@ from . import curl_transport
 
 MIB = 1024**2
 WRITE_CHUNK = 256 * 1024
-WRITEBACK_WINDOW = 16 * MIB
-HTTP_WRITE_LIMIT = 24 * MIB
+WRITEBACK_WINDOW = MIB
 QUEUED_MIN_FILE = 64 * MIB
-DOWNLOAD_LOOKAHEAD = 8 * MIB
+DOWNLOAD_LOOKAHEAD = MIB
 NOT_SUPPORTED = {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}
 SYNC_START = 2  # SYNC_FILE_RANGE_WRITE
 SYNC_WAIT = 1 | 2 | 4  # WAIT_BEFORE | WRITE | WAIT_AFTER
@@ -119,15 +118,14 @@ class _BoundedDownloadFile:
     """Cap dirty bytes from this file rather than reacting to unrelated I/O.
 
     The Hub library owns the HTTP request, retry, seek/truncate and cache
-    promotion. Keep at most one 16 MiB range submitted and one filling.
+    promotion. Keep at most one 1 MiB range submitted and one filling.
     Waiting happens inside the disposable download process, not the daemon.
     """
 
-    def __init__(self, file, writeback, fallback, *, sleep=time.sleep):
+    def __init__(self, file, writeback, fallback):
         self.file = file
         self.writeback = writeback
         self.fallback = fallback
-        self.sleep = sleep
         self.start = file.tell()
         self.filling = 0
         self.pending = None
@@ -173,9 +171,10 @@ class _BoundedDownloadFile:
                 if self.writeback is not None:
                     limit = min(end, start + WRITEBACK_WINDOW - self.filling)
                 chunk = data[start:limit]
-                if self.writeback is not None:
-                    self.sleep(len(chunk) / HTTP_WRITE_LIMIT)
-                else:
+                # With range writeback, completion of the preceding window
+                # controls the producer through the bounded queue and pipe.
+                # Only unsupported filesystems need time-based pacing.
+                if self.writeback is None:
                     self.fallback.consume(len(chunk))
                 if self.file.write(chunk) != len(chunk):
                     raise OSError("Short write to model download cache")
@@ -312,7 +311,6 @@ def _configure_linux_transfer(max_file_size, *, child_group=False):
                     sink,
                     options,
                     hub_origin=constants.ENDPOINT,
-                    rate=HTTP_WRITE_LIMIT,
                     chunk_size=WRITE_CHUNK,
                 )
             if received != size or received is None:
