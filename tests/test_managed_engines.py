@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import adapters, host
 from controlplane import managed_engines as engines
@@ -289,9 +290,7 @@ async def test_install_job_keeps_recipe_identity_and_allows_retry_after_failure(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        client.headers["X-Menagerie-Token"] = (await client.get("/api/status")).json()[
-            "csrf_token"
-        ]
+        client.headers["X-Menagerie-Token"] = await dashboard_token(client)
 
         async def submit(recipe):
             response = await client.post(

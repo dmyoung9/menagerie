@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import native_picker
 from controlplane.api import create_app
@@ -24,7 +25,7 @@ async def test_local_picker_requires_direct_dashboard_and_current_token(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=local
     ) as client:
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         headers = {"X-Menagerie-Token": token, "Origin": local}
         endpoint = "/api/models/local/pick?kind="
         assert (await client.post(endpoint + "file", json={})).status_code == 403
@@ -88,7 +89,7 @@ async def test_only_one_picker_at_a_time(tmp_path, monkeypatch):
         transport=httpx.ASGITransport(app=app), base_url=address
     ) as client:
         headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"],
+            "X-Menagerie-Token": await dashboard_token(client),
             "Origin": address,
         }
         endpoint = "/api/models/local/pick?kind=file"
@@ -144,7 +145,7 @@ async def test_browser_disconnect_cancels_picker_and_releases_lock(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=local
     ) as client:
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         body_sent = False
 
         async def receive():
@@ -243,7 +244,7 @@ async def test_single_picker_gets_model_root_and_does_not_import(tmp_path, monke
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=local
     ) as client:
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         response = await client.post(
             "/api/models/local/pick?kind=model",
             headers={"Origin": local, "X-Menagerie-Token": token},

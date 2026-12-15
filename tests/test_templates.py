@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import adapters, templates
 from controlplane.api import create_app
@@ -606,9 +607,7 @@ async def test_set_model_default_automatic_and_specific(tmp_path):
     a = _asset(store, name="a")
     other = _asset(store, id="a2", name="b", artifact_id="other")
     async with await _client(app) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         r = await client.post(
             "/api/models/model/template-default",
             json={"source": "automatic"},
@@ -651,9 +650,7 @@ async def test_set_model_default_requires_asset_id_for_named_source(tmp_path):
     store = app.state.store
     store.put("artifact", {"id": "model", "name": "M", "format": "gguf"})
     async with await _client(app) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         r = await client.post(
             "/api/models/model/template-default",
             json={"source": "custom"},
@@ -674,9 +671,7 @@ async def test_create_and_update_custom_template(tmp_path):
     store = app.state.store
     store.put("artifact", {"id": "model", "name": "M", "format": "gguf"})
     async with await _client(app) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         r = await client.post(
             "/api/templates",
             json={"artifact_id": "model", "content": " {{ p }}"},
@@ -710,9 +705,7 @@ async def test_delete_custom_template_and_guard_non_custom(tmp_path):
     store = app.state.store
     store.put("artifact", {"id": "model", "name": "M", "format": "gguf"})
     async with await _client(app) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         r = await client.post(
             "/api/templates",
             json={"artifact_id": "model", "content": "{{ p }}"},
@@ -748,9 +741,7 @@ async def test_deployment_override_validation(tmp_path):
         },
     )
     async with await _client(app) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         pool = await client.post(
             "/api/deployment-sets",
             json={
@@ -892,9 +883,7 @@ async def test_deployment_override_null_and_empty_source_rejected(tmp_path):
     )
     a = _asset(store, name="a")
     async with await _client(app) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         pool = await client.post(
             "/api/deployment-sets",
             json={
@@ -974,9 +963,7 @@ async def test_refresh_templates_endpoint(tmp_path):
         },
     )
     async with await _client(app) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         r = await client.post("/api/models/model/refresh-templates", headers=headers)
         assert r.status_code == 200, r.text
 
@@ -1137,9 +1124,7 @@ async def test_delete_model_removes_template_assets(tmp_path):
         },
     )
     async with await _client(app) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         r = await client.post("/api/registry/models/model/delete", headers=headers)
         assert r.status_code == 200, r.text
     assert all(t["id"] != custom_id for t in store.list("template"))

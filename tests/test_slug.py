@@ -290,10 +290,14 @@ def test_legacy_deployment_without_mode_is_treated_as_generated(tmp_path):
     del row["identifier_mode"]  # simulate a record that predates the field
     store.put("deployment", row)
     stored = store.get("deployment", "legacy")
-    # The stored record predates the field; the API/decoder treats it as generated.
-    assert stored.get("identifier_mode") is None
-    # The stored alias is untouched (retained until a name change).
-    assert stored["alias"] == "legacy"
+    assert "identifier_mode" not in stored
+    # Rehydrate the legacy input through the configuration schema rather
+    # than mistaking a missing database field for a working default.
+    draft = Deployment.model_validate(
+        {k: v for k, v in stored.items() if k in Deployment.model_fields}
+    )
+    assert draft.identifier_mode == "generated"
+    assert draft.alias == "legacy"
 
 
 async def test_generated_alias_follows_name_via_suggest(tmp_path):

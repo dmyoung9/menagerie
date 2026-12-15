@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import psutil
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import jobs as job_module
 from controlplane.api import create_app
@@ -77,9 +78,7 @@ async def test_stop_reaps_only_target_worker(tmp_path, monkeypatch, filename, me
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
 
         async def submit(repo):
             response = await client.post(
@@ -175,9 +174,7 @@ async def test_stopped_file_selection_preserves_previous_verified_files(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         response = await client.post(
             "/api/downloads/files",
             json={

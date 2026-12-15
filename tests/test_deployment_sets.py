@@ -3,6 +3,7 @@ import time
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 from test_controlplane import baseline, port, seed
 
 from controlplane import deployment_sets
@@ -484,11 +485,7 @@ async def test_live_membership_changes_are_rejected_and_members_can_be_separated
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
             body = {
                 "name": "Pair",
                 "member_ids": ["a", "b"],
@@ -586,11 +583,7 @@ async def test_public_api_launch_and_member_stop_control_the_complete_deployment
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
             unreviewed = await client.post(
                 "/api/serving-deployments/pair/start", json={}, headers=headers
             )
@@ -744,11 +737,7 @@ async def test_pool_save_rejects_partial_bodies_and_clears_only_explicit_nulls(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
             body = pool_body()
             partial = {k: v for k, v in body.items() if k != "gpu"}
             response = await client.post(
@@ -790,11 +779,7 @@ async def test_pool_member_save_applies_explicit_nested_nulls(tmp_path):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
             body = pool_body(
                 name="Solo",
                 members=[
@@ -916,11 +901,7 @@ async def test_moves_existing_native_member_and_limits_only_router_residency(tmp
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
             path = "/api/deployment-sets/source/members/b/move"
             move = {
                 "destination_id": target["id"],

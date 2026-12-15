@@ -2,6 +2,7 @@ import json
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 from test_controlplane import port, seed
 
 from controlplane.api import create_app
@@ -112,7 +113,7 @@ async def test_compare_explicit_resident_only_matches_prompt_and_keeps_history(r
     manager.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     before = store.list("deployment"), store.request_totals()
     async with client(app) as c:
-        token = (await c.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(c)
         missing_token = await c.post("/api/benchmarks/compare", json=BODY)
         assert missing_token.status_code == 403
         assert traffic == []
@@ -165,7 +166,7 @@ async def test_refusal_never_sends_native_post(ready, blocked):
         d = store.get("deployment", "b")
         store.put("deployment", d | {"state": "STOPPED"})
     async with client(app) as c:
-        token = (await c.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(c)
         response = await c.post(
             "/api/benchmarks/compare", headers={"x-menagerie-token": token}, json=BODY
         )
@@ -190,7 +191,7 @@ async def test_short_intervening_gateway_request_stops_comparison(ready):
 
     manager.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     async with client(app) as c:
-        token = (await c.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(c)
         response = await c.post(
             "/api/benchmarks/compare", headers={"x-menagerie-token": token}, json=BODY
         )
@@ -213,7 +214,7 @@ async def test_presets_do_not_return_model_replies(ready):
 
     manager.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     async with client(app) as c:
-        token = (await c.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(c)
         response = await c.post(
             "/api/benchmarks/compare",
             headers={"x-menagerie-token": token},
@@ -237,7 +238,7 @@ async def test_dashboard_preview_and_lan_never_probe_or_start(ready):
 
     manager.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     async with client(app) as c:
-        token = (await c.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(c)
         response = await c.get("/api/benchmarks/compare")
         assert response.status_code in (404, 405)
         invalid = await c.post(

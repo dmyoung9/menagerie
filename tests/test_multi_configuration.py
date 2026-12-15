@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 from test_controlplane import baseline, port, seed
 
 from controlplane.api import create_app
@@ -64,11 +65,7 @@ async def test_multi_configuration_reuse_edit_rollback_and_membership(tmp_path):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
 
             async def save(body, expected=None):
                 return await client.post(
@@ -196,11 +193,7 @@ async def test_reused_weights_have_independent_serving_lifecycles(tmp_path):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
             units = []
             for name in ("one", "two"):
                 members = [

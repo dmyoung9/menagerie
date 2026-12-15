@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 from test_model_storage import CONTENT, _companion, inventory
 
 from controlplane import storage_usage
@@ -38,7 +39,7 @@ async def test_storage_screen_reports_named_files_and_removes_only_reviewed_weig
         assert plan["will_stop"] == []
         url = path + "/remove?token="
         assert (await client.post(url + plan["token"], json={})).status_code == 403
-        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        csrf = await dashboard_token(client)
         headers = {"Origin": origin, "X-Menagerie-Token": csrf}
         assert (
             await client.post(url + "0" * 64, json={}, headers=headers)
@@ -93,7 +94,7 @@ async def test_storage_review_stops_only_the_confirmed_idle_deployment(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=origin
     ) as client:
-        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        csrf = await dashboard_token(client)
         store.put(
             "deployment",
             {
@@ -181,7 +182,7 @@ async def test_storage_can_remove_a_pinned_projector_after_its_last_model_is_rem
         assert row["model_id"] is None
         assert row["file_id"] == "standalone-projector"
         path = "/api/storage/companions/standalone-projector"
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         headers = {"Origin": origin, "X-Menagerie-Token": token}
         plan = (await client.get(path + "/removal")).json()
         assert plan["allowed"][0]["bytes"] == pointer.stat().st_size

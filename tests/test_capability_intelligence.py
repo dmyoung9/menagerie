@@ -3,6 +3,7 @@
 from copy import deepcopy
 
 import httpx
+from dashboard_client import dashboard_token
 
 from controlplane import adapters
 from controlplane.api import create_app
@@ -167,7 +168,7 @@ async def test_preview_is_read_only_and_keeps_manual_declarations_unverified(tmp
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         response = await client.post(
             "/api/capabilities/preview",
             headers={"X-Menagerie-Token": token},
@@ -199,7 +200,7 @@ async def test_observed_preview_requires_matching_session_and_requested_configur
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
     store.put("artifact", {"id": "model", "metadata": {}})
     store.put("runtime", {"id": "runtime", "engine": "llama.cpp"})
     profile = {

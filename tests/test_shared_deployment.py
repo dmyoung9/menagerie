@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import shared_deployment as sharing
 from controlplane.api import create_app
@@ -162,7 +163,7 @@ async def test_queue_survives_browser_close_saves_once_and_does_not_activate(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as browser:
-        token = (await browser.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(browser)
         headers = {"X-Menagerie-Token": token}
         first = await browser.post(url, json=payload, headers=headers)
         assert first.status_code == 202
@@ -334,7 +335,7 @@ async def test_acquisition_rechecks_each_shard_projector_and_mtp_before_save(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as browser:
-        token = (await browser.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(browser)
         response = await browser.post(
             "/api/shared-deployments/files",
             json=payload,
