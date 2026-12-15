@@ -4,7 +4,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from dashboard_client import dashboard_token
+from dashboard_client import cold_read, dashboard_token
 
 from controlplane import adapters, templates
 from controlplane.api import create_app
@@ -591,7 +591,7 @@ async def test_registry_models_carry_content_stripped_templates(tmp_path):
         },
     )
     async with await _client(app) as client:
-        rows = (await client.get("/api/registry/models")).json()
+        rows = await cold_read(client, "/api/registry/models")
         model = next(m for m in rows if m["id"] == "model")
         assert model["templates"][0]["name"] == "embedded"
         assert model["templates"][0]["repo"] is None
