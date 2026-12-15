@@ -555,6 +555,21 @@ async def test_pinned_not_automatic_victim_of_on_demand(store, tmp_path):
         await m.close()
 
 
+async def cold_status(client):
+    # A cold registry read can exceed the dashboard budget before telemetry
+    # is available. Retry only that documented response, never a bad payload.
+    async with asyncio.timeout(3):
+        while True:
+            response = await client.get("/api/status")
+            if response.status_code != 503:
+                assert response.status_code == 200, response.text
+                return response.json()
+            assert response.json() == {
+                "detail": "Dashboard storage is busy; retry shortly"
+            }
+            await asyncio.sleep(0.01)
+
+
 async def test_status_reports_stale_telemetry_and_collector_errors(tmp_path):
     app = create_app(tmp_path / "api")
     m = app.state.manager
@@ -568,7 +583,7 @@ async def test_status_reports_stale_telemetry_and_collector_errors(tmp_path):
             last_error=None,
             last_error_at=None,
         )
-        status = (await client.get("/api/status")).json()
+        status = await cold_status(client)
         assert status["host"]["stale"] is False
         assert status["host"]["age_seconds"] >= 0
         assert status["collector"]["consecutive_errors"] == 0
@@ -791,19 +806,7 @@ async def test_collector_error_is_redacted_before_exposure(tmp_path, monkeypatch
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            # A cold snapshot may legitimately exceed the production read
-            # budget on CI. Wait for an actual successful status response.
-            async with asyncio.timeout(3):
-                while True:
-                    response = await client.get("/api/status")
-                    if response.status_code != 503:
-                        break
-                    assert response.json() == {
-                        "detail": "Dashboard storage is busy; retry shortly"
-                    }
-                    await asyncio.sleep(0.01)
-            assert response.status_code == 200, response.text
-            exposed = response.json()["collector"]["last_error"]
+            exposed = (await cold_status(client))["collector"]["last_error"]
             assert exposed == last_error
             assert "hf_abc123" not in exposed
             assert "bearer xyz" not in exposed

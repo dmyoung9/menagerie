@@ -339,25 +339,35 @@ def create_app(
 
     reads = DashboardReads()
 
-    def deployment_appearances():
-        return {row["id"]: row for row in store.list("deployment_appearance")}
+    def deployment_snapshot():
+        # Both views must agree on membership and pending edits. A deferred
+        # read transaction pins one WAL snapshot without reserving a writer.
+        with store.connect() as c:
+            c.execute("BEGIN")
+            units = deployment_sets.units(store, connection=c)
+            proposals = {row["id"]: row for row in store.list("desired", c)}
+            appearances = {
+                row["id"]: row for row in store.list("deployment_appearance", c)
+            }
+        return units, proposals, appearances
 
-    def deployment_rows(units=None, settings=None, totals=None, appearances=None):
-        if units is None:
-            units = deployment_sets.units(store)
+    def deployment_rows(snapshot=None, settings=None, totals=None):
+        units, proposals, appearances = snapshot or deployment_snapshot()
         if settings is None:
             settings = manager.settings()
         if totals is None:
             totals = store.request_totals()
-        if appearances is None:
-            appearances = deployment_appearances()
         result = []
         for unit in units:
+            proposed = model_setup.proposed_members(proposals.get(unit["id"]))
+            state = deployment_sets.state(unit)
             for d in unit["members"]:
                 appearance = appearances.get(d["id"], {})
-                published = deployment_sets.member_visible(d, unit, settings)
+                published = deployment_sets.member_visible(
+                    d, unit, settings, unit_state=state
+                )
                 result.append(
-                    model_setup.projection(store, d)
+                    model_setup.project_member(d, proposed.get(d["id"]))
                     | {
                         "icon": appearance.get("icon"),
                         "icon_color": appearance.get("icon_color"),
@@ -379,30 +389,23 @@ def create_app(
                 )
         return result
 
-    def serving_rows(units=None, settings=None, totals=None, appearances=None):
-        if units is None:
-            units = deployment_sets.units(store)
+    def serving_rows(snapshot=None, settings=None, totals=None):
+        units, proposals, appearances = snapshot or deployment_snapshot()
         if settings is None:
             settings = manager.settings()
         if totals is None:
             totals = store.request_totals()
-        if appearances is None:
-            appearances = deployment_appearances()
         rows = []
         for unit in units:
             row = deployment_sets.describe(unit, settings, manager.inflight, totals) | {
                 "draining": bool(manager.draining.get(unit["id"]))
             }
-            proposal = model_setup.desired(store, unit["id"])
+            proposal = proposals.get(unit["id"])
             if proposal:
                 pool = next(
                     r["data"] for r in proposal["rows"] if r["kind"] == "deployment_set"
                 )
-                proposed_members = {
-                    r["data"]["id"]
-                    for r in proposal["rows"]
-                    if r["kind"] == "deployment"
-                }
+                proposed_members = model_setup.proposed_members(proposal)
                 row["changes_pending"] = True
                 row["members"] = [
                     m | {"changes_pending": True} if m["id"] in proposed_members else m
@@ -665,14 +668,13 @@ def create_app(
         throughput = None
         with contextlib.suppress(sqlite3.Error, ValueError):
             throughput = latest_request_throughput(store)
-        units = deployment_sets.units(store)
+        snapshot = deployment_snapshot()
         totals = store.request_totals()
-        appearances = deployment_appearances()
         return (
             settings,
             throughput,
-            deployment_rows(units, settings, totals, appearances),
-            serving_rows(units, settings, totals, appearances),
+            deployment_rows(snapshot, settings, totals),
+            serving_rows(snapshot, settings, totals),
         )
 
     def update_snapshot(request):
@@ -814,9 +816,18 @@ def create_app(
         /api/models; both must carry the templates the pickers select from."""
         from .companions import file_type
 
+        by_artifact = {}
+        for asset in templates.list_template_assets(store):
+            by_artifact.setdefault(asset.get("artifact_id"), []).append(
+                _template_public(asset)
+            )
         acquired = store.list("downloaded_file")
+        by_revision = {}
         weight_names = {}
         for file in acquired:
+            by_revision.setdefault(
+                (file.get("repo"), file.get("source_revision")), []
+            ).append(file)
             owner = file.get("registered_artifact_id")
             name = file.get("name")
             if (
@@ -836,7 +847,10 @@ def create_app(
             names = weight_names.get(
                 (row["id"], row.get("repo"), row.get("source_revision")), set()
             )
-            companions = model_storage.companion_rows(row, acquired)
+            revision = (row.get("repo"), row.get("source_revision"))
+            companions = model_storage.companion_rows(
+                row, by_revision.get(revision, [])
+            )
             metadata = row.get("metadata") or {}
             if not metadata.get("projector"):
                 projector = model_storage.detected_projector(row, companions, names)
@@ -866,10 +880,7 @@ def create_app(
                     }
                     for file in companions
                 ],
-                "templates": [
-                    _template_public(asset)
-                    for asset in templates.list_template_assets(store, row.get("id"))
-                ],
+                "templates": by_artifact.get(row["id"], []),
             }
 
         return [project_model(row) for row in store.list("artifact")]
@@ -920,7 +931,7 @@ def create_app(
 
     @app.get("/api/models")
     async def models():
-        return _model_rows()
+        return await asyncio.to_thread(_model_rows)
 
     @app.post("/api/capabilities/preview")
     async def capability_preview(body: CapabilityPreview):
@@ -1141,7 +1152,7 @@ def create_app(
 
     @app.get("/api/deployments")
     async def deployments():
-        return deployment_rows()
+        return await asyncio.to_thread(deployment_rows)
 
     @app.get("/api/deployments/alias/suggest")
     async def suggest_alias(
@@ -1169,7 +1180,7 @@ def create_app(
 
     @app.get("/api/serving-deployments")
     async def serving_deployments():
-        return serving_rows()
+        return await asyncio.to_thread(serving_rows)
 
     @app.post("/api/deployment-sets")
     async def save_deployment_set(body: DeploymentSet, expected: int | None = None):
