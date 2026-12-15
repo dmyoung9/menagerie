@@ -2,7 +2,7 @@ import hashlib
 
 import httpx
 import pytest
-from dashboard_client import dashboard_token
+from dashboard_client import cold_read, dashboard_token
 
 from controlplane import model_storage, storage_usage, templates
 from controlplane.api import create_app
@@ -585,12 +585,11 @@ async def test_deployable_model_projection_auto_selects_an_exact_managed_project
     store.put("artifact", model)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(store.root)),
-        base_url="http://127.0.0.1:8017",
+        base_url="http://testserver",
     ) as client:
         for endpoint in ("/api/models", "/api/registry/models"):
-            response = await client.get(endpoint)
-            response.raise_for_status()
-            selected = response.json()[0]["metadata"].get("projector")
+            models = await cold_read(client, endpoint)
+            selected = models[0]["metadata"].get("projector")
             if scenario in {"match", "legacy-no-role"}:
                 assert selected["path"] == str(snapshot / "mmproj-0.gguf")
                 assert selected["modalities"] == ["image"]
@@ -629,15 +628,17 @@ async def test_projector_downloaded_later_appears_on_next_registry_read(tmp_path
     }
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(store.root)),
-        base_url="http://127.0.0.1:8017",
+        base_url="http://testserver",
     ) as client:
 
         async def attached():
             response = await client.get("/api/registry/models")
             response.raise_for_status()
+            assert "X-Menagerie-Stale" not in response.headers
             return response.json()[0]["metadata"].get("projector")
 
-        assert await attached() is None
+        initial = await cold_read(client, "/api/registry/models")
+        assert initial[0]["metadata"].get("projector") is None
         store.put("downloaded_file", row)
         assert await attached() is None
         path.write_bytes(CONTENT)
