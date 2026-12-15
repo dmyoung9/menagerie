@@ -80,6 +80,28 @@ Verified files remain in the cache; retry is explicit and partial-byte reuse
 depends on the transfer backend. Cancelling the parent coroutine alone is not
 sufficient to stop Hub's blocking or native transfer code.
 
+### Download file handling
+
+The isolated Hub worker uses `download_io.py` for HTTP transfers on all platforms.
+Known sizes within the Hub HTTP limit use this path; native Xet can bypass it for
+other sizes. Snapshot files transfer one at a time. For files of at least 64 MiB,
+one writer thread accepts up to four pending chunks (1 MiB total). A full queue
+blocks the network reader. Seek, truncate and flush drain the queue. The Hub
+owns file closure and cache promotion. The portable writer flushes Python buffers
+at completion; the operating system manages disk writeback.
+
+On Linux, `linux_writeback.py` additionally submits one 1 MiB writeback window
+while filling the next, falling back to pressure-based pacing when range
+writeback is unavailable. The optional curl transport requires a separate
+Linux process group for cancellation.
+
+Run `uv run --no-sync python -m pytest -qs tests/bench_download_writeback.py`
+on Linux for a temporary 96 MiB loopback transfer and a separate Stop probe
+with a paused sender. It checks the completed bytes and reports worker speed,
+concurrent in-process status latency and host-wide NVMe flush counters.
+The test replaces repository discovery and registration. It measures neither
+CDN throughput nor browser paint time. Compare on the same filesystem.
+
 ### Serving deployment contracts
 
 `deployment` records retain per-model process/history identities; `deployment_set`

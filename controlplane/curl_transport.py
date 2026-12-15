@@ -92,7 +92,7 @@ def _successful_headers(pipe, byte_range=None):
     return False
 
 
-def get_file(url, sink, options, *, hub_origin, rate, chunk_size):
+def get_file(url, sink, options, *, hub_origin, chunk_size):
     """Return bytes accepted, or None when the SDK should start at byte zero.
 
     On an interrupted body, return its verified HTTP-prefix length so the
@@ -120,7 +120,7 @@ def get_file(url, sink, options, *, hub_origin, rate, chunk_size):
             end = min(count + _RANGE_BYTES, expected) - 1
             span = end + 1 - count
             received = _get_range(
-                binary, payload, sink, progress, count, end, expected, rate, chunk_size
+                binary, payload, sink, progress, count, end, expected, chunk_size
             )
             count += received
             if received != span:
@@ -128,7 +128,7 @@ def get_file(url, sink, options, *, hub_origin, rate, chunk_size):
     return count
 
 
-def _get_range(binary, payload, sink, progress, start, end, expected, rate, chunk_size):
+def _get_range(binary, payload, sink, progress, start, end, expected, chunk_size):
     span = end + 1 - start
     # The signed URL and optional Hub credential go over stdin, not argv or
     # stderr. Do not read .curlrc or allow a redirect to a non-HTTP protocol.
@@ -150,8 +150,6 @@ def _get_range(binary, payload, sink, progress, start, end, expected, rate, chun
         "1024",
         "--speed-time",
         "30",
-        "--limit-rate",
-        str(rate),
         "--output",
         "-",
         "--range",
