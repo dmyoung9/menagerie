@@ -333,6 +333,7 @@ export const deployment: d.Decoder<T.Deployment> = (value, path) =>
     alias: d.string,
     unit_name: opt(d.string),
     member_availability: opt(d.boolean),
+    router_start_target: opt(d.nullable(d.boolean)),
     changes_pending: opt(d.boolean),
     runtime_assignment: opt(d.oneOf('automatic', 'dedicated')),
     identifier_mode: opt(d.oneOf('generated', 'custom')),

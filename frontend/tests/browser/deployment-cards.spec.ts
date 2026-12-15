@@ -101,3 +101,50 @@ for (const width of [320, 1440]) {
     ).toHaveCount(0);
   });
 }
+
+test('a cold request marks only the requested model as loading', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const [sibling, requested] = fixture.registry.deployments;
+  Object.assign(sibling, {
+    state: 'STARTING',
+    router_start_target: false,
+    runtime_observation: null,
+  });
+  Object.assign(requested, {
+    state: 'QUEUED',
+    router_start_target: true,
+    runtime_observation: null,
+  });
+  await page.goto('/#/deployments');
+  const model = (name: string) =>
+    page.getByRole('article', { name, exact: true }).getByLabel('Model memory');
+  await expect(model('Example ready')).toHaveText('Unloaded');
+  await expect(model('Example idle')).toHaveText('Loading');
+
+  Object.assign(sibling, {
+    state: 'READY',
+    router_start_target: null,
+    runtime_observation: { residency: 'unloaded', source: 'fixture' },
+  });
+  Object.assign(requested, {
+    state: 'READY',
+    router_start_target: null,
+    runtime_observation: { residency: 'resident', source: 'fixture' },
+  });
+  fixture.sets[0].state = 'READY';
+  await page.reload();
+  await expect(model('Example ready')).toHaveText('Unloaded');
+  await expect(model('Example idle')).toHaveText('Loaded');
+
+  await page.getByText('Advanced: runtime pools', { exact: true }).click();
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('columnheader', { name: 'Status', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('columnheader', { name: 'Model memory', exact: true }),
+  ).toBeVisible();
+});

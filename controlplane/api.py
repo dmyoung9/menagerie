@@ -358,7 +358,9 @@ def create_app(
         if totals is None:
             totals = store.request_totals()
         result = []
+        startup_targets = manager.router_start_targets.copy()
         for unit in units:
+            target = startup_targets.get(unit["id"])
             proposed = model_setup.proposed_members(proposals.get(unit["id"]))
             state = deployment_sets.state(unit)
             for d in unit["members"]:
@@ -375,6 +377,9 @@ def create_app(
                         "unit_id": unit["id"],
                         "unit_name": unit["name"],
                         "engine_pool": bool(unit.get("engine_pool")),
+                        "router_start_target": None
+                        if target is None
+                        else target == d["id"],
                         "inflight": manager.inflight.get(d["id"], 0),
                         "historical_requests": totals.get(d["id"], 0),
                         "member_availability": not unit["multi_model"]
@@ -396,10 +401,16 @@ def create_app(
         if totals is None:
             totals = store.request_totals()
         rows = []
+        startup_targets = manager.router_start_targets.copy()
         for unit in units:
             row = deployment_sets.describe(unit, settings, manager.inflight, totals) | {
                 "draining": bool(manager.draining.get(unit["id"]))
             }
+            if (target := startup_targets.get(unit["id"])) is not None:
+                row["members"] = [
+                    member | {"router_start_target": member["id"] == target}
+                    for member in row["members"]
+                ]
             proposal = proposals.get(unit["id"])
             if proposal:
                 pool = next(

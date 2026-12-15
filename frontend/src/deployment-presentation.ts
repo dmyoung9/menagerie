@@ -32,11 +32,22 @@ export function deploymentPresentation(
   const failed = ['FAILED', 'ERROR'].includes(model.state);
   const observation = model.runtime_observation?.residency;
   const pooled = owner?.engine_pool ?? model.engine_pool;
+  const noResidentWeights = !observation || observation === 'unloaded';
   let memory: string;
   if (model.draining || owner?.draining) memory = 'Waiting to unload';
   else if (model.state === 'STOPPING') memory = 'Unloading';
-  else if (transition) memory = 'Loading';
   else if (failed) memory = 'Load failed';
+  else if (
+    model.router_start_target === false &&
+    transition &&
+    noResidentWeights
+  )
+    memory = 'Unloaded';
+  else if (
+    transition ||
+    (model.router_start_target === true && noResidentWeights)
+  )
+    memory = 'Loading';
   else if (['STOPPED', 'DISABLED'].includes(model.state)) memory = 'Unloaded';
   else if (
     observation === 'resident' ||
@@ -74,7 +85,8 @@ export function deploymentPresentation(
       !changePending &&
       !transition &&
       model.member_availability !== false &&
-      memory !== 'Loaded',
+      memory !== 'Loaded' &&
+      memory !== 'Loading',
     canUnloadModel:
       pooled === true &&
       model.state === 'READY' &&

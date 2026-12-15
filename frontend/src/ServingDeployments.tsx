@@ -103,6 +103,20 @@ export function PoolSection({
     .filter(Boolean)
     .join(' · ');
   const stale = telemetryStale(host);
+  const runtimeStatus =
+    d.engine_pool && d.enabled && !d.draining
+      ? ((
+          {
+            READY: 'Running',
+            STOPPED: 'Stopped',
+            VALIDATING: 'Starting',
+            QUEUED: 'Starting',
+            STARTING: 'Starting',
+            LOADING: 'Starting',
+            STOPPING: 'Stopping',
+          } as Partial<Record<string, string>>
+        )[d.state] ?? state(d))
+      : state(d);
 
   async function remove(member: Deployment) {
     if (
@@ -159,7 +173,7 @@ export function PoolSection({
         <div className="min-w-0">
           <CardTitle className="flex flex-wrap items-center gap-2">
             <a href={`#/deployments/${d.id}`}>{d.name}</a>
-            <Status value={state(d)} />
+            <Status value={runtimeStatus} />
           </CardTitle>
           <CardDescription>{meta}</CardDescription>
           {d.changes_pending && <p className="muted">Changes pending</p>}
@@ -212,7 +226,6 @@ export function PoolSection({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Status</TableHead>
                   <TableHead>Model</TableHead>
                   <TableHead>Model memory</TableHead>
                   <TableHead className="numeric">
@@ -237,14 +250,12 @@ export function PoolSection({
                 {members.map((member) => (
                   <TableRow key={member.id}>
                     <TableCell>
-                      <Status value={state(member)} />
-                    </TableCell>
-                    <TableCell>
                       <a href={`#/deployments/${member.id}`}>
                         <DeploymentName deployment={member} />
                       </a>
                       <small className="muted">
                         <code>{member.alias}</code>
+                        {!member.enabled && ' · Disabled'}
                       </small>
                       {member.changes_pending && (
                         <p className="muted">Changes pending</p>

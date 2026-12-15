@@ -82,6 +82,7 @@ class Manager:
         self._review_active_ports: dict[str, int] | None = None
         self.waiting = 0
         self.waiting_by_model: dict[str, int] = {}
+        self.router_start_targets: dict[str, str] = {}
         self.last_use = {}
         self.tasks = set()
         self.host = {"gpus": [], "errors": ["Collecting hardware baseline"]}
@@ -1749,9 +1750,16 @@ class Manager:
                             if any(self.inflight.get(i, 0) for i in victims):
                                 self.request_changed.clear()
                             else:
-                                await self._activate_locked(
-                                    unit["member_ids"], authorized_stops=victims
-                                )
+                                pooled = unit.get("engine_pool")
+                                if pooled:
+                                    self.router_start_targets[unit["id"]] = d["id"]
+                                try:
+                                    await self._activate_locked(
+                                        unit["member_ids"], authorized_stops=victims
+                                    )
+                                finally:
+                                    if pooled:
+                                        self.router_start_targets.pop(unit["id"], None)
                                 unit = self.unit(d["id"])
                         if not held and all(
                             m["state"] == "READY" for m in unit["members"]
