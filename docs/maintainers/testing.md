@@ -37,6 +37,17 @@ screenshots. Captures belong only to the maintained fixture suite.
 Catalog and dashboard smoke coverage lives in the maintained browser suite;
 there is no automatic live-dashboard screenshot runner.
 
+### Optional fast registry checks on Linux
+
+Run `uv run --no-sync python -m scripts.test_fast` to exercise aliases, templates,
+resource previews, configuration constraints and model setup. The helper puts
+pytest's temporary registries in a fresh private directory on `/dev/shm` and
+removes it on exit. This uses shared memory and works on `noexec` mounts because
+the process-launch case is excluded. Each test still gets its own SQLite files.
+
+Run the ordinary disk-backed suite before merging. The shortcut omits process
+launch, storage pressure and recovery coverage and is not a disk benchmark.
+
 ## Opt-in integration checks
 
 These are not ordinary test-suite prerequisites and are never run implicitly:

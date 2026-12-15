@@ -202,30 +202,33 @@ async def test_model_setup_token_retries_busy_dashboard_status():
 async def setup(tmp_path):
     app = create_app(tmp_path)
     store = app.state.store
-    store.put(
-        "artifact",
-        {
-            "id": "weights",
-            "name": "Weights",
-            "format": "gguf",
-            "local_path": "/unused.gguf",
-        },
-    )
-    store.put(
-        "runtime",
-        {
-            "id": "engine",
-            "name": "Engine",
-            "engine": "llama.cpp",
-            "execution_kind": "native",
-            "executable": "/unused",
-            "capabilities": {
-                "formats": ["gguf"],
-                "flags": ["ctx-size"],
-                "mechanisms": {"router": True},
+    with store.transaction() as c:
+        store.put(
+            "artifact",
+            {
+                "id": "weights",
+                "name": "Weights",
+                "format": "gguf",
+                "local_path": "/unused.gguf",
             },
-        },
-    )
+            c=c,
+        )
+        store.put(
+            "runtime",
+            {
+                "id": "engine",
+                "name": "Engine",
+                "engine": "llama.cpp",
+                "execution_kind": "native",
+                "executable": "/unused",
+                "capabilities": {
+                    "formats": ["gguf"],
+                    "flags": ["ctx-size"],
+                    "mechanisms": {"router": True},
+                },
+            },
+            c=c,
+        )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:

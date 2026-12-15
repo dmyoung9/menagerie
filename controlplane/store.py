@@ -52,7 +52,12 @@ class Store:
         self.path = self.root / "registry.sqlite3"
         with self.connect() as c:
             c.execute("PRAGMA journal_mode=WAL")
+            # executescript does not wrap DDL in a transaction. Commit the
+            # layout together, before scanning potentially large histories.
+            # Acquire the writer up front so concurrent opens don't have to
+            # upgrade an existing read snapshot when seeding schema_version.
             c.executescript("""
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY);
             INSERT OR IGNORE INTO schema_version VALUES(4);
             CREATE TABLE IF NOT EXISTS objects(
@@ -81,6 +86,7 @@ class Store:
               WHERE kind IN ('delete', 'pool_deleted');
             CREATE TABLE IF NOT EXISTS request_totals(
               deployment_id TEXT PRIMARY KEY, completed INTEGER NOT NULL);
+            COMMIT;
             """)
             # Sorting full session JSON can spill to SQLite's system temp directory,
             # which is read-only in the hardened service. Stream scalar values and
