@@ -2223,8 +2223,13 @@ def create_app(
             raise Conflict("Review the launch plan before loading")
         return jobs.submit(
             "Load model",
-            lambda job: manager.load_model(ident, body["plan_token"]),
+            lambda job: manager.load_model(
+                ident,
+                body["plan_token"],
+                step=lambda message: jobs.model_load_step(job, ident, message),
+            ),
             deployment_id=ident,
+            operation="load",
         )
 
     @app.post("/api/deployments/{ident}/unload-model")

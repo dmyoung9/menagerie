@@ -151,3 +151,45 @@ test('a cold request marks only the requested model as loading', async ({
     page.getByRole('columnheader', { name: 'Model memory', exact: true }),
   ).toHaveCount(0);
 });
+
+test('runtime table measures the resident model, not its shared process', async ({
+  page,
+  fixture,
+}) => {
+  const [sibling, selected] = fixture.registry.deployments;
+  const sample = {
+    gpu_mib: 12288,
+    rss_mib: 100,
+    swap_mib: null,
+    cpu_percent: 0,
+    pids: [],
+  };
+  fixture.host.deployments = { [sibling.id]: sample };
+  Object.assign(sibling, {
+    state: 'READY',
+    runtime_observation: { residency: 'unloaded', source: 'fixture' },
+  });
+  Object.assign(selected, {
+    state: 'READY',
+    runtime_observation: {
+      residency: 'resident',
+      source: 'fixture',
+      placement: { devices: [{ kind: 'device', model: 4 * 1024 ** 3 }] },
+    },
+  });
+  await page.goto('/#/deployments');
+  const rows = () => page.getByRole('row');
+  const verify = async () => {
+    await page.getByText('Advanced: runtime pools', { exact: true }).click();
+    await expect(
+      rows().filter({ hasText: 'Example ready' }).getByRole('cell').nth(1),
+    ).toHaveText('—');
+    await expect(
+      rows().filter({ hasText: 'Example idle' }).getByRole('cell').nth(1),
+    ).toHaveText('4');
+  };
+  await verify();
+  fixture.host.deployments = {};
+  await page.reload();
+  await verify();
+});

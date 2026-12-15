@@ -801,6 +801,7 @@ class Manager:
         token=None,
         *,
         model_target=None,
+        load_step=None,
     ):
         if not ids or len(set(ids)) != len(ids):
             raise Conflict("Select distinct models or deployments to load")
@@ -822,6 +823,7 @@ class Manager:
                                 stops,
                                 token,
                                 model_target=model_target,
+                                load_step=load_step,
                             )
                         self.request_changed.clear()
                     await self.wait_for_requests()
@@ -830,14 +832,14 @@ class Manager:
                 "Timed out waiting for deployment capacity or active requests"
             ) from exc
 
-    async def load_model(self, ident, token):
+    async def load_model(self, ident, token, step=None):
         """Explicit residency request; router readiness alone is not completion."""
         if not self.store.get("deployment", ident)["enabled"]:
             raise Conflict("Make this model available before loading")
         async with self.lock:
             if ident in self.member_unloading:
                 raise Conflict("Model is unloading; retry after it finishes")
-        await self.activate([ident], token=token, model_target=ident)
+        await self.activate([ident], token=token, model_target=ident, load_step=step)
         async with self.lock:
             if ident in self.member_unloading:
                 raise Conflict("Model is unloading; retry after it finishes")
@@ -850,6 +852,8 @@ class Manager:
         try:
             async with asyncio.timeout(unit["queue_timeout"]):
                 if unit.get("engine_pool"):
+                    if step:
+                        step("Loading model weights")
                     response = await self.client.post(
                         f"http://127.0.0.1:{self.runtime_port(d)}/models/load",
                         json={"model": d["alias"]},
@@ -860,6 +864,8 @@ class Manager:
                     ready = await self.ready(d)
                     observation = adapters.runtime_protocol.observation(self.store, d)
                     if ready and (observation or {}).get("residency") == "resident":
+                        if step and unit.get("engine_pool"):
+                            step("Model loaded")
                         return {"model_id": ident, "residency": "resident"}
                     if ready and not unit.get("engine_pool") and observation is None:
                         return {"model_id": ident, "residency": "resident"}
@@ -970,6 +976,7 @@ class Manager:
         token=None,
         *,
         model_target=None,
+        load_step=None,
     ):
         # Every caller owns self.lock, including request admission. No request
         # can slip between selecting victims and reserving its member slot.
@@ -1097,6 +1104,8 @@ class Manager:
                         c,
                     )
                     started.append(i)
+            if load_step and unit.get("engine_pool") and started:
+                load_step("Starting shared runtime")
             for i in started:
                 await self._start(i, activation["id"])
         except BaseException as exc:

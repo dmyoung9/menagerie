@@ -2,6 +2,7 @@ import { PagedCardGrid } from './components/paged-card-grid';
 import { DeploymentName } from '@/components/deployment-icon';
 import { CodeBlock } from '@/components/ui/code-block';
 import { deploymentPresentation } from './deployment-presentation';
+import { measuredModelVramMib } from './memory-placement';
 import { StatusBadge } from '@/components/label-patterns';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -103,7 +104,7 @@ export function PoolSection({
   ]
     .filter(Boolean)
     .join(' · ');
-  const stale = telemetryStale(host);
+  const stale = !d.engine_pool && telemetryStale(host);
   const runtimeStatus =
     d.engine_pool && d.enabled && !d.draining
       ? ((
@@ -266,7 +267,11 @@ export function PoolSection({
                       )}
                     </TableCell>
                     <TableCell className="numeric">
-                      {gib(host.deployments?.[member.id]?.gpu_mib)}
+                      {gib(
+                        d.engine_pool
+                          ? measuredModelVramMib(member.runtime_observation)
+                          : host.deployments?.[member.id]?.gpu_mib,
+                      )}
                     </TableCell>
                     <TableCell className="numeric">
                       {member.inflight || 0}

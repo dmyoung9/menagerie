@@ -159,9 +159,12 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(
             await start(ident, activation_id)
 
         monkeypatch.setattr(manager, "_start", pause_initial_start)
+        phases = []
         if manual:
             cold = asyncio.create_task(
-                manager.load_model("b", manager.plan(["b"])["plan_token"])
+                manager.load_model(
+                    "b", manager.plan(["b"])["plan_token"], step=phases.append
+                )
             )
         else:
             cold = asyncio.create_task(manager.acquire("b"))
@@ -188,6 +191,11 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(
             result = await cold
             if manual:
                 assert result == {"model_id": "b", "residency": "resident"}
+                assert phases == [
+                    "Starting shared runtime",
+                    "Loading model weights",
+                    "Model loaded",
+                ]
                 await manager.unload_model("b")
             else:
                 manager.release(result)

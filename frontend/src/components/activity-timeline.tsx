@@ -620,14 +620,30 @@ function TimelineRow({
   const outcome = activityOutcome(entry);
   const serverRestart =
     unexpectedRestart || entry.serverLifecycle === 'restart';
+  const loadSteps = entry.steps.filter(
+    (step) => step.kind === 'model_load_step',
+  );
   const observed = serverRestart
     ? entry.steps
-    : entry.steps.filter(
-        (step) =>
-          step.kind === 'state' ||
-          step.kind === 'deployment_import_step' ||
-          (entry.steps.length > 1 && step.kind !== 'job'),
-      );
+    : loadSteps.length
+      ? loadSteps
+      : entry.steps.filter(
+          (step) =>
+            step.kind === 'state' ||
+            step.kind === 'deployment_import_step' ||
+            (entry.steps.length > 1 && step.kind !== 'job'),
+        );
+  const legacyMultiModelLoad =
+    !loadSteps.length &&
+    (entry.job?.name === 'Load model' ||
+      entry.steps.some(
+        (step) => step.kind === 'job' && step.data?.name === 'Load model',
+      )) &&
+    new Set(
+      observed
+        .filter((step) => step.kind === 'state')
+        .map((step) => step.deployment_id),
+    ).size > 1;
   const problem =
     entry.job?.error || (outcome === 'failed' ? entry.detail : undefined);
   const note = !problem && !entry.job ? entry.detail : undefined;
@@ -792,14 +808,23 @@ function TimelineRow({
                   ? step.data?.state === 'stopped'
                     ? 'STOPPED'
                     : 'READY'
-                  : step.data?.to;
-                const label = serverRestart
+                  : step.kind === 'model_load_step' &&
+                      step.data?.message === 'Model loaded'
+                    ? 'READY'
+                    : step.data?.to;
+                const baseLabel = serverRestart
                   ? step.data?.state === 'stopped'
                     ? 'Stopped'
                     : 'Started'
                   : step.kind === 'state' && typeof state === 'string'
                     ? stateSteps[state] || eventText(step, deployments)
                     : eventText(step, deployments);
+                const label =
+                  legacyMultiModelLoad &&
+                  step.kind === 'state' &&
+                  typeof step.data?.name === 'string'
+                    ? `${baseLabel} · ${step.data.name}`
+                    : baseLabel;
                 const current = active && index === observed.length - 1;
                 const tone =
                   state === 'FAILED' || state === 'DEGRADED'
