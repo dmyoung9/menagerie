@@ -80,11 +80,20 @@ Verified files remain in the cache; retry is explicit and partial-byte reuse
 depends on the transfer backend. Cancelling the parent coroutine alone is not
 sufficient to stop Hub's blocking or native transfer code.
 
-Linux HTTP downloads with range writeback use storage completion rather than a
-fixed transfer rate. Per file, the writer submits one 1 MiB window while filling
-the next. A full queue (up to 1 MiB of read-ahead) blocks the network reader.
-These bounds cover the worker's own pipeline, not kernel or network buffers.
-Filesystems without range writeback still use the pressure-based fallback.
+### Download file handling
+
+The isolated Hub worker uses `download_io.py` for HTTP transfers on all platforms.
+Known sizes within the Hub HTTP limit use this path; native Xet can bypass it for
+other sizes. Snapshot files transfer one at a time. For files of at least 64 MiB,
+one writer thread accepts up to four pending chunks (1 MiB total). A full queue
+blocks the network reader. Seek, truncate and flush drain the queue. The Hub
+owns file closure and cache promotion. The portable writer flushes Python buffers
+at completion; the operating system manages disk writeback.
+
+On Linux, `linux_writeback.py` additionally submits one 1 MiB writeback window
+while filling the next, falling back to pressure-based pacing when range
+writeback is unavailable. The optional curl transport requires a separate
+Linux process group for cancellation.
 
 Run `uv run --no-sync python -m pytest -qs tests/bench_download_writeback.py`
 on Linux for a temporary 96 MiB loopback transfer and a separate Stop probe

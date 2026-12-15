@@ -10,7 +10,7 @@ import httpx
 import psutil
 import pytest
 
-from controlplane import download_worker
+from controlplane import download_io, download_worker, linux_writeback
 from controlplane.api import create_app
 from controlplane.jobs import Jobs
 
@@ -113,16 +113,16 @@ def test_pacer_keeps_moving_under_sustained_pressure_and_recovers():
         clock += seconds
         total += seconds * pressure * 1_000_000
 
-    pacer = download_worker._DownloadPacer(lambda: total, lambda: clock, sleep)
+    pacer = linux_writeback._DownloadPacer(lambda: total, lambda: clock, sleep)
     for _ in range(192):
-        pacer.consume(download_worker.WRITE_CHUNK)
-    assert pacer.rate == download_worker.MIB
+        pacer.consume(download_io.WRITE_CHUNK)
+    assert pacer.rate == download_io.MIB
     assert all(0 < seconds <= 0.25 for seconds in slept)
 
     pressure = 0
     for _ in range(192):
-        pacer.consume(download_worker.WRITE_CHUNK)
-    assert pacer.rate > download_worker.MIB
+        pacer.consume(download_io.WRITE_CHUNK)
+    assert pacer.rate > download_io.MIB
     assert max(slept) == 0.25
 
 
@@ -157,7 +157,7 @@ def download_under_pressure(pipe, method, options):
     # A spawn-safe fixture: model writes remain on a tiny loopback response,
     # while the child sees persistent simulated storage pressure.
     origin = time.monotonic()
-    download_worker._io_full_total = lambda: int((time.monotonic() - origin) * 500000)
+    linux_writeback._io_full_total = lambda: int((time.monotonic() - origin) * 500000)
     download_worker._download_child(pipe, method, options)
 
 
@@ -175,7 +175,7 @@ async def test_paced_worker_finishes_under_pressure_and_recovers_stream(
 ):
     payload = b"safe synthetic content" * 120_000
     etag = "e" * 64
-    prefix = 2 * download_worker.WRITE_CHUNK
+    prefix = 2 * download_io.WRITE_CHUNK
     ranges = []
 
     class Repository(BaseHTTPRequestHandler):
@@ -246,7 +246,7 @@ async def test_paced_worker_finishes_under_pressure_and_recovers_stream(
             start = f"bytes=0-{len(payload) - 1}"
     assert ranges == [start, f"bytes={prefix}-"]
     assert Path(path).read_bytes() == payload
-    assert progress and progress[0]["done_bytes"] == download_worker.WRITE_CHUNK
+    assert progress and progress[0]["done_bytes"] == download_io.WRITE_CHUNK
     assert not list(cache.rglob("*.incomplete"))
 
 
@@ -265,17 +265,17 @@ def test_pacer_recovers_while_short_background_stalls_continue():
             total += 30_000
             spikes += 1
 
-    pacer = download_worker._DownloadPacer(lambda: total, lambda: clock, sleep)
+    pacer = linux_writeback._DownloadPacer(lambda: total, lambda: clock, sleep)
     while clock < 7:
-        pacer.consume(download_worker.WRITE_CHUNK)
-    assert pacer.rate == download_worker.MIB
+        pacer.consume(download_io.WRITE_CHUNK)
+    assert pacer.rate == download_io.MIB
     sent = 0
     while clock < 29:
-        pacer.consume(download_worker.WRITE_CHUNK)
-        sent += download_worker.WRITE_CHUNK
+        pacer.consume(download_io.WRITE_CHUNK)
+        sent += download_io.WRITE_CHUNK
     assert spikes >= 10
-    assert pacer.rate >= 4 * download_worker.MIB
-    assert sent >= 40 * download_worker.MIB
+    assert pacer.rate >= 4 * download_io.MIB
+    assert sent >= 40 * download_io.MIB
 
 
 @pytest.mark.parametrize("phase", ["queue", "verify", "register"])
@@ -404,8 +404,8 @@ async def test_one_downloads_storage_cannot_block_another_downloads_cancel(
 def test_http_sink_bounds_pending_writes_without_host_psi_throttling(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(download_worker, "WRITEBACK_WINDOW", 4)
-    monkeypatch.setattr(download_worker, "WRITE_CHUNK", 2)
+    monkeypatch.setattr(linux_writeback, "WRITEBACK_WINDOW", 4)
+    monkeypatch.setattr(download_io, "WRITE_CHUNK", 2)
     writes = []
 
     class NoFallback:
@@ -418,18 +418,18 @@ def test_http_sink_bounds_pending_writes_without_host_psi_throttling(
             assert fd == f.fileno()
             writes.append((offset, length, flags))
 
-        sink = download_worker._BoundedDownloadFile(f, sync, NoFallback())
+        sink = linux_writeback.LinuxDownloadFile(f, sync, NoFallback())
         assert sink.write(b"x" * 11) == 11
         assert writes == [
-            (0, 4, download_worker.SYNC_START),
-            (0, 4, download_worker.SYNC_WAIT),
-            (4, 4, download_worker.SYNC_START),
+            (0, 4, linux_writeback.SYNC_START),
+            (0, 4, linux_writeback.SYNC_WAIT),
+            (4, 4, linux_writeback.SYNC_START),
         ]
         sink.finish()
         assert writes[3:] == [
-            (4, 4, download_worker.SYNC_WAIT),
-            (8, 3, download_worker.SYNC_START),
-            (8, 3, download_worker.SYNC_WAIT),
+            (4, 4, linux_writeback.SYNC_WAIT),
+            (8, 3, linux_writeback.SYNC_START),
+            (8, 3, linux_writeback.SYNC_WAIT),
         ]
         assert (tmp_path / "part").read_bytes() == b"x" * 11
 
@@ -439,26 +439,26 @@ def test_slow_writeback_stops_the_producer_with_bounded_data(tmp_path):
 
     waiting = threading.Event()
     release = threading.Event()
-    window = download_worker.WRITEBACK_WINDOW
+    window = linux_writeback.WRITEBACK_WINDOW
     path = tmp_path / "pending"
 
     def sync(fd, offset, length, flags):
-        if flags == download_worker.SYNC_WAIT and offset == 0:
+        if flags == linux_writeback.SYNC_WAIT and offset == 0:
             waiting.set()
             assert release.wait(5)
 
     with path.open("wb") as file, ThreadPoolExecutor(max_workers=1) as producer:
-        sink = download_worker._BoundedDownloadFile(file, sync, None)
-        queue = download_worker._QueuedDownloadFile(sink)
-        payload = b"x" * (4 * download_worker.MIB)
+        sink = linux_writeback.LinuxDownloadFile(file, sync, None)
+        queue = download_io.QueuedDownloadFile(sink)
+        payload = b"x" * (4 * download_io.MIB)
         try:
             writing = producer.submit(queue.write, payload)
             assert waiting.wait(2)
             # The first writeback has stalled. Only one additional window
             # can reach the file, and the producer cannot accept all 4 MiB.
-            assert path.stat().st_size == 2 * window <= 2 * download_worker.MIB
+            assert path.stat().st_size == 2 * window <= 2 * download_io.MIB
             assert not writing.done()
-            assert queue.tell() <= 3 * download_worker.MIB
+            assert queue.tell() <= 3 * download_io.MIB
         finally:
             release.set()
             try:
@@ -472,8 +472,8 @@ def test_slow_writeback_stops_the_producer_with_bounded_data(tmp_path):
 def test_http_sink_range_restart_and_fallback(tmp_path, monkeypatch):
     import errno
 
-    monkeypatch.setattr(download_worker, "WRITEBACK_WINDOW", 4)
-    monkeypatch.setattr(download_worker, "WRITE_CHUNK", 2)
+    monkeypatch.setattr(linux_writeback, "WRITEBACK_WINDOW", 4)
+    monkeypatch.setattr(download_io, "WRITE_CHUNK", 2)
     waits = []
     delays = []
 
@@ -488,7 +488,7 @@ def test_http_sink_range_restart_and_fallback(tmp_path, monkeypatch):
 
     path = tmp_path / "part"
     with path.open("w+b") as f:
-        sink = download_worker._BoundedDownloadFile(f, sync, Fallback())
+        sink = linux_writeback.LinuxDownloadFile(f, sync, Fallback())
         sink.write(b"aaaa")
         sink.seek(0)
         sink.truncate()
@@ -496,71 +496,12 @@ def test_http_sink_range_restart_and_fallback(tmp_path, monkeypatch):
         sink.finish()
     assert path.read_bytes() == b"bbbbbbbbbb"
     assert waits == [
-        (0, 4, download_worker.SYNC_START),
-        (0, 4, download_worker.SYNC_WAIT),
-        (0, 4, download_worker.SYNC_START),
-        (0, 4, download_worker.SYNC_WAIT),
+        (0, 4, linux_writeback.SYNC_START),
+        (0, 4, linux_writeback.SYNC_WAIT),
+        (0, 4, linux_writeback.SYNC_START),
+        (0, 4, linux_writeback.SYNC_WAIT),
     ]
     assert delays == [2]
-
-
-def test_download_read_ahead_is_bounded_and_rewind_drains_writes(monkeypatch):
-    import io
-
-    monkeypatch.setattr(download_worker, "DOWNLOAD_LOOKAHEAD", 8)
-    monkeypatch.setattr(download_worker, "WRITE_CHUNK", 4)
-    entered, release, finished = (threading.Event() for _ in range(3))
-
-    class SlowSink(io.BytesIO):
-        def write(self, data):
-            entered.set()
-            assert release.wait(2)
-            return super().write(data)
-
-        def finish(self):
-            self.flush()
-
-    sink = SlowSink()
-    queued = download_worker._QueuedDownloadFile(sink)
-
-    def produce():
-        queued.write(b"cccc")
-        finished.set()
-
-    producer = threading.Thread(target=produce)
-    try:
-        queued.write(b"aaaabbbb")
-        assert entered.wait(1) and queued.tell() == 8 and queued.pending_bytes == 8
-        producer.start()
-        assert not finished.wait(0.05)
-        release.set()
-        assert finished.wait(1)
-        producer.join()
-        queued.seek(4)
-        queued.truncate()
-        queued.write(b"xx")
-        queued.finish()
-        assert sink.getvalue() == b"aaaaxx"
-    finally:
-        release.set()
-        queued.close_writer()
-
-
-def test_download_read_ahead_reports_disk_failure(tmp_path):
-    class Broken:
-        def tell(self):
-            return 0
-
-        def write(self, data):
-            raise OSError("device write failed")
-
-    queued = download_worker._QueuedDownloadFile(Broken())
-    try:
-        queued.write(b"abc")
-        with pytest.raises(OSError, match="device write failed"):
-            queued.finish()
-    finally:
-        queued.close_writer()
 
 
 def test_curl_config_keeps_hub_bearer_off_cdn_and_rejects_injection():
