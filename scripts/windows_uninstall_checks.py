@@ -69,6 +69,11 @@ def check_dialog_defaults(app, root, env):
                 controls[title.value] = handle
             return True
 
+        def collect_all_handles(handle, parameter):
+            handles = parameter or []
+            handles.append(handle)
+            return True
+
         labels = (
             "Settings, model/engine references, history and registry backups",
             "Menagerie-managed engines and source-build installations",
@@ -79,7 +84,25 @@ def check_dialog_defaults(app, root, env):
 
         def read_controls():
             controls.clear()
-            user.EnumChildWindows(window, collect, 0)
+            # Collect all descendant handles via BFS
+            queue = [window]
+            visited = set()
+            while queue:
+                parent = queue.pop(0)
+                if parent in visited:
+                    continue
+                visited.add(parent)
+                handles = []
+                user.EnumChildWindows(parent, collect_all_handles, handles)
+                for h in handles:
+                    if h not in visited:
+                        queue.append(h)
+            # Now collect text from all descendant handles
+            for h in visited:
+                title = ctypes.create_unicode_buffer(512)
+                user.GetWindowTextW(h, title, len(title))
+                if title.value:
+                    controls[title.value] = h
             return controls
 
         controls = wait_for_controls(read_controls, (*labels, "Cancel"))
