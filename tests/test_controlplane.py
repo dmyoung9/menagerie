@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import adapters
 from controlplane.api import capture_request_counts, create_app
@@ -152,9 +153,7 @@ async def test_fresh_registry_stop_sources_snapshot_from_folded_fields(tmp_path)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         # Models live in a runtime pool; create the pool that owns the shared
         # runtime installation and serving port.
         pool = await client.post(
@@ -827,9 +826,7 @@ async def test_lifecycle_separates_deployed_serving_and_running(tmp_path):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        client.headers["X-Menagerie-Token"] = (await client.get("/api/status")).json()[
-            "csrf_token"
-        ]
+        client.headers["X-Menagerie-Token"] = await dashboard_token(client)
         rows = {
             d["id"]: d for d in (await client.get("/api/registry/deployments")).json()
         }

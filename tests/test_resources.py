@@ -4,6 +4,7 @@ import time
 from copy import deepcopy
 
 import httpx
+from dashboard_client import dashboard_token
 
 from controlplane.api import create_app
 from controlplane.resources import estimate, preview
@@ -155,11 +156,7 @@ async def test_preview_endpoint_is_bounded_authenticated_and_side_effect_free(tm
             assert (
                 await client.post("/api/resources/preview", json={"members": [draft]})
             ).status_code == 403
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
             response = await client.post(
                 "/api/resources/preview", json={"members": [draft]}, headers=headers
             )

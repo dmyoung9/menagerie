@@ -3,6 +3,7 @@ import time
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import storage_usage
 from controlplane.api import create_app
@@ -92,7 +93,7 @@ async def test_cleanup_endpoint_requires_token_idle_and_unreferenced_app_storage
         assert plan["count"] == 1
         url = "/api/storage/partial-downloads/clear?token=" + plan["token"]
         assert (await client.post(url, json={})).status_code == 403
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         headers = {"Origin": origin, "X-Menagerie-Token": token}
         assert (await client.post(url, json={}, headers=headers)).status_code == 409
         assert removable.is_file()

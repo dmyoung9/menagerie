@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import jobs as jobs_module
 from controlplane import manifests
@@ -268,7 +269,7 @@ async def test_manifest_endpoint_groups_files_status_and_selection(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as c:
-        token = (await c.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(c)
         headers = {"X-Menagerie-Token": token}
         bundle_map = {"BundleA": ["model.safetensors"]}
         manifest = manifests.build_manifest(REPO, SHA, files, bundle_map)
@@ -331,7 +332,7 @@ async def test_manifest_endpoint_stale_selection_conflict(tmp_path, monkeypatch)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as c:
-        token = (await c.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(c)
         r = await c.post(
             "/api/downloads/manifest",
             json={"repo": REPO, "selected": ["bundle-ghost"]},
@@ -368,7 +369,7 @@ async def test_download_files_endpoint_requires_selection_and_sha(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as c:
-        token = (await c.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(c)
         headers = {"X-Menagerie-Token": token}
         # Empty selection -> 400.
         r = await c.post(
@@ -431,7 +432,7 @@ async def test_complete_download_is_installed_and_recovery_respects_removal(
     ) as client:
         models = (await client.get("/api/registry/models")).json()
         assert models[0]["id"] == artifact["id"]
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         removed = await client.post(
             f"/api/registry/models/{artifact['id']}/delete",
             json={},
@@ -856,7 +857,7 @@ async def test_batch_records_manifest_paths_in_live_jobs_and_completed_events(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            token = (await client.get("/api/status")).json()["csrf_token"]
+            token = await dashboard_token(client)
             response = await client.post(
                 "/api/downloads/files",
                 headers={"X-Menagerie-Token": token},

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import jobs as jobs_module
 from controlplane.jobs import Jobs, selected_download
@@ -177,7 +178,7 @@ async def test_retry_reuses_pinned_download_payload_and_does_not_duplicate(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         headers = {"X-Menagerie-Token": token}
         response = await client.post("/api/downloads", json=selection, headers=headers)
         assert response.status_code == 200

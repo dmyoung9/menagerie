@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 
 import httpx
+from dashboard_client import dashboard_token
 
 from controlplane import adapters
 from controlplane.api import create_app
@@ -45,7 +46,7 @@ async def test_local_import_persists_live_and_completed_job(tmp_path, monkeypatc
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         response = await client.post(
             "/api/models/local",
             json={"path": str(snapshot)},

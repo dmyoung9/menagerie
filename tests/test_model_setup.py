@@ -11,6 +11,7 @@ import time
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 from test_controlplane import baseline, port, seed
 
 from controlplane import apply_ops, model_setup, queued_apply
@@ -170,19 +171,7 @@ async def test_process_pool_addition_review_apply_and_selected_load(tmp_path):
             await manager.close()
 
 
-async def dashboard_token(client):
-    # These tests exercise model setup, not the dashboard storage latency budget.
-    # A cold status read can return 503 while its coalesced read finishes in CI.
-    for _ in range(4):
-        status = await client.get("/api/status")
-        if status.status_code != 503:
-            break
-        await asyncio.sleep(0.05)
-    assert status.status_code == 200, status.text
-    return status.json()["csrf_token"]
-
-
-async def test_model_setup_token_retries_busy_dashboard_status():
+async def test_token_retries_busy_dashboard_status():
     responses = iter(
         [
             httpx.Response(
@@ -196,6 +185,16 @@ async def test_model_setup_token_retries_busy_dashboard_status():
         base_url="http://testserver",
     ) as client:
         assert await dashboard_token(client) == "test-token"
+
+
+async def test_token_does_not_retry_other_unavailable_responses():
+    responses = iter([httpx.Response(503, json={"detail": "unexpected"})])
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: next(responses)),
+        base_url="http://testserver",
+    ) as client:
+        with pytest.raises(AssertionError):
+            await dashboard_token(client)
 
 
 @pytest.fixture

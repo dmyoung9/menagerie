@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import launcher
 from controlplane.api import create_app
@@ -162,7 +163,7 @@ async def test_shutdown_requires_token_origin_and_loopback(tmp_path):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         assert (await client.post("/api/daemon/shutdown", json={})).status_code == 403
         headers = {"X-Menagerie-Token": token, "Origin": "http://untrusted.test"}
         assert (

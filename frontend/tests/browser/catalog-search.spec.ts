@@ -153,6 +153,34 @@ test('keeps the Search label while the request is pending', async ({
 test('a slow default browse response cannot replace a submitted query', async ({
   page,
 }) => {
+  // Simulate a transport that completes despite abort. Wait for the app to
+  // consume the late body and paint, not merely for the route to be released.
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = new URL(
+        input instanceof Request ? input.url : String(input),
+        location.href,
+      );
+      if (
+        url.pathname !== '/api/catalog/hf' ||
+        url.searchParams.get('q') !== ''
+      )
+        return fetch(input, init);
+      const response = await fetch(input, { ...init, signal: null });
+      const json = response.json.bind(response);
+      response.json = async () => {
+        const body: unknown = await json();
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            document.documentElement.dataset.browseConsumed = 'true';
+          }),
+        );
+        return body;
+      };
+      return response;
+    };
+  });
   let started!: () => void;
   let release!: () => void;
   const browseStarted = new Promise<void>((resolve) => {
@@ -166,9 +194,7 @@ test('a slow default browse response cannot replace a submitted query', async ({
     if (query === '') {
       started();
       await browseGate;
-      await route
-        .fulfill({ json: [{ id: 'fixture/late-trending' }] })
-        .catch(() => {});
+      await route.fulfill({ json: [{ id: 'fixture/late-trending' }] });
     } else {
       await route.fulfill({ json: [{ id: 'fixture/requested' }] });
     }
@@ -181,6 +207,11 @@ test('a slow default browse response cannot replace a submitted query', async ({
   await input.press('Enter');
   await expect(page.getByLabel('Open fixture/requested')).toBeVisible();
   release();
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-browse-consumed',
+    'true',
+  );
+  await expect(page.getByLabel('Open fixture/requested')).toBeVisible();
   await expect(page.getByLabel('Open fixture/late-trending')).toHaveCount(0);
 });
 

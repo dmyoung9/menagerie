@@ -5,6 +5,7 @@ import time
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 from test_controlplane import baseline, port, seed
 
 from controlplane import adapters, lifecycle, runtime_pool, runtime_protocol
@@ -239,7 +240,7 @@ async def test_pool_api_rejects_incompatible_policy_atomically(tmp_path):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            token = (await client.get("/api/status")).json()["csrf_token"]
+            token = await dashboard_token(client)
             response = await client.post(
                 "/api/deployment-sets",
                 headers={"X-Menagerie-Token": token},

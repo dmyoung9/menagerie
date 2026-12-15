@@ -3,6 +3,7 @@
 import json
 
 import httpx
+from dashboard_client import dashboard_token
 
 from controlplane.api import create_app
 from controlplane.schema import profile_view
@@ -58,11 +59,7 @@ async def test_inline_configuration_identity_isolation_and_atomicity(tmp_path):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            headers = {
-                "X-Menagerie-Token": (await client.get("/api/status")).json()[
-                    "csrf_token"
-                ]
-            }
+            headers = {"X-Menagerie-Token": await dashboard_token(client)}
 
             pool = await client.post(
                 "/api/deployment-sets",

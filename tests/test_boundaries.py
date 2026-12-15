@@ -2,6 +2,7 @@ import struct
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import adapters
 from controlplane.api import create_app
@@ -134,9 +135,7 @@ async def test_purge_preserves_configuration_and_sessions(tmp_path):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        client.headers["X-Menagerie-Token"] = (await client.get("/api/status")).json()[
-            "csrf_token"
-        ]
+        client.headers["X-Menagerie-Token"] = await dashboard_token(client)
         denied = await client.post("/api/history/purge", json={"older_than_days": 1})
         assert denied.status_code == 400
         response = await client.post(

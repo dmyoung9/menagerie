@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import psutil
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import download_worker
 from controlplane.api import create_app
@@ -38,9 +39,7 @@ async def test_cached_reads_and_cancel_stay_responsive_during_storage_wait(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         assert (await client.get("/api/registry/models")).json() == []
         started = await client.post(
             "/api/downloads",
@@ -289,12 +288,15 @@ async def test_one_downloads_storage_cannot_block_another_downloads_cancel(
     entered = threading.Event()
     active = asyncio.Event()
     stopped = asyncio.Event()
+    expired = threading.Event()
     weight = tmp_path / "weight.gguf"
     weight.write_bytes(b"test weight")
 
     def block():
         entered.set()
-        release.wait(timeout=1.5)
+        if not release.wait(timeout=10):
+            expired.set()
+            raise TimeoutError("Storage gate was not released")
 
     def put(kind, data, *args, **kwargs):
         if (
@@ -338,9 +340,7 @@ async def test_one_downloads_storage_cannot_block_another_downloads_cancel(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        headers = {
-            "X-Menagerie-Token": (await client.get("/api/status")).json()["csrf_token"]
-        }
+        headers = {"X-Menagerie-Token": await dashboard_token(client)}
         assert (await client.get("/api/registry/models")).status_code == 200
         started = await client.post(
             "/api/downloads",
@@ -348,22 +348,23 @@ async def test_one_downloads_storage_cannot_block_another_downloads_cancel(
             json={"repo": "fixture/active", "filename": "alive.gguf", "revision": SHA},
         )
         ident = started.json()["id"]
-        await asyncio.wait_for(active.wait(), 1)
-        then = time.monotonic()
-        neighbor = asyncio.create_task(
-            client.post(
-                "/api/downloads/files",
-                headers=headers,
-                json={
-                    "repo": "fixture/other",
-                    "revision": SHA,
-                    "selected": ["weight.gguf"],
-                },
-            )
-        )
+        neighbor = None
         try:
-            assert await asyncio.to_thread(entered.wait, 1)
-            assert time.monotonic() - then < 0.75
+            await asyncio.wait_for(active.wait(), 5)
+            neighbor = asyncio.create_task(
+                client.post(
+                    "/api/downloads/files",
+                    headers=headers,
+                    json={
+                        "repo": "fixture/other",
+                        "revision": SHA,
+                        "selected": ["weight.gguf"],
+                    },
+                )
+            )
+            # Admission and verification may involve real disk writes. Only
+            # measure responsiveness once storage is demonstrably blocked.
+            assert await asyncio.to_thread(entered.wait, 5), phase
             if phase == "queue":
                 assert not neighbor.done()
                 assert not any(
@@ -384,18 +385,21 @@ async def test_one_downloads_storage_cannot_block_another_downloads_cancel(
             assert reply.json()["state"] == "STOPPING"
             assert snapshot.status_code == 200
             await asyncio.wait_for(stopped.wait(), 0.4)
-        finally:
+            assert not expired.is_set()
             release.set()
-            other = (await neighbor).json()["id"]
-            try:
-                async with asyncio.timeout(3):
-                    while (
-                        store.get("job", other)["state"] not in {"SUCCEEDED", "FAILED"}
-                        or store.get("job", ident)["state"] != "CANCELLED"
-                    ):
-                        await asyncio.sleep(0.01)
-            finally:
-                await app.state.manager.close()
+            async with asyncio.timeout(10):
+                response = await neighbor
+                assert response.status_code == 200, response.text
+                other = response.json()["id"]
+                await asyncio.gather(*app.state.manager.tasks)
+        finally:
+            # A setup failure may mean Stop was never sent. Do not wait for
+            # CANCELLED in that case or shadow the actual failure.
+            release.set()
+            if neighbor is not None:
+                neighbor.cancel()
+                await asyncio.gather(neighbor, return_exceptions=True)
+            await app.state.manager.close()
         assert store.get("job", ident)["state"] == "CANCELLED"
         assert store.get("job", other)["state"] == "SUCCEEDED"
         assert store.list("downloaded_file")[0]["registered_artifact_id"]

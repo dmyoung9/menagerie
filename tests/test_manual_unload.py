@@ -4,6 +4,7 @@ import asyncio
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 from test_controlplane import baseline, seed
 
 from controlplane.api import create_app
@@ -102,7 +103,7 @@ async def test_cancel_flag_requires_boolean_and_bad_input_does_not_queue_work(tm
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            token = (await client.get("/api/status")).json()["csrf_token"]
+            token = await dashboard_token(client)
             for path in ("deployments", "serving-deployments"):
                 response = await client.post(
                     f"/api/{path}/a/stop",

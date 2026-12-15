@@ -2,6 +2,7 @@ import hashlib
 
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import model_storage, storage_usage, templates
 from controlplane.api import create_app
@@ -166,7 +167,7 @@ async def test_review_is_read_only_and_remove_requires_same_origin_token(tmp_pat
         assert (snapshot / names[0]).is_file()
         remove = root + "remove?token=" + review["plan"]["token"]
         assert (await client.post(remove, json={})).status_code == 403
-        token = (await client.get("/api/status")).json()["csrf_token"]
+        token = await dashboard_token(client)
         headers = {"Origin": origin, "X-Menagerie-Token": token}
         result = await client.post(remove, json={}, headers=headers)
         assert result.status_code == 200, result.text
@@ -221,7 +222,7 @@ async def test_combined_review_removes_managed_files_only_when_requested(tmp_pat
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=origin
     ) as client:
-        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        csrf = await dashboard_token(client)
         endpoint = "/api/models/model/library-removal"
         plan = (await client.get(endpoint)).json()
         assert plan["files"]["bytes"] == len(CONTENT) + 1
@@ -325,7 +326,7 @@ async def test_file_removal_api_review_is_read_only_and_execution_rechecks_idle(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
     ) as client:
-        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        csrf = await dashboard_token(client)
         headers = {"Origin": origin, "X-Menagerie-Token": csrf}
         base = "/api/models/model/storage/"
         preview = await client.post(

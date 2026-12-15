@@ -63,8 +63,13 @@ test('loading, true empty, and automatic recovery are distinct', async ({
 
   // Drive the same foreground wake as returning to a tab.
   reply = 'fail';
-  await page.waitForTimeout(550);
+  const failedRefresh = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/registry/models' &&
+      response.status() === 503,
+  );
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await failedRefresh;
   await expect(freshness).toContainText('Showing last update');
   await expect(
     page.getByRole('heading', { name: 'No models yet' }),

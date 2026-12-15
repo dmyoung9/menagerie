@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from dashboard_client import dashboard_token
 
 from controlplane import model_removal
 from controlplane.api import create_app
@@ -88,7 +89,7 @@ async def test_cascade_route_requires_confirmation_token_and_dashboard_auth(tmp_
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=origin
     ) as client:
-        csrf = (await client.get("/api/status")).json()["csrf_token"]
+        csrf = await dashboard_token(client)
         store, _, weights = example(tmp_path)
         review = (await client.get(root)).json()
         assert len(review["deployments"]) == 2
