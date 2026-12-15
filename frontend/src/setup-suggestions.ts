@@ -32,12 +32,23 @@ export const setupKeys = [
   'reasoning',
 ] as const;
 const helperState = d.oneOf('ready', 'needs-runtime', 'needs-model');
+const helperChoices = d.array(
+  d.object({
+    id: d.oneOf('smol', 'qwen', 'nuextract'),
+    label: d.string,
+    status: helperState,
+    download_bytes: d.number,
+    ram_mib: d.number,
+  }),
+);
 export const setupHelper = d.object<{
   status: ReturnType<typeof helperState>;
   download_bytes: number;
+  choices?: ReturnType<typeof helperChoices>;
 }>({
   status: helperState,
   download_bytes: d.number,
+  choices: d.optional(helperChoices),
 });
 const setupHint = d.object<SetupHint>({
   key: d.oneOf(...setupKeys),
@@ -45,7 +56,11 @@ const setupHint = d.object<SetupHint>({
   quote: d.string,
   source_url: d.string,
 });
-export type PublishedSetupProfile = { label: string; hints: SetupHint[] };
+export type PublishedSetupProfile = {
+  label: string;
+  hints: SetupHint[];
+  recommended?: boolean;
+};
 const guide = d.object({
   key: d.oneOf(
     'ceiling',
@@ -64,15 +79,23 @@ const guide = d.object({
   source_url: d.string,
 });
 export type PublisherGuide = ReturnType<typeof guide>;
+const interpretation = d.oneOf('selected', 'abstained', 'unavailable');
+const packings = d.array(d.object({ device: d.string, hint: setupHint }));
 export const setupResult = d.object<{
   method: 'rules' | 'local-model';
   hints: SetupHint[];
   profiles?: PublishedSetupProfile[];
   guidance?: PublisherGuide[];
   helper: ReturnType<typeof helperState>;
+  choices?: ReturnType<typeof helperChoices>;
+  interpretation?: ReturnType<typeof interpretation>;
+  packings?: ReturnType<typeof packings>;
   download_bytes: number;
 }>({
   method: d.oneOf('rules', 'local-model'),
+  choices: d.optional(helperChoices),
+  interpretation: d.optional(interpretation),
+  packings: d.optional(packings),
   hints: d.array(setupHint),
   guidance: d.optional(d.array(guide)),
   profiles: d.optional(
@@ -80,6 +103,7 @@ export const setupResult = d.object<{
       d.object<PublishedSetupProfile>({
         label: d.string,
         hints: d.array(setupHint),
+        recommended: d.optional(d.boolean),
       }),
     ),
   ),

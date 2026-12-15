@@ -622,10 +622,16 @@ class SuggestionService:
         self.jobs = jobs
         self.helper = helper
         self._cache = OrderedDict()
+        self._locks = [asyncio.Lock() for _ in range(32)]
 
-    async def card(self, repo, revision):
+    async def card(self, repo, revision, *, rules_only=False):
         PinnedModelCard(repo, revision, "README.md", "")
-        key = (repo, revision, self.helper.status())
+        key = (repo, revision, "disabled" if rules_only else self.helper.status())
+        async with self._locks[hash(key) % len(self._locks)]:
+            return await self._card(key)
+
+    async def _card(self, key):
+        repo, revision, status = key
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]
@@ -636,6 +642,13 @@ class SuggestionService:
         # Independently scan the full pinned card. Only run the existing
         # optional helper when it can add an independently checked fact.
         base = await asyncio.to_thread(publisher_settings, card)
+        if status == "ready" and getattr(self.helper, "model_id", "smol") != "smol":
+            from .setup_interpretation import interpret
+
+            result = await asyncio.to_thread(hint_result, card, base.values())
+            if await interpret(card, result, self.helper):
+                self._remember(key, result)
+            return result
         assisted = (
             await asyncio.to_thread(publisher_settings, card, assisted=True)
             if key[2] == "ready"
@@ -666,7 +679,10 @@ class SuggestionService:
                 {"label": "Local helper · review", "hints": cited(card, extras)}
             )
         if raw is not None or key[2] != "ready":
-            self._cache[key] = result
-            while len(self._cache) > 128:
-                self._cache.popitem(last=False)
+            self._remember(key, result)
         return result
+
+    def _remember(self, key, result):
+        self._cache[key] = result
+        while len(self._cache) > 128:
+            self._cache.popitem(last=False)

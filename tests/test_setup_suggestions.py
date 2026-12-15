@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -269,10 +270,11 @@ def test_weight_is_never_downloaded_or_run_by_suggest_without_a_cpu_runtime(tmp_
 def test_model_hash_not_just_length(tmp_path, monkeypatch):
     store = type("Store", (), {"root": tmp_path, "list": lambda *_: []})()
     helper = setup_helper.SetupHelper(store)
-    monkeypatch.setattr(setup_helper, "BYTES", 4)
+    monkeypatch.setattr(helper, "model", replace(helper.model, size=4))
     helper.directory.mkdir()
     helper.weight.write_bytes(b"fake")
     assert not asyncio.run(helper._verified())
+    assert helper._corrupt is not None
 
 
 def test_full_card_keeps_mode_presets_separate_and_rejects_example_values():

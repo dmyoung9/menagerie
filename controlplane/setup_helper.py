@@ -6,8 +6,10 @@ import hashlib
 import json
 import re
 import secrets
+import shutil
 import socket
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -21,6 +23,34 @@ NAME = "SmolLM2-135M-Instruct-Q4_K_M.gguf"
 BYTES = 105454432
 SHA256 = "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d"
 URL = f"https://huggingface.co/{REPOSITORY}/resolve/{REVISION}/{NAME}"
+
+
+@dataclass(frozen=True)
+class HelperModel:
+    label: str
+    url: str
+    size: int
+    sha256: str
+    ram_mib: int
+
+
+MODELS = {
+    "smol": HelperModel("SmolLM2 135M · Q4_K_M", URL, BYTES, SHA256, 640),
+    "qwen": HelperModel(
+        "Qwen3.5 2B · Q8_0",
+        "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q8_0.gguf",
+        2012012800,
+        "1b04acba824817554f4ce23639bc8495ff70453b8fcb047900c731521021f2c1",
+        3584,
+    ),
+    "nuextract": HelperModel(
+        "NuExtract3 4B · Q4_K_M",
+        "https://huggingface.co/numind/NuExtract3-GGUF/resolve/28a1aae6288c5d50bdf999ca2e572240966d669b/NuExtract3-Q4_K_M.gguf",
+        2783445984,
+        "7ee3c0ee9e5699a4391624ae758487f583f73b3242aa4e73dc2bb33e508d703e",
+        6144,
+    ),
+}
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -57,11 +87,13 @@ SCHEMA = {
 
 
 class SetupHelper:
-    def __init__(self, store):
+    def __init__(self, store, model_id="smol", lock=None):
         self.store = store
+        self.model_id = model_id
+        self.model = MODELS[model_id]
         self.directory = store.root / "setup-helper"
-        self.weight = self.directory / NAME
-        self.lock = asyncio.Lock()
+        self.weight = self.directory / self.model.url.rsplit("/", 1)[1]
+        self.lock = lock or asyncio.Lock()
         self._checked = None
         self._corrupt = None
 
@@ -93,7 +125,7 @@ class SetupHelper:
             st = self.weight.stat()
             if (
                 self.weight.is_symlink()
-                or st.st_size != BYTES
+                or st.st_size != self.model.size
                 or self._corrupt
                 == (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
             ):
@@ -111,26 +143,31 @@ class SetupHelper:
             if await self._verified():
                 return
             self.directory.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(self.directory).free < self.model.size + 512 * 1024**2:
+                raise ValueError("Insufficient disk space to stage the setup helper.")
             with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as file:
                 staged = Path(file.name)
                 size = 0
                 checksum = hashlib.sha256()
                 try:
                     async with (
-                        asyncio.timeout(180),
+                        asyncio.timeout(1800),
                         httpx.AsyncClient(follow_redirects=True, timeout=20) as client,
-                        client.stream("GET", URL) as response,
+                        client.stream("GET", self.model.url) as response,
                     ):
                         response.raise_for_status()
                         async for data in response.aiter_bytes(256 * 1024):
                             size += len(data)
-                            if size > BYTES:
+                            if size > self.model.size:
                                 raise ValueError(
                                     "The helper download exceeded its expected size."
                                 )
-                            file.write(data)
+                            await asyncio.to_thread(file.write, data)
                             checksum.update(data)
-                    if size != BYTES or checksum.hexdigest() != SHA256:
+                    if (
+                        size != self.model.size
+                        or checksum.hexdigest() != self.model.sha256
+                    ):
                         raise ValueError(
                             "The helper download did not match its published checksum."
                         )
@@ -152,10 +189,13 @@ class SetupHelper:
                 return False
             st = self.weight.stat()
             key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            if st.st_size != BYTES:
+            if st.st_size != self.model.size or self._corrupt == key:
                 return False
             if self._checked != key:
-                if await asyncio.to_thread(adapters.file_hash, self.weight) != SHA256:
+                if (
+                    await asyncio.to_thread(adapters.file_hash, self.weight)
+                    != self.model.sha256
+                ):
                     self._corrupt = key
                     return False
                 self._checked = key
@@ -163,13 +203,13 @@ class SetupHelper:
         except OSError:
             return False
 
-    async def extract(self, lines):
+    async def extract(self, lines, *, task=None):
         runtime = self.runtime()
         if (
             not lines
             or runtime is None
             or self.lock.locked()
-            or psutil.virtual_memory().available < 640 * 1024**2
+            or psutil.virtual_memory().available < self.model.ram_mib * 1024**2
         ):
             return None
         async with self.lock:
@@ -186,12 +226,12 @@ class SetupHelper:
                     != fingerprint
                 ):
                     return None
-                async with asyncio.timeout(27):
-                    return await self._request(runtime, lines)
+                async with asyncio.timeout(60):
+                    return await self._request(runtime, lines, task)
             except (OSError, RuntimeError, ValueError, TimeoutError, httpx.HTTPError):
                 return None
 
-    async def _request(self, runtime, lines):
+    async def _request(self, runtime, lines, task=None):
         with socket.socket() as local:
             local.bind(("127.0.0.1", 0))
             port = local.getsockname()[1]
@@ -229,6 +269,8 @@ class SetupHelper:
             "none",
             "--no-webui",
         ]
+        if task:
+            argv.extend(["--jinja", "--reasoning", "off"])
         process = await processes.spawn(
             *argv,
             stdout=asyncio.subprocess.DEVNULL,
@@ -246,7 +288,7 @@ class SetupHelper:
         try:
             async with httpx.AsyncClient(
                 base_url=f"http://127.0.0.1:{port}",
-                timeout=20,
+                timeout=45,
                 trust_env=False,
                 headers={"Authorization": f"Bearer {key}"},
             ) as client:
@@ -265,7 +307,8 @@ class SetupHelper:
                 async with client.stream(
                     "POST",
                     "/v1/chat/completions",
-                    json={
+                    json=task
+                    or {
                         "messages": [
                             {
                                 "role": "system",

@@ -89,6 +89,47 @@ const suggest = (
   });
 const w1 = 'variant-a/model-Q4_K_M-00001-of-00002.gguf';
 
+test('a helper packing must match the exact card, device, inventory and live budget', () => {
+  const names = ['sample-Q4_K_M.gguf', 'sample-Q8_0.gguf'];
+  const m = manifest(
+    names.map((n, i) => file(n, (i + 1) * gib)),
+    names.map((n) => group(n, [n])),
+  );
+  const card = 'On NVIDIA cards we prefer Q4_K_M.';
+  const options = {
+    manifest: m,
+    rows: buildGroupRows(m),
+    runtimes: [llama],
+    card,
+    host: { ...host, gpus: [{ ...host.gpus[0], name: 'NVIDIA GPU' }] },
+    now: 100000,
+    packings: [
+      {
+        device: 'NVIDIA',
+        hint: {
+          key: 'quant' as const,
+          value: 'Q4_K_M',
+          quote: card,
+          source_url:
+            'https://huggingface.co/demo/model/blob/' +
+            m.revision +
+            '/README.md',
+        },
+      },
+    ],
+  };
+  assert.deepEqual(chooseDownloadBundle(options)?.groups, [names[0]]);
+  assert.deepEqual(
+    chooseDownloadBundle({ ...options, card: 'No packing recommendation.' })
+      ?.groups,
+    [names[1]],
+  );
+  assert.deepEqual(chooseDownloadBundle({ ...options, host })?.groups, [
+    names[1],
+  ]);
+  assert.equal(chooseDownloadBundle({ ...options, now: 150000 }), undefined);
+});
+
 test('a complete draft or adapter snapshot is not a standalone deployment', () => {
   for (const [tag, names] of [
     ['draft-model', ['config.json', 'model.safetensors']],

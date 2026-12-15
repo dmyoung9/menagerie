@@ -556,6 +556,7 @@ export type ResourceEstimate = {
   ram_mib: number | null;
   file_size_bytes: number | null;
   kv_mib: number | null;
+  kv_bytes_per_token?: number | null;
   components?: Record<string, number> | null;
   basis: 'observed' | 'derived' | 'engine' | 'unavailable';
   sample_count: number;

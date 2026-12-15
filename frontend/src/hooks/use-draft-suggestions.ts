@@ -184,6 +184,7 @@ export function useDraftSuggestions(
     const hint = active[key],
       binding = bindings[key];
     const basic = {
+      applied: false,
       edit: () => {
         touch(key);
         // This listener runs in capture. A microtask can run before a

@@ -17,6 +17,7 @@ type Options = {
   settings?: Partial<HostSettings>;
   card?: string | null;
   quant?: SetupHint;
+  packings?: readonly { device: string; hint: SetupHint }[];
   images?: boolean;
   now?: number;
 };
@@ -281,7 +282,26 @@ function devicePreference(lines: string[], options: Options) {
     if (hit && hit[2].toLowerCase() === vendor.toLowerCase())
       preferences.set(hit[1].toUpperCase(), line);
   }
-  if (preferences.size !== 1) return;
+  const assisted = options.packings?.find(
+    (item) => item.device === vendor.toUpperCase(),
+  )?.hint;
+  const verified =
+    assisted?.key === 'quant' &&
+    typeof assisted.value === 'string' &&
+    /^[A-Z0-9_]+$/.test(assisted.value) &&
+    quantIn(assisted.quote, assisted.value) &&
+    options.card?.includes(assisted.quote) &&
+    new RegExp(`\\b${vendor}\\b`, 'i').test(assisted.quote)
+      ? assisted
+      : undefined;
+  if (preferences.size !== 1 && !verified) return;
+  if (preferences.size !== 1 && verified)
+    return {
+      value: String(verified.value),
+      quote: verified.quote,
+      vendor,
+      assisted: verified,
+    };
   const [value, quote] = [...preferences][0];
   const mtp = lines.find(
     (line) =>
@@ -290,7 +310,7 @@ function devicePreference(lines: string[], options: Options) {
       new RegExp(`\\b${vendor}\\b`, 'i').test(line) &&
       !negative.test(line),
   );
-  return { value, quote, mtp, vendor };
+  return { value, quote, mtp, vendor, assisted: undefined };
 }
 
 /** The snapshot may be complete as a download but unusable on its own. */
@@ -674,16 +694,18 @@ export function chooseDownloadBundle(options: Options) {
             integratedMtp &&
             schema?.['spec-type']?.choices?.includes('draft-mtp')
           );
-          const evidence: SetupHint | undefined = preferred
-            ? {
-                key: 'quant',
-                value: preferred.value,
-                quote: preferred.quote,
-                source_url: `https://huggingface.co/${manifest.repo}/blob/${manifest.revision}/README.md`,
-              }
-            : named.length === 1 && named[0].id === row.id
-              ? quant
-              : undefined;
+          const evidence: SetupHint | undefined =
+            preferred?.assisted ??
+            (preferred
+              ? {
+                  key: 'quant',
+                  value: preferred.value,
+                  quote: preferred.quote,
+                  source_url: `https://huggingface.co/${manifest.repo}/blob/${manifest.revision}/README.md`,
+                }
+              : named.length === 1 && named[0].id === row.id
+                ? quant
+                : undefined);
           return [
             {
               row,
@@ -732,7 +754,9 @@ export function chooseDownloadBundle(options: Options) {
               evidence,
               reason: [
                 preferred &&
-                  `The publisher prefers ${preferred.value} on ${preferred.vendor}.`,
+                  (preferred.assisted
+                    ? `The local helper identified ${preferred.value} for ${preferred.vendor} in the publisher’s card.`
+                    : `The publisher prefers ${preferred.value} on ${preferred.vendor}.`),
                 accelerate &&
                   'The publisher reports faster decoding with the included draft head. This engine offers draft-mtp.',
                 requirement.minBuild &&

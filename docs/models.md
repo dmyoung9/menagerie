@@ -102,3 +102,30 @@ and offers the other published efforts as choices. Check tools and media in
 **Client declarations**. A card describes intended use, not tested support.
 For a second sampling recipe, create another deployment using the same
 installed weights and a distinct API model ID.
+
+### Choose a local helper
+
+Select **Suggest**, then **Local helper setup**. Choose **Rules only** to
+skip inference, or select an installed helper. **Download and use** downloads
+only the named helper and checks its size and SHA-256. Your choice applies
+to subsequent suggestions in this browser. The helpers use a managed
+llama.cpp CPU build and run separately from deployments.
+
+| Helper | Download | Available RAM needed | Use |
+| --- | ---: | ---: | --- |
+| SmolLM2 135M Q4_K_M | 106 MB | 640 MiB | Find individual settings |
+| Qwen3.5 2B Q8_0 | 2,013 MB | 3,584 MiB | Compare recipes and GPU packing advice |
+| NuExtract3 4B Q4_K_M | 2,784 MB | 6,144 MiB | Compare recipes and GPU packing advice with a larger model |
+
+Qwen and NuExtract choose among short excerpts from the pinned model card.
+Expand **Review source excerpts** in **Publisher presets** to see what the
+publisher actually wrote. A helper pick can still refer to the wrong task.
+Select a preset to try it in your draft. The helper may decline to choose.
+If it is busy, low on memory, or unavailable, the ordinary rules still work.
+If the CPU build is missing, install it in **Engines**, then try again.
+
+When model metadata, file sizes and fresh telemetry are available, **Try
+estimated context** offers a per-request value for one device. It accounts
+for concurrent requests, KV precision, known companions, configured headroom
+and a runtime allowance. Mixed placement, unknown sizes or automatic slot
+counts can prevent an estimate. Check actual memory use after loading.

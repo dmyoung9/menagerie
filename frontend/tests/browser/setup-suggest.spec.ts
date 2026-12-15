@@ -4,6 +4,89 @@ const pin = 'a'.repeat(40);
 const url = (repo: string) =>
   `https://huggingface.co/${repo}/blob/${pin}/README.md`;
 
+test('choosing an installed helper is explicit and a cited recipe remains a draft choice', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const model = fixture.registry.models[0];
+  model.repo = 'fixture/model';
+  model.source_revision = pin;
+  fixture.registry.runtimes[0].capabilities!.schema!.temp = {
+    type: 'number',
+    label: 'Temperature',
+    min: 0,
+    max: 2,
+  };
+  const requested: string[] = [];
+  await page.route('**/api/setup-suggestions/card?*', (route) => {
+    const helper = new URL(route.request().url()).searchParams.get('helper')!;
+    requested.push(helper);
+    const selected = helper === 'nuextract';
+    return route.fulfill({
+      json: {
+        method: selected ? 'local-model' : 'rules',
+        helper: 'ready',
+        download_bytes: 100,
+        hints: [],
+        choices: [
+          {
+            id: 'nuextract',
+            label: 'NuExtract3',
+            status: 'ready',
+            download_bytes: 2000,
+            ram_mib: 6144,
+          },
+        ],
+        ...(selected
+          ? {
+              interpretation: 'selected',
+              profiles: [
+                {
+                  label: 'Thinking · general',
+                  recommended: true,
+                  hints: [
+                    {
+                      key: 'temp',
+                      value: 0.6,
+                      quote: 'General tasks: temperature=0.6',
+                      source_url: url('fixture/model'),
+                    },
+                  ],
+                },
+              ],
+            }
+          : {}),
+      },
+    });
+  });
+  await page.goto('/#/deployments/idle/configuration');
+  const suggest = page.getByRole('button', { name: 'Suggest', exact: true });
+  await suggest.click();
+  await page.getByRole('button', { name: 'Local helper setup' }).click();
+  await page.getByRole('button', { name: 'Use helper', exact: true }).click();
+  await suggest.click();
+  const temperature = page.getByRole('spinbutton', {
+    name: 'Temperature',
+    exact: true,
+  });
+  await expect(temperature).toHaveValue('');
+  await page.getByRole('button', { name: 'Publisher presets' }).click();
+  await expect(page.getByText(/Local helper pick/)).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Use Thinking · general preset' })
+    .click();
+  await expect(temperature).toHaveValue('0.6');
+  expect(requested).toEqual(['smol', 'nuextract']);
+  expect(
+    fixture.writes.filter(
+      (w) =>
+        w.path.startsWith('/api/setup-suggestions/helper') ||
+        w.path.startsWith('/api/model-setups'),
+    ),
+  ).toHaveLength(0);
+});
+
 test('publisher limits and reasoning variants require a choice and survive into the new deployment', async ({
   page,
   fixture,

@@ -710,6 +710,7 @@ export const resourceEstimate = d.object<T.ResourceEstimate>({
   ram_mib: d.nullable(d.number),
   file_size_bytes: d.nullable(d.number),
   kv_mib: d.nullable(d.number),
+  kv_bytes_per_token: maybeNumber,
   components: opt(d.nullable(d.record(d.number))),
   basis: d.oneOf('observed', 'derived', 'engine', 'unavailable'),
   sample_count: d.number,

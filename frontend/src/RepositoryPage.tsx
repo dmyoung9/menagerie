@@ -828,6 +828,7 @@ export function RepositoryPage({
                       host,
                       settings,
                       card: readme?.content,
+                      packings: result.packings,
                       quant: result.hints.find(({ key }) => key === 'quant'),
                     });
                   if (!match) {

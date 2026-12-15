@@ -868,6 +868,8 @@ export function DeploymentWizard({
                 runtime,
                 host: data.host?.[0],
                 preview: resources.data?.members?.[0],
+                budget: resources.data,
+                suggestedContext: setup.field('context').applied,
                 schema,
                 config,
                 slots: schema.parallel ? concurrency : 1,

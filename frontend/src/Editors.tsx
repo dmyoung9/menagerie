@@ -136,7 +136,7 @@ export function ConfigurationFields({
   set,
   onValid,
   recommendation,
-  previewMember,
+  previewBudget,
   modelFields,
   placementFields,
   formPath = 'config',
@@ -156,7 +156,7 @@ export function ConfigurationFields({
   set: (value: DeploymentDraft) => void;
   onValid: (valid: boolean) => void;
   recommendation?: RuntimeRecommendation;
-  previewMember?: import('./types').ResourcePreviewMember;
+  previewBudget?: import('./types').ResourcePreview | null;
   modelFields?: ReactNode;
   placementFields?: ReactNode;
   formPath?: ConfigPath;
@@ -548,7 +548,9 @@ export function ConfigurationFields({
               model: artifact,
               runtime,
               host: data.host?.[0],
-              preview: previewMember,
+              preview: previewBudget?.members?.[0],
+              budget: previewBudget,
+              suggestedContext: setup.field('context').applied,
               schema,
               config: value.config,
               slots:
@@ -1864,7 +1866,7 @@ export function Editor(props: EditorProps) {
                     }))
                   }
                   recommendation={preview.data?.members?.[0]?.recommendation}
-                  previewMember={preview.data?.members?.[0]}
+                  previewBudget={preview.data}
                   search={search}
                   availability={availability}
                   forecast={!wide && forecast}

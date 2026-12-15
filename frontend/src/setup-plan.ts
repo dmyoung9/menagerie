@@ -4,6 +4,7 @@ import type {
   Runtime,
   RuntimeField,
   ResourcePreviewMember,
+  ResourcePreview,
   DeploymentDraft,
 } from './types/index.ts';
 import { artifactLimits } from './artifact-metadata.ts';
@@ -16,9 +17,11 @@ export type DraftPlan = {
   runtime?: Runtime;
   host?: HostSnapshot;
   preview?: ResourcePreviewMember;
+  budget?: ResourcePreview | null;
   schema: Record<string, RuntimeField>;
   config: DeploymentDraft['config'];
   slots: number;
+  suggestedContext?: boolean;
   output?: number;
   setOutput?: (value: number) => void;
   setContext?: (value: number) => void;
@@ -45,6 +48,82 @@ export function contextTarget(plan: DraftPlan, ceiling: number) {
     allowedNumber(tokens * slots, field)
   )
     return tokens;
+}
+
+/** Model one device, not an imaginary pool combining all free VRAM and RAM.
+ * Leave explicit/partial placement and missing component sizes to the user. */
+export function contextBudget(plan: DraftPlan, now = Date.now()) {
+  const { budget, preview, host, model, config, schema } = plan;
+  const rate = preview?.estimate.kv_bytes_per_token;
+  const bytes = preview?.estimate.file_size_bytes;
+  if (
+    !budget ||
+    budget.members.length !== 1 ||
+    !host?.ts ||
+    host.stale ||
+    host.pressure ||
+    now / 1000 < host.ts ||
+    now / 1000 - host.ts > Math.max(10, 2 * (budget.sample_seconds ?? 2)) ||
+    !rate ||
+    rate <= 0 ||
+    !bytes ||
+    bytes <= 0 ||
+    !schema['ctx-size'] ||
+    !model ||
+    (config['gpu-layers'] !== undefined &&
+      !['all', 0, -1, 'auto'].includes(config['gpu-layers'] as string | number))
+  )
+    return;
+  const cpu =
+    plan.runtime?.managed?.backend === 'cpu' ||
+    schema['gpu-layers']?.cpu_only ||
+    config['gpu-layers'] === 0;
+  const gpu =
+    host.gpus?.find((g) => g.index === preview.gpu) ??
+    (preview.gpu == null && host.gpus?.length === 1 ? host.gpus[0] : undefined);
+  const free = cpu ? host.ram_available_mib : gpu?.free_mib;
+  const total = cpu ? host.ram_total_mib : gpu?.total_mib;
+  const reserve = cpu
+    ? budget.ram_headroom_mib
+    : budget.gpus.find((g) => g.index === gpu?.index)?.headroom_mib;
+  if (
+    !free ||
+    !total ||
+    free <= 0 ||
+    free > total ||
+    reserve == null ||
+    reserve < 0
+  )
+    return;
+  let weights = bytes;
+  for (const key of ['mmproj', 'model-draft', 'spec-draft-model']) {
+    const path = config[key];
+    if (!path) continue;
+    const linked =
+      key === 'mmproj' ? model.metadata?.projector : model.metadata?.draft_head;
+    if (!linked || linked.path !== path) return;
+    const matches = model.companion_files?.filter(
+      (f) => f.name === linked.name && f.status === 'downloaded',
+    );
+    if (
+      matches?.length !== 1 ||
+      !matches[0].size_bytes ||
+      matches[0].size_bytes <= 0
+    )
+      return;
+    weights += matches[0].size_bytes;
+  }
+  const room =
+    (free - reserve - Math.max(1024, free * 0.15)) * 2 ** 20 - weights;
+  const capacity = Math.floor(room / rate / plan.slots / 512) * 512;
+  const maximum = artifactLimits(model).context;
+  if (!maximum || !Number.isSafeInteger(capacity)) return;
+  const target = contextTarget(plan, Math.min(maximum, capacity));
+  return {
+    target: target && target > (plan.output ?? 0) ? target : undefined,
+    cpu,
+    rate,
+  };
 }
 
 /** Use the current draft preview. Shards and inactive experts still occupy memory. */

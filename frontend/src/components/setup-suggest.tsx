@@ -1,5 +1,10 @@
 import { Sparkles } from 'lucide-react';
-import { contextTarget, setupAdvice, type DraftPlan } from '@/setup-plan';
+import {
+  contextBudget,
+  contextTarget,
+  setupAdvice,
+  type DraftPlan,
+} from '@/setup-plan';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -156,6 +161,11 @@ function PlanReview({
   const field = plan.schema['ctx-size'] ? 'ctx-size' : 'max-model-len';
   const context = plan.config[field];
   const advice = setupAdvice(plan);
+  const budget = contextBudget(plan);
+  const ceiling = guidance.find((g) => g.key === 'ceiling')?.value;
+  const suggested =
+    budget?.target &&
+    Math.min(budget.target, typeof ceiling === 'number' ? ceiling : Infinity);
   return (
     <section
       aria-label="Deployment suggestions"
@@ -251,6 +261,33 @@ function PlanReview({
           </div>
         );
       })}
+      {budget && (
+        <div className="grid gap-2">
+          <p>
+            Estimated KV cost: {Math.ceil(budget.rate / 1024)} KiB per token.{' '}
+            {suggested
+              ? `About ${suggested.toLocaleString()} tokens per request within the ${budget.cpu ? 'RAM' : 'single GPU'} budget after headroom and a runtime allowance.`
+              : 'No context estimate fits this budget and output limit.'}{' '}
+            Actual allocations can differ.
+          </p>
+          {suggested &&
+            (context === undefined ||
+              (plan.suggestedContext &&
+                typeof context === 'number' &&
+                suggested * plan.slots < context)) &&
+            plan.setContext &&
+            suggested !== ceiling && (
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                onClick={() => plan.setContext?.(suggested)}
+              >
+                Try estimated context
+              </Button>
+            )}
+        </div>
+      )}
       <details>
         <summary>Memory and performance advice</summary>
         <ul className="list-disc ps-5">
@@ -286,7 +323,17 @@ export function SuggestAction({
   profileUnavailable?: string;
   plan?: DraftPlan;
 }) {
-  const key = setupSourceKey(source);
+  const [helperId, setHelperId] = useState(() => {
+    try {
+      const saved = localStorage.getItem('menagerie.setup-helper');
+      if (saved && ['rules', 'qwen', 'nuextract'].includes(saved)) return saved;
+    } catch {
+      /* Session-only choice. */
+    }
+    return 'smol';
+  });
+  const sourceKey = setupSourceKey(source);
+  const key = sourceKey && `${sourceKey}&helper=${helperId}`;
   const scope = key + '|' + requestScope;
   const latest = useRef({ scope, onHints, disabled });
   const [busy, setBusy] = useState(false);
@@ -297,6 +344,14 @@ export function SuggestAction({
     guidance: PublisherGuide[];
   }>();
   const [helper, setHelper] = useState<ReturnType<typeof setupHelper>>();
+  const selectHelper = (id: string) => {
+    setHelperId(id);
+    try {
+      localStorage.setItem('menagerie.setup-helper', id);
+    } catch {
+      /* Storage disabled. */
+    }
+  };
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     latest.current = { scope, onHints, disabled };
@@ -333,17 +388,26 @@ export function SuggestAction({
       setHelper({
         status: result.helper,
         download_bytes: result.download_bytes,
+        choices: result.choices,
       });
       if (showProfiles) setProfiles(result.profiles ?? []);
       if (showProfiles) setReview({ scope, guidance: result.guidance ?? [] });
-      setStatus(latest.current.onHints(result));
+      const explanation =
+        result.interpretation === 'unavailable'
+          ? ' The local helper could not finish. Showing rules only.'
+          : result.interpretation === 'abstained'
+            ? ' The local helper found no clear preference.'
+            : result.method === 'local-model'
+              ? ' Includes local helper suggestions.'
+              : '';
+      setStatus(latest.current.onHints(result) + explanation);
     } catch (error) {
       if (!abort.signal.aborted) setStatus(message(error));
     } finally {
       if (!abort.signal.aborted) setBusy(false);
     }
   };
-  const provision = async () => {
+  const provision = async (id: string) => {
     if (busy) return;
     controller.current?.abort();
     const abort = new AbortController();
@@ -352,13 +416,14 @@ export function SuggestAction({
     setStatus('Downloading the verified local helper…');
     try {
       const result = await readApi(
-        '/api/setup-suggestions/helper',
+        '/api/setup-suggestions/helper?helper=' + encodeURIComponent(id),
         setupHelper,
         {},
         (path, body) => api(path, body, abort.signal),
       );
       if (!abort.signal.aborted) {
         setHelper(result);
+        selectHelper(id);
         setStatus('Local helper ready. Choose Suggest to use it.');
       }
     } catch (error) {
@@ -412,6 +477,11 @@ export function SuggestAction({
                   >
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-medium">{profile.label}</h3>
+                      {profile.recommended && (
+                        <span className="text-sm text-muted-foreground">
+                          Local helper pick · review source
+                        </span>
+                      )}
                       {chosen && (
                         <span className="setup-preset-selected text-xs">
                           Selected
@@ -500,7 +570,7 @@ export function SuggestAction({
       {plan && review?.scope === scope && (
         <PlanReview plan={plan} guidance={review.guidance} />
       )}
-      {helper && helper.status !== 'ready' && !busy && (
+      {helper && !busy && (
         <Drawer>
           <DrawerTrigger
             render={
@@ -521,7 +591,7 @@ export function SuggestAction({
                 Suggest can use the model card and fit rules without the helper.
               </DrawerDescription>
             </DrawerHeader>
-            <div className="space-y-2 p-5 text-sm">
+            <div className="grid gap-2 overflow-y-auto p-5 text-sm">
               <p>
                 The helper reads a short excerpt from the card on the CPU. It
                 does not use request or chat history.
@@ -532,13 +602,59 @@ export function SuggestAction({
                   and pick Suggest again.
                 </p>
               )}
-              {helper.status === 'needs-model' && (
-                <p>
-                  The verified first-use download is{' '}
-                  {Math.ceil(helper.download_bytes / 1_000_000)} MB. It is not
-                  added as a deployment.
-                </p>
-              )}
+              <p>
+                Choose how to interpret the next card in this browser. Only
+                cited choices are offered. Larger helpers can take longer.
+              </p>
+              <DrawerClose
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => selectHelper('rules')}
+                  />
+                }
+              >
+                Rules only{helperId === 'rules' ? ' · selected' : ''}
+              </DrawerClose>
+              {helper.choices?.map((choice) => (
+                <div
+                  key={choice.id}
+                  className="grid gap-2 rounded-md border p-3"
+                >
+                  <p className="font-medium">{choice.label}</p>
+                  <p>
+                    {Math.ceil(choice.download_bytes / 1_000_000)} MB · requires{' '}
+                    {choice.ram_mib} MiB available RAM
+                  </p>
+                  <p>
+                    {choice.id === 'smol'
+                      ? 'Find individual settings.'
+                      : 'Compare recipes and device-specific packings.'}
+                  </p>
+                  {choice.status !== 'needs-runtime' && (
+                    <DrawerClose
+                      render={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() =>
+                            choice.status === 'ready'
+                              ? selectHelper(choice.id)
+                              : void provision(choice.id)
+                          }
+                        />
+                      }
+                    >
+                      {choice.status === 'needs-model'
+                        ? 'Download and use'
+                        : helperId === choice.id
+                          ? 'Selected'
+                          : 'Use helper'}
+                    </DrawerClose>
+                  )}
+                </div>
+              ))}
             </div>
             <DrawerFooter>
               <DrawerClose
@@ -548,15 +664,19 @@ export function SuggestAction({
                   </Button>
                 }
               />
-              {helper.status === 'needs-model' ? (
+              {!helper.choices && helper.status === 'needs-model' && (
                 <DrawerClose
                   render={
-                    <Button type="button" onClick={() => void provision()}>
+                    <Button
+                      type="button"
+                      onClick={() => void provision('smol')}
+                    >
                       Download helper
                     </Button>
                   }
                 />
-              ) : (
+              )}
+              {helper.status === 'needs-runtime' && (
                 <Button
                   render={<a href="#/engines">View engines</a>}
                   nativeButton={false}
