@@ -1,0 +1,61 @@
+{
+  "artifact": [
+    {"id": "weights", "name": "Synthetic weights", "format": "gguf"}
+  ],
+  "runtime": [
+    {
+      "id": "fake-engine",
+      "name": "Synthetic engine",
+      "engine": "llama.cpp",
+      "execution_kind": "native",
+      "capabilities": {"formats": ["gguf"], "mechanisms": {"router": true}}
+    }
+  ],
+  "deployment": [
+    {
+      "id": "synthetic-instance",
+      "name": "Synthetic model",
+      "alias": "synthetic-model",
+      "identifier_mode": "custom",
+      "artifact_id": "weights",
+      "runtime_id": "fake-engine",
+      "config": {"ctx-size": 0, "parallel": -1},
+      "raw_args": [],
+      "catalog": {},
+      "profile_snapshot": {
+        "id": "synthetic-instance",
+        "name": "Synthetic model",
+        "artifact_id": "weights",
+        "runtime_id": "fake-engine",
+        "config": {"ctx-size": 0, "parallel": -1},
+        "raw_args": [],
+        "catalog": {}
+      },
+      "state": "STOPPED",
+      "enabled": true,
+      "residency": "on-demand",
+      "priority": 50,
+      "idle_timeout": 300,
+      "allow_eviction": false,
+      "queue_timeout": 300
+    }
+  ],
+  "deployment_set": [
+    {
+      "id": "synthetic-pool",
+      "name": "Synthetic pool",
+      "engine_pool": true,
+      "runtime_id": "fake-engine",
+      "member_ids": ["synthetic-instance"],
+      "enabled": true,
+      "residency": "on-demand",
+      "port": null,
+      "gpu": null,
+      "max_loaded": 2,
+      "priority": 50,
+      "idle_timeout": 300,
+      "allow_eviction": false,
+      "queue_timeout": 300
+    }
+  ]
+}
