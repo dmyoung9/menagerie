@@ -502,7 +502,9 @@ async def test_switch_between_different_runtime_builds_without_changing_model_id
         snapshots.append(set(manager.processes))
         return baseline() | {"ts": time.time()}
 
-    monkeypatch.setattr("controlplane.telemetry.sample", after_unload)
+    monkeypatch.setattr(
+        "controlplane.telemetry.sample_hardware", lambda: (after_unload(), {})
+    )
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"

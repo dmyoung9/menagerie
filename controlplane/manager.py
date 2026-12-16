@@ -88,6 +88,7 @@ class Manager:
         self.host = {"gpus": [], "errors": ["Collecting hardware baseline"]}
         self.last_gpu_snapshot = None
         self.hardware_probe_error = None
+        self.gpu_indices = {}
         self.client = httpx.AsyncClient(
             trust_env=False,
             timeout=httpx.Timeout(1800, connect=5),
@@ -423,7 +424,7 @@ class Manager:
 
     async def start(self):
         self.file_lock = host.lock_file(self.store.root / "daemon.lock")
-        self.publish_hardware(await asyncio.to_thread(telemetry.sample))
+        await self.collect_hardware()
         # Recover from an interrupted previous run: every in-flight queued
         # apply becomes FAILED (never Applied) and must be re-reviewed.
         from .apply_ops import reconcile_all
@@ -1050,7 +1051,7 @@ class Manager:
                 # The host monitor may not have sampled since then.
                 settings = self.settings()
                 if pressure_conditions(self.host, settings):
-                    sample = await asyncio.to_thread(telemetry.sample)
+                    sample, indices = await asyncio.to_thread(telemetry.sample_hardware)
                     if sample["ts"] >= self.host.get("ts", 0):
                         fresh = {gpu["index"]: gpu for gpu in sample.get("gpus", [])}
                         old = {gpu["index"]: gpu for gpu in self.host.get("gpus", [])}
@@ -1067,7 +1068,7 @@ class Manager:
                             }
                             for index in sorted(old.keys() | fresh.keys())
                         ]
-                        self.publish_hardware(sample)
+                        self.publish_hardware(sample, indices)
             # Commit lifecycle ownership before any launch side effect; no memory reservation.
             with self.store.transaction() as c:
                 for i in ids:
@@ -1984,25 +1985,37 @@ class Manager:
                             (quota,),
                         )
 
-    def publish_hardware(self, sample):
+    def publish_host(self, updates):
+        # Wall-clock revision is distinct from the age of each source reading.
+        revision = max(time.time(), self.host.get("publication_ts", 0) + 0.000001)
+        self.host = self.host | updates | {"publication_ts": revision}
+
+    def publish_hardware(self, sample, indices=None):
         if sample.get("ts", 0) < self.host.get("ts", 0):
             return
+        sample = sample.copy()
         if sample.get("gpu_inventory_valid", True):
             self.last_gpu_snapshot = (sample.get("ts"), sample["gpus"])
-        # Hardware and process readings have independent clocks. Replace the
-        # hardware sample without publishing an empty deployment map mid-pass.
-        details = {
-            key: self.host[key]
-            for key in ("deployments", "runtime_metrics", "pressure")
-            if key in self.host
-        }
-        self.host = sample | details
+        if indices is not None:
+            # A device inventory change invalidates previous PID attribution.
+            # UUIDs never leave the collector.
+            if indices != self.gpu_indices:
+                self.gpu_indices = indices
+                self.publish_host({"processes": [], "gpu_process_attribution": False})
+            elif sample.get("gpu_inventory_valid", True):
+                sample.pop("processes", None)
+                sample.pop("gpu_process_attribution", None)
+        self.publish_host(sample)
+
+    async def collect_hardware(self):
+        sample, indices = await asyncio.to_thread(telemetry.sample_hardware)
+        self.publish_hardware(sample, indices)
 
     async def sample_hardware(self):
         while True:
             started = time.monotonic()
             try:
-                self.publish_hardware(await asyncio.to_thread(telemetry.sample))
+                await self.collect_hardware()
                 self.hardware_probe_error = None
             except Exception as exc:
                 self.hardware_probe_error = redact(str(exc))
@@ -2010,14 +2023,41 @@ class Manager:
                 max(0, self.sample_interval - (time.monotonic() - started))
             )
 
+    async def sample_gpu_processes(self):
+        while True:
+            started = time.monotonic()
+            indices = self.gpu_indices
+            if indices:
+                try:
+                    result = await asyncio.to_thread(
+                        telemetry.sample_gpu_processes, indices
+                    )
+                    if indices is self.gpu_indices:
+                        error = result.pop("gpu_process_error", None)
+                        self.publish_host(
+                            result
+                            | {
+                                "gpu_process_error": redact(error) if error else None,
+                                "gpu_process_sample_ts": time.time(),
+                            }
+                        )
+                except Exception:
+                    self.publish_host({"gpu_process_attribution": False})
+            await asyncio.sleep(
+                max(0, self.sample_interval - (time.monotonic() - started))
+            )
+
     async def monitor(self):
-        hardware_task = asyncio.create_task(self.sample_hardware())
+        observers = [
+            asyncio.create_task(self.sample_hardware()),
+            asyncio.create_task(self.sample_gpu_processes()),
+        ]
         try:
             await self.supervise()
         finally:
-            hardware_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await hardware_task
+            for observer in observers:
+                observer.cancel()
+            await asyncio.gather(*observers, return_exceptions=True)
 
     def supervision_units(self):
         with self.store.connect() as connection:
@@ -2038,6 +2078,7 @@ class Manager:
         last_cleanup = 0
         while True:
             try:
+                process_started = time.time()
                 hardware = self.host
                 deployments, runtime_metrics = {}, {}
                 settings = await asyncio.to_thread(self.settings)
@@ -2136,10 +2177,14 @@ class Manager:
                                 runtime_metrics[d["id"]] = values
                         except httpx.HTTPError:
                             pass
-                self.host = self.host | {
-                    "deployments": deployments,
-                    "runtime_metrics": runtime_metrics,
-                }
+                self.publish_host(
+                    {
+                        "deployments": deployments,
+                        "runtime_metrics": runtime_metrics,
+                        "process_sample_ts": process_started,
+                        "process_hardware_ts": hardware.get("ts"),
+                    }
+                )
                 await self.sample_slot_throughput(
                     await asyncio.to_thread(self.store.list, "deployment")
                 )
@@ -2154,7 +2199,7 @@ class Manager:
 
                 conditions = pressure_conditions(self.host, settings)
                 pressure = bool(conditions)
-                self.host = self.host | {"pressure": pressure}
+                self.publish_host({"pressure": pressure})
                 if pressure != self.was_pressure:
                     await asyncio.to_thread(
                         self.store.event,

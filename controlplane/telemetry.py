@@ -12,7 +12,31 @@ from .host import executable
 _cpu_previous = {}
 
 
-def sample():
+def _nvidia_query(kind, fields):
+    p = subprocess.run(
+        [
+            executable("nvidia-smi") or "nvidia-smi",
+            f"--query-{kind}={fields}",
+            "--format=csv,noheader,nounits",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=4,
+        **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+    )
+    if p.returncode:
+        raise ValueError(p.stderr.strip()[:200])
+    return list(csv.reader(io.StringIO(p.stdout)))
+
+
+def _gpu_number(value):
+    try:
+        return float(value.strip())
+    except ValueError:
+        return None
+
+
+def sample(*, include_processes=True, gpu_indices=None):
     mem, swap = psutil.virtual_memory(), psutil.swap_memory()
     disk = psutil.disk_usage(str(Path.home()))
     result = {
@@ -37,40 +61,14 @@ def sample():
     if hasattr(os, "getloadavg"):
         result["load_average"] = list(os.getloadavg())
 
-    def query(kind, fields):
-        p = subprocess.run(
-            [
-                executable("nvidia-smi") or "nvidia-smi",
-                f"--query-{kind}={fields}",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=4,
-            **(
-                {"creationflags": subprocess.CREATE_NO_WINDOW}
-                if os.name == "nt"
-                else {}
-            ),
-        )
-        if p.returncode:
-            raise ValueError(p.stderr.strip()[:200])
-        return list(csv.reader(io.StringIO(p.stdout)))
-
-    def num(value):
-        try:
-            return float(value.strip())
-        except ValueError:
-            return None
-
     try:
-        gpu_indices = {}
-        for row in query(
+        indices = {} if gpu_indices is None else gpu_indices
+        for row in _nvidia_query(
             "gpu",
             "index,name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,power.draw,clocks.current.sm,uuid",
         ):
             if len(row) > 9:
-                gpu_indices[row[9].strip()] = int(row[0])
+                indices[row[9].strip()] = int(row[0])
             result["gpus"].append(
                 dict(
                     zip(
@@ -85,26 +83,49 @@ def sample():
                             "power_w",
                             "clock_mhz",
                         ),
-                        [int(row[0]), row[1].strip()] + [num(v) for v in row[2:9]],
+                        [int(row[0]), row[1].strip()]
+                        + [_gpu_number(v) for v in row[2:9]],
                     )
                 )
             )
         result["gpu_inventory_valid"] = True
-        for row in query("compute-apps", "pid,process_name,used_memory,gpu_uuid"):
-            result["processes"].append(
-                {
-                    "pid": int(row[0]),
-                    "name": row[1].strip(),
-                    "gpu_mib": num(row[2]),
-                    "gpu_index": gpu_indices.get(row[3].strip())
-                    if len(row) > 3
-                    else None,
-                }
-            )
+        if include_processes and result["gpu_process_attribution"]:
+            result.update(sample_gpu_processes(indices))
+        else:
+            result["gpu_process_attribution"] = False
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         result["errors"].append(str(exc))
         result["gpu_process_attribution"] = False
     return result
+
+
+def sample_hardware():
+    """Read vitals without waiting for the separate driver process probe."""
+    gpu_indices = {}
+    return sample(include_processes=False, gpu_indices=gpu_indices), gpu_indices
+
+
+def sample_gpu_processes(gpu_indices):
+    if not gpu_indices or os.environ.get("MENAGERIE_CONTAINER") == "1":
+        return {"processes": [], "gpu_process_attribution": False}
+    try:
+        rows = _nvidia_query("compute-apps", "pid,process_name,used_memory,gpu_uuid")
+        processes = [
+            {
+                "pid": int(row[0]),
+                "name": row[1].strip(),
+                "gpu_mib": _gpu_number(row[2]),
+                "gpu_index": gpu_indices.get(row[3].strip()) if len(row) > 3 else None,
+            }
+            for row in rows
+        ]
+        return {"processes": processes, "gpu_process_attribution": True}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {
+            "processes": [],
+            "gpu_process_attribution": False,
+            "gpu_process_error": str(exc),
+        }
 
 
 def gpu_process_usage(host, pids, gpu_index=None):

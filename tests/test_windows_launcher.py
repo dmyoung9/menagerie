@@ -28,7 +28,7 @@ def bootstrap(tmp_path, monkeypatch):
         "import sys,time\n"
         f"sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})\n"
         "from controlplane import telemetry\n"
-        "telemetry.sample = lambda: {'ts': time.time(), 'cpu_count': 8, 'ram_total_mib': 32768, 'ram_available_mib': 24000, 'gpus': [], 'processes': [], 'errors': []}\n"
+        "telemetry.sample_hardware = lambda: ({'ts': time.time(), 'cpu_count': 8, 'ram_total_mib': 32768, 'ram_available_mib': 24000, 'gpus': [], 'processes': [], 'errors': []}, {})\n"
         "from controlplane.launcher import main\nmain()\n",
         encoding="utf-8",
     )
