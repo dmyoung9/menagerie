@@ -55,15 +55,29 @@ def selected(name):
 def inventory(files):
     rows = []
 
-    def add(surface, source, schema, family):
-        rows.append(
-            {"surface": surface, "source": source, "schema": schema, "family": family}
-        )
+    def add(surface, source, schema, family, availability=None):
+        row = {"surface": surface, "source": source, "schema": schema, "family": family}
+        if availability:
+            row["availability"] = availability
+        rows.append(row)
 
     for name, text in sorted(files.items()):
         if name.endswith(".py"):
             tree = ast.parse(text)
             prefixes = {}
+            availability = {}
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.If)
+                    and ast.unparse(node.test) == "dist.exists()"
+                ):
+                    for branch, label in (
+                        (node.body, "dashboard-assets"),
+                        (node.orelse, "no-dashboard-assets"),
+                    ):
+                        for statement in branch:
+                            for child in ast.walk(statement):
+                                availability[id(child)] = label
             for node in ast.walk(tree):
                 if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
                     call = node.value
@@ -116,11 +130,24 @@ def inventory(files):
                                 name,
                                 f"{transport}: {node.name}({ast.unparse(node.args)})",
                                 family,
+                                availability.get(id(node)),
                             )
+                if isinstance(node, ast.Call) and ast.unparse(node.func) == "app.mount":
+                    add(
+                        f"MOUNT {ast.literal_eval(node.args[0])}",
+                        name,
+                        ast.unparse(node),
+                        "daemon",
+                        availability.get(id(node)),
+                    )
                 if isinstance(node, ast.ClassDef) and (
                     name == "controlplane/schema.py"
                     or name == "controlplane/benchmark_api.py"
                     and node.name == "CompareBody"
+                    or name == "controlplane/app_update_routes.py"
+                    and node.name == "UpdateRequest"
+                    or name == "controlplane/app_updates.py"
+                    and node.name == "UpdatePreferences"
                 ):
                     for field in node.body:
                         if isinstance(field, ast.AnnAssign):
@@ -128,19 +155,35 @@ def inventory(files):
                                 f"config {node.name}.{ast.unparse(field.target)}",
                                 name,
                                 ast.unparse(field),
-                                "configuration",
+                                "app-updates"
+                                if name
+                                in {
+                                    "controlplane/app_update_routes.py",
+                                    "controlplane/app_updates.py",
+                                }
+                                else "configuration",
                             )
             if name in {
                 "controlplane/api.py",
                 "controlplane/benchmark_api.py",
                 "controlplane/cli.py",
                 "controlplane/schema.py",
+                "controlplane/app_update_routes.py",
+                "controlplane/app_updates.py",
             }:
                 add(
                     f"contract source {name}",
                     name,
                     "sha256:" + hashlib.sha256(text.encode()).hexdigest(),
-                    "cli" if name.endswith("cli.py") else "configuration",
+                    "cli"
+                    if name.endswith("cli.py")
+                    else "app-updates"
+                    if name
+                    in {
+                        "controlplane/app_update_routes.py",
+                        "controlplane/app_updates.py",
+                    }
+                    else "configuration",
                 )
             env_names = {
                 n.value
@@ -163,6 +206,39 @@ def inventory(files):
                     for target in node.targets
                 ):
                     env_names.update(ast.literal_eval(node.value))
+                if isinstance(node, ast.FunctionDef) and (
+                    name == "controlplane/adapters.py"
+                    and node.name == "environment"
+                    or name == "controlplane/app_update_install.py"
+                    and node.name in {"_verification_env", "_child_env"}
+                ):
+                    for child in ast.walk(node):
+                        values = (
+                            child.elts
+                            if isinstance(child, ast.Set)
+                            else child.keys
+                            if isinstance(child, ast.Dict)
+                            else ()
+                        )
+                        env_names.update(
+                            value.value
+                            for value in values
+                            if isinstance(value, ast.Constant)
+                            and isinstance(value.value, str)
+                            and re.fullmatch(r"[A-Z][A-Z_0-9]+|SystemRoot", value.value)
+                        )
+                if (
+                    isinstance(node, ast.Subscript)
+                    and isinstance(node.slice, ast.Constant)
+                    and isinstance(node.slice.value, str)
+                    and (
+                        ast.unparse(node.value) == "os.environ"
+                        or isinstance(node.value, ast.Subscript)
+                        and isinstance(node.value.slice, ast.Constant)
+                        and node.value.slice.value == "env"
+                    )
+                ):
+                    env_names.add(node.slice.value)
             for value in sorted(env_names):
                 add(
                     f"env {value}",
@@ -190,7 +266,10 @@ def inventory(files):
                     if isinstance(n, ast.Constant)
                     and isinstance(n.value, str)
                     and (
-                        re.fullmatch(r"[\w.-]+\.(json|jsonc|sqlite3|zip|txt)", n.value)
+                        re.fullmatch(
+                            r"[\w.-]+\.(json|jsonc|sqlite3|zip|txt|ini|toml|yaml|yml|log|pid|lock)",
+                            n.value,
+                        )
                         or n.value.startswith("menagerie://")
                     )
                 }

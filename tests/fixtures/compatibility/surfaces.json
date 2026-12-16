@@ -36,13 +36,15 @@
       "surface": "GET /",
       "source": "controlplane/api.py",
       "schema": "http: index()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "GET /",
       "source": "controlplane/api.py",
       "schema": "http: missing_dashboard()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "no-dashboard-assets"
     },
     {
       "surface": "GET /api/app-updates",
@@ -306,7 +308,8 @@
       "surface": "GET /favicon.svg",
       "source": "controlplane/api.py",
       "schema": "http: favicon()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "GET /health",
@@ -318,13 +321,15 @@
       "surface": "GET /logo-mono.png",
       "source": "controlplane/api.py",
       "schema": "http: logo_mono()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "GET /logo.png",
       "source": "controlplane/api.py",
       "schema": "http: logo()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "GET /metrics",
@@ -379,6 +384,13 @@
       "source": "controlplane/api.py",
       "schema": "FastAPI generated OpenAPI/documentation",
       "family": "daemon"
+    },
+    {
+      "surface": "MOUNT /assets",
+      "source": "controlplane/api.py",
+      "schema": "app.mount('/assets', StaticFiles(directory=dist / 'assets'), name='assets')",
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "POST /api/app-updates/check",
@@ -1485,10 +1497,40 @@
       "family": "configuration"
     },
     {
+      "surface": "config UpdatePreferences.background",
+      "source": "controlplane/app_updates.py",
+      "schema": "background: bool",
+      "family": "app-updates"
+    },
+    {
+      "surface": "config UpdatePreferences.channel",
+      "source": "controlplane/app_updates.py",
+      "schema": "channel: Literal['stable', 'preview']",
+      "family": "app-updates"
+    },
+    {
+      "surface": "config UpdateRequest.version",
+      "source": "controlplane/app_update_routes.py",
+      "schema": "version: str = Field(max_length=48, pattern='^[0-9]+\\\\.[0-9]+\\\\.[0-9]+(-beta[1-9][0-9]*)?$')",
+      "family": "app-updates"
+    },
+    {
       "surface": "contract source controlplane/api.py",
       "source": "controlplane/api.py",
       "schema": "sha256:f73eaeb27c03f5c39a899c6a5240d9f2d6f53314bb5637083e80e58c1e3b7c31",
       "family": "configuration"
+    },
+    {
+      "surface": "contract source controlplane/app_update_routes.py",
+      "source": "controlplane/app_update_routes.py",
+      "schema": "sha256:fc075ea3b337f45c77b6f6b25ae3d168cc48583d1c9530f61406643b0aa8e8ea",
+      "family": "app-updates"
+    },
+    {
+      "surface": "contract source controlplane/app_updates.py",
+      "source": "controlplane/app_updates.py",
+      "schema": "sha256:23fe7b3e246d1edb286880983660bd280e23b5524edec50e2103101250ec703d",
+      "family": "app-updates"
     },
     {
       "surface": "contract source controlplane/benchmark_api.py",
@@ -1557,6 +1599,18 @@
       "family": "clients"
     },
     {
+      "surface": "env APPDATA",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env APPDATA",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env BASH_SOURCE",
       "source": "install.sh",
       "schema": "shell environment",
@@ -1599,6 +1653,24 @@
       "family": "environment"
     },
     {
+      "surface": "env GH_CONFIG_DIR",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env GH_NO_UPDATE_NOTIFIER",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env GH_PROMPT_DISABLED",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env HF_HOME",
       "source": "controlplane/adapters.py",
       "schema": "string; see source for default",
@@ -1612,13 +1684,61 @@
     },
     {
       "surface": "env HOME",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env HOME",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env HOME",
       "source": "install.sh",
       "schema": "shell environment",
       "family": "environment"
     },
     {
+      "surface": "env LANG",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LANG",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LC_ALL",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env LD_LIBRARY_PATH",
       "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LLAMA_CACHE",
+      "source": "controlplane/runtime_pool.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LOCALAPPDATA",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LOCALAPPDATA",
+      "source": "controlplane/app_update_install.py",
       "schema": "string; see source for default",
       "family": "environment"
     },
@@ -1708,8 +1828,26 @@
     },
     {
       "surface": "env PATH",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env PATH",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env PATH",
       "source": "install.sh",
       "schema": "shell environment",
+      "family": "environment"
+    },
+    {
+      "surface": "env PATHEXT",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
       "family": "environment"
     },
     {
@@ -1722,6 +1860,12 @@
       "surface": "env SSH_CONNECTION",
       "source": "install.sh",
       "schema": "shell environment",
+      "family": "environment"
+    },
+    {
+      "surface": "env SYSTEMROOT",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
       "family": "environment"
     },
     {
@@ -1743,8 +1887,44 @@
       "family": "environment"
     },
     {
+      "surface": "env TEMP",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env TEMP",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env TMP",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env TMP",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env TRITON_CACHE_DIR",
       "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env USERPROFILE",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env USERPROFILE",
+      "source": "controlplane/app_update_install.py",
       "schema": "string; see source for default",
       "family": "environment"
     },
@@ -1770,6 +1950,12 @@
       "surface": "env WAYLAND_DISPLAY",
       "source": "install.sh",
       "schema": "shell environment",
+      "family": "environment"
+    },
+    {
+      "surface": "env WINDIR",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
       "family": "environment"
     },
     {
@@ -2295,14 +2481,50 @@
       "family": "clients"
     },
     {
+      "surface": "file/link .menagerie-install.lock",
+      "source": "controlplane/app_update_install.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link .menagerie-install.lock",
+      "source": "controlplane/update_supervisor.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
       "surface": "file/link .menagerie-managed.json",
       "source": "controlplane/plugin_install.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
     {
+      "surface": "file/link .previous.log",
+      "source": "controlplane/api.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link .previous.log",
+      "source": "controlplane/manager.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
       "surface": "file/link .safetensors.index.json",
       "source": "controlplane/native_picker.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link .stage.lock",
+      "source": "controlplane/app_update_install.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link .update-supervisor.lock",
+      "source": "controlplane/update_supervisor.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
@@ -2331,6 +2553,12 @@
       "family": "files-links"
     },
     {
+      "surface": "file/link bun.lock",
+      "source": "controlplane/plugin_install.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
       "surface": "file/link config.json",
       "source": "controlplane/adapters.py",
       "schema": "literal; see source",
@@ -2351,6 +2579,60 @@
     {
       "surface": "file/link container-image.txt",
       "source": "controlplane/app_updates.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/app_update_install.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/launcher.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/manager.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/windows_update_helper.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.log",
+      "source": "controlplane/launcher.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.log",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.previous.log",
+      "source": "controlplane/launcher.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.previous.log",
+      "source": "controlplane/uninstall.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
@@ -2397,6 +2679,30 @@
       "family": "files-links"
     },
     {
+      "surface": "file/link launcher.lock",
+      "source": "controlplane/launcher.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link launcher.lock",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link launcher.lock",
+      "source": "controlplane/windows_update_helper.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link launcher.log",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
       "surface": "file/link menagerie://open/",
       "source": "controlplane/share_handler.py",
       "schema": "literal; see source",
@@ -2405,6 +2711,12 @@
     {
       "surface": "file/link model.safetensors.index.json",
       "source": "controlplane/jobs.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link models.ini",
+      "source": "controlplane/runtime_pool.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
@@ -2465,6 +2777,24 @@
     {
       "surface": "file/link restart.json",
       "source": "controlplane/update_supervisor.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link runtime.log",
+      "source": "controlplane/manager.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link runtime.log",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link runtime.previous.log",
+      "source": "controlplane/uninstall.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
@@ -2690,13 +3020,15 @@
       "surface": "GET /",
       "source": "controlplane/api.py",
       "schema": "http: index()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "GET /",
       "source": "controlplane/api.py",
       "schema": "http: missing_dashboard()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "no-dashboard-assets"
     },
     {
       "surface": "GET /api/app-updates",
@@ -2996,7 +3328,8 @@
       "surface": "GET /favicon.svg",
       "source": "controlplane/api.py",
       "schema": "http: favicon()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "GET /health",
@@ -3008,13 +3341,15 @@
       "surface": "GET /logo-mono.png",
       "source": "controlplane/api.py",
       "schema": "http: logo_mono()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "GET /logo.png",
       "source": "controlplane/api.py",
       "schema": "http: logo()",
-      "family": "daemon"
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "GET /metrics",
@@ -3069,6 +3404,13 @@
       "source": "controlplane/api.py",
       "schema": "FastAPI generated OpenAPI/documentation",
       "family": "daemon"
+    },
+    {
+      "surface": "MOUNT /assets",
+      "source": "controlplane/api.py",
+      "schema": "app.mount('/assets', StaticFiles(directory=dist / 'assets'), name='assets')",
+      "family": "daemon",
+      "availability": "dashboard-assets"
     },
     {
       "surface": "POST /api/app-updates/check",
@@ -4235,10 +4577,40 @@
       "family": "configuration"
     },
     {
+      "surface": "config UpdatePreferences.background",
+      "source": "controlplane/app_updates.py",
+      "schema": "background: bool",
+      "family": "app-updates"
+    },
+    {
+      "surface": "config UpdatePreferences.channel",
+      "source": "controlplane/app_updates.py",
+      "schema": "channel: Literal['stable', 'preview']",
+      "family": "app-updates"
+    },
+    {
+      "surface": "config UpdateRequest.version",
+      "source": "controlplane/app_update_routes.py",
+      "schema": "version: str = Field(max_length=48, pattern='^[0-9]+\\\\.[0-9]+\\\\.[0-9]+(-beta[1-9][0-9]*)?$')",
+      "family": "app-updates"
+    },
+    {
       "surface": "contract source controlplane/api.py",
       "source": "controlplane/api.py",
       "schema": "sha256:83f379e7f81eeb77a5303ffac7d7d3b49ec609eb29b89c006e08ec243f7a4f99",
       "family": "configuration"
+    },
+    {
+      "surface": "contract source controlplane/app_update_routes.py",
+      "source": "controlplane/app_update_routes.py",
+      "schema": "sha256:fc075ea3b337f45c77b6f6b25ae3d168cc48583d1c9530f61406643b0aa8e8ea",
+      "family": "app-updates"
+    },
+    {
+      "surface": "contract source controlplane/app_updates.py",
+      "source": "controlplane/app_updates.py",
+      "schema": "sha256:23fe7b3e246d1edb286880983660bd280e23b5524edec50e2103101250ec703d",
+      "family": "app-updates"
     },
     {
       "surface": "contract source controlplane/benchmark_api.py",
@@ -4307,6 +4679,18 @@
       "family": "clients"
     },
     {
+      "surface": "env APPDATA",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env APPDATA",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env BASH_SOURCE",
       "source": "install.sh",
       "schema": "shell environment",
@@ -4349,6 +4733,24 @@
       "family": "environment"
     },
     {
+      "surface": "env GH_CONFIG_DIR",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env GH_NO_UPDATE_NOTIFIER",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env GH_PROMPT_DISABLED",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env HF_HOME",
       "source": "controlplane/adapters.py",
       "schema": "string; see source for default",
@@ -4362,13 +4764,61 @@
     },
     {
       "surface": "env HOME",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env HOME",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env HOME",
       "source": "install.sh",
       "schema": "shell environment",
       "family": "environment"
     },
     {
+      "surface": "env LANG",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LANG",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LC_ALL",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env LD_LIBRARY_PATH",
       "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LLAMA_CACHE",
+      "source": "controlplane/runtime_pool.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LOCALAPPDATA",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env LOCALAPPDATA",
+      "source": "controlplane/app_update_install.py",
       "schema": "string; see source for default",
       "family": "environment"
     },
@@ -4458,8 +4908,26 @@
     },
     {
       "surface": "env PATH",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env PATH",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env PATH",
       "source": "install.sh",
       "schema": "shell environment",
+      "family": "environment"
+    },
+    {
+      "surface": "env PATHEXT",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
       "family": "environment"
     },
     {
@@ -4472,6 +4940,12 @@
       "surface": "env SSH_CONNECTION",
       "source": "install.sh",
       "schema": "shell environment",
+      "family": "environment"
+    },
+    {
+      "surface": "env SYSTEMROOT",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
       "family": "environment"
     },
     {
@@ -4493,8 +4967,44 @@
       "family": "environment"
     },
     {
+      "surface": "env TEMP",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env TEMP",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env TMP",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env TMP",
+      "source": "controlplane/app_update_install.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env TRITON_CACHE_DIR",
       "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env USERPROFILE",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
+      "surface": "env USERPROFILE",
+      "source": "controlplane/app_update_install.py",
       "schema": "string; see source for default",
       "family": "environment"
     },
@@ -4520,6 +5030,12 @@
       "surface": "env WAYLAND_DISPLAY",
       "source": "install.sh",
       "schema": "shell environment",
+      "family": "environment"
+    },
+    {
+      "surface": "env WINDIR",
+      "source": "controlplane/adapters.py",
+      "schema": "string; see source for default",
       "family": "environment"
     },
     {
@@ -5039,14 +5555,50 @@
       "family": "clients"
     },
     {
+      "surface": "file/link .menagerie-install.lock",
+      "source": "controlplane/app_update_install.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link .menagerie-install.lock",
+      "source": "controlplane/update_supervisor.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
       "surface": "file/link .menagerie-managed.json",
       "source": "controlplane/plugin_install.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
     {
+      "surface": "file/link .previous.log",
+      "source": "controlplane/api.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link .previous.log",
+      "source": "controlplane/manager.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
       "surface": "file/link .safetensors.index.json",
       "source": "controlplane/native_picker.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link .stage.lock",
+      "source": "controlplane/app_update_install.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link .update-supervisor.lock",
+      "source": "controlplane/update_supervisor.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
@@ -5075,6 +5627,12 @@
       "family": "files-links"
     },
     {
+      "surface": "file/link bun.lock",
+      "source": "controlplane/plugin_install.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
       "surface": "file/link config.json",
       "source": "controlplane/adapters.py",
       "schema": "literal; see source",
@@ -5095,6 +5653,60 @@
     {
       "surface": "file/link container-image.txt",
       "source": "controlplane/app_updates.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/app_update_install.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/launcher.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/manager.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.lock",
+      "source": "controlplane/windows_update_helper.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.log",
+      "source": "controlplane/launcher.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.log",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.previous.log",
+      "source": "controlplane/launcher.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link daemon.previous.log",
+      "source": "controlplane/uninstall.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
@@ -5141,6 +5753,30 @@
       "family": "files-links"
     },
     {
+      "surface": "file/link launcher.lock",
+      "source": "controlplane/launcher.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link launcher.lock",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link launcher.lock",
+      "source": "controlplane/windows_update_helper.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link launcher.log",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
       "surface": "file/link menagerie://open/",
       "source": "controlplane/share_handler.py",
       "schema": "literal; see source",
@@ -5149,6 +5785,12 @@
     {
       "surface": "file/link model.safetensors.index.json",
       "source": "controlplane/jobs.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link models.ini",
+      "source": "controlplane/runtime_pool.py",
       "schema": "literal; see source",
       "family": "files-links"
     },
@@ -5209,6 +5851,24 @@
     {
       "surface": "file/link restart.json",
       "source": "controlplane/update_supervisor.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link runtime.log",
+      "source": "controlplane/manager.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link runtime.log",
+      "source": "controlplane/uninstall.py",
+      "schema": "literal; see source",
+      "family": "files-links"
+    },
+    {
+      "surface": "file/link runtime.previous.log",
+      "source": "controlplane/uninstall.py",
       "schema": "literal; see source",
       "family": "files-links"
     },

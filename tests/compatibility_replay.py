@@ -4,6 +4,7 @@ import copy
 import json
 
 from compatibility_inventory import FIXTURES
+from starlette.routing import Mount, WebSocketRoute
 
 
 def normalize(value, replacements=None, path=()):
@@ -45,9 +46,28 @@ def assert_response(response, expected):
 
 
 def assert_routes(actual, expected):
-    assets = {"GET /favicon.svg", "GET /logo.png", "GET /logo-mono.png"}
-    assert expected - assets <= actual
-    assert actual - assets <= expected
+    assert actual == expected
+
+
+def registered_routes(routes, prefix=""):
+    """Read registrations, including hidden routes and deferred router contexts."""
+    result = set()
+    for route in routes:
+        if hasattr(route, "effective_route_contexts"):
+            for context in route.effective_route_contexts():
+                result.update(
+                    registered_routes([context.starlette_route or context], prefix)
+                )
+        elif isinstance(route, Mount):
+            if route.routes:
+                result.update(registered_routes(route.routes, prefix + route.path))
+            else:
+                result.add(f"MOUNT {prefix}{route.path}")
+        elif isinstance(route, WebSocketRoute):
+            result.add(f"WEBSOCKET {prefix}{route.path}")
+        else:
+            result.update(f"{method} {prefix}{route.path}" for method in route.methods)
+    return result
 
 
 def seed(store, state):

@@ -20,12 +20,17 @@ contains the source, declaration schema and family for each surface. `release`
 and `develop` are independent inventories. `additions_or_changes` and
 `removed_or_changed` retain the exact delta. A changed declaration appears on
 both sides. An entry present only in the comparison is not a released promise.
+The inventories contain 496 released rows and 511 comparison rows. Rows include
+source hashes and source-specific environment references, not just route keys.
 
 Read each inventory row together with its family row below. This join defines
 its consumer, error contract, replacement, delivery owner and disposition.
 The route key includes the method and full path. Router prefixes are expanded.
 WebSockets have the `WEBSOCKET` method. Stream declarations have the `sse`
 transport. All other handlers use `http`; chat may select SSE by request.
+`MOUNT` records a mounted application prefix. `availability` identifies
+dashboard-asset and missing-dashboard branches. Runtime comparisons inspect
+registrations, including hidden routes and nested routers, not OpenAPI alone.
 
 **Disposition:** **P** preserves a public contract; **D** preserves dashboard
 compatibility; **S** preserves stored data or local integration behavior.
@@ -47,7 +52,7 @@ translate every 422 into `error` or every application error into `detail`.
 | --- | --- | --- | --- | --- | --- | --- |
 | daemon | health probes, metrics, docs, dashboard shell | `api.py`, OpenAPI, metric text, static assets | B | N | #196 | P |
 | status | dashboard, CLI | status handler, `frontend/src/contracts.ts` | B | M | #196 | D |
-| app-updates | dashboard | `app_update_routes.py`, update state | B, R | M | #214 | D |
+| app-updates | dashboard | `app_update_routes.UpdateRequest`, `app_updates.UpdatePreferences`, update state | B, R | M | #214 | D |
 | backup | CLI, dashboard | backup handler, SQLite archive | B, R | L | #195 | S |
 | benchmarks | dashboard Compare | `benchmark_api.CompareBody`, result report | B, R, busy 409 | M | #203 | D |
 | capabilities | setup dashboard | capability preview body and evidence | B, R | M | #194 | D |
@@ -71,7 +76,7 @@ translate every 422 into `error` or every application error into `detail`.
 | storage | storage dashboard | model/companion inventory and removal previews | B, R | M | #197 | D |
 | templates | template editor | template assets and optimistic revisions | B, R | M | #204 | D |
 | cli | operators, scripts | frozen parser grammar and exit rows; `cli.py` | 0 success; 1 failure; 2 usage; 130 interrupted; service/daemon may propagate status | N | #205 | P |
-| configuration | saved state, setup and settings clients | annotated fields, defaults and constraints in `schema.py` | validation/revision conflict | L | #192 | S |
+| configuration | saved state, setup and settings clients | annotated fields, defaults and constraints in `schema.py`, Compare and update request/preferences bodies | validation/revision conflict | L | #192 | S |
 | environment | CLI, service and plugin integration | referenced environment names; source defines defaults | invalid configuration, no secret values in fixtures | N | #193 | S |
 | files-links | rollback, export and desktop consumers | literal names in source; see format limits below | refusal without consent; preserve unrelated files | L | #195 | S |
 | clients | dashboard wire decoders, OpenCode plugin, share links | exported symbols plus source hash | decoder rejection; invalid share rejection; bounded transport errors | N | #205, #211 | P |
@@ -85,14 +90,23 @@ translate every 422 into `error` or every application error into `detail`.
 - `config CLASS.FIELD` retains the annotation, default and constraint expression.
   Inherited policy fields remain entries on their defining class.
 - `env NAME` means a referenced name, not permission to expose its value. The
-  inventory includes code references, including compatibility fallbacks.
-- `file/link NAME` records literal filenames and URI prefixes. It is not a
-  complete file-format schema. Computed backup/export filenames require the
-  owning implementation and its existing tests.
+  inventory includes direct environment reads, prefixed references, runtime
+  `ENV_KEYS`, the runtime environment allowlist, update verification/child
+  environment construction and literal keys assigned through child `env`
+  mappings. This includes host integration names such as `PATH` and `LANG`,
+  not just Menagerie options. It does not evaluate arbitrary computed names.
+- `file/link NAME` records bare Python literal filenames with `json`, `jsonc`,
+  `sqlite3`, `zip`, `txt`, `ini`, `toml`, `yaml`, `yml`, `log`, `pid` or `lock`
+  suffixes, and literal `menagerie://` prefixes. It is not a complete path or
+  file-format schema. Computed backup/export filenames, extensionless markers
+  and directory layouts require the owning implementation and its existing tests.
 - TypeScript source hashes freeze decoder and plugin behavior beyond symbol
   names. They also detect changes to share versions and generated links.
-- Source hashes for the HTTP implementation, benchmark API, CLI and schema
-  force review of behavior changes behind unchanged declarations.
+- Source hashes for `api.py`, `benchmark_api.py`, `cli.py`, `schema.py`,
+  `app_update_routes.py` and `app_updates.py` force review of behavior changes
+  behind unchanged declarations. Annotated `UpdateRequest` and
+  `UpdatePreferences` fields are also separate entries; hashes retain validation
+  policy such as rejection of extra fields.
 - Linux shell switches and Windows `{param:...}` options are inventoried.
   Inno Setup's built-in switches remain governed by the installer toolchain.
   The whole installer source hash detects changes outside argument spelling.
@@ -127,7 +141,20 @@ difference between an absent key and an explicit null. It also preserves an
 unrelated synthetic client file.
 
 Each HTTP API family has a foreign-Origin denial assertion with an exact,
-non-disclosing error envelope. Mutation probes demonstrate four failures:
+non-disclosing error envelope. Direct in-process WebSocket probes separately
+test foreign Origin, a non-loopback listener and a non-loopback peer. Each must
+close with code 1008 and the expected reason, without accepting a stream.
+
+The [mocked upstream search replay](../../tests/fixtures/compatibility/upstream-search.json)
+replaces the Hub SDK boundary, not the Menagerie handler. It supplies synthetic
+repository metadata and checks forwarded search arguments, pagination, gated
+status, modality projection and exclusion of an upstream-only field. The fake
+does not construct an authenticated SDK client or connect to the Hub.
+
+Registration tests exercise both controlled asset branches, nested hidden
+multi-method routes and an additional WebSocket registration. Missing assets
+are excluded only when the fixture explicitly has no dashboard build.
+Mutation probes demonstrate four failures:
 a removed registered route, an extra private field, a changed served model ID,
 and a changed error envelope. These are contract-oracle checks, not successful
 engine or GPU acceptance.
@@ -152,7 +179,7 @@ variable fields. Do not apply a global UUID/date regular expression.
 5. Delete only that temporary export after recording the reference SHA, Python
    version, test result and target.
 
-The pinned export demonstration passed all 35 baseline tests on Linux x86-64
+The pinned export demonstration passed all 42 baseline tests on Linux x86-64
 with Python 3.12.13. The export contained unchanged reference production files
 plus the compatibility test files, fixtures and this matrix. No external service
 or inference engine was used.
@@ -193,8 +220,8 @@ Git, a moving branch or the network.
 | Native installer switches, deep-link registration, filesystem and OS portability | #216–#219, #222 |
 | Complete denial/grant matrix, redaction beyond the captured projections | #221 |
 
-The baseline captures declarations for the entire listed surface, but executes
-only the replay described above. Existing per-feature tests provide additional
-reference behavior; they do not substitute for Rust parity evidence. No live
+The baseline captures the declared source surface within the extraction limits
+above, but executes only the replay described above. Existing per-feature tests
+provide additional reference behavior; they do not substitute for Rust parity evidence. No live
 inference, installed-client, container, native Windows or hardware acceptance is
 implied. Keep the working 3.x application and state until the release gates pass.

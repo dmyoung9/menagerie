@@ -2,10 +2,12 @@
 
 import copy
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from compatibility_inventory import (
+    FIXTURES,
     REFERENCE,
     RELEASE,
     ROOT,
@@ -18,15 +20,20 @@ from compatibility_replay import (
     assert_response,
     assert_routes,
     normalize,
+    registered_routes,
     seed,
 )
 
+from controlplane import api, jobs
 from controlplane.api import create_app
 from controlplane.store import Store
 
 
 @pytest.fixture
-def app(tmp_path):
+def app(tmp_path, monkeypatch):
+    # Both asset branches use owned fixtures, never an existing dashboard build.
+    monkeypatch.setattr(api, "__file__", str(tmp_path / "api.py"))
+    monkeypatch.setattr(api, "ROOT", tmp_path / "checkout")
     application = create_app(tmp_path)
     seed(application.state.store, tmp_path)
     return application
@@ -62,26 +69,189 @@ def test_every_surface_has_a_delivery_mapping():
         assert columns[6] in {"P", "D", "S"}
 
 
-def test_registered_routes(app):
+def assert_reference_registrations(app, assets=False):
     expected = {
         row["surface"]
         for row in frozen()["develop"]
         if row["surface"].split(" ")[0]
-        in {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "WEBSOCKET"}
+        in {
+            "GET",
+            "POST",
+            "PUT",
+            "DELETE",
+            "PATCH",
+            "HEAD",
+            "OPTIONS",
+            "WEBSOCKET",
+            "MOUNT",
+        }
+        and row.get("availability")
+        not in ({"no-dashboard-assets"} if assets else {"dashboard-assets"})
     }
-    actual = {
-        f"{method.upper()} {path}"
-        for path, methods in app.openapi()["paths"].items()
-        for method in methods
-        if method in {"get", "post", "put", "delete", "patch", "options", "head"}
+    assert_routes(registered_routes(app.routes), expected)
+
+
+def test_registered_routes(app):
+    assert_reference_registrations(app)
+
+
+def test_registered_routes_with_assets(app, tmp_path):
+    (tmp_path / "static/assets").mkdir(parents=True)
+    with_assets = create_app(tmp_path / "asset-state")
+    assert_reference_registrations(with_assets, assets=True)
+    with_assets.router.routes[:] = [
+        route
+        for route in with_assets.routes
+        if getattr(route, "path", None) != "/favicon.svg"
+    ]
+    with pytest.raises(AssertionError):
+        assert_reference_registrations(with_assets, assets=True)
+
+
+def test_registration_oracle_includes_hidden_nested_and_websocket_routes(app):
+    from fastapi import APIRouter
+
+    before = registered_routes(app.routes)
+    outer = APIRouter(prefix="/outer")
+    inner = APIRouter(prefix="/inner")
+
+    async def unused():
+        raise AssertionError("Registration inspection must not execute handlers")
+
+    inner.add_api_route(
+        "/hidden", unused, methods=["GET", "POST"], include_in_schema=False
+    )
+    inner.add_api_websocket_route("/socket", unused)
+    outer.include_router(inner)
+    app.include_router(outer, prefix="/mounted")
+    assert "/mounted/outer/inner/hidden" not in app.openapi()["paths"]
+    expected = before | {
+        "GET /mounted/outer/inner/hidden",
+        "POST /mounted/outer/inner/hidden",
+        "WEBSOCKET /mounted/outer/inner/socket",
     }
-    for route in app.routes:
-        path = getattr(route, "path", None)
-        if path in {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}:
-            actual.update(f"{method} {path}" for method in route.methods)
-        if path == "/v1/realtime":
-            actual.add("WEBSOCKET /v1/realtime")
-    assert_routes(actual, expected)
+    assert_routes(registered_routes(app.routes), expected)
+    with pytest.raises(AssertionError):
+        assert_routes(registered_routes(app.routes), before)
+    inner.routes[:] = [
+        route for route in inner.routes if not route.path.endswith("/socket")
+    ]
+    # Older FastAPI copies routes at inclusion; exercise removal on a standalone
+    # nested router too, rather than depending on that implementation detail.
+    assert "WEBSOCKET /inner/socket" not in registered_routes(inner.routes)
+    with pytest.raises(AssertionError):
+        assert_routes(
+            registered_routes(inner.routes),
+            {"GET /inner/hidden", "POST /inner/hidden", "WEBSOCKET /inner/socket"},
+        )
+
+
+def test_environment_and_update_inventory():
+    rows = inventory(source_files())
+    for source, names in {
+        "controlplane/adapters.py": {
+            "LANG",
+            "WINDIR",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "APPDATA",
+            "PATHEXT",
+            "PATH",
+            "HOME",
+            "LOCALAPPDATA",
+            "CUDA_VISIBLE_DEVICES",
+        },
+        "controlplane/app_update_install.py": {
+            "HOME",
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+            "SystemRoot",
+            "GH_CONFIG_DIR",
+            "GH_PROMPT_DISABLED",
+            "GH_NO_UPDATE_NOTIFIER",
+        },
+        "controlplane/runtime_pool.py": {"LLAMA_CACHE"},
+    }.items():
+        assert {f"env {name}" for name in names} <= {
+            row["surface"] for row in rows if row["source"] == source
+        }
+    for source, field in (
+        ("controlplane/app_update_routes.py", "UpdateRequest.version"),
+        ("controlplane/app_updates.py", "UpdatePreferences.channel"),
+        ("controlplane/app_updates.py", "UpdatePreferences.background"),
+    ):
+        assert any(row["surface"] == f"config {field}" for row in rows)
+        assert any(row["surface"] == f"contract source {source}" for row in rows)
+
+
+@pytest.mark.parametrize(
+    "listener,peer,origin,reason",
+    [
+        (
+            "127.0.0.1",
+            "127.0.0.1",
+            "https://foreign.invalid",
+            "Same-origin connection required",
+        ),
+        ("203.0.113.10", "127.0.0.1", "http://127.0.0.1", "Loopback inference only"),
+        ("127.0.0.1", "203.0.113.11", "http://127.0.0.1", "Loopback inference only"),
+    ],
+)
+async def test_realtime_denial_without_accept(app, listener, peer, origin, reason):
+    messages = []
+
+    async def receive():
+        raise AssertionError("Denied WebSocket must not receive application data")
+
+    async def send(message):
+        messages.append(message)
+
+    await app(
+        {
+            "type": "websocket",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "scheme": "ws",
+            "path": "/v1/realtime",
+            "raw_path": b"/v1/realtime",
+            "root_path": "",
+            "query_string": b"model=synthetic-model",
+            "headers": [(b"host", b"127.0.0.1"), (b"origin", origin.encode())],
+            "server": (listener, 80),
+            "client": (peer, 12345),
+            "subprotocols": [],
+        },
+        receive,
+        send,
+    )
+    assert messages == [{"type": "websocket.close", "code": 1008, "reason": reason}]
+
+
+async def test_mocked_upstream_discovery_replay(app, monkeypatch):
+    fixture = json.loads((FIXTURES / "upstream-search.json").read_text())
+    calls = []
+
+    class SyntheticHub:
+        def list_models(self, **kwargs):
+            calls.append(kwargs)
+            return [SimpleNamespace(**row) for row in fixture["upstream"]]
+
+    monkeypatch.setattr(jobs, "HfApi", SyntheticHub)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        response = await client.get("/api/catalog/hf", params=fixture["request"])
+    assert_response(response, fixture["response"])
+    assert calls == [fixture["upstream_arguments"]]
+    assert app.state.store.list("job") == []
 
 
 async def test_layout4_replay_and_managed_export(app, tmp_path):
@@ -179,7 +349,7 @@ async def test_oracle_rejects_required_regressions(app, regression):
         ]
         app.openapi_schema = None
         with pytest.raises(AssertionError):
-            test_registered_routes(app)
+            assert_reference_registrations(app)
         return
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
