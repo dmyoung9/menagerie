@@ -29,6 +29,7 @@ def sample():
         "gpus": [],
         "processes": [],
         "errors": [],
+        "gpu_inventory_valid": False,
         # NVML reports host PIDs, which cannot safely be matched to this image's
         # isolated PID namespace. Keep global GPU metrics, not false per-model 0s.
         "gpu_process_attribution": os.environ.get("MENAGERIE_CONTAINER") != "1",
@@ -88,6 +89,7 @@ def sample():
                     )
                 )
             )
+        result["gpu_inventory_valid"] = True
         for row in query("compute-apps", "pid,process_name,used_memory,gpu_uuid"):
             result["processes"].append(
                 {

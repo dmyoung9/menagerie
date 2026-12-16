@@ -104,15 +104,23 @@ def explicit_nulls(model):
 
 
 def host_view(manager, sample_seconds):
-    # Augment the raw host snapshot with client-facing staleness. `stale`
-    # is true when sampling stopped (missing/old ts) or when the collector
-    # is alive but failing (registry work blocked), so a locked store shows
-    # as stale rather than presenting a fresh-but-partial snapshot as live.
+    # Registry supervision errors are reported separately. Display the last
+    # GPU reading on probe failure, but never give that reading a fresh clock
+    # or feed it back to admission/pressure policy.
     host = manager.host | {
         "os_family": {"linux": "Linux", "win32": "Windows", "darwin": "macOS"}.get(
             sys.platform
         ),
     }
+    gpu_stale = False
+    if host.get("gpu_inventory_valid") is False and manager.last_gpu_snapshot:
+        last_ts, last_gpus = manager.last_gpu_snapshot
+        if last_gpus:
+            host["gpus"] = last_gpus
+            host["gpu_sample_ts"] = last_ts
+            gpu_stale = True
+    if manager.hardware_probe_error:
+        host["errors"] = [*host.get("errors", []), manager.hardware_probe_error]
     ts = host.get("ts")
     if not ts:
         return host | {"age_seconds": None, "stale": True}
@@ -120,7 +128,8 @@ def host_view(manager, sample_seconds):
     return host | {
         "age_seconds": round(age, 1),
         "stale": (
-            manager.collector["consecutive_errors"] > 0
+            gpu_stale
+            or manager.hardware_probe_error is not None
             or age > max(10, 2 * float(sample_seconds))
         ),
     }
@@ -2685,23 +2694,41 @@ def create_app(
 
         async def generate():
             cursor = None if recent and after == 0 else after
-            while not manager.stopping and not await request.is_disconnected():
-                sample_seconds = manager.sample_interval
-                # Emit telemetry before touching the store so a locked registry
-                # still delivers a fresh (possibly stale-flagged) snapshot and
-                # does not kill the stream.
-                yield f"event: telemetry\ndata: {encode(host_view(manager, sample_seconds))}\n\n"
-                try:
-                    if cursor is None:
-                        cursor = await asyncio.to_thread(store.recent_event_cursor)
-                    for event in await asyncio.to_thread(store.events, cursor):
-                        cursor = event["seq"]
-                        yield f"id: {cursor}\nevent: operation\ndata: {encode(event)}\n\n"
-                except Exception:
-                    # Keep the stream alive through a store lock; retry the same
-                    # cursor next cycle once the lock clears.
-                    pass
-                await asyncio.sleep(float(sample_seconds))
+            pending = None
+
+            def history_batch(start):
+                if start is None:
+                    start = store.recent_event_cursor()
+                return start, store.events(start)
+
+            try:
+                while not manager.stopping and not await request.is_disconnected():
+                    sample_seconds = manager.sample_interval
+                    yield f"event: telemetry\ndata: {encode(host_view(manager, sample_seconds))}\n\n"
+                    if pending is None:
+                        pending = asyncio.create_task(
+                            asyncio.to_thread(history_batch, cursor)
+                        )
+                    if not pending.done():
+                        await asyncio.wait(
+                            (pending,), timeout=min(0.05, sample_seconds)
+                        )
+                    if pending.done():
+                        try:
+                            cursor, batch = pending.result()
+                        except Exception:
+                            # Retry the same cursor after a registry failure.
+                            pass
+                        else:
+                            for event in batch:
+                                cursor = event["seq"]
+                                yield f"id: {cursor}\nevent: operation\ndata: {encode(event)}\n\n"
+                        pending = None
+                    await asyncio.sleep(float(sample_seconds))
+            finally:
+                if pending is not None:
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
 
         return StreamingResponse(
             generate(),
