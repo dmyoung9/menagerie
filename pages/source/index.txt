@@ -1,0 +1,12 @@
+Menagerie share page (AGPL-3.0, see ../LICENSE.txt; Zod: ../zod-license.txt).
+Save the files below without the final .txt in a frontend directory.
+Save ../LICENSE.txt as ../LICENSE. Run npm ci and npm run build:pages from frontend.
+
+build-pages.mjs.txt
+package.json.txt
+package-lock.json.txt
+landing/index.html.txt
+landing/style.css.txt
+public/favicon.svg.txt
+src/landing.ts.txt
+src/share-links.ts.txt

@@ -48,19 +48,20 @@ are in `frontend/src/contracts.ts`; domain types are in `frontend/src/types/`.
 Use the [frontend contributor reference](frontend-design-system.md) when changing
 components, styling, contracts, or accessibility behavior.
 
-### Publishing the share preview
+### Reviewing the share preview
 
-GitHub Pages serves the root of the independent `gh-pages` branch. Build with
-`npm ci` and `npm run build:pages` in `frontend/`. Run `npm run test:ui -- share-landing.spec sharing.spec`
-to exercise the preview and the dashboard with synthetic links. The preview
-uses the dashboard's share schema. Publish compatible reader changes before
-shipping new link formats. Keep old links readable.
+The `pages/` directory contains the static GitHub Pages site for review.
+Building, testing and merging the application do not deploy it. Publication
+is a separate release decision. Creating a `gh-pages` branch can automatically
+enable the public site.
 
-Inspect `build/pages/` at the repository root, including its source and license
-files. In a separate clean worktree of `gh-pages`, replace the generated site
-with that directory's contents (including `.nojekyll`), review the diff, commit
-and push to `gh-pages`. Verify the published HTML and hashed assets. To roll
-back, revert the site commit on that branch. Never publish the dashboard build.
+Run `npm ci`, `npm run build:pages` and `npm run test:ui -- share-landing.spec sharing.spec`
+in `frontend/`. The browser tests use synthetic links and local assets. Compare
+the result from the repository root with `diff -ru pages build/pages`. Include
+the complete reviewed build in `pages/` in the same PR as preview changes,
+including `.nojekyll`, source and licenses. Remove obsolete hashed assets.
+Keep old links readable and verify the hosted reader before releasing a
+dashboard that generates a new link format.
 
 ### Hugging Face Discovery search
 
