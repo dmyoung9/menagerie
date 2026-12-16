@@ -17,21 +17,27 @@ METHODS = {"get", "post", "put", "delete", "patch", "options", "head", "websocke
 def source_files(ref=None):
     if ref:
         names = subprocess.check_output(
-            ["git", "ls-tree", "-r", "--name-only", ref], cwd=ROOT, text=True
+            ["git", "ls-tree", "-r", "--name-only", ref],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
         ).splitlines()
         return {
             name: subprocess.check_output(
-                ["git", "show", f"{ref}:{name}"], cwd=ROOT, text=True
+                ["git", "show", f"{ref}:{name}"],
+                cwd=ROOT,
+                text=True,
+                encoding="utf-8",
             )
             for name in names
             if selected(name)
         }
     return {
-        str(path.relative_to(ROOT)): path.read_text()
+        str(path.relative_to(ROOT)): path.read_text(encoding="utf-8")
         for base in ("controlplane", "frontend/src", "plugins/opencode", "deploy")
         for path in (ROOT / base).rglob("*")
         if path.is_file() and selected(str(path.relative_to(ROOT)))
-    } | {"install.sh": (ROOT / "install.sh").read_text()}
+    } | {"install.sh": (ROOT / "install.sh").read_text(encoding="utf-8")}
 
 
 def selected(name):
@@ -318,7 +324,7 @@ def inventory(files):
 
 
 def frozen():
-    return json.loads((FIXTURES / "surfaces.json").read_text())
+    return json.loads((FIXTURES / "surfaces.json").read_text(encoding="utf-8"))
 
 
 def baseline():

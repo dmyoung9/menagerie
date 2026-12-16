@@ -1,9 +1,12 @@
 """Frozen reference contracts, collected by the existing backend CI command."""
 
 import copy
+import hashlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
+import compatibility_inventory
 import httpx
 import pytest
 from compatibility_inventory import (
@@ -56,7 +59,9 @@ def test_frozen_provenance_and_delta():
 
 
 def test_every_surface_has_a_delivery_mapping():
-    matrix = (ROOT / "docs/maintainers/compatibility-baseline.md").read_text()
+    matrix = (ROOT / "docs/maintainers/compatibility-baseline.md").read_text(
+        encoding="utf-8"
+    )
     families = {row["family"] for row in frozen()["develop"]}
     for family in families:
         line = next(
@@ -236,7 +241,9 @@ async def test_realtime_denial_without_accept(app, listener, peer, origin, reaso
 
 
 async def test_mocked_upstream_discovery_replay(app, monkeypatch):
-    fixture = json.loads((FIXTURES / "upstream-search.json").read_text())
+    fixture = json.loads(
+        (FIXTURES / "upstream-search.json").read_text(encoding="utf-8")
+    )
     calls = []
 
     class SyntheticHub:
@@ -254,12 +261,53 @@ async def test_mocked_upstream_discovery_replay(app, monkeypatch):
     assert app.state.store.list("job") == []
 
 
+def test_inventory_decoding_with_cp1252_defaults(tmp_path, monkeypatch):
+    source = 'message = "café — ·"\n'
+    files = {
+        "controlplane/api.py": source,
+        "install.sh": "#!/bin/bash\n# café — ·\nwhile (($#)); do\nshift\ndone\n",
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+
+    original_read = Path.read_text
+
+    def cp1252_read(path, encoding=None, **kwargs):
+        return original_read(path, encoding=encoding or "cp1252", **kwargs)
+
+    def git_output(argv, *, cwd, text, encoding=None):
+        assert cwd == tmp_path and text is True
+        payload = (
+            "\n".join(files)
+            if argv[1] == "ls-tree"
+            else files[argv[-1].split(":", 1)[1]]
+        )
+        return payload.encode("utf-8").decode(encoding or "cp1252")
+
+    monkeypatch.setattr(compatibility_inventory, "ROOT", tmp_path)
+    monkeypatch.setattr(Path, "read_text", cp1252_read)
+    monkeypatch.setattr(compatibility_inventory.subprocess, "check_output", git_output)
+    checkout = source_files()
+    reference = source_files("synthetic-ref")
+    assert checkout == reference == files
+    row = next(
+        row
+        for row in inventory(reference)
+        if row["surface"] == "contract source controlplane/api.py"
+    )
+    assert (
+        row["schema"] == "sha256:" + hashlib.sha256(source.encode("utf-8")).hexdigest()
+    )
+
+
 async def test_layout4_replay_and_managed_export(app, tmp_path):
     with app.state.store.connect() as db:
         assert db.execute("SELECT version FROM schema_version").fetchone()[0] == 4
     before = app.state.store.get("deployment", "synthetic-instance")
     unrelated = tmp_path / "unrelated-client.json"
-    unrelated.write_text('{"keep": true}')
+    unrelated.write_text('{"keep": true}', encoding="utf-8")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
@@ -267,13 +315,15 @@ async def test_layout4_replay_and_managed_export(app, tmp_path):
             response = await client.get(path)
             assert response.status_code == 200
             assert_catalog(response.json())
-        fragment = json.loads((tmp_path / "opencode-managed.json").read_text())
+        fragment = json.loads(
+            (tmp_path / "opencode-managed.json").read_text(encoding="utf-8")
+        )
         assert list(fragment["providers"]["menagerie"]["models"]) == ["synthetic-model"]
         missing = await client.get("/api/templates/missing")
         assert_response(
             missing, {"status": 404, "body": {"error": "'Unknown template: missing'"}}
         )
-    assert unrelated.read_text() == '{"keep": true}'
+    assert unrelated.read_text(encoding="utf-8") == '{"keep": true}'
     restored = Store(tmp_path).get("deployment", "synthetic-instance")
     assert restored == before
     assert restored["config"] == {"ctx-size": 0, "parallel": -1}

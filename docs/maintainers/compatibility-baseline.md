@@ -12,6 +12,8 @@ It does not authorize a breaking change or claim that 4.0 has reached parity.
 
 The version string alone cannot distinguish these inputs. Both report 3.5.0.
 Use the commit, not the current tip of `develop`.
+Source and fixture reads use UTF-8 explicitly, including Git subprocess output.
+Inventory hashes do not depend on the host's default text encoding.
 
 ## Surface matrix
 
@@ -179,10 +181,14 @@ variable fields. Do not apply a global UUID/date regular expression.
 5. Delete only that temporary export after recording the reference SHA, Python
    version, test result and target.
 
-The pinned export demonstration passed all 42 baseline tests on Linux x86-64
+The pinned export demonstration passed all 43 baseline tests on Linux x86-64
 with Python 3.12.13. The export contained unchanged reference production files
 plus the compatibility test files, fixtures and this matrix. No external service
 or inference engine was used.
+The baseline also passes with an ASCII process locale and with cp1252 fallback
+decoding emulated for Python text I/O and subprocesses. The regression fixture
+contains non-ASCII UTF-8 source and checks checkout and Git-source decoding.
+Emulation is not native Windows acceptance.
 
 Keep the reference's `tests/conftest.py` and isolation support. Do not point the
 harness at an installed daemon, a real registry or a model library. The released

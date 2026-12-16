@@ -71,7 +71,7 @@ def registered_routes(routes, prefix=""):
 
 
 def seed(store, state):
-    records = json.loads((FIXTURES / "layout4.json").read_text())
+    records = json.loads((FIXTURES / "layout4.json").read_text(encoding="utf-8"))
     for kind, rows in records.items():
         for row in rows:
             row = copy.deepcopy(row)
@@ -87,4 +87,4 @@ def seed(store, state):
 def assert_catalog(body):
     assert body["object"] == "list"
     assert [row["id"] for row in body["data"]] == ["synthetic-model"]
-    assert body == json.loads((FIXTURES / "catalog.json").read_text())
+    assert body == json.loads((FIXTURES / "catalog.json").read_text(encoding="utf-8"))
