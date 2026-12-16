@@ -904,15 +904,12 @@ export default function App() {
     route[0] === 'activity' && route[1] === 'requests'
       ? 'request'
       : hashQuery.type;
-  const settingsTab = [
-    'host',
-    'storage',
-    'history',
-    'recovery',
-    'updates',
-  ].includes(route[1])
-    ? titleCase(route[1])
-    : 'Host';
+  const settingsTab =
+    route[1] === 'updates' || route[1] === 'system'
+      ? 'System'
+      : ['host', 'storage', 'history', 'recovery'].includes(route[1])
+        ? titleCase(route[1])
+        : 'Host';
   const busyJobs = jobs.filter((j) => BUSY_STATES.includes(j.state));
   const toastJobs = busyJobs.filter((job) => !dismissedJobs.includes(job.id));
   useEffect(() => {

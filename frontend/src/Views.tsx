@@ -5,6 +5,7 @@ import {
 } from '@/components/deployment-icon';
 import { CodeBlock } from '@/components/ui/code-block';
 import { AppUpdates } from './AppUpdates';
+import { SystemControls } from './SystemControls';
 import { AppUpdateInstall } from './AppUpdateInstall';
 import type { RepositoryWeightFitOptions } from './variant-fit';
 import { InstalledFileInventory } from '@/components/installed-file-inventory';
@@ -1463,29 +1464,32 @@ export function SettingsPage({
   return (
     <>
       <Tabs
-        items={['Host', 'Storage', 'History', 'Recovery', 'Updates']}
+        items={['Host', 'Storage', 'History', 'Recovery', 'System']}
         value={tab}
         onChange={(t) => go('settings/' + t.toLowerCase())}
       />
       {tab === 'Storage' && <StoragePage />}
-      {tab === 'Updates' && (
-        <AppUpdates
-          serverVersion={status?.version}
-          refreshServer={refreshUpdateStatus}
-          action={(data, onInstalled) => (
-            <AppUpdateInstall
-              onInstalled={onInstalled}
-              method={data.installed.method}
-              canUpdate={data.can_update ?? false}
-              target={
-                data.status === 'update_available' && !data.checking
-                  ? (data.latest?.version ?? null)
-                  : null
-              }
-              releaseUrl={data.latest?.release_url}
-            />
-          )}
-        />
+      {tab === 'System' && (
+        <>
+          <AppUpdates
+            serverVersion={status?.version}
+            refreshServer={refreshUpdateStatus}
+            action={(data, onInstalled) => (
+              <AppUpdateInstall
+                onInstalled={onInstalled}
+                method={data.installed.method}
+                canUpdate={data.can_update ?? false}
+                target={
+                  data.status === 'update_available' && !data.checking
+                    ? (data.latest?.version ?? null)
+                    : null
+                }
+                releaseUrl={data.latest?.release_url}
+              />
+            )}
+          />
+          <SystemControls onRestarted={refreshUpdateStatus} />
+        </>
       )}
       {tab === 'History' && <HistorySettings />}
       {tab === 'Host' && status && (

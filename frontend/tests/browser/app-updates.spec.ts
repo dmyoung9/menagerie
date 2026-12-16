@@ -173,7 +173,7 @@ test('compatible release is visible from the Overview and mobile sidebar', async
     }),
   ).toBeVisible();
   await card.getByRole('link', { name: 'Review update' }).click();
-  await expect(page).toHaveURL(/#\/settings\/updates$/);
+  await expect(page).toHaveURL(/#\/settings\/system$/);
   await expect(
     page.getByRole('heading', { name: 'App updates' }),
   ).toBeVisible();
@@ -187,7 +187,7 @@ test('compatible release is visible from the Overview and mobile sidebar', async
   await page
     .getByRole('link', { name: 'App updates · Update available · 3.5.0-beta3' })
     .click();
-  await expect(page).toHaveURL(/#\/settings\/updates$/);
+  await expect(page).toHaveURL(/#\/settings\/system$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
