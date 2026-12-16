@@ -226,6 +226,9 @@ deployment support. Missing metadata must resolve to uncertainty, not rejection.
 
 ## Checks
 
+For the separate Rust bootstrap, use [Rust builds and smoke checks](rust-bootstrap.md).
+It does not replace the Python daemon, dashboard, plugin, or packaging path.
+
 Prerequisites: Python 3.12+, uv, Node.js 22+, npm, and Git. Install dependencies
 through trusted channels. From the repository root:
 

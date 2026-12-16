@@ -7,6 +7,36 @@ on:
 permissions:
   contents: read
 jobs:
+  rust-native:
+    name: Rust native (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+          - os: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+          targets: ${{ matrix.target }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
+      - run: cargo test --locked --workspace --target ${{ matrix.target }}
+      - run: cargo run --locked -p workspace-check -- policy
+      - run: cargo run --locked -p workspace-check -- build ${{ matrix.target }}
+      - name: Native disposable smoke without a runtime PATH
+        run: cargo run --locked -p workspace-check -- smoke target/${{ matrix.target }}/release
+      - name: Inspect native runtime imports
+        run: cargo run --locked -p workspace-check -- inspect target/${{ matrix.target }}/release
   frontend:
     runs-on: ubuntu-latest
     steps:
