@@ -2092,7 +2092,7 @@ class Manager:
 
     async def supervise(self):
         last_cleanup = 0
-        while True:
+        while not self.stopping:
             try:
                 process_started = time.time()
                 hardware = self.host
@@ -2148,6 +2148,8 @@ class Manager:
                             d = await asyncio.to_thread(
                                 self.store.get, "deployment", d["id"]
                             )
+                            if self.stopping:
+                                return
                             if d["state"] not in {"READY", "DEGRADED"}:
                                 continue
                             if not self.owned(d):

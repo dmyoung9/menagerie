@@ -18,7 +18,7 @@ whether CPU inference works or whether another GPU is present.
 
 ## Check for app updates
 
-Open **Settings → Updates** to see the installed version and the last check.
+Open **Settings → System** to see the installed version and the last update check.
 **Check now** contacts Menagerie's public GitHub releases. It does not download or
 install an update. By default Menagerie checks about every six hours while it is
 running, even if the dashboard is closed. Turn off **Check automatically** if you
@@ -31,6 +31,25 @@ shows the server's version, not the device's version.
 
 See the update instructions for [Linux](installation.md#update-and-remove),
 [Windows](windows.md#update-and-remove), or [Docker and Unraid](unraid.md).
+
+## Restart the server
+
+On the Menagerie computer, open **Settings → System → Restart server**, or run
+`menagerie restart`. Use `menagerie restart --port 8037` for a server on a
+different dashboard port. Restart does not install an app update or change
+settings.
+
+Menagerie pauses new work while active requests and downloads finish. Then it
+unloads runtimes and starts a new server session. If work does not drain in five
+minutes, Menagerie resumes accepting work without restarting. A real-time
+session must close before the drain completes. Models configured to stay loaded
+can load again after startup.
+
+The CLI waits for the new server session before reporting success. **System
+logs** shows recent server diagnostics across a graceful restart. For older
+entries or startup failures, use your service manager's logs. Restart and
+system logs are only available on the server's local dashboard or CLI, not on
+the private-network dashboard.
 
 ## Stop or recover a deployment
 

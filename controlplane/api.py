@@ -75,6 +75,7 @@ from .schema import (
 )
 from .slug import resolve_alias, slug
 from .store import Store, encode, identity, uid
+from .system_operations import CoordinatedRestart
 from .update_coordinator import CoordinatedUpdate
 from .update_supervisor import result as restart_result
 from .version import VERSION
@@ -313,6 +314,7 @@ def create_app(
         finally:
             auxiliary_closed = False
             try:
+                await coordinated_restart.close()
                 await update_installer.close()
                 await updates.close()
                 for task in runtime_schema_tasks.values():
@@ -333,11 +335,16 @@ def create_app(
 
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
+    app.state.boot_id = secrets.token_urlsafe(18)
     app.state.app_updates = updates
     app.state.update_installer = update_installer
     coordinated_update = CoordinatedUpdate(
         app, update_installer, store, manager, jobs, handoff
     )
+    coordinated_restart = CoordinatedRestart(
+        app, store, manager, jobs, coordinated_update
+    )
+    app.state.coordinated_restart = coordinated_restart
     app.include_router(
         create_update_install_router(
             coordinated_update,
@@ -629,6 +636,12 @@ def create_app(
             "HEAD",
             "OPTIONS",
         } or request.url.path.startswith("/v1/")
+        if guarded and coordinated_restart.draining:
+            return JSONResponse(
+                {"error": "Menagerie is draining active work for a restart."},
+                503,
+                headers={"Retry-After": "3"},
+            )
         if guarded and (
             coordinated_update.draining
             or (
@@ -772,6 +785,48 @@ def create_app(
             "gateway_url": gateway_url,
             "state_path": str(store.root),
         }
+
+    def system_local(request: Request):
+        return (request.scope.get("server") or (None, None))[0] in {
+            "127.0.0.1",
+            "testserver",
+        }
+
+    @app.get("/api/system")
+    async def system_status(request: Request):
+        local = system_local(request)
+        supported = local and callable(getattr(app.state, "request_restart", None))
+        state = {
+            "boot_id": app.state.boot_id,
+            "restart_supported": supported,
+            "logs_supported": local
+            and getattr(app.state, "system_log", None) is not None,
+            "restart_state": coordinated_restart.state,
+            "restart_error": coordinated_restart.error,
+        }
+        if not local:
+            state["restart_reason"] = "Use the local dashboard or CLI on the server."
+        elif not supported:
+            state["restart_reason"] = (
+                "This launcher does not support a graceful restart."
+            )
+        return state
+
+    @app.post("/api/system/restart", status_code=202)
+    async def system_restart(request: Request):
+        if not system_local(request):
+            raise HTTPException(403, "Server restart is loopback-only")
+        coordinated_restart.begin()
+        return {"state": "draining", "boot_id": app.state.boot_id}
+
+    @app.get("/api/system/logs")
+    async def system_logs(request: Request):
+        if not system_local(request):
+            raise HTTPException(403, "System logs are loopback-only")
+        log = getattr(app.state, "system_log", None)
+        if log is None:
+            raise HTTPException(409, "This launcher does not capture server logs")
+        return {"text": log.text()}
 
     @app.post("/api/daemon/shutdown")
     async def shutdown(request: Request):
@@ -3816,6 +3871,9 @@ def create_app(
 
     @app.websocket("/v1/realtime")
     async def realtime(socket: WebSocket):
+        if coordinated_restart.draining:
+            await socket.close(code=1012, reason="Menagerie is restarting")
+            return
         if coordinated_update.draining or (
             boot_check and restart_result(store.root).get("state") == "restarting"
         ):
@@ -3854,6 +3912,9 @@ def create_app(
         await socket.accept()
         deployment = None
         try:
+            if coordinated_restart.draining:
+                await socket.close(code=1012, reason="Menagerie is restarting")
+                return
             deployment = await manager.acquire(alias)
             runtime = store.get("runtime", deployment["profile_snapshot"]["runtime_id"])
             if runtime["engine"] != "llama.cpp":
