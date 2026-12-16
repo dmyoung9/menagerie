@@ -377,6 +377,7 @@ export type HostSnapshot = {
   publication_ts?: number;
   process_sample_ts?: number;
   process_hardware_ts?: number;
+  process_gpu_totals?: GpuSnapshot[];
   age_seconds?: number;
   stale?: boolean;
   cpu_count?: number | null;

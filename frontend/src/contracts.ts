@@ -486,6 +486,7 @@ export const host = d.object<T.HostSnapshot>({
   disk_free_gib: opt(d.number),
   disk_total_gib: opt(d.number),
   load_average: opt(d.array(d.number)),
+  process_gpu_totals: opt(d.array(gpu)),
   gpus: opt(d.array(gpu)),
   processes: opt(
     d.array(

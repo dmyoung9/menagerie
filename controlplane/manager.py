@@ -1062,7 +1062,7 @@ class Manager:
                 # The host monitor may not have sampled since then.
                 settings = self.settings()
                 if pressure_conditions(self.host, settings):
-                    sample, indices = await asyncio.to_thread(telemetry.sample_hardware)
+                    sample, indices = await self.read_hardware()
                     if sample["ts"] >= self.host.get("ts", 0):
                         fresh = {gpu["index"]: gpu for gpu in sample.get("gpus", [])}
                         old = {gpu["index"]: gpu for gpu in self.host.get("gpus", [])}
@@ -2199,6 +2199,7 @@ class Manager:
                         "runtime_metrics": runtime_metrics,
                         "process_sample_ts": process_started,
                         "process_hardware_ts": hardware.get("ts"),
+                        "process_gpu_totals": hardware.get("gpus", []),
                     }
                 )
                 await self.sample_slot_throughput(
