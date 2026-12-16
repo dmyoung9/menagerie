@@ -5,12 +5,6 @@ const repo = 'example-labs/Sparrow-GGUF';
 const sha = 'b'.repeat(64);
 const revision = 'a'.repeat(40);
 
-// The installed handler maps a validated share to this local dashboard URL.
-function handlerLandingPage(link: string) {
-  const { pathname, search } = new URL(link);
-  return '/#' + pathname + search;
-}
-
 test('model detail links to the repository and copies a recipient-instance link', async ({
   page,
   fixture,
@@ -33,21 +27,21 @@ test('model detail links to the repository and copies a recipient-instance link'
   await header.getByRole('button', { name: 'Copy', exact: true }).click();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   expect(link).toBe(
-    'menagerie://open/models/repo/' +
-      repo +
-      '?revision=' +
-      revision +
-      '&view=about',
+    `https://dmyoung9.github.io/menagerie/#m/${repo}/${revision}`,
   );
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.goto('/#/deployments');
   await expect(
     page.getByRole('link', { name: 'Compare models' }),
   ).toBeVisible();
+  await page.getByRole('button', { name: 'Open shared link' }).click();
+  await page.getByLabel('Menagerie link').fill('https://example.org/#m/a/b');
+  await page.getByRole('button', { name: 'Review' }).click();
   await expect(
-    page.getByRole('button', { name: 'Open shared link' }),
-  ).toHaveCount(0);
-  await page.goto(handlerLandingPage(link));
+    page.getByText('Paste a complete Menagerie model or deployment link.'),
+  ).toBeVisible();
+  await page.getByLabel('Menagerie link').fill(link);
+  await page.getByRole('button', { name: 'Review' }).click();
   await expect(page).toHaveURL(new RegExp('/#/models/repo/' + repo));
 });
 
@@ -103,8 +97,8 @@ for (const recipientVersion of ['b122', 'b124']) {
     await page.goto('/#/deployments/idle');
     await page.getByRole('button', { name: 'Copy deployment link' }).click();
     const link = await page.evaluate(() => navigator.clipboard.readText());
-    expect(link).toMatch(/^menagerie:\/\/open\/share\?deployment=/);
-    const parsed = decodeShare(link.split('deployment=')[1]);
+    expect(link).toMatch(/^https:\/\/dmyoung9\.github\.io\/menagerie\/#d\//);
+    const parsed = decodeShare(link.split('#d/')[1]);
     expect(parsed?.config).toEqual({ 'ctx-size': 16384 });
     expect(parsed?.max_output_tokens).toBe(3072);
     expect(parsed?.model.projector_path).toBe(projector);
@@ -167,10 +161,15 @@ for (const recipientVersion of ['b122', 'b124']) {
     await expect(
       page.getByRole('link', { name: 'Compare models' }),
     ).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Open shared link' }),
-    ).toHaveCount(0);
-    await page.goto(handlerLandingPage(link));
+    await page.getByRole('button', { name: 'Open shared link' }).click();
+    await page
+      .getByLabel('Menagerie link')
+      .fill(
+        legacy
+          ? 'menagerie://open/share?deployment=' + link.split('#d/')[1]
+          : link,
+      );
+    await page.getByRole('button', { name: 'Review' }).click();
     await expect(
       page.getByRole('button', { name: 'Import deployment' }),
     ).toBeDisabled();

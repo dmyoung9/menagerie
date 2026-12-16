@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Shared with Menagerie</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="../src/landing.ts"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img
+          src="../public/favicon.svg"
+          width="32"
+          height="32"
+          alt=""
+        />Menagerie
+      </header>
+      <noscript
+        >Enable JavaScript to preview this share, or paste the full link into
+        Menagerie under Deployments → Open shared link.</noscript
+      >
+      <section aria-live="polite">
+        <p id="kind"></p>
+        <h1></h1>
+        <p id="summary"></p>
+      </section>
+      <section id="actions" hidden>
+        <a id="open">Open in Menagerie</a>
+        <p>
+          Your browser may ask for permission. Opening a link doesn’t download
+          or start a model.
+        </p>
+        <h2>Didn’t open?</h2>
+        <p>
+          Copy this link and paste it into your dashboard under
+          <strong>Deployments → Open shared link</strong>.
+        </p>
+        <button type="button">Copy link</button>
+        <input hidden aria-label="Select and copy link" readonly />
+      </section>
+      <footer>
+        <a href="https://github.com/dmyoung9/menagerie#install"
+          >Install Menagerie</a
+        >
+        · <a href="./source/index.txt">Page source</a>
+      </footer>
+    </main>
+  </body>
+</html>

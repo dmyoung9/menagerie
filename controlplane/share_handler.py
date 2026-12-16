@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,51 @@ def open_link(uri, dashboard):
     return {"opened": True}
 
 
+def _selected():
+    return subprocess.run(
+        ["xdg-mime", "query", "default", _SCHEME],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout.strip()
+
+
+def _entry():
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    if not data_home.is_absolute():
+        raise ValueError("XDG_DATA_HOME must be absolute.")
+    return data_home / "applications" / _ENTRY
+
+
+def link_status(command):
+    """Inspect the user handler without executing it or contacting a dashboard."""
+    selected = _selected()
+    entry = _entry()
+    text = entry.read_text() if entry.is_file() else ""
+    match = re.search(
+        r'^Exec="([^"\n]+)" open-link(?: --dashboard "([^"\n]+)")? -- %u$',
+        text,
+        re.MULTILINE,
+    )
+    launcher = Path(match[1]) if match else None
+    usable = bool(launcher and launcher.is_file() and os.access(launcher, os.X_OK))
+    cache = entry.parent / "mimeinfo.cache"
+    return {
+        "handler": selected,
+        "registered": selected == _ENTRY and usable and f"MimeType={_SCHEME};" in text,
+        "launcher": str(launcher) if launcher else None,
+        "executable": usable,
+        "this_install": launcher == Path(os.path.abspath(command)),
+        "dashboard": match[2] if match else None,
+        "mime_cached": cache.is_file()
+        and any(
+            line.startswith(_SCHEME + "=")
+            and _ENTRY in line.split("=", 1)[1].split(";")
+            for line in cache.read_text().splitlines()
+        ),
+    }
+
+
 def install(dashboard, command, *, keep_existing=False):
     """Register this desktop; an explicit remote dashboard remains user-selected."""
     if not sys.platform.startswith("linux"):
@@ -62,24 +108,29 @@ def install(dashboard, command, *, keep_existing=False):
         r"[A-Za-z0-9_./+ -]+", str(executable)
     ):
         raise ValueError("Run this from the installed menagerie executable.")
-    current = subprocess.run(
-        ["xdg-mime", "query", "default", _SCHEME],
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    ).stdout.strip()
-    if current and keep_existing:
-        return {"registered": current == _ENTRY, "existing": True}
+    status = link_status(command)
+    current = status["handler"]
     if current and current != _ENTRY:
+        if keep_existing:
+            return {"registered": False, "existing": True}
         raise RuntimeError(
             "Another app already handles Menagerie links in this desktop."
         )
-    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    if not data_home.is_absolute():
-        raise ValueError("XDG_DATA_HOME must be absolute.")
-    applications = data_home / "applications"
+    entry = _entry()
+    if keep_existing and entry.exists():
+        # Don't steal a working secondary installation or discard a chosen server.
+        if not status["launcher"] or (
+            status["executable"] and not status["this_install"]
+        ):
+            return {
+                **status,
+                "existing": True,
+                "hint": "Run menagerie register-links to switch installations.",
+            }
+        if status["dashboard"]:
+            origin = dashboard_origin(status["dashboard"])
+    applications = entry.parent
     applications.mkdir(parents=True, exist_ok=True)
-    entry = applications / _ENTRY
     args = f' --dashboard "{origin}"' if origin else ""
     contents = (
         "[Desktop Entry]\n"
@@ -96,12 +147,11 @@ def install(dashboard, command, *, keep_existing=False):
     finally:
         Path(name).unlink(missing_ok=True)
     subprocess.run(["xdg-mime", "default", _ENTRY, _SCHEME], check=True)
-    selected = subprocess.run(
-        ["xdg-mime", "query", "default", _SCHEME],
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    ).stdout.strip()
-    if selected != _ENTRY:
+    if _selected() != _ENTRY:
         raise RuntimeError("The desktop did not select Menagerie as the link handler.")
-    return {"registered": True, "dashboard": origin}
+    updater = shutil.which("update-desktop-database")
+    refreshed = bool(
+        updater
+        and subprocess.run([updater, str(applications)], check=False).returncode == 0
+    )
+    return {"registered": True, "dashboard": origin, "cache_refreshed": refreshed}

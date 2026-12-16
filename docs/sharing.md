@@ -1,9 +1,23 @@
 # Share a model or deployment
 
-Menagerie shows a **Share** action when your browser can open the system share
-sheet. Otherwise it shows **Copy**, including when you open a dashboard over
-plain HTTP on your local network. Some messaging apps display Menagerie links
-as plain text instead of making them clickable.
+**Copy** gives you an HTTPS link you can send in chat or email. **Share** appears
+alongside it when your browser supports the system share sheet. Plain HTTP on a
+LAN usually offers only **Copy**. Canceling the sheet leaves the clipboard alone.
+
+## Open a link
+
+1. Follow the link to the [Menagerie preview](https://dmyoung9.github.io/menagerie/).
+   Check the model or deployment, then choose **Open in Menagerie**.
+2. Allow the browser to open Menagerie if prompted. The desktop handler opens
+   your own configured dashboard.
+3. If nothing opens, copy the full link, including everything after `#`. In
+   **Deployments**, choose **Open shared link**, paste it, and select **Review**.
+   This also works for older `menagerie://open/` links and when GitHub Pages is
+   unavailable. If the link was shortened or cut off, request a fresh copy.
+
+The preview reads the share from the URL fragment in your browser. Browsers
+don't send that fragment to GitHub Pages. The link isn't encrypted: anyone
+with a copy can read it. You don't need access to the sender's dashboard.
 
 ## Share a model
 
@@ -11,23 +25,31 @@ as plain text instead of making them clickable.
 2. Choose **Share** or **Copy** to send a link that opens in Menagerie. To send a
    regular browser link instead, open **HuggingFace** from the repository page
    and share that address.
-3. The recipient opens the link on a device with the Menagerie link handler
-   installed. The handler opens the recipient's configured dashboard.
+
+## Set up desktop opening
 
 A Menagerie link does not contain your dashboard address. The native Windows
 installer registers links by default; clear **Open Menagerie links from your
 browser and other apps** to opt out. On Linux, the installer registers links when
 run from a desktop session. Use `--no-links` to skip registration on this and
 future installs, or run `menagerie register-links` to register manually. An
-existing desktop handler is kept by default. Docker and headless installs do not
+existing working handler is kept by default. Docker and headless installs do not
 register desktop links. If your server is headless, register the handler on a
 desktop that can reach it. On Linux, use
 `menagerie register-links --dashboard https://your-dashboard.example`.
 
+On Linux, run `menagerie register-links --check` from the intended installation
+to see the selected handler, executable, dashboard override and MIME cache status.
+If `this_install` is false or the launcher is missing, run `menagerie register-links`
+from the intended installation to select its local dashboard. Repeat `--dashboard`
+if you want a specific server instead. The installer’s explicit `--links` option
+also selects that installation. A browser can still block external applications;
+use the paste option above if necessary.
+
 ## Share one deployment
 
 For an eligible Hugging Face GGUF model running with native llama.cpp, choose
-**Share deployment link** or **Copy deployment link**. The link contains the
+**Copy deployment link** or, where available, **Share deployment link**. The link contains the
 model revision and portable settings, not the whole runtime pool. Leave
 **Include hardware summary** off unless you want to share it: anyone with the
 link can read what you include.

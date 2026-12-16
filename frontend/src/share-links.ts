@@ -174,8 +174,49 @@ export function modelLinks(repo: string, revision?: string | null) {
   };
 }
 
+const pages = 'https://dmyoung9.github.io/menagerie/#';
+const native = 'menagerie://open/';
+const deploymentPrefix = 'share?deployment=';
+const modelRoute = new RegExp(
+  `^models/repo/(${repoSegment}/${repoSegment})\\?(?:revision=([a-f0-9]{40})&)?view=about$`,
+);
+
 export function portableLink(path: string) {
-  return 'menagerie://open/' + path;
+  const model = modelRoute.exec(path);
+  if (model) return pages + 'm/' + model[1] + (model[2] ? '/' + model[2] : '');
+  if (path.startsWith(deploymentPrefix))
+    return pages + 'd/' + path.slice(deploymentPrefix.length);
+  throw new Error('Unsupported share route');
+}
+
+export function parsePortableLink(value: string) {
+  if (value.length > MAX_PAYLOAD + 100 || /\s/.test(value)) return;
+  let path: string;
+  if (value.startsWith(pages + 'm/')) {
+    const parts = value.slice(pages.length + 2).split('/');
+    if (parts.length !== 2 && parts.length !== 3) return;
+    if (parts.length === 3 && !revisionId.safeParse(parts[2]).success) return;
+    const model = modelLinks(parts[0] + '/' + parts[1], parts[2]);
+    if (!model) return;
+    path = model.path;
+  } else if (value.startsWith(pages + 'd/')) {
+    path = deploymentPrefix + value.slice(pages.length + 2);
+  } else if (value.startsWith(native)) {
+    path = value.slice(native.length);
+  } else return;
+  const model = modelRoute.exec(path);
+  if (model)
+    return { path, uri: native + path, repo: model[1], revision: model[2] };
+  if (!path.startsWith(deploymentPrefix)) return;
+  const deployment = decodeShare(path.slice(deploymentPrefix.length));
+  if (deployment)
+    return {
+      path,
+      uri: native + path,
+      repo: deployment.model.repo,
+      revision: deployment.model.revision,
+      deployment,
+    };
 }
 
 export function encodeShare(share: DeploymentShare) {
