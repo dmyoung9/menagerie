@@ -61,6 +61,33 @@ fn check_workspace_dependencies(name: &str, dependencies: &[serde_json::Value]) 
     Ok(())
 }
 
+fn check_shared_dependencies(name: &str, manifest: &toml::Value) -> Result<()> {
+    fn check_groups(name: &str, tables: &toml::Value) -> Result<()> {
+        for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            let Some(group) = tables.get(kind) else {
+                continue;
+            };
+            for (dependency, declaration) in group.as_table().ok_or("dependency table")? {
+                if declaration.get("workspace").and_then(toml::Value::as_bool) != Some(true) {
+                    return Err(format!(
+                        "{name}: {kind}.{dependency} must use a workspace declaration"
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    check_groups(name, manifest)?;
+    if let Some(targets) = manifest.get("target") {
+        for (target, tables) in targets.as_table().ok_or("target table")? {
+            check_groups(&format!("{name} target {target}"), tables)?;
+        }
+    }
+    Ok(())
+}
+
 fn check_policy(metadata: &serde_json::Value) -> Result<()> {
     let packages = metadata["packages"].as_array().ok_or("missing packages")?;
     let members = metadata["workspace_members"].as_array().ok_or("members")?;
@@ -79,16 +106,7 @@ fn check_policy(metadata: &serde_json::Value) -> Result<()> {
         if manifest["lints"]["workspace"].as_bool() != Some(true) {
             return Err(format!("{name} must inherit workspace lints").into());
         }
-        for (_, dependency) in manifest
-            .get("dependencies")
-            .and_then(toml::Value::as_table)
-            .into_iter()
-            .flatten()
-        {
-            if dependency.get("workspace").and_then(toml::Value::as_bool) != Some(true) {
-                return Err(format!("{name}: dependencies must use workspace declarations").into());
-            }
-        }
+        check_shared_dependencies(name, &manifest)?;
     }
     let root = PathBuf::from(
         metadata["workspace_root"]
@@ -492,6 +510,35 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_dependency_tables_require_shared_declarations() -> Result<()> {
+        for prefix in [
+            "",
+            "target.'cfg(windows)'.",
+            "target.x86_64-unknown-linux-gnu.",
+        ] {
+            for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                let section = format!("[{prefix}{kind}]");
+                let inherited: toml::Value =
+                    toml::from_str(&format!("{section}\nserde.workspace = true\n"))?;
+                assert!(check_shared_dependencies("synthetic", &inherited).is_ok());
+                for declaration in [
+                    "\"1.0\"",
+                    "{ version = \"1.0\" }",
+                    "{ path = \"../synthetic\" }",
+                    "{ workspace = false }",
+                ] {
+                    let local: toml::Value =
+                        toml::from_str(&format!("{section}\nserde = {declaration}\n"))?;
+                    let error = check_shared_dependencies("synthetic", &local)
+                        .expect_err("local dependency declarations must be rejected");
+                    assert!(error.to_string().contains(&format!("{kind}.serde")));
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn domain_and_client_cannot_import_concrete_owners() {

@@ -111,7 +111,8 @@ Any future FFI boundary requires a separately reviewed policy change, a narrow
 adapter and documented safety invariants; an inline `allow` cannot override
 `forbid`.
 
-`workspace-check policy` checks direct dependency direction, shared declarations,
+`workspace-check policy` checks direct dependency direction, shared declarations
+in normal, development, build and target-conditional dependency tables,
 lint inheritance, crates.io-only external sources, reviewed license expressions
 and native-link metadata. The lockfile supplies registry checksums. The policy
 accepts permissive licenses, including the Unicode data license, and selects a
