@@ -8,9 +8,28 @@ LABEL org.opencontainers.image.title="Menagerie" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates python3 python3-venv libgomp1 libcurl4t64 tini \
-    && rm -rf /var/lib/apt/lists/*
+# Bootstrap TLS trust from the signed Ubuntu archive before enabling HTTPS.
+RUN set -eu; \
+    printf "%s\n" "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu/ noble main" >/tmp/menagerie-bootstrap.list; \
+    apt-get -o Dir::Etc::sourcelist=/tmp/menagerie-bootstrap.list -o Dir::Etc::sourceparts=- update -o APT::Update::Error-Mode=any; \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Dir::Etc::sourcelist=/tmp/menagerie-bootstrap.list -o Dir::Etc::sourceparts=- install -y --no-install-recommends ca-certificates; \
+    rm -f /tmp/menagerie-bootstrap.list; \
+    sources=/etc/apt/sources.list.d/ubuntu.sources; \
+    sed -i "s|^URIs: http://|URIs: https://|" "$sources"; \
+    install_deps() { \
+        rm -rf /var/lib/apt/lists/*; \
+        apt-get update -o APT::Update::Error-Mode=any -o Acquire::https::Timeout=15 && \
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::https::Timeout=15 ca-certificates openssl libssl3t64 python3 python3-venv libgomp1 libcurl4t64 tini; \
+    }; \
+    if ! install_deps; then \
+        snapshot="$(date -u -d "1 hour ago" +%Y%m%dT%H0000Z)"; \
+        echo "Live Ubuntu archive unavailable; using signed snapshot $snapshot" >&2; \
+        cp "$sources" /tmp/menagerie-ubuntu.sources; \
+        sed -i "s|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/$snapshot/|" "$sources"; \
+        install_deps; \
+        mv /tmp/menagerie-ubuntu.sources "$sources"; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /usr/local/bin/uv
 COPY dist/menagerie-${VERSION}-py3-none-any.whl /tmp/application.whl
 COPY dist/menagerie-${VERSION}-requirements.txt /tmp/requirements.txt
