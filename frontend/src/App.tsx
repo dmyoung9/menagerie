@@ -39,6 +39,7 @@ import { ModelHome } from './ModelHome';
 import { OverviewLive } from './OverviewLive';
 import { useCatalogSearch } from './hooks/use-catalog-search';
 import { SharedDeploymentPage } from './Sharing';
+import { OpenSharedLink } from './components/open-shared-link';
 import { RepositoryPage } from './RepositoryPage';
 import { readApi } from './ui';
 import * as contracts from './contracts';
@@ -1098,6 +1099,10 @@ export default function App() {
                         'Page not found'}
                     </h1>
                     <div className="actions">
+                      {(page === 'models' ||
+                        (page === 'deployments' && !compareRoute)) && (
+                        <OpenSharedLink />
+                      )}
                       {page === 'deployments' && !compareRoute && (
                         <>
                           <a

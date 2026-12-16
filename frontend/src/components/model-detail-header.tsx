@@ -77,9 +77,7 @@ function ModelDetailFooter({
   link?: string;
   actions?: ReactNode;
 }) {
-  const { canShare, shareOrCopy, status } = usePortableLinkAction(link);
-  const label = canShare ? 'Share' : 'Copy';
-  const ActionIcon = canShare ? Share2 : Copy;
+  const { canShare, share, copy, status } = usePortableLinkAction(link);
 
   return (
     <>
@@ -87,21 +85,34 @@ function ModelDetailFooter({
         {metrics}
         {(link || actions) && (
           <div className="repository-hero-actions">
+            {canShare && (
+              <Button
+                type="button"
+                aria-label="Share"
+                title="Share Menagerie link"
+                className="model-header-utility"
+                variant="secondary"
+                onClick={() => void share()}
+              >
+                <Share2 aria-hidden="true" />
+                <span>Share</span>
+              </Button>
+            )}
             {link && (
               <Button
                 type="button"
-                aria-label={label}
-                title={canShare ? label : 'Copy Menagerie link'}
+                aria-label="Copy"
+                title="Copy Menagerie link"
                 className="model-header-utility"
                 variant="secondary"
-                onClick={() => void shareOrCopy()}
+                onClick={() => void copy()}
               >
                 {status === 'copied' ? (
                   <Check aria-hidden="true" />
                 ) : (
-                  <ActionIcon aria-hidden="true" />
+                  <Copy aria-hidden="true" />
                 )}
-                <span>{label}</span>
+                <span>Copy</span>
               </Button>
             )}
             {actions}

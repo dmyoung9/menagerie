@@ -98,17 +98,17 @@ const settingValue = (value: string | number | boolean) =>
       : value;
 
 function DeploymentLinkAction({ value }: { value: string }) {
-  const { canShare, shareOrCopy, status } = usePortableLinkAction(value);
-  const Icon = status === 'copied' ? Check : canShare ? Share2 : Copy;
+  const { canShare, share, copy, status } = usePortableLinkAction(value);
+  const Icon = status === 'copied' ? Check : Copy;
   return (
-    <div className="inline-flex flex-col gap-2">
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() => void shareOrCopy()}
-      >
-        <Icon aria-hidden="true" /> {canShare ? 'Share' : 'Copy'} deployment
-        link
+    <div className="inline-flex flex-wrap gap-2">
+      {canShare && (
+        <Button type="button" variant="outline" onClick={() => void share()}>
+          <Share2 aria-hidden="true" /> Share deployment link
+        </Button>
+      )}
+      <Button type="button" variant="outline" onClick={() => void copy()}>
+        <Icon aria-hidden="true" /> Copy deployment link
       </Button>
       <span className="sr-only" role="status">
         {status === 'copied' ? 'Link copied' : ''}
