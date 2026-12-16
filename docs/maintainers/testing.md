@@ -8,6 +8,10 @@ must not silently use external services.
 
 ## Ordinary suites
 
+The [3.x compatibility reference](compatibility-baseline.md) defines the pinned
+surface matrix, synthetic layout-4 replay and procedure for reviewing later 3.x
+changes. Its tests run in the ordinary backend suite.
+
 - `tests/test_*.py`: backend behavior, API contracts, lifecycle with fake runtimes,
   and packaging. The shared fixture isolates HOME/XDG/cache state and permits only
   loopback sockets. Hardware collection is replaced with synthetic telemetry.

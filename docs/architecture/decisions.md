@@ -1,5 +1,8 @@
 # Design decisions
 
+These are 3.x decisions. The adopted 4.0 ownership and dependency rules are in
+[Autonomous nodes and Rust boundaries](node-ownership.md).
+
 These decisions describe how the application works. See the [architecture
 overview](README.md) for the names of the main parts.
 
