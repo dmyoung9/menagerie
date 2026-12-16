@@ -1,0 +1,47 @@
+{
+  "request": {"q": "synthetic", "format": "gguf", "offset": 1, "limit": 1},
+  "upstream_arguments": {
+    "search": "synthetic",
+    "limit": 2,
+    "sort": "trending_score",
+    "expand": ["gated", "downloads", "likes", "tags", "pipeline_tag"],
+    "filter": "gguf"
+  },
+  "upstream": [
+    {
+      "id": "synthetic/first",
+      "downloads": 10,
+      "gated": false,
+      "likes": 1,
+      "tags": ["gguf"],
+      "pipeline_tag": "text-generation"
+    },
+    {
+      "id": "synthetic/second",
+      "downloads": 20,
+      "gated": true,
+      "likes": 2,
+      "tags": ["gguf"],
+      "pipeline_tag": "image-text-to-text",
+      "private_note": "synthetic upstream-only field"
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "id": "synthetic/second",
+        "downloads": 20,
+        "gated": true,
+        "likes": 2,
+        "tags": ["gguf"],
+        "pipeline_tag": "image-text-to-text",
+        "capabilities": {
+          "input": ["text", "image"],
+          "output": ["text"],
+          "decision_model": false
+        }
+      }
+    ]
+  }
+}

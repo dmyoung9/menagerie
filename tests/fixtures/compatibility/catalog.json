@@ -1,0 +1,48 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "synthetic-model",
+      "object": "model",
+      "created": 0,
+      "owned_by": "menagerie",
+      "menagerie": {
+        "catalog": {
+          "model": {
+            "name": "Synthetic model",
+            "enabled": true,
+            "capabilities": {
+              "tools": false,
+              "input": [
+                "text"
+              ],
+              "output": [
+                "text"
+              ]
+            },
+            "variants": [],
+            "cost": [
+              {
+                "input": 0,
+                "output": 0,
+                "cache": {
+                  "read": 0,
+                  "write": 0
+                }
+              }
+            ],
+            "limit": {
+              "context": 4096,
+              "output": 1024
+            }
+          },
+          "version": 2,
+          "catalog_id": "synthetic-model"
+        },
+        "deployment_id": "synthetic-instance",
+        "state": "STOPPED",
+        "residency": "on-demand"
+      }
+    }
+  ]
+}
