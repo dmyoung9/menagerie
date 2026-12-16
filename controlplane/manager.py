@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -89,6 +90,14 @@ class Manager:
         self.last_gpu_snapshot = None
         self.hardware_probe_error = None
         self.gpu_indices = {}
+        # Registry and runtime work use the default worker pool. Dedicated,
+        # single-worker probes preserve cadence and psutil CPU sample identity.
+        self.hardware_worker = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="menagerie-hardware"
+        )
+        self.gpu_process_worker = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="menagerie-gpu-processes"
+        )
         self.client = httpx.AsyncClient(
             trust_env=False,
             timeout=httpx.Timeout(1800, connect=5),
@@ -529,6 +538,8 @@ class Manager:
             if record_stop and self.file_lock:
                 self.store.daemon_stopped()
         finally:
+            self.hardware_worker.shutdown(wait=False, cancel_futures=True)
+            self.gpu_process_worker.shutdown(wait=False, cancel_futures=True)
             if self.file_lock:
                 self.file_lock.close()
                 self.file_lock = None
@@ -2007,8 +2018,13 @@ class Manager:
                 sample.pop("gpu_process_attribution", None)
         self.publish_host(sample)
 
+    async def read_hardware(self):
+        return await asyncio.get_running_loop().run_in_executor(
+            self.hardware_worker, telemetry.sample_hardware
+        )
+
     async def collect_hardware(self):
-        sample, indices = await asyncio.to_thread(telemetry.sample_hardware)
+        sample, indices = await self.read_hardware()
         self.publish_hardware(sample, indices)
 
     async def sample_hardware(self):
@@ -2029,8 +2045,8 @@ class Manager:
             indices = self.gpu_indices
             if indices:
                 try:
-                    result = await asyncio.to_thread(
-                        telemetry.sample_gpu_processes, indices
+                    result = await asyncio.get_running_loop().run_in_executor(
+                        self.gpu_process_worker, telemetry.sample_gpu_processes, indices
                     )
                     if indices is self.gpu_indices:
                         error = result.pop("gpu_process_error", None)
