@@ -236,7 +236,7 @@ export function SystemControls({ onRestarted }: { onRestarted: () => void }) {
           </Button>
           {info && !logsSupported && (
             <p className="text-sm text-muted-foreground">
-              Open the dashboard on the server itself to view its logs.
+              This launcher does not capture server logs.
             </p>
           )}
           {logError && (

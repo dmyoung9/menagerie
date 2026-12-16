@@ -94,7 +94,7 @@ test('a rejected restart reports the conflict without claiming that it restarted
   ).toHaveCount(0);
 });
 
-test('LAN dashboard still shows updates but disables server-only controls', async ({
+test('unsupported launchers explain why System controls are disabled', async ({
   page,
 }) => {
   await page.route('**/api/system', (route) =>
@@ -103,7 +103,7 @@ test('LAN dashboard still shows updates but disables server-only controls', asyn
         restart_supported: false,
         logs_supported: false,
         boot_id: 'boot-a',
-        restart_reason: 'Open the local dashboard to restart the server.',
+        restart_reason: 'This launcher does not support a graceful restart.',
       },
     }),
   );
@@ -113,7 +113,7 @@ test('LAN dashboard still shows updates but disables server-only controls', asyn
   ).toBeDisabled();
   await expect(page.getByRole('button', { name: 'View logs' })).toBeDisabled();
   await expect(
-    page.getByText('Open the local dashboard to restart the server.'),
+    page.getByText('This launcher does not support a graceful restart.'),
   ).toBeVisible();
 });
 

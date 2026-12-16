@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 import time
 
 import httpx
@@ -112,24 +113,51 @@ async def test_cli_drains_and_restarts_the_listening_server(tmp_path, monkeypatc
         await asyncio.wait_for(task, 15)
 
 
-async def test_restart_refuses_lan_even_with_dashboard_token(tmp_path):
+async def test_lan_dashboard_allows_logs_and_coordinated_restart(tmp_path):
     base = "http://192.168.20.9"
     app = create_app(tmp_path, dashboard_address="192.168.20.9")
-    app.state.request_restart = lambda: pytest.fail("LAN may not restart the daemon")
+    restarted = asyncio.Event()
+    app.state.request_restart = restarted.set
     app.state.system_log = SystemLog()
+    app.state.system_log.handle(
+        logging.LogRecord("menagerie", logging.INFO, "", 0, "token=synthetic", (), None)
+    )
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=base
         ) as client:
             status = (await client.get("/api/system")).json()
-            assert not status["restart_supported"] and not status["logs_supported"]
+            assert status["restart_supported"] and status["logs_supported"]
+            logs = await client.get("/api/system/logs")
+            assert "token=[REDACTED]" in logs.json()["text"]
+            assert "synthetic" not in logs.json()["text"]
             token = (await client.get("/api/status")).json()["csrf_token"]
+            headers = {"X-Menagerie-Token": token}
+            assert (
+                await client.post("/api/system/restart", json={})
+            ).status_code == 403
             assert (
                 await client.post(
-                    "/api/system/restart", json={}, headers={"X-Menagerie-Token": token}
+                    "/api/system/restart",
+                    json={},
+                    headers=headers | {"Origin": "http://example.org"},
                 )
             ).status_code == 403
-            assert (await client.get("/api/system/logs")).status_code == 403
+            assert (
+                await client.get(
+                    "/api/system/logs", headers={"Origin": "http://example.org"}
+                )
+            ).status_code == 403
+            assert (
+                await client.post("/api/daemon/shutdown", json={}, headers=headers)
+            ).status_code == 403
+            assert (await client.get("/v1/models")).status_code == 403
+            response = await client.post(
+                "/api/system/restart", json={}, headers=headers | {"Origin": base}
+            )
+            assert response.status_code == 202
+            assert response.json()["boot_id"] == status["boot_id"]
+            await asyncio.wait_for(restarted.wait(), timeout=2)
     finally:
         await app.state.manager.close()
 

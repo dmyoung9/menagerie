@@ -786,27 +786,27 @@ def create_app(
             "state_path": str(store.root),
         }
 
-    def system_local(request: Request):
-        return (request.scope.get("server") or (None, None))[0] in {
-            "127.0.0.1",
-            "testserver",
-        }
+    def system_dashboard(request: Request) -> bool:
+        # Use the accepted socket, not the browser's Host header. The explicitly
+        # enabled private-LAN dashboard shares the local dashboard's controls.
+        address = (request.scope.get("server") or (None, None))[0]
+        return address in {"127.0.0.1", "testserver"} or (
+            dashboard_address is not None and address == dashboard_address
+        )
 
     @app.get("/api/system")
     async def system_status(request: Request):
-        local = system_local(request)
-        supported = local and callable(getattr(app.state, "request_restart", None))
+        dashboard = system_dashboard(request)
+        supported = dashboard and callable(getattr(app.state, "request_restart", None))
         state = {
             "boot_id": app.state.boot_id,
             "restart_supported": supported,
-            "logs_supported": local
+            "logs_supported": dashboard
             and getattr(app.state, "system_log", None) is not None,
             "restart_state": coordinated_restart.state,
             "restart_error": coordinated_restart.error,
         }
-        if not local:
-            state["restart_reason"] = "Use the local dashboard or CLI on the server."
-        elif not supported:
+        if not supported:
             state["restart_reason"] = (
                 "This launcher does not support a graceful restart."
             )
@@ -814,15 +814,15 @@ def create_app(
 
     @app.post("/api/system/restart", status_code=202)
     async def system_restart(request: Request):
-        if not system_local(request):
-            raise HTTPException(403, "Server restart is loopback-only")
+        if not system_dashboard(request):
+            raise HTTPException(403, "Configured dashboard listener required")
         coordinated_restart.begin()
         return {"state": "draining", "boot_id": app.state.boot_id}
 
     @app.get("/api/system/logs")
     async def system_logs(request: Request):
-        if not system_local(request):
-            raise HTTPException(403, "System logs are loopback-only")
+        if not system_dashboard(request):
+            raise HTTPException(403, "Configured dashboard listener required")
         log = getattr(app.state, "system_log", None)
         if log is None:
             raise HTTPException(409, "This launcher does not capture server logs")
