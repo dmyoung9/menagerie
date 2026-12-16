@@ -1,5 +1,9 @@
 # Menagerie architecture
 
+This page describes the 3.x implementation. For the adopted 4.0 design, see
+[Autonomous nodes and Rust boundaries](node-ownership.md). That record separates
+design decisions from implementation evidence.
+
 Menagerie runs language models on the computer where you install it. This
 page explains how the parts work together. See [design
 decisions](decisions.md) for the reasons behind this design.
