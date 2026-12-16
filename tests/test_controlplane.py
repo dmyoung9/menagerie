@@ -933,7 +933,8 @@ async def test_incomplete_gpu_probe_keeps_last_display_reading_not_raw_measureme
         m.publish_hardware({"ts": stamp + 1, "gpus": [], "gpu_inventory_valid": False})
         shown = host_view(m, 2)
         assert shown["gpus"] == [gpu]
-        assert shown["gpu_sample_ts"] == stamp and shown["stale"]
+        assert shown["gpu_sample_ts"] == stamp and shown["gpu_stale"]
+        assert not shown["stale"]
         assert shown["deployments"] == {"a": {"gpu_mib": 2048}}
         assert m.host["gpus"] == []
         m.publish_hardware({"ts": stamp + 2, "gpus": [], "gpu_inventory_valid": True})

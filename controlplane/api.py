@@ -119,6 +119,8 @@ def host_view(manager, sample_seconds):
             host["gpus"] = last_gpus
             host["gpu_sample_ts"] = last_ts
             gpu_stale = True
+    if gpu_stale:
+        host["gpu_stale"] = True
     if manager.hardware_probe_error:
         host["errors"] = [*host.get("errors", []), manager.hardware_probe_error]
     ts = host.get("ts")
@@ -128,8 +130,7 @@ def host_view(manager, sample_seconds):
     return host | {
         "age_seconds": round(age, 1),
         "stale": (
-            gpu_stale
-            or manager.hardware_probe_error is not None
+            manager.hardware_probe_error is not None
             or age > max(10, 2 * float(sample_seconds))
         ),
     }

@@ -476,6 +476,8 @@ export const host = d.object<T.HostSnapshot>({
   publication_ts: opt(d.number),
   process_sample_ts: opt(d.number),
   process_hardware_ts: opt(d.number),
+  gpu_stale: opt(d.boolean),
+  gpu_sample_ts: opt(d.number),
   age_seconds: opt(d.number),
   stale: opt(d.boolean),
   cpu_count: maybeNumber,

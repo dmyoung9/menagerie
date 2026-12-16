@@ -125,7 +125,9 @@ export function TelemetrySeries({
       ...Object.fromEntries(
         gpus.map((g) => [
           `g${g.index}`,
-          s.gpus?.find((v) => v.index === g.index)?.[key] ?? null,
+          s.gpu_stale
+            ? null
+            : (s.gpus?.find((v) => v.index === g.index)?.[key] ?? null),
         ]),
       ),
     }));
