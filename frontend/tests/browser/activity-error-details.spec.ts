@@ -23,7 +23,9 @@ for (const width of [360, 1440]) {
     );
     await page.goto('/#/events');
     const card = page.locator('[data-event-row]').filter({ hasText: summary });
-    await expect(card.getByRole('heading', { name: 'Runtime exited · Example ready' })).toBeVisible();
+    await expect(
+      card.getByRole('heading', { name: 'Runtime exited · Example ready' }),
+    ).toBeVisible();
     await expect(card.getByText(summary, { exact: true })).toBeVisible();
     await expect(card.getByText('--context 4096')).toHaveCount(0);
     await card.getByRole('button', { name: 'Error details' }).click();
