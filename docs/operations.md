@@ -34,10 +34,10 @@ See the update instructions for [Linux](installation.md#update-and-remove),
 
 ## Restart the server
 
-On the Menagerie computer, open **Settings → System → Restart server**, or run
-`menagerie restart`. Use `menagerie restart --port 8037` for a server on a
-different dashboard port. Restart does not install an app update or change
-settings.
+Open **Settings → System → Restart server** in the local dashboard or the
+configured private LAN dashboard. From a terminal on the server, run
+`menagerie restart`. Pass `--port` if the server uses a non-default dashboard
+port. Restart does not install an app update or change settings.
 
 Menagerie pauses new work while active requests and downloads finish. Then it
 unloads runtimes and starts a new server session. If work does not drain in five
@@ -47,9 +47,9 @@ can load again after startup.
 
 The CLI waits for the new server session before reporting success. **System
 logs** shows recent server diagnostics across a graceful restart. For older
-entries or startup failures, use your service manager's logs. Restart and
-system logs are only available on the server's local dashboard or CLI, not on
-the private-network dashboard.
+entries or startup failures, use your service manager’s logs. Anyone who can
+reach the private LAN dashboard can use its administrative controls. Enable
+LAN access only on a trusted network.
 
 ## Stop or recover a deployment
 
