@@ -123,10 +123,8 @@ export function telemetryStale(
   sampleSeconds?: number,
   now = Date.now(),
 ): boolean {
-  // The server always provides `stale` (covering both a missing/old timestamp
-  // and a collector that is alive but failing); the fallback below only guards
-  // against an incompatible server and derives the threshold from the
-  // configured sample interval instead of a hard-coded constant.
+  // The server supplies the host freshness flag; separately sampled data can
+  // provide its own timestamp instead of inheriting that flag.
   if (typeof host.stale === 'boolean') return host.stale;
   if (typeof host.ts !== 'number') return true;
   const threshold =
@@ -235,7 +233,8 @@ export function eventText(
   if (payload.kind === 'deployment')
     return `${name} ${payload.enabled ? 'enabled' : 'disabled'} for clients`;
   if (
-    event.kind === 'deployment_import_step' &&
+    (event.kind === 'deployment_import_step' ||
+      event.kind === 'model_load_step') &&
     typeof data.message === 'string'
   )
     return data.message;

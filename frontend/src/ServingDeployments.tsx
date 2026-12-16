@@ -2,6 +2,8 @@ import { PagedCardGrid } from './components/paged-card-grid';
 import { DeploymentName } from '@/components/deployment-icon';
 import { CodeBlock } from '@/components/ui/code-block';
 import { deploymentPresentation } from './deployment-presentation';
+import { measuredModelVramMib } from './memory-placement';
+import { StatusBadge } from '@/components/label-patterns';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -102,7 +104,21 @@ export function PoolSection({
   ]
     .filter(Boolean)
     .join(' · ');
-  const stale = telemetryStale(host);
+  const stale = !d.engine_pool && telemetryStale(host);
+  const runtimeStatus =
+    d.engine_pool && d.enabled && !d.draining
+      ? ((
+          {
+            READY: 'Running',
+            STOPPED: 'Stopped',
+            VALIDATING: 'Starting',
+            QUEUED: 'Starting',
+            STARTING: 'Starting',
+            LOADING: 'Starting',
+            STOPPING: 'Stopping',
+          } as Partial<Record<string, string>>
+        )[d.state] ?? state(d))
+      : state(d);
 
   async function remove(member: Deployment) {
     if (
@@ -159,7 +175,11 @@ export function PoolSection({
         <div className="min-w-0">
           <CardTitle className="flex flex-wrap items-center gap-2">
             <a href={`#/deployments/${d.id}`}>{d.name}</a>
-            <Status value={state(d)} />
+            {runtimeStatus === 'Running' ? (
+              <StatusBadge tone="success">Running</StatusBadge>
+            ) : (
+              <Status value={runtimeStatus} />
+            )}
           </CardTitle>
           <CardDescription>{meta}</CardDescription>
           {d.changes_pending && <p className="muted">Changes pending</p>}
@@ -212,9 +232,7 @@ export function PoolSection({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Status</TableHead>
                   <TableHead>Model</TableHead>
-                  <TableHead>Model memory</TableHead>
                   <TableHead className="numeric">
                     VRAM (GiB)
                     {stale && (
@@ -237,26 +255,23 @@ export function PoolSection({
                 {members.map((member) => (
                   <TableRow key={member.id}>
                     <TableCell>
-                      <Status value={state(member)} />
-                    </TableCell>
-                    <TableCell>
                       <a href={`#/deployments/${member.id}`}>
                         <DeploymentName deployment={member} />
                       </a>
                       <small className="muted">
                         <code>{member.alias}</code>
+                        {!member.enabled && ' · Disabled'}
                       </small>
                       {member.changes_pending && (
                         <p className="muted">Changes pending</p>
                       )}
                     </TableCell>
-                    <TableCell>
-                      {member.member_availability === false
-                        ? 'Unavailable'
-                        : deploymentPresentation(member, d).memory}
-                    </TableCell>
                     <TableCell className="numeric">
-                      {gib(host.deployments?.[member.id]?.gpu_mib)}
+                      {gib(
+                        d.engine_pool
+                          ? measuredModelVramMib(member.runtime_observation)
+                          : host.deployments?.[member.id]?.gpu_mib,
+                      )}
                     </TableCell>
                     <TableCell className="numeric">
                       {member.inflight || 0}

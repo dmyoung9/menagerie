@@ -313,6 +313,7 @@ export function LiveResources({
     return () => clearInterval(timer);
   }, []);
   const stale = telemetryStale(host, settings.sample_seconds, now);
+  const processGpus = host.process_gpu_totals ?? host.gpus;
   return (
     <Card className="mb-5 min-w-0 live-resources">
       <CardHeader>
@@ -327,23 +328,32 @@ export function LiveResources({
       </CardHeader>
       <CardContent>
         <div className="resource-grid">
-          {(host.gpus || []).map((g) => {
+          {(host.gpus || []).map((device) => {
+            const g =
+              processGpus?.find(
+                (sample) =>
+                  sample.index === device.index && sample.name === device.name,
+              ) ?? device;
             if (g.total_mib == null || g.used_mib == null)
               return <p key={g.index}>GPU {g.index} · Memory unavailable</p>;
             const tracked: Allocation[] = deployments.flatMap((d) => {
               const metrics = host.deployments?.[d.id];
+              if (host.process_gpu_totals && g === device) return [];
+              const shared = d.engine_pool || (d.unit_id && d.unit_id !== d.id);
               const mib =
                 metrics?.gpu_by_device_mib?.[String(g.index)] ??
-                (host.gpus?.length === 1 ? metrics?.gpu_mib : null);
+                (processGpus?.length === 1 ? metrics?.gpu_mib : null);
               return typeof mib === 'number' && mib > 0
                 ? [
                     {
                       id: d.id,
                       group: d.unit_id || d.id,
-                      label: d.name,
+                      label: shared ? d.unit_name || 'Shared runtime' : d.name,
                       mib,
                       href: '#/deployments/' + (d.unit_id || d.id),
-                      detail: 'Observed process VRAM',
+                      detail: shared
+                        ? 'Shared runtime process VRAM'
+                        : 'Observed process VRAM',
                     },
                   ]
                 : [];

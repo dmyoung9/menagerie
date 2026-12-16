@@ -48,13 +48,16 @@ Open [the dashboard](http://127.0.0.1:8017) on this computer.
 
 ## Update and remove
 
-- **Update from the dashboard:** On managed Linux, open **Settings → Updates**
+- **Update from the dashboard:** On managed Linux, open **Settings → System**
   and select **Update** if it is available. You can do this from the host or
   the configured private LAN dashboard. Menagerie verifies the signed release,
   waits for active requests and downloads, and restarts in the same state
   directory. It backs up the registry and returns to the previous version if
   the new version cannot start. This requires a managed launcher and a GitHub
   CLI that supports artifact attestations.
+- **Restart without updating:** In **Settings → System**, select **Restart server**.
+  Menagerie waits for active requests and downloads to finish. The configured
+  private LAN dashboard can also restart the server and view recent system logs.
 - **Update manually:** If the dashboard does not offer **Update**, back up
   your state, stop Menagerie, and run `install.sh` from the desired release.
   For a background service, use `systemctl --user stop menagerie.service` and

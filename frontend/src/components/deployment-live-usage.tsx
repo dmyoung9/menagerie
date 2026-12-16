@@ -28,7 +28,10 @@ export function DeploymentLiveUsage({
       measured.session_id === sample.session_id)
       ? sample
       : undefined;
-  const stale = delayed || telemetryStale(host);
+  const stale =
+    host.process_sample_ts === undefined
+      ? delayed || telemetryStale(host)
+      : telemetryStale({ ts: host.process_sample_ts });
   const hasReading =
     usage &&
     [usage.rss_mib, usage.gpu_mib, usage.cpu_percent].some(

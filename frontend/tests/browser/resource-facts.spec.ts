@@ -287,3 +287,32 @@ test('resource views remain usable at 320px with reduced motion', async ({
     fullPage: true,
   });
 });
+
+test('hardware attribution keeps a shared runtime with its matching GPU total', async ({
+  page,
+  fixture,
+}) => {
+  const [owner] = fixture.registry.deployments;
+  Object.assign(owner, {
+    engine_pool: true,
+    unit_id: 'pool',
+    unit_name: 'Example shared runtime',
+  });
+  const [gpu] = fixture.host.gpus;
+  fixture.host.process_gpu_totals = [
+    { ...gpu, used_mib: 5120, free_mib: (gpu.total_mib ?? 16384) - 5120 },
+  ];
+  fixture.host.gpus[0] = { ...gpu, used_mib: 1024 };
+  fixture.host.deployments = {
+    [owner.id]: {
+      gpu_by_device_mib: { [String(gpu.index)]: 4096 },
+      gpu_mib: 4096,
+    },
+  };
+  await page.goto('/#/hardware');
+  const resourceMap = page.locator('.live-resources');
+  await expect(
+    resourceMap.getByRole('button', { name: /^Example shared runtime/ }),
+  ).toBeVisible();
+  await expect(resourceMap.getByText(/5(?:\.0)? GiB used/)).toBeVisible();
+});

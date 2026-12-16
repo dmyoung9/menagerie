@@ -34,7 +34,7 @@ def isolated_host(tmp_path, monkeypatch):
     monkeypatch.setattr(
         telemetry,
         "sample",
-        lambda: {
+        lambda **_: {
             "ts": 1,
             "cpu_count": 8,
             "cpu_percent": 0,

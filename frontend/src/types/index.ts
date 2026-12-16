@@ -259,6 +259,7 @@ export type Deployment = {
   appearance_revision?: number;
   unit_name?: string;
   member_availability?: boolean;
+  router_start_target?: boolean | null;
   changes_pending?: boolean;
   runtime_assignment?: 'automatic' | 'dedicated';
   identifier_mode?: 'generated' | 'custom';
@@ -373,6 +374,12 @@ export type ProcessSample = {
 export type HostSnapshot = {
   os_family?: 'Linux' | 'Windows' | 'macOS' | null;
   ts?: number;
+  publication_ts?: number;
+  process_sample_ts?: number;
+  process_hardware_ts?: number;
+  process_gpu_totals?: GpuSnapshot[];
+  gpu_stale?: boolean;
+  gpu_sample_ts?: number;
   age_seconds?: number;
   stale?: boolean;
   cpu_count?: number | null;

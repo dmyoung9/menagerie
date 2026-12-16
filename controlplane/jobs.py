@@ -427,6 +427,13 @@ class Jobs:
                 view.get("deployment_id"),
             )
 
+    def model_load_step(self, ident, deployment_id, message):
+        self.store.event(
+            "model_load_step",
+            {"operation_id": ident, "operation": "load", "message": message},
+            deployment_id,
+        )
+
     def progress(self, ident, text, transfer=None):
         view = self.download_views.get(ident)
         if view is not None:

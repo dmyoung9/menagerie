@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -82,9 +83,21 @@ class Manager:
         self._review_active_ports: dict[str, int] | None = None
         self.waiting = 0
         self.waiting_by_model: dict[str, int] = {}
+        self.router_start_targets: dict[str, str] = {}
         self.last_use = {}
         self.tasks = set()
         self.host = {"gpus": [], "errors": ["Collecting hardware baseline"]}
+        self.last_gpu_snapshot = None
+        self.hardware_probe_error = None
+        self.gpu_indices = {}
+        # Registry and runtime work use the default worker pool. Dedicated,
+        # single-worker probes preserve cadence and psutil CPU sample identity.
+        self.hardware_worker = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="menagerie-hardware"
+        )
+        self.gpu_process_worker = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="menagerie-gpu-processes"
+        )
         self.client = httpx.AsyncClient(
             trust_env=False,
             timeout=httpx.Timeout(1800, connect=5),
@@ -420,7 +433,7 @@ class Manager:
 
     async def start(self):
         self.file_lock = host.lock_file(self.store.root / "daemon.lock")
-        self.host = await asyncio.to_thread(telemetry.sample)
+        await self.collect_hardware()
         # Recover from an interrupted previous run: every in-flight queued
         # apply becomes FAILED (never Applied) and must be re-reviewed.
         from .apply_ops import reconcile_all
@@ -525,6 +538,8 @@ class Manager:
             if record_stop and self.file_lock:
                 self.store.daemon_stopped()
         finally:
+            self.hardware_worker.shutdown(wait=False, cancel_futures=True)
+            self.gpu_process_worker.shutdown(wait=False, cancel_futures=True)
             if self.file_lock:
                 self.file_lock.close()
                 self.file_lock = None
@@ -792,7 +807,16 @@ class Manager:
             "impact": "Stops lose KV caches. Failed replacement launches attempt to restore stopped deployments.",
         }
 
-    async def activate(self, ids, override=False, authorized_stops=None, token=None):
+    async def activate(
+        self,
+        ids,
+        override=False,
+        authorized_stops=None,
+        token=None,
+        *,
+        model_target=None,
+        load_step=None,
+    ):
         if not ids or len(set(ids)) != len(ids):
             raise Conflict("Select distinct models or deployments to load")
         timeout = max(self.unit(i)["queue_timeout"] for i in ids)
@@ -808,7 +832,12 @@ class Manager:
                         )
                         if not any(self.inflight.get(i, 0) for i in stops):
                             return await self._activate_locked(
-                                expanded, override, stops, token
+                                expanded,
+                                override,
+                                stops,
+                                token,
+                                model_target=model_target,
+                                load_step=load_step,
                             )
                         self.request_changed.clear()
                     await self.wait_for_requests()
@@ -817,14 +846,14 @@ class Manager:
                 "Timed out waiting for deployment capacity or active requests"
             ) from exc
 
-    async def load_model(self, ident, token):
+    async def load_model(self, ident, token, step=None):
         """Explicit residency request; router readiness alone is not completion."""
         if not self.store.get("deployment", ident)["enabled"]:
             raise Conflict("Make this model available before loading")
         async with self.lock:
             if ident in self.member_unloading:
                 raise Conflict("Model is unloading; retry after it finishes")
-        await self.activate([ident], token=token)
+        await self.activate([ident], token=token, model_target=ident, load_step=step)
         async with self.lock:
             if ident in self.member_unloading:
                 raise Conflict("Model is unloading; retry after it finishes")
@@ -837,6 +866,8 @@ class Manager:
         try:
             async with asyncio.timeout(unit["queue_timeout"]):
                 if unit.get("engine_pool"):
+                    if step:
+                        step("Loading model weights")
                     response = await self.client.post(
                         f"http://127.0.0.1:{self.runtime_port(d)}/models/load",
                         json={"model": d["alias"]},
@@ -847,6 +878,8 @@ class Manager:
                     ready = await self.ready(d)
                     observation = adapters.runtime_protocol.observation(self.store, d)
                     if ready and (observation or {}).get("residency") == "resident":
+                        if step and unit.get("engine_pool"):
+                            step("Model loaded")
                         return {"model_id": ident, "residency": "resident"}
                     if ready and not unit.get("engine_pool") and observation is None:
                         return {"model_id": ident, "residency": "resident"}
@@ -950,7 +983,14 @@ class Manager:
         return facts.get("residency") == "unloaded"
 
     async def _activate_locked(
-        self, ids, override=False, authorized_stops=None, token=None
+        self,
+        ids,
+        override=False,
+        authorized_stops=None,
+        token=None,
+        *,
+        model_target=None,
+        load_step=None,
     ):
         # Every caller owns self.lock, including request admission. No request
         # can slip between selecting victims and reserving its member slot.
@@ -1005,6 +1045,9 @@ class Manager:
         from .activity import operation_id
 
         operation_token = operation_id.set(operation_id.get() or activation["id"])
+        track_target = unit.get("engine_pool") and model_target in unit["member_ids"]
+        if track_target:
+            self.router_start_targets[unit["id"]] = model_target
         try:
             for i in authorized_stops or []:
                 d = self.store.get("deployment", i)
@@ -1019,7 +1062,7 @@ class Manager:
                 # The host monitor may not have sampled since then.
                 settings = self.settings()
                 if pressure_conditions(self.host, settings):
-                    sample = await asyncio.to_thread(telemetry.sample)
+                    sample, indices = await self.read_hardware()
                     if sample["ts"] >= self.host.get("ts", 0):
                         fresh = {gpu["index"]: gpu for gpu in sample.get("gpus", [])}
                         old = {gpu["index"]: gpu for gpu in self.host.get("gpus", [])}
@@ -1036,7 +1079,7 @@ class Manager:
                             }
                             for index in sorted(old.keys() | fresh.keys())
                         ]
-                        self.host = sample
+                        self.publish_hardware(sample, indices)
             # Commit lifecycle ownership before any launch side effect; no memory reservation.
             with self.store.transaction() as c:
                 for i in ids:
@@ -1075,6 +1118,8 @@ class Manager:
                         c,
                     )
                     started.append(i)
+            if load_step and unit.get("engine_pool") and started:
+                load_step("Starting shared runtime")
             for i in started:
                 await self._start(i, activation["id"])
         except BaseException as exc:
@@ -1112,6 +1157,8 @@ class Manager:
                     )
             raise
         finally:
+            if track_target:
+                self.router_start_targets.pop(unit["id"], None)
             operation_id.reset(operation_token)
         self.store.put(
             "activation",
@@ -1750,7 +1797,9 @@ class Manager:
                                 self.request_changed.clear()
                             else:
                                 await self._activate_locked(
-                                    unit["member_ids"], authorized_stops=victims
+                                    unit["member_ids"],
+                                    authorized_stops=victims,
+                                    model_target=d["id"],
                                 )
                                 unit = self.unit(d["id"])
                         if not held and all(
@@ -1947,18 +1996,118 @@ class Manager:
                             (quota,),
                         )
 
-    async def monitor(self):
-        last_cleanup = 0
+    def publish_host(self, updates):
+        # Wall-clock revision is distinct from the age of each source reading.
+        revision = max(time.time(), self.host.get("publication_ts", 0) + 0.000001)
+        self.host = self.host | updates | {"publication_ts": revision}
+
+    def publish_hardware(self, sample, indices=None):
+        if sample.get("ts", 0) < self.host.get("ts", 0):
+            return
+        sample = sample.copy()
+        if sample.get("gpu_inventory_valid", True):
+            self.last_gpu_snapshot = (sample.get("ts"), sample["gpus"])
+        if indices is not None:
+            # A device inventory change invalidates previous PID attribution.
+            # UUIDs never leave the collector.
+            if indices != self.gpu_indices:
+                self.gpu_indices = indices
+                self.publish_host({"processes": [], "gpu_process_attribution": False})
+            elif sample.get("gpu_inventory_valid", True):
+                sample.pop("processes", None)
+                sample.pop("gpu_process_attribution", None)
+        self.publish_host(sample)
+
+    async def read_hardware(self):
+        return await asyncio.get_running_loop().run_in_executor(
+            self.hardware_worker, telemetry.sample_hardware
+        )
+
+    async def collect_hardware(self):
+        sample, indices = await self.read_hardware()
+        self.publish_hardware(sample, indices)
+
+    async def sample_hardware(self):
         while True:
+            started = time.monotonic()
             try:
-                self.host = await asyncio.to_thread(telemetry.sample)
+                await self.collect_hardware()
+                self.hardware_probe_error = None
+            except Exception as exc:
+                self.hardware_probe_error = redact(str(exc))
+            await asyncio.sleep(
+                max(0, self.sample_interval - (time.monotonic() - started))
+            )
+
+    async def sample_gpu_processes(self):
+        while True:
+            started = time.monotonic()
+            indices = self.gpu_indices
+            if indices:
+                try:
+                    result = await asyncio.get_running_loop().run_in_executor(
+                        self.gpu_process_worker, telemetry.sample_gpu_processes, indices
+                    )
+                    if indices is self.gpu_indices:
+                        error = result.pop("gpu_process_error", None)
+                        self.publish_host(
+                            result
+                            | {
+                                "gpu_process_error": redact(error) if error else None,
+                                "gpu_process_sample_ts": time.time(),
+                            }
+                        )
+                except Exception:
+                    self.publish_host({"gpu_process_attribution": False})
+            await asyncio.sleep(
+                max(0, self.sample_interval - (time.monotonic() - started))
+            )
+
+    async def monitor(self):
+        observers = [
+            asyncio.create_task(self.sample_hardware()),
+            asyncio.create_task(self.sample_gpu_processes()),
+        ]
+        try:
+            await self.supervise()
+        finally:
+            for observer in observers:
+                observer.cancel()
+            await asyncio.gather(*observers, return_exceptions=True)
+
+    def supervision_units(self):
+        with self.store.connect() as connection:
+            connection.execute("BEGIN")
+            return deployment_sets.units(self.store, connection=connection)
+
+    def record_process_peaks(self, session_id, measured):
+        with self.store.transaction() as connection:
+            session = self.store.get("session", session_id, connection)
+            if session.get("ended_at") is None:
+                for field, measurement in measured:
+                    if measurement is not None:
+                        session[field] = max(session.get(field) or 0, measurement)
+                self.store.put("session", session, historical=False, c=connection)
+            return resources.run_profile_hash(session)
+
+    async def supervise(self):
+        last_cleanup = 0
+        while not self.stopping:
+            try:
+                process_started = time.time()
+                hardware = self.host
+                deployments, runtime_metrics = {}, {}
                 settings = await asyncio.to_thread(self.settings)
                 self.sample_interval = settings["sample_seconds"]
-                live = await asyncio.to_thread(self.store.list, "deployment")
+                units = await asyncio.to_thread(self.supervision_units)
+                by_model = {
+                    member["id"]: unit for unit in units for member in unit["members"]
+                }
+                live = [member for unit in units for member in unit["members"]]
                 for d in live:
                     if d["state"] not in ACTIVE:
                         continue
-                    unit = self.unit(d["id"])
+                    unit = by_model[d["id"]]
                     if d.get("pid") and (
                         not unit.get("engine_pool") or d["id"] == unit["member_ids"][0]
                     ):
@@ -1975,31 +2124,32 @@ class Manager:
                                 "runtime pool aggregate; not a per-model measurement"
                             )
                         data["gpu_mib"] = telemetry.gpu_process_usage(
-                            self.host, data["pids"]
+                            hardware, data["pids"]
                         )
                         data["gpu_by_device_mib"] = {
                             str(g["index"]): telemetry.gpu_process_usage(
-                                self.host, data["pids"], g["index"]
+                                hardware, data["pids"], g["index"]
                             )
-                            for g in self.host.get("gpus", [])
+                            for g in hardware.get("gpus", [])
                         }
-                        self.host.setdefault("deployments", {})[d["id"]] = data
+                        deployments[d["id"]] = data
                         if d.get("session_id"):
-                            session = self.store.get("session", d["session_id"])
-                            data["session_id"] = session["id"]
-                            data["profile_hash"] = resources.run_profile_hash(session)
-                            for field, measurement in (
-                                ("peak_gpu_mib", data["gpu_mib"]),
-                                ("peak_ram_mib", data["rss_mib"]),
-                            ):
-                                if measurement is not None:
-                                    session[field] = max(
-                                        session.get(field) or 0, measurement
-                                    )
-                            self.store.put("session", session, historical=False)
+                            data["session_id"] = d["session_id"]
+                            data["profile_hash"] = await asyncio.to_thread(
+                                self.record_process_peaks,
+                                d["session_id"],
+                                (
+                                    ("peak_gpu_mib", data["gpu_mib"]),
+                                    ("peak_ram_mib", data["rss_mib"]),
+                                ),
+                            )
                     if d["state"] in {"READY", "DEGRADED"} and not self.lock.locked():
                         async with self.lock:
-                            d = self.store.get("deployment", d["id"])
+                            d = await asyncio.to_thread(
+                                self.store.get, "deployment", d["id"]
+                            )
+                            if self.stopping:
+                                return
                             if d["state"] not in {"READY", "DEGRADED"}:
                                 continue
                             if not self.owned(d):
@@ -2042,11 +2192,18 @@ class Manager:
                                                 value = float(parts[1])
                                                 if math.isfinite(value):
                                                     values[parts[0]] = value
-                                self.host.setdefault("runtime_metrics", {})[d["id"]] = (
-                                    values
-                                )
+                                runtime_metrics[d["id"]] = values
                         except httpx.HTTPError:
                             pass
+                self.publish_host(
+                    {
+                        "deployments": deployments,
+                        "runtime_metrics": runtime_metrics,
+                        "process_sample_ts": process_started,
+                        "process_hardware_ts": hardware.get("ts"),
+                        "process_gpu_totals": hardware.get("gpus", []),
+                    }
+                )
                 await self.sample_slot_throughput(
                     await asyncio.to_thread(self.store.list, "deployment")
                 )
@@ -2061,7 +2218,7 @@ class Manager:
 
                 conditions = pressure_conditions(self.host, settings)
                 pressure = bool(conditions)
-                self.host["pressure"] = pressure
+                self.publish_host({"pressure": pressure})
                 if pressure != self.was_pressure:
                     await asyncio.to_thread(
                         self.store.event,

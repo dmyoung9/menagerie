@@ -26,7 +26,6 @@ def unit(state, port, gateway_port, interpreter=None, prefix=None):
     executable = os.path.abspath(interpreter or sys.executable)
     entrypoint = "controlplane.cli serve" if prefix else "controlplane"
     writable = f" {quote(prefix)}" if prefix else ""
-    kill_mode = "mixed" if prefix else "control-group"
     return (
         MARKER
         + f"""[Unit]
@@ -40,7 +39,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=90
-KillMode={kill_mode}
+KillMode=mixed
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict

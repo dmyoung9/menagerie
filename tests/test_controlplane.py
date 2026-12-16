@@ -587,14 +587,14 @@ async def test_status_reports_stale_telemetry_and_collector_errors(tmp_path):
         assert status["host"]["age_seconds"] >= 0
         assert status["collector"]["consecutive_errors"] == 0
 
-        # Collector alive but failing -> stale even though the snapshot is fresh.
+        # A registry failure does not invalidate fresh, independent hardware data.
         m.collector.update(
             consecutive_errors=2,
             last_error="database is locked",
             last_error_at=time.time(),
         )
         status = (await client.get("/api/status")).json()
-        assert status["host"]["stale"] is True
+        assert status["host"]["stale"] is False
         assert status["host"]["age_seconds"] >= 0
         assert status["collector"]["consecutive_errors"] == 2
 
@@ -658,7 +658,9 @@ async def test_on_demand_idle_unload_and_reload(store, tmp_path, monkeypatch):
     store.put("deployment", d | {"residency": "on-demand", "idle_timeout": 1})
     m = Manager(store)
     m.host = baseline()
-    monkeypatch.setattr("controlplane.telemetry.sample", baseline)
+    monkeypatch.setattr(
+        "controlplane.telemetry.sample_hardware", lambda: (baseline(), {})
+    )
     stopped = asyncio.Event()
     original = m._stop
 
@@ -690,7 +692,9 @@ async def test_pressure_evicts_only_authorized_evictable(store, tmp_path, monkey
     m.host = baseline()
     pressure = baseline()
     pressure["gpus"][0]["free_mib"] = 1000
-    monkeypatch.setattr("controlplane.telemetry.sample", lambda: pressure)
+    monkeypatch.setattr(
+        "controlplane.telemetry.sample_hardware", lambda: (pressure, {})
+    )
     stopped = asyncio.Event()
     original = m._stop
 
@@ -721,7 +725,9 @@ async def test_monitor_survives_a_locked_store(store, tmp_path, monkeypatch):
         ticks.append(len(ticks) + 1)
         return baseline() | {"ts": float(ticks[-1])}
 
-    monkeypatch.setattr("controlplane.telemetry.sample", sample)
+    monkeypatch.setattr(
+        "controlplane.telemetry.sample_hardware", lambda: (sample(), {})
+    )
     listed = store.list
     recorded = store.event
     lock_failures = 0
@@ -774,7 +780,9 @@ async def test_collector_error_is_redacted_before_exposure(tmp_path, monkeypatch
     # Fail the collector's read, not the status handler's independent read.
     store = Store(app.state.store.root)
     monkeypatch.setattr(m, "store", store)
-    monkeypatch.setattr("controlplane.manager.telemetry.sample", baseline)
+    monkeypatch.setattr(
+        "controlplane.manager.telemetry.sample_hardware", lambda: (baseline(), {})
+    )
     store.put("settings", {"id": "host", "sample_seconds": 1})
     listed = store.list
 
@@ -873,3 +881,147 @@ async def test_lifecycle_separates_deployed_serving_and_running(tmp_path):
         ).status_code == 200
         assert store.get("deployment", "a")["state"] == "READY"
         assert not store.get("deployment", "a")["enabled"]
+
+
+async def test_hardware_sampling_continues_while_runtime_poll_is_waiting(
+    store, monkeypatch
+):
+    m = Manager(store)
+    entered, release = asyncio.Event(), asyncio.Event()
+    stamp = time.time()
+    collected = []
+
+    def sample():
+        collected.append(stamp + len(collected))
+        return baseline() | {"ts": collected[-1]}
+
+    async def blocked_runtime_poll(_live):
+        entered.set()
+        await release.wait()
+
+    store.put("settings", {"id": "host", "sample_seconds": 1})
+    m.host = baseline() | {"ts": stamp - 1}
+    monkeypatch.setattr(
+        "controlplane.telemetry.sample_hardware", lambda: (sample(), {})
+    )
+    monkeypatch.setattr(m, "sample_slot_throughput", blocked_runtime_poll)
+    m.loop_task = asyncio.create_task(m.monitor())
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        previous = m.host["ts"]
+        async with asyncio.timeout(4):
+            while m.host["ts"] <= previous:
+                await asyncio.sleep(0.02)
+        assert not release.is_set()
+    finally:
+        release.set()
+        await m.close()
+
+
+async def test_incomplete_gpu_probe_keeps_last_display_reading_not_raw_measurement(
+    tmp_path,
+):
+    from controlplane.api import host_view
+
+    app = create_app(tmp_path / "api")
+    m = app.state.manager
+    try:
+        stamp = time.time()
+        gpu = {"index": 0, "name": "Fixture GPU", "free_mib": 4096}
+        m.publish_hardware({"ts": stamp, "gpus": [gpu], "gpu_inventory_valid": True})
+        m.host["deployments"] = {"a": {"gpu_mib": 2048}}
+        m.publish_hardware({"ts": stamp + 1, "gpus": [], "gpu_inventory_valid": False})
+        shown = host_view(m, 2)
+        assert shown["gpus"] == [gpu]
+        assert shown["gpu_sample_ts"] == stamp and shown["gpu_stale"]
+        assert not shown["stale"]
+        assert shown["deployments"] == {"a": {"gpu_mib": 2048}}
+        assert m.host["gpus"] == []
+        m.publish_hardware({"ts": stamp + 2, "gpus": [], "gpu_inventory_valid": True})
+        shown = host_view(m, 2)
+        assert shown["gpus"] == [] and not shown["stale"]
+    finally:
+        await m.close()
+
+
+async def test_event_stream_keeps_telemetry_flowing_while_registry_query_is_blocked(
+    tmp_path, monkeypatch
+):
+    import threading
+    from types import SimpleNamespace
+
+    app = create_app(tmp_path / "api")
+    m, store = app.state.manager, app.state.store
+    m.host = baseline() | {"ts": time.time()}
+    m.sample_interval = 0.05
+    entered, release = threading.Event(), threading.Event()
+    original = store.events
+
+    def blocked_events(after):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("test did not release registry read")
+        return original(after)
+
+    async def connected():
+        return False
+
+    monkeypatch.setattr(store, "events", blocked_events)
+    route = next(
+        r for r in app.routes if getattr(r, "path", None) == "/api/events/stream"
+    )
+    response = await route.endpoint(
+        SimpleNamespace(headers={}, is_disconnected=connected), after=0
+    )
+    cursor = response.body_iterator
+    try:
+        assert (await anext(cursor)).startswith("event: telemetry")
+        assert (await asyncio.wait_for(anext(cursor), 2)).startswith("event: telemetry")
+        assert entered.is_set() and not release.is_set()
+        m.host = m.host | {"ts": m.host["ts"] + 1}
+        assert (await asyncio.wait_for(anext(cursor), 2)).startswith("event: telemetry")
+    finally:
+        release.set()
+        await cursor.aclose()
+        await m.close()
+
+
+async def test_slow_gpu_process_probe_does_not_hold_up_hardware_vitals(
+    store, monkeypatch
+):
+    import threading
+
+    m = Manager(store)
+    entered, release = threading.Event(), threading.Event()
+    stamp = time.time()
+    m.sample_interval = 0.05
+    ticks = []
+
+    def vitals():
+        ticks.append(stamp + len(ticks))
+        return baseline() | {"ts": ticks[-1]}, {"fixture-device": 0}
+
+    def process_probe(_indices):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("test did not release GPU process probe")
+        return {"processes": [], "gpu_process_attribution": True}
+
+    monkeypatch.setattr("controlplane.telemetry.sample_hardware", vitals)
+    monkeypatch.setattr("controlplane.telemetry.sample_gpu_processes", process_probe)
+    await m.collect_hardware()
+    vitals_task = asyncio.create_task(m.sample_hardware())
+    process_task = asyncio.create_task(m.sample_gpu_processes())
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        previous = m.host["ts"]
+        async with asyncio.timeout(2):
+            while m.host["ts"] <= previous:
+                await asyncio.sleep(0.01)
+        assert not release.is_set()
+    finally:
+        release.set()
+        for task in (vitals_task, process_task):
+            task.cancel()
+        await asyncio.gather(vitals_task, process_task, return_exceptions=True)
+        await m.close()

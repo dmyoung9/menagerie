@@ -651,7 +651,7 @@ async def test_pressure_never_splits_a_deployment_or_unloads_a_busy_member(
             value["gpus"][0]["free_mib"] = 1000
             return value
 
-        monkeypatch.setattr(telemetry, "sample", pressure)
+        monkeypatch.setattr(telemetry, "sample_hardware", lambda: (pressure(), {}))
         m.loop_task = asyncio.create_task(m.monitor())
         await asyncio.sleep(0.1)
         assert all(d["state"] == "READY" for d in store.list("deployment"))
@@ -670,7 +670,9 @@ async def test_pinned_restart_restores_whole_unit_but_manual_unload_stays_unload
 
     _, store, m = await setup(tmp_path)
     link(store, residency="pinned")
-    monkeypatch.setattr(telemetry, "sample", lambda: baseline() | {"ts": time.time()})
+    monkeypatch.setattr(
+        telemetry, "sample_hardware", lambda: (baseline() | {"ts": time.time()}, {})
+    )
     await m.activate(["pair"], True)
     await m.close()
     restarted = Manager(store)

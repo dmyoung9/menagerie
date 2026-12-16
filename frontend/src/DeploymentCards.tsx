@@ -19,29 +19,10 @@ import type {
   DeploymentSet,
   ModelRequestThroughput,
 } from './types';
-import { measuredMemoryPlacement } from './memory-placement';
+import { measuredModelVramMib } from './memory-placement';
 import './catalog.css';
 
 const traceSeconds = 30;
-
-function measuredVram(model: Deployment) {
-  // Shared router process totals are not model allocations.
-  const allocations = measuredMemoryPlacement(model.runtime_observation)
-    ?.devices.filter((device) => device.kind === 'device')
-    .flatMap((device) => [
-      device.weightsBytes,
-      device.contextBytes,
-      device.computeBytes,
-      device.kvBytes,
-      device.draftKvBytes,
-      device.draftComputeBytes,
-      device.projectorComputeBytes,
-    ])
-    .filter(finite);
-  return allocations?.length
-    ? memory(allocations.reduce((total, value) => total + value, 0) / 1024 ** 2)
-    : null;
-}
 
 function trace(samples: DecodeSample[], sampleTime: number) {
   const points = samples.filter(
@@ -80,7 +61,8 @@ function LiveDecode({
   if (delayed || !reading || !finite(rate) || rate <= 0 || !model.inflight)
     return null;
   const segments = trace(reading.trend ?? [], reading.ts);
-  const vram = measuredVram(model);
+  const measured = measuredModelVramMib(model.runtime_observation);
+  const vram = measured === undefined ? null : memory(measured);
   return (
     <div className="min-w-0 rounded-md border bg-background/55 px-2 py-1.5">
       <div className="discover-result-metrics">
@@ -158,7 +140,7 @@ export function ConfiguredModels({
         : [])
     ).map((reading) => [reading.deployment_id, reading]),
   );
-  const delayed = metricsDelayed || status?.host.stale === true;
+  const delayed = metricsDelayed;
   return (
     <PagedCardGrid
       className="catalog-grid"
@@ -196,11 +178,13 @@ export function ConfiguredModels({
               </div>
             </a>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span aria-label="Client access">
-                <StatusBadge tone={display.published ? 'success' : 'neutral'}>
-                  {display.published ? 'Available' : display.clientLabel}
-                </StatusBadge>
-              </span>
+              {!display.published && (
+                <span aria-label="Client access">
+                  <StatusBadge tone="neutral">
+                    {display.clientLabel}
+                  </StatusBadge>
+                </span>
+              )}
               <span aria-label="Model memory">
                 <Status value={display.memory} />
               </span>

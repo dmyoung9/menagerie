@@ -449,7 +449,7 @@ test('resource tooltips use allocation names and loaded configuration offers rel
   ).toBeEnabled();
 });
 
-test('model rows show availability and keep settings and failure logs accessible', async ({
+test('available model rows omit redundant badges but keep failure logs and settings accessible', async ({
   page,
   fixture,
 }) => {
@@ -459,7 +459,7 @@ test('model rows show availability and keep settings and failure logs accessible
   await page.goto('/#/deployments');
   await expect(page.getByLabel('Configured deployments')).toBeVisible();
   const row = page.getByRole('article', { name: 'Example idle', exact: true });
-  await expect(row.getByLabel('Client access')).toContainText('Available');
+  await expect(row.getByLabel('Client access')).toHaveCount(0);
   await expect(row.getByLabel('Model memory')).toHaveText('Load failed');
   // The failure log link now lives inside the member's Actions menu.
   await row.getByRole('button', { name: 'Actions for Example idle' }).click();

@@ -28,6 +28,15 @@ import {
   StatusBadge,
 } from '@/components/label-patterns';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { CodeBlock } from '@/components/ui/code-block';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
 import {
   ActivityOutcomeFilters,
   type ActivityOutcomeFilter,
@@ -620,16 +629,40 @@ function TimelineRow({
   const outcome = activityOutcome(entry);
   const serverRestart =
     unexpectedRestart || entry.serverLifecycle === 'restart';
+  const loadSteps = entry.steps.filter(
+    (step) => step.kind === 'model_load_step',
+  );
   const observed = serverRestart
     ? entry.steps
-    : entry.steps.filter(
-        (step) =>
-          step.kind === 'state' ||
-          step.kind === 'deployment_import_step' ||
-          (entry.steps.length > 1 && step.kind !== 'job'),
-      );
+    : loadSteps.length
+      ? loadSteps
+      : entry.steps.filter(
+          (step) =>
+            step.kind === 'state' ||
+            step.kind === 'deployment_import_step' ||
+            (entry.steps.length > 1 && step.kind !== 'job'),
+        );
+  const legacyMultiModelLoad =
+    !loadSteps.length &&
+    (entry.job?.name === 'Load model' ||
+      entry.steps.some(
+        (step) => step.kind === 'job' && step.data?.name === 'Load model',
+      )) &&
+    new Set(
+      observed
+        .filter((step) => step.kind === 'state')
+        .map((step) => step.deployment_id),
+    ).size > 1;
   const problem =
     entry.job?.error || (outcome === 'failed' ? entry.detail : undefined);
+  const extendedProblem =
+    problem && (problem.includes('\n') || problem.length > 200);
+  const firstLine =
+    problem?.trimStart().split(/\r?\n/, 1)[0] || 'Operation failed';
+  const summaryProblem =
+    firstLine.length > 180
+      ? firstLine.slice(0, 179).trimEnd() + '…'
+      : firstLine;
   const note = !problem && !entry.job ? entry.detail : undefined;
   const scopedDownload = Boolean(renderDownloadActions) && type === 'download';
   const partial =
@@ -792,14 +825,23 @@ function TimelineRow({
                   ? step.data?.state === 'stopped'
                     ? 'STOPPED'
                     : 'READY'
-                  : step.data?.to;
-                const label = serverRestart
+                  : step.kind === 'model_load_step' &&
+                      step.data?.message === 'Model loaded'
+                    ? 'READY'
+                    : step.data?.to;
+                const baseLabel = serverRestart
                   ? step.data?.state === 'stopped'
                     ? 'Stopped'
                     : 'Started'
                   : step.kind === 'state' && typeof state === 'string'
                     ? stateSteps[state] || eventText(step, deployments)
                     : eventText(step, deployments);
+                const label =
+                  legacyMultiModelLoad &&
+                  step.kind === 'state' &&
+                  typeof step.data?.name === 'string'
+                    ? `${baseLabel} · ${step.data.name}`
+                    : baseLabel;
                 const current = active && index === observed.length - 1;
                 const tone =
                   state === 'FAILED' || state === 'DEGRADED'
@@ -843,6 +885,11 @@ function TimelineRow({
             </ol>
           </div>
         )}
+        {extendedProblem && (
+          <p className="mt-2 text-destructive [overflow-wrap:anywhere]">
+            {summaryProblem}
+          </p>
+        )}
         {(problem || entry.job || links.size > 0) && (
           <div className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden">
             {entry.job && <DownloadStop job={entry.job} refresh={refresh} />}
@@ -869,7 +916,37 @@ function TimelineRow({
                 </a>
               );
             })}
-            {problem && !scopedDownload && (
+            {extendedProblem && (
+              <Sheet>
+                <SheetTrigger
+                  render={<Button type="button" variant="outline" size="sm" />}
+                >
+                  <Info aria-hidden="true" /> Error details
+                </SheetTrigger>
+                <SheetContent
+                  side="bottom"
+                  className="mx-auto max-h-[85dvh] max-w-4xl overflow-y-auto"
+                >
+                  <SheetHeader className="pr-12">
+                    <SheetTitle>Error details</SheetTitle>
+                    <SheetDescription>
+                      {entry.subject
+                        ? `${entry.action ?? entry.title}: ${entry.subject}`
+                        : entry.title}
+                    </SheetDescription>
+                  </SheetHeader>
+                  <div className="min-w-0 px-4 pb-4 sm:px-6 sm:pb-6">
+                    <CodeBlock
+                      text={problem}
+                      title="Diagnostics"
+                      copyLabel="Copy diagnostics"
+                      defaultWrap={true}
+                    />
+                  </div>
+                </SheetContent>
+              </Sheet>
+            )}
+            {problem && !extendedProblem && !scopedDownload && (
               <Button
                 type="button"
                 size="icon-lg"
@@ -885,7 +962,7 @@ function TimelineRow({
             )}
           </div>
         )}
-        {problem && (
+        {problem && !extendedProblem && (
           <p
             id={problemId}
             hidden={!showProblem && !scopedDownload}
