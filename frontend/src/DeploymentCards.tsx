@@ -140,7 +140,7 @@ export function ConfiguredModels({
         : [])
     ).map((reading) => [reading.deployment_id, reading]),
   );
-  const delayed = metricsDelayed || status?.host.stale === true;
+  const delayed = metricsDelayed;
   return (
     <PagedCardGrid
       className="catalog-grid"

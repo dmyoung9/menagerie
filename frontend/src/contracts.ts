@@ -473,6 +473,9 @@ const deploymentMetrics = d.object<T.HostDeploymentMetrics>({
 export const host = d.object<T.HostSnapshot>({
   os_family: d.optional(d.nullable(d.oneOf('Linux', 'Windows', 'macOS'))),
   ts: opt(d.number),
+  publication_ts: opt(d.number),
+  process_sample_ts: opt(d.number),
+  process_hardware_ts: opt(d.number),
   age_seconds: opt(d.number),
   stale: opt(d.boolean),
   cpu_count: maybeNumber,

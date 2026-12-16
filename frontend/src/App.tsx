@@ -45,6 +45,7 @@ import * as contracts from './contracts';
 import { array } from './decode';
 import {
   liveEventLimit,
+  newestHost,
   operationBatch,
   samePayload,
 } from './lib/dashboard-refresh';
@@ -374,13 +375,8 @@ export default function App() {
         let payload = value as SliceDataValue;
         if (key === 'status' && value && s.status.data?.host) {
           const fetched = value as AppStatus;
-          const previous = s.status.data.host;
-          if (
-            (previous.ts ?? 0) > (fetched.host.ts ?? 0) ||
-            (previous.ts === fetched.host.ts &&
-              previous.stale === fetched.host.stale)
-          )
-            payload = { ...fetched, host: previous };
+          const host = newestHost(s.status.data.host, fetched.host);
+          if (host !== fetched.host) payload = { ...fetched, host };
         }
         if (
           s[key].updatedAt !== null &&
@@ -464,24 +460,21 @@ export default function App() {
         setSlices((s) => {
           if (!s.status.data) return s;
           const previous = s.status.data.host;
-          if (
-            (previous.ts ?? 0) > (host.ts ?? 0) ||
-            (previous.ts === host.ts && previous.stale === host.stale)
-          )
-            return s;
+          if (newestHost(previous, host) === previous) return s;
           return {
             ...s,
             status: { ...s.status, data: { ...s.status.data, host } },
           };
         });
         if (currentPage.current === 'hardware')
-          setSamples((s) =>
-            s.at(-1)?.ts === host.ts
-              ? s
-              : [...s.filter((old) => old.ts !== host.ts), host]
-                  .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
-                  .slice(-500),
-          );
+          setSamples((s) => {
+            if (host.ts === undefined) return s;
+            const matching = s.find((sample) => sample.ts === host.ts);
+            if (matching && newestHost(matching, host) === matching) return s;
+            return [...s.filter((old) => old.ts !== host.ts), host]
+              .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
+              .slice(-500);
+          });
       } catch {
         // Malformed telemetry: the next sample recovers; never mask registry data.
       }

@@ -374,6 +374,9 @@ export type ProcessSample = {
 export type HostSnapshot = {
   os_family?: 'Linux' | 'Windows' | 'macOS' | null;
   ts?: number;
+  publication_ts?: number;
+  process_sample_ts?: number;
+  process_hardware_ts?: number;
   age_seconds?: number;
   stale?: boolean;
   cpu_count?: number | null;

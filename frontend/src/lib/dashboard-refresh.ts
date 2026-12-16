@@ -1,4 +1,4 @@
-import type { OperationEvent } from '../types';
+import type { HostSnapshot, OperationEvent } from '../types';
 
 // Decoded API data consists of plain records, arrays and scalars. Avoid
 // materializing two full JSON strings on the render path for each poll.
@@ -23,6 +23,21 @@ export function samePayload(a: unknown, b: unknown, depth = 0): boolean {
         samePayload(left[key], right[key], depth + 1),
     )
   );
+}
+
+// Hardware time identifies the measurement; publication time also advances
+// when the supervisor finishes enriching that measurement.
+export function newestHost(previous: HostSnapshot, incoming: HostSnapshot) {
+  const published = previous.publication_ts ?? previous.ts ?? 0;
+  const received = incoming.publication_ts ?? incoming.ts ?? 0;
+  if (received < published) return previous;
+  if (received > published) return incoming;
+  if (
+    previous.stale !== incoming.stale &&
+    (incoming.age_seconds ?? 0) >= (previous.age_seconds ?? 0)
+  )
+    return incoming;
+  return previous;
 }
 
 export const liveEventLimit = 200;

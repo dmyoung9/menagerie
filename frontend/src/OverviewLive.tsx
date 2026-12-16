@@ -61,7 +61,7 @@ export function OverviewLive({
   metricsDelayed: boolean;
 }) {
   const { host } = status;
-  const hostCurrent = Boolean(host.ts && !host.stale && !metricsDelayed);
+  const hostCurrent = Boolean(host.ts && !host.stale);
   const active = status.deployments.filter(
     (model) => (model.inflight ?? 0) > 0,
   );
