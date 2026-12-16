@@ -35,21 +35,28 @@ deletion leaves a revisioned tombstone and does not permit ID reuse. Configurati
 revisions increase on the owning node, including restore and deletion. Telemetry
 and process observations do not increase configuration revisions.
 
-| Entity                    | Identity and meaning                                                                                                                  | Authority                                                                              |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Node                      | `node_id`: durable installation identity, separate from its address and rotatable credentials                                         | Local node; fleet enrollment does not replace it                                       |
-| Fleet and membership      | `fleet_id`, `membership_id`: coordinator's association with a node                                                                    | Coordinator owns membership; node owns the corresponding grant                         |
-| Grant                     | `grant_id` and enrollment generation: principal, scopes and limits approved locally                                                   | Target node; rotation or revocation invalidates obsolete authority                     |
-| Artifact                  | `artifact_id`: immutable content manifest and digests for bytes, not a mutable source URL                                             | Each node owns its verified local copy and references; identical content may be reused |
-| Model variant             | `variant_id`: immutable selection of weight format, precision, revision and required companion artifacts                              | Defining catalog or node owns the manifest; node validates its local resolution        |
-| Engine build              | `engine_build_id`: immutable executable/package digest, provenance, platform and advertised mechanisms                                | Node verifies the installed build; supplier name alone proves no capability            |
-| Runtime                   | `runtime_id`: installed execution environment binding an engine build and required dependencies                                       | Node owns installation and integrity; it is not a running process                      |
-| Serving deployment / pool | `deployment_id`: revisioned serving unit with shared policy and one or more model instances; a native pool is one engine process tree | Node owns committed membership, policy and lifecycle                                   |
-| Instance                  | `instance_id`: model variant plus captured configuration and API alias within exactly one deployment                                  | Owning node and deployment; files may be reused, lifecycle ownership may not           |
-| Allocation                | `allocation_id`: one admitted execution attempt for a deployment on one node, with process-tree identity and measured resource use    | Node lifecycle owner; a restart creates a new allocation                               |
-| Endpoint                  | `endpoint_id`: revisioned logical consumer address/model binding, distinct from an engine's private socket                            | Publishing node or coordinator owns routing; it does not own target processes          |
-| Request                   | `request_id`: one inference execution on one selected node, correlated with the ingress request                                       | Ingress owns route selection; target owns acceptance, execution and terminal result    |
-| Job                       | `job_id`: durable progress and terminal result for a typed management operation                                                       | Executing node; coordinator retains a correlated view, not a competing result          |
+Here, **deployment** means a serving deployment/pool. A 3.x per-model deployment
+is an **instance**. An **enrollment generation** is a node-issued version of
+delegated membership authority; commands from an obsolete generation are rejected.
+
+| Entity                    | Identity and meaning                                                                                                                  | Authority                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Node                      | `node_id`: durable installation identity, separate from its address and rotatable credentials                                         | Local node; fleet enrollment does not replace it                                              |
+| Fleet and membership      | `fleet_id`, `membership_id`: coordinator's association with a node                                                                    | Coordinator owns membership; node owns the corresponding grant                                |
+| Grant                     | `grant_id` and enrollment generation: principal, scopes and limits approved locally                                                   | Target node; rotation or revocation invalidates obsolete authority                            |
+| Artifact                  | `artifact_id`: immutable content manifest and digests for bytes, not a mutable source URL                                             | Each node owns its verified local copy and references; identical content may be reused        |
+| Model variant             | `variant_id`: immutable selection of weight format, precision, revision and required companion artifacts                              | One defining catalog or node publishes the manifest; each node validates its local resolution |
+| Engine build              | `engine_build_id`: immutable executable/package digest, provenance, platform and advertised mechanisms                                | Node verifies the installed build; supplier name alone proves no capability                   |
+| Runtime                   | `runtime_id`: installed execution environment binding an engine build and required dependencies                                       | Node owns installation and integrity; it is not a running process                             |
+| Serving deployment / pool | `deployment_id`: revisioned serving unit with shared policy and one or more model instances; a native pool is one engine process tree | Node owns committed membership, policy and lifecycle                                          |
+| Instance                  | `instance_id`: model variant plus captured configuration and API alias within exactly one deployment                                  | Owning node and deployment; files may be reused, lifecycle ownership may not                  |
+| Allocation                | `allocation_id`: one admitted execution attempt for a deployment on one node, with process-tree identity and measured resource use    | Node lifecycle owner; a restart creates a new allocation                                      |
+| Endpoint                  | `endpoint_id`: revisioned logical consumer address/model binding, distinct from an engine's private socket                            | One publishing node or coordinator owns routing; it does not own target processes             |
+| Request                   | `request_id`: one inference execution on one selected node, correlated with the gateway's incoming request                            | Gateway owns route selection; target owns acceptance, execution and terminal result           |
+| Job                       | `job_id`: durable progress and terminal result for a typed management operation                                                       | Executing node; coordinator retains a correlated view, not a competing result                 |
+
+Each manifest or endpoint has one authoritative publisher. Other copies are
+cached views, not independently editable authorities.
 
 A command has an `operation_id` distinct from its job and any inference request.
 The node deduplicates management commands by authenticated principal, enrollment
@@ -137,21 +144,25 @@ flowchart TD
     Apps["apps: daemon, cli, desktop; frontend"] --> Inbound["REST, gateway and node protocol adapters"]
     Apps --> Wiring["Composition and platform selection"]
     Inbound --> Services["Application services"]
+    Wiring --> Inbound
+    Wiring --> Services
     Wiring --> Adapters["SQLite, OS, engine, hardware and network adapters"]
     Adapters --> Ports["Application-owned ports"]
     Services --> Ports
     Services --> Domain["Domain types and policy"]
     Ports --> Domain
-    Inbound --> Contracts["Language-neutral contracts and codecs"]
-    Contracts --> Domain
+    Inbound --> Contracts["Language-neutral schemas"]
+    Inbound --> Domain
 ```
 
 An arrow means “depends on”. Domain types import no HTTP stack, database driver,
 OS service API, accelerator SDK or engine implementation. Application services
 own interfaces for repositories, transactions, process supervision, artifact I/O,
 capability evidence, time and transport. Concrete adapters implement these ports.
-The composition root injects adapters into services; the dependency arrow does
-not describe runtime call direction.
+The composition root wires inbound adapters, services and concrete port adapters;
+the dependency arrow does not describe runtime call direction. Language-neutral
+schemas do not import Rust domain types. Inbound adapters own Rust codecs and
+mapping between wire values and domain types.
 
 Keep identity/policy, node lifecycle, provisioning, placement, fleet reconciliation
 and gateway orchestration as explicit service boundaries. Fleet services submit
@@ -194,8 +205,10 @@ remain local.
 A workload envelope contains a schema version, operation ID, authenticated
 principal context, target `node_id`, enrollment generation, typed operation,
 scoped object references, expected revisions, deadline/cancellation context and
-correlation ID. Reviewed mutations also carry the node-issued plan token and
-payload digest. Credentials belong to the authenticated channel, not the payload.
+correlation ID. A **plan token** is short-lived, node-issued proof of the reviewed
+configuration, revisions, affected scope and unload consent. Reviewed mutations
+carry this token and the payload digest. Credentials belong to the authenticated
+channel, not the payload.
 Protocol schemas define encodings, units, optional fields and unknown-field
 behavior independently of Rust enums and structs.
 
@@ -225,7 +238,8 @@ Evaluation, training, HA, federation and grouped multi-node allocations are futu
 consumers. They may add typed operations; they do not introduce a generic remote
 executor. In 4.0 one inference request executes on one node. Automatic placement
 selects among explicitly prepared equivalent copies; it does not distribute on
-the first prompt or silently replay a failed stream.
+the first prompt or silently replay a failed stream. UI fallback never retargets
+external clients.
 
 ## Reviewed launch through cancellation
 
@@ -239,8 +253,8 @@ adapter for the third. Only transport and the coordinator's routing view differ.
 | 2. Review            | Local node validates membership, captured settings, engine/artifact identity and current effects | Worker performs the same review and returns its plan                          | Target node issues a short-lived token bound to revisions, affected units and reviewed unload consent              |
 | 3. Approve           | HTTP client returns the token and operation ID                                                   | Coordinator relays approval without expanding scope                           | Target node checks grant/generation, token, deadline and current preconditions under its lifecycle lock            |
 | 4. Admit and launch  | Node commits the accepted job and admits one allocation                                          | Worker commits and admits; coordinator only observes                          | Target lifecycle owner serializes admission and starts the owned process tree; stale consent requires review again |
-| 5. Observe           | Node records readiness, process identity and measured observations                               | Worker reports versioned status; coordinator updates its view                 | Target owns execution facts; ingress publishes only eligible ready routes                                          |
-| 6. Serve             | Gateway selects the prepared instance and forwards one request                                   | Coordinator selects the worker; worker accepts once and streams upstream      | Ingress owns route choice; target owns request admission and execution                                             |
+| 5. Observe           | Node records readiness, process identity and measured observations                               | Worker reports versioned status; coordinator updates its view                 | Target owns execution facts; gateway publishes only eligible ready routes                                          |
+| 6. Serve             | Gateway selects the prepared instance and forwards one request                                   | Coordinator selects the worker; worker accepts once and streams upstream      | Gateway owns route choice; target owns request admission and execution                                             |
 | 7. Cancel downstream | Client disconnect or explicit cancellation reaches the local request handle                      | Coordinator propagates request cancellation/deadline to the worker            | Target cancels engine work, releases request resources and records the terminal result                             |
 | 8. Cancel upstream   | Local engine failure, node-local stop or deadline reaches the gateway and caller                 | Worker sends terminal failure/cancellation to coordinator, then caller        | Target owns the result; gateways close the stream without replay                                                   |
 | 9. Stop the pool     | Explicit reviewed stop affects the whole pool, not just one member alias                         | Authorized coordinator requests stop; worker may also stop locally            | Target drains or interrupts only as approved, reaps the owned tree, then reports stopped                           |
