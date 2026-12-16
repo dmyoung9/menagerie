@@ -10,7 +10,9 @@ from controlplane.store import Store
 
 @pytest.fixture(autouse=True)
 def isolated_daemon(monkeypatch):
-    monkeypatch.setattr(telemetry, "sample", lambda: {"gpus": [], "errors": []})
+    monkeypatch.setattr(
+        telemetry, "sample_hardware", lambda: ({"gpus": [], "errors": []}, {})
+    )
     monkeypatch.setattr(AppUpdates, "start", lambda self: None)
 
 

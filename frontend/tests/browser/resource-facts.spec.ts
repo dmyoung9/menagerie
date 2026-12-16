@@ -312,9 +312,7 @@ test('hardware attribution keeps a shared runtime with its matching GPU total', 
   await page.goto('/#/hardware');
   const resourceMap = page.locator('.live-resources');
   await expect(
-    resourceMap.getByText('Example shared runtime', { exact: true }),
+    resourceMap.getByRole('button', { name: /^Example shared runtime/ }),
   ).toBeVisible();
-  await expect(
-    resourceMap.getByText('5 GiB used', { exact: false }),
-  ).toBeVisible();
+  await expect(resourceMap.getByText(/5(?:\.0)? GiB used/)).toBeVisible();
 });
