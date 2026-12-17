@@ -19,7 +19,7 @@ packages = ["controlplane"]
 
 [tool.hatch.build.targets.sdist]
 exclude = ["/frontend/storybook"]
-include = ["controlplane/", "frontend/src/", "frontend/public/", "frontend/index.html", "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json", "frontend/tsconfig.tests.json", "frontend/eslint.config.js", "frontend/vite.config.ts", "frontend/components.json", "frontend/preset.json", "frontend/playwright.config.ts", "frontend/tests/", "plugins/opencode/*.ts", "plugins/opencode/*.json", "plugins/opencode/eslint.config.js", ".prettierrc.json", ".prettierignore", ".dockerignore", ".github/workflows/", "deploy/", "scripts/", "install.sh", "hatch_build.py", "README.md", "LICENSE", "uv.lock", "SECURITY.md", "AGENTS.md", "docs/", "tests/", "smoke_*.js", "menagerie.service"]
+include = ["controlplane/", "frontend/src/", "frontend/public/", "frontend/index.html", "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json", "frontend/tsconfig.tests.json", "frontend/eslint.config.js", "frontend/vite.config.ts", "frontend/components.json", "frontend/preset.json", "frontend/playwright.config.ts", "frontend/tests/", "plugins/opencode/*.ts", "plugins/opencode/*.json", "plugins/opencode/eslint.config.js", ".prettierrc.json", ".prettierignore", ".dockerignore", ".github/workflows/", "deploy/", "scripts/", "install.sh", "hatch_build.py", "README.md", "LICENSE", "uv.lock", "SECURITY.md", "AGENTS.md", "docs/", "tests/", "smoke_*.js", "menagerie.service", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "apps/", "crates/", "tools/"]
 
 [tool.hatch.build.hooks.custom]
 path = "hatch_build.py"
