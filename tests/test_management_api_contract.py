@@ -186,6 +186,11 @@ def test_management_api_options_preserve_omission_and_sentinels(contract):
         "/api/v1/deployments/deployment-example",
         "/api/v1/deployments/deployment-example?node_id=node-other",
         "/api/v1/nodes/node-other",
+        "/api/v1/nodes/node-example?node_id=node-other",
+        "/api/v1/nodes/node-example/../node-other",
+        "/api/v1/deployments/demo?node_id=node-example&node_id=",
+        "/api/v1/nodes/node-example/%2e%2e/node-other",
+        "/api/v1/nodes/node-example?node_id=node-example",
         "/api/v1/jobs/job-example?node_id=node-example#credential",
     ],
 )

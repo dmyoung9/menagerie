@@ -189,11 +189,18 @@ def check_links(value, node=None):
         assert not parts.netloc and not parts.fragment
         if value == "/api/v1/capabilities":
             return
+        # Fixture links use plain opaque IDs. Reject ambiguous paths before
+        # a client can normalize them to a different resource or node.
         path = parts.path.split("/")
+        assert all(segment not in {"", ".", ".."} for segment in path[3:])
+        assert "%" not in parts.path and "\\" not in parts.path
+        query = parse_qs(parts.query, keep_blank_values=True)
+        assert all(len(values) == 1 for values in query.values())
         if path[3] == "nodes":
-            assert path[4] == node
+            assert len(path) >= 5 and path[4] == node
+            assert "node_id" not in query
         else:
-            assert parse_qs(parts.query).get("node_id") == [node]
+            assert query.get("node_id") == [node]
 
 
 def check_exchange(spec, exchange, full=False):
