@@ -83,6 +83,17 @@ def overview(root, *, limit=MAX_ENTRIES, inventory=None):
                             and child.name.endswith(".incomplete")
                             else category
                         )
+                        if target == "models" and relative[:2] == ("models", "hf"):
+                            is_hub_metadata = relative[2:] in {
+                                ("CACHEDIR.TAG",),
+                                ("blobs", ".huggingface-shared-blobs"),
+                            } or (
+                                len(relative) == 5
+                                and relative[2] == "blobs"
+                                and child.name.endswith(".refs")
+                            )
+                            if is_hub_metadata:
+                                target = "cache"
                         totals[target] += info.st_size
                         if inventory is not None:
                             inventory.add(target, relative, info.st_size)

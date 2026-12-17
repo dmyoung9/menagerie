@@ -993,3 +993,57 @@ async def test_storage_can_select_one_of_two_orphan_files_in_bulk(tmp_path):
         assert result.status_code == 200, result.text
         assert result.json()["removed"] == 1
         assert (snapshot / names[0]).exists() and not (snapshot / names[1]).exists()
+
+
+@pytest.mark.parametrize("state, allowed", [("STOPPED", True), ("READY", False)])
+async def test_retained_download_ignores_deleted_member_only_if_runtime_is_stopped(
+    tmp_path, state, allowed
+):
+    store, model, snapshot, names = inventory(tmp_path)
+    store.delete("artifact", model["id"])
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        store.put(
+            "deployment",
+            {
+                "id": "remaining",
+                "name": "Other model",
+                "state": state,
+                "profile_snapshot": {"artifact_id": "other"},
+            },
+        )
+        store.put(
+            "deployment_set",
+            {
+                "id": "runtime",
+                "name": "Prism",
+                "member_ids": ["remaining"],
+            },
+        )
+        store.put(
+            "applied",
+            {
+                "id": "runtime",
+                "rows": [
+                    {"id": "deleted-member", "data": {"artifact_id": model["id"]}},
+                ],
+            },
+        )
+        path = "/api/storage/models/model"
+        review = await client.get(path + "/removal")
+        if not allowed:
+            assert review.status_code == 409 and (snapshot / names[0]).is_file()
+            return
+        assert review.status_code == 200, review.text
+        result = await client.post(
+            path + "/remove",
+            params={"token": review.json()["token"]},
+            json={},
+            headers=headers,
+        )
+        assert result.status_code == 200, result.text
+        assert not (snapshot / names[0]).exists()
+        assert store.get("deployment", "remaining")["state"] == state

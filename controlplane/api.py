@@ -3464,18 +3464,25 @@ def create_app(
         check_model_storage_jobs(repo, ident)
         related_ids = {d["id"] for d in related}
         current_ids = {d["id"] for d in store.list("deployment")}
-        current_units = current_ids | {d["id"] for d in store.list("deployment_set")}
+        active_owners = {
+            unit["id"]
+            for unit in deployment_sets.units(store)
+            if any(member["state"] in ACTIVE for member in unit["members"])
+        } | {
+            ident
+            for ident, proc in manager.processes.items()
+            if proc.returncode is None
+        }
         if any(
-            r.get("id") not in related_ids
-            and r.get("data", {}).get("artifact_id") == ident
-            # Applied history can outlive deleted pools. Keep a snapshot's
-            # protection whenever its owner or any member still exists.
+            row.get("id") not in related_ids
+            and row.get("data", {}).get("artifact_id") == ident
+            # A running runtime may have a removed member in its loaded config.
+            # A stopped runtime's old snapshot cannot pin a deleted member.
+            and (row.get("id") in current_ids or applied["id"] in active_owners)
             for applied in store.list("applied")
-            if applied["id"] in current_units
-            or any(row.get("id") in current_ids for row in applied.get("rows", []))
-            for r in applied.get("rows", [])
+            for row in applied.get("rows", [])
         ):
-            raise Conflict("An applied runtime configuration still uses these files.")
+            raise Conflict("A current deployment still uses these files.")
         if detached and related:
             raise Conflict("A deployment still uses these files.")
         units = {}

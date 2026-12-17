@@ -6,6 +6,7 @@ from . import cache_storage
 from .store import identity
 
 CACHE = {
+    "hf": ("Download metadata", "Tracks where downloaded files are stored."),
     "huggingface": (
         "Hugging Face cache",
         "Local data used to access model repositories.",
@@ -180,7 +181,7 @@ class Inventory:
                     archive["name"],
                     mid,
                     model_id=mid,
-                    description="Downloaded weights kept after model removal",
+                    description="Not installed",
                 )
             elif not matches and (cached := self.cache_entries.get(parts)):
                 repo, _, _, name = cached[0]
