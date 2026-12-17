@@ -1,0 +1,90 @@
+"""Backend-independent conformance fixture. Times are monotonic milliseconds."""
+
+import socket
+import subprocess
+import sys
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from scripts.check_support import isolated_environment
+
+
+def faults(requests, children, stopping, now, budget):
+    result = []
+    for id in sorted(requests):
+        result.append(f"request:{id}")
+    for id in sorted(children):
+        result.append(f"child:{id}")
+    for id, timestamp in sorted(stopping.items()):
+        if now - timestamp > budget:
+            result.append(f"cancellation:{id}")
+    return result
+
+
+class Case:
+    """Report leaks before cleanup so cleanup cannot hide a failing case."""
+
+    def __init__(self, clock, budget_ms):
+        self.clock = clock
+        self.budget = budget_ms
+        self.requests = set()
+        self.stopping = {}
+        self.children = {}
+        self.stack = ExitStack()
+
+    def __enter__(self):
+        with ExitStack() as stack:
+            self.root = Path(stack.enter_context(TemporaryDirectory()))
+            self.env = isolated_environment(self.root)
+            listener = stack.enter_context(socket.socket())
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            self.address = listener.getsockname()
+            self.stack = stack.pop_all()
+        return self
+
+    def fake_child(self):
+        # A blocked read keeps the synthetic child alive until the parent
+        # releases the pipe. No shell, actual engine or model is involved.
+        child = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", "import sys; sys.stdin.read()"],
+            cwd=self.root,
+            env=self.env,
+            stdin=subprocess.PIPE,
+        )
+        self.children[child.pid] = child
+        self.stack.callback(self._reap, child)
+        return child
+
+    @staticmethod
+    def _reap(child):
+        child.stdin.close()
+        try:
+            child.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=3)
+
+    def acknowledge_stop(self, request):
+        if request not in self.requests:
+            raise ValueError("unknown request")
+        self.stopping.setdefault(request, self.clock())
+
+    def complete(self, request):
+        self.requests.remove(request)
+        self.stopping.pop(request, None)
+
+    def __exit__(self, kind, exc, traceback):
+        try:
+            live = {pid for pid, child in self.children.items() if child.poll() is None}
+            issues = faults(
+                self.requests, live, self.stopping, self.clock(), self.budget
+            )
+            if issues:
+                message = "leaks: " + ", ".join(issues)
+                if exc is None:
+                    raise AssertionError(message)
+                exc.add_note(message)
+        finally:
+            self.stack.close()
