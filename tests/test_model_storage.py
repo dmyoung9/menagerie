@@ -805,7 +805,7 @@ async def test_storage_cleanup_reviews_and_removes_managed_downloads_and_missing
         headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
         endpoint = "/api/storage/model-cleanup"
         review = (await client.get(endpoint)).json()
-        assert {row["type"] for row in review["targets"]} == {"weights", "companion"}
+        assert {row["type"] for row in review["targets"]} == {"weights"}
         assert path.exists() and companion.exists()
 
         # An unrelated state change doesn't invalidate the review, but a selected
@@ -860,3 +860,42 @@ async def test_library_removal_includes_unused_companion(tmp_path):
         )
         assert result.status_code == 200, result.text
         assert not (snapshot / names[0]).exists() and not companion.exists()
+
+
+async def test_delete_model_removes_its_deployment_and_projector(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    own = _companion(store, snapshot, "owned", "mmproj-owned.gguf")
+    other = _companion(store, snapshot, "other", "mmproj-other.gguf")
+    store.put("profile", {"id": "other-profile", "projector": str(other)})
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        store.put(
+            "deployment",
+            {
+                "id": "mine",
+                "name": "My deployment",
+                "enabled": True,
+                "state": "STOPPED",
+                "profile_snapshot": {
+                    "artifact_id": model["id"],
+                    "config": {"mmproj": str(own)},
+                },
+            },
+        )
+        url = "/api/models/model/deletion"
+        review = (await client.get(url)).json()
+        assert review["blockers"] == [], review
+        assert [d["name"] for d in review["deployments"]] == ["My deployment"]
+        assert set(review["files"]) == {*names, own.name}
+        assert review["kept"] == [other.name]
+        result = await client.post(
+            url, params={"token": review["token"]}, json={}, headers=headers
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["deployments_removed"] == ["mine"]
+        assert not store.list("artifact") and not store.list("deployment")
+        assert all(not (snapshot / name).exists() for name in names)
+        assert not own.exists() and other.exists()

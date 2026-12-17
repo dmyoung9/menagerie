@@ -1,3 +1,4 @@
+import { ModelRemoval } from '@/ModelRemoval';
 import { useFileFitSnapshot } from '@/hooks/use-file-fit-snapshot';
 import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
@@ -63,6 +64,7 @@ const columns = [
 export function InstalledFileInventory({
   model,
   refresh,
+  modelDeleted,
   host,
   fitOptions,
 }: {
@@ -70,6 +72,7 @@ export function InstalledFileInventory({
   host?: HostSnapshot;
   fitOptions?: RepositoryWeightFitOptions;
   refresh: () => void;
+  modelDeleted: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [role, setRole] = useState('');
@@ -100,7 +103,7 @@ export function InstalledFileInventory({
         role: 'Model weights',
         size: model.size_bytes ?? null,
         quant: detectQuant(parts[0] ?? model.name),
-        selectable: model.source === 'huggingface',
+        selectable: false,
       });
     }
     for (const file of model.companion_files ?? []) {
@@ -191,9 +194,6 @@ export function InstalledFileInventory({
         (reclaimableBytes ? ' and free ' + bytes(reclaimableBytes) : '') +
         '?' +
         (!reclaimableBytes ? ' This won’t free disk space.' : '') +
-        (plan.allowed.some((row) => row.id === 'weights')
-          ? ' Deployments stay saved but need the weights again to run.'
-          : '') +
         (blocked.length
           ? ' These files will be kept: ' + blocked.join(' ')
           : '');
@@ -349,17 +349,26 @@ export function InstalledFileInventory({
             }
             size={bytes(row.size)}
             actions={
-              row.selectable && (
-                <Button
-                  variant="destructive"
-                  size="icon-sm"
-                  aria-label={'Delete ' + row.name}
-                  title={'Delete ' + row.name}
+              row.id === 'weights' && model.source === 'huggingface' ? (
+                <ModelRemoval
+                  model={model}
+                  removed={modelDeleted}
                   disabled={busy}
-                  onClick={() => void remove([row.id])}
-                >
-                  <Trash2 />
-                </Button>
+                  iconLabel={`Delete ${row.name}`}
+                />
+              ) : (
+                row.selectable && (
+                  <Button
+                    variant="destructive"
+                    size="icon-sm"
+                    aria-label={'Delete ' + row.name}
+                    title={'Delete ' + row.name}
+                    disabled={busy}
+                    onClick={() => void remove([row.id])}
+                  >
+                    <Trash2 />
+                  </Button>
+                )
               )
             }
           />

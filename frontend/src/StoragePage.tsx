@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import * as d from '@/decode';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import { bytes } from '@/lib/formatters';
+import { ModelRemoval } from '@/ModelRemoval';
 import { api, message, readApi } from '@/ui';
 
 const item = d.object({
@@ -207,62 +208,26 @@ export function StoragePage() {
     setNotice('');
     setActionError('');
     try {
-      if (
-        row.model_id &&
-        (row.kind === 'weights' || row.kind === 'retained-weights')
-      ) {
+      if (row.model_id && row.kind === 'retained-weights') {
         const path = '/api/storage/models/' + encodeURIComponent(row.model_id);
         const plan = await readApi(path + '/removal', reviewModel);
-        const registered = row.kind === 'weights';
-        const affected = plan.deployments.length
-          ? ` Deployments: ${plan.deployments.join(', ')}.`
-          : '';
-        const stopping = plan.will_stop.length
-          ? ` Menagerie will stop ${plan.will_stop.join(', ')} first.`
-          : '';
-        let deleteModel = registered;
         if (
           !(await confirm(
-            registered
-              ? `Remove “${row.label}” from Models and reclaim ${bytes(plan.bytes)}?${affected}${stopping} By default, this also removes the listed deployments.`
-              : `Reclaim ${bytes(plan.bytes)} by removing the retained files for “${row.label}”?`,
-            registered
-              ? plan.will_stop.length
-                ? 'Stop and remove model and files'
-                : 'Remove model and files'
-              : 'Remove files',
-            {
-              title: 'Review file removal',
-              choice: registered
-                ? {
-                    label:
-                      'Keep the model and deployment settings so I can restore the files later',
-                    actionLabel: plan.will_stop.length
-                      ? 'Stop and remove files only'
-                      : 'Remove files only',
-                    onChoose: () => {
-                      deleteModel = false;
-                    },
-                  }
-                : undefined,
-            },
+            `${row.files.join(', ') || row.label} · ${bytes(plan.bytes)}`,
+            'Delete',
+            { title: 'Delete files?' },
           ))
         )
           return;
         const outcome = await readApi(
-          path +
-            '/remove?token=' +
-            encodeURIComponent(plan.token) +
-            (deleteModel ? '&delete_model=true' : ''),
+          path + '/remove?token=' + encodeURIComponent(plan.token),
           removal,
           {},
         );
         setNotice(
           outcome.skipped
-            ? `Freed ${bytes(outcome.bytes)}. Some files were busy or changed and are still on disk. Review them again.`
-            : outcome.bytes === 0
-              ? 'The download was removed, but no disk space was freed because another copy still uses the same data.'
-              : `Removed ${bytes(outcome.bytes)}.${outcome.model_removed ? ' The model was removed from Models.' : ''}${outcome.deployments_removed?.length ? ` Removed ${outcome.deployments_removed.length} deployment(s).` : ''}`,
+            ? `Some files could not be deleted. Freed ${bytes(outcome.bytes)}.`
+            : `Files deleted. Freed ${bytes(outcome.bytes)}.`,
         );
       } else if (row.kind === 'companion' && row.file_id) {
         const path = row.model_id
@@ -351,11 +316,11 @@ export function StoragePage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Review model cleanup</AlertDialogTitle>
+            <AlertDialogTitle>Delete models?</AlertDialogTitle>
             <AlertDialogDescription>
               {cleanup?.targets.length
-                ? `Remove ${cleanup.targets.length} listed entries and free an estimated ${bytes(cleanup.targets.reduce((sum, row) => sum + row.bytes, 0))}. Listed deployments will be deleted. Engines and external files are not touched.`
-                : 'There are no verified model downloads or missing-file entries to remove.'}
+                ? `${cleanup.targets.length} items · ${bytes(cleanup.targets.reduce((sum, row) => sum + row.bytes, 0))}`
+                : 'No models or files can be deleted.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="max-h-[45vh] space-y-3 overflow-auto text-sm">
@@ -378,7 +343,7 @@ export function StoragePage() {
             )}
             {!!cleanup?.blocked.length && (
               <section>
-                <h3 className="font-medium">Will stay</h3>
+                <h3 className="font-medium">Not deleted</h3>
                 <ul className="space-y-1 text-muted-foreground">
                   {cleanup.blocked.map((row, i) => (
                     <li key={i}>
@@ -401,7 +366,7 @@ export function StoragePage() {
               >
                 {working === 'cleanup-apply'
                   ? 'Removing…'
-                  : 'Remove listed entries'}
+                  : 'Delete listed items'}
               </Button>
             )}
           </AlertDialogFooter>
@@ -539,8 +504,8 @@ export function StoragePage() {
                           onClick={() => void reviewCleanup()}
                         >
                           {working === 'cleanup-review'
-                            ? 'Checking cleanup…'
-                            : 'Review model cleanup…'}
+                            ? 'Checking…'
+                            : 'Delete models…'}
                         </Button>
                       )}
                     </div>
@@ -553,10 +518,9 @@ export function StoragePage() {
                     )}
                     {items.map((row) => {
                       const uses = row.used_by?.join(', ');
+                      const registered = row.kind === 'weights' && row.model_id;
                       const removeModel =
-                        ((row.kind === 'weights' ||
-                          row.kind === 'retained-weights') &&
-                          row.model_id) ||
+                        (row.kind === 'retained-weights' && row.model_id) ||
                         (row.kind === 'companion' && row.file_id);
                       const removeEngine =
                         row.kind === 'engine' && row.runtime_id && !uses;
@@ -590,13 +554,15 @@ export function StoragePage() {
                                 Used by: {uses}
                               </p>
                             )}
-                            {!action && row.kind !== 'partial' && (
-                              <p className="text-xs text-muted-foreground">
-                                {uses
-                                  ? 'Remove the references listed above before uninstalling.'
-                                  : 'Not removable here: no verified individual download or install record.'}
-                              </p>
-                            )}
+                            {!registered &&
+                              !action &&
+                              row.kind !== 'partial' && (
+                                <p className="text-xs text-muted-foreground">
+                                  {uses
+                                    ? 'Remove the references listed above before uninstalling.'
+                                    : 'Not removable here: no verified individual download or install record.'}
+                                </p>
+                              )}
                             {row.files.length > 0 && (
                               <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                                 {row.files.join(' · ')}
@@ -606,6 +572,16 @@ export function StoragePage() {
                           <span className="shrink-0 self-start text-right text-sm tabular-nums">
                             {bytes(row.bytes)}
                           </span>
+                          {registered && (
+                            <div className="col-start-2 justify-self-end sm:col-start-3">
+                              <ModelRemoval
+                                storage
+                                model={{ id: registered, name: row.label }}
+                                disabled={working !== null}
+                                removed={() => void load()}
+                              />
+                            </div>
+                          )}
                           {action && (
                             <Button
                               size="sm"

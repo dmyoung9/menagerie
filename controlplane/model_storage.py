@@ -396,7 +396,14 @@ def _remove_locked(
                     weight_rows,
                 )
             else:
-                reclaim.setdefault(canonical, (target.payload_identity, None, ()))
+                reclaim.setdefault(
+                    canonical,
+                    (
+                        target.payload_identity,
+                        getattr(store, "deleting_artifact_id", None),
+                        (),
+                    ),
+                )
         else:
             size += target.reclaim
     if reclaim and (shared := _shared_store()):
@@ -649,6 +656,24 @@ def detected_projector(artifact, companion_files, weight_names):
     return candidates[0] if len(candidates) == 1 else None
 
 
+class DeletingModel:
+    """Ignore only deployment records explicitly included in the same deletion."""
+
+    def __init__(self, store, deployments, artifact_id):
+        self.store = store
+        self.deleting_artifact_id = artifact_id
+        self.deployments = frozenset(deployments)
+
+    def __getattr__(self, attr):
+        return getattr(self.store, attr)
+
+    def list(self, kind, c=None):
+        rows = self.store.list(kind, c)
+        if kind == "deployment":
+            return [row for row in rows if row["id"] not in self.deployments]
+        return rows
+
+
 class FileInUse(ValueError):
     def __init__(self, deployments):
         super().__init__(
@@ -657,6 +682,22 @@ class FileInUse(ValueError):
             else "This file is used by multiple deployments."
         )
         self.deployments = deployments
+
+
+def deletion_companion_rows(artifact, acquired):
+    rows = companion_rows(artifact, acquired)
+    if artifact.get("format") == "safetensors":
+        known = {row["id"] for row in rows}
+        rows += [
+            row
+            for row in acquired
+            if row["id"] not in known
+            and row.get("registered_artifact_id") == artifact["id"]
+            and row.get("repo") == artifact.get("repo")
+            and row.get("source_revision") == artifact.get("source_revision")
+            and not row.get("name", "").lower().endswith(".safetensors")
+        ]
+    return rows
 
 
 def _companion_plan(store, artifact, row):
@@ -693,9 +734,12 @@ def _companion_plan(store, artifact, row):
     ]
     if dependencies:
         raise FileInUse(dependencies)
-    if _external_references(store, None, blobs, allowed, aliases=aliases):
+    retiring = getattr(store, "deleting_artifact_id", None)
+    if _external_references(store, retiring, blobs, allowed, aliases=aliases):
         raise ValueError("A saved model configuration still uses this file.")
-    return _shared_reclaim_estimate(store, root.parent, alias, target, None, allowed)
+    return _shared_reclaim_estimate(
+        store, root.parent, alias, target, retiring, allowed
+    )
 
 
 def standalone_companion(store, ident):
@@ -716,8 +760,13 @@ def batch_plan(store, artifact, selected):
     selected = sorted(set(selected))
     if not selected or len(selected) > 128:
         raise ValueError("Select between 1 and 128 file entries.")
+    list_companions = (
+        deletion_companion_rows
+        if getattr(store, "deleting_artifact_id", None)
+        else companion_rows
+    )
     companions = {
-        r["id"]: r for r in companion_rows(artifact, store.list("downloaded_file"))
+        r["id"]: r for r in list_companions(artifact, store.list("downloaded_file"))
     }
     allowed, blocked, changes = [], [], []
     for ident in selected:
@@ -807,13 +856,37 @@ def batch_remove(store, artifact, selected, token):
             ((rows, files) for ident, rows, files in changes if ident == "weights"),
             ([], []),
         )
-        return _remove_locked(
+        result = _remove_locked(
             store,
             handles,
             weight_artifact=artifact["id"] if weights[0] else None,
             weight_rows={row["id"] for row in weights[0]},
             weight_files=set(weights[1]),
         )
+        if result["skipped"]:
+            # Weights retain their reviewed restore manifest. An unlinked
+            # companion must not become unmanageable on retry if unlink failed.
+            with store.transaction() as conn:
+                for entry, rows, files in changes:
+                    if entry == "weights":
+                        continue
+                    for row, target in zip(rows, files, strict=True):
+                        if os.path.lexists(
+                            store.root
+                            / "models"
+                            / "hf"
+                            / target.repo
+                            / "blobs"
+                            / target.name
+                        ):
+                            store.put(
+                                "downloaded_file",
+                                row,
+                                expected=row["revision"] + 1,
+                                historical=False,
+                                c=conn,
+                            )
+        return result
 
 
 async def restore(jobs, ident, artifact):

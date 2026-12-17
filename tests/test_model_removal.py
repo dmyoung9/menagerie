@@ -103,3 +103,40 @@ async def test_cascade_route_requires_confirmation_token_and_dashboard_auth(tmp_
         assert res.status_code == 200, res.text
         assert weights.is_file()
         assert store.get("deployment_set", "runtime")["member_ids"] == ["other"]
+
+
+async def test_delete_an_idle_deployed_model_stops_runtime_and_keeps_sibling(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path / "state")
+    origin = "http://127.0.0.1:8017"
+    stops = []
+
+    async def stop(manager, ident, reason, force=False):
+        assert not force
+        unit = manager.unit(ident)
+        stops.append(unit["id"])
+        for member in unit["members"]:
+            manager.store.put("deployment", member | {"state": "STOPPED"})
+
+    monkeypatch.setattr(Manager, "_stop_unit_locked", stop)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=origin
+    ) as client:
+        csrf = await dashboard_token(client)
+        store, _, weights = example(tmp_path)
+        loaded = store.get("deployment", "shared")
+        store.put("deployment", loaded | {"state": "READY"})
+        url = "/api/models/target/deletion"
+        headers = {"Origin": origin, "X-Menagerie-Token": csrf}
+        review = (await client.get(url)).json()
+        assert review["blockers"] == []
+        assert [row["name"] for row in review["will_stop"]] == ["Shared runtime"]
+        assert not stops
+        result = await client.post(
+            url, params={"token": review["token"]}, headers=headers, json={}
+        )
+        assert result.status_code == 200, result.text
+        assert stops == ["runtime"]
+        assert {row["id"] for row in store.list("deployment")} == {"other"}
+        assert weights.is_file()

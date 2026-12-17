@@ -1210,6 +1210,10 @@ export function ModelLibrary({
                   host={host}
                   fitOptions={fitOptions}
                   refresh={removed}
+                  modelDeleted={() => {
+                    go('models/installed');
+                    removed();
+                  }}
                 />
                 <div className="flex flex-wrap gap-2">
                   {!current.storage_missing?.length && (
@@ -1233,10 +1237,7 @@ export function ModelLibrary({
                 </div>
                 {referenced && (
                   <div className="muted">
-                    <p>
-                      Removing this model also removes the deployments that use
-                      it. You can review them before confirming:
-                    </p>
+                    <p>Deployments using this model</p>
                     <ul className="mt-2 space-y-1">
                       {deploymentsUsingModel.map((deployment) => (
                         <li key={deployment.id}>
