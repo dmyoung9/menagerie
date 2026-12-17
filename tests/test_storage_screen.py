@@ -141,7 +141,7 @@ async def test_storage_review_stops_only_the_confirmed_idle_deployment(
     await manager.client.aclose()
 
 
-async def test_deleted_runtime_history_no_longer_blocks_review_but_existing_unit_does(
+async def test_stopped_runtime_history_blocks_only_when_the_member_still_exists(
     tmp_path,
 ):
     store, _, snapshot, names = inventory(tmp_path)
@@ -159,9 +159,22 @@ async def test_deleted_runtime_history_no_longer_blocks_review_but_existing_unit
         assert review.status_code == 200, review.text
         assert review.json()["bytes"] > 0
         store.put("deployment_set", {"id": "old-pool", "member_ids": []})
+        review = await client.get(path)
+        assert review.status_code == 200, review.text
+        assert review.json()["bytes"] > 0
+        store.put(
+            "deployment",
+            {
+                "id": "old",
+                "name": "Existing model",
+                "state": "STOPPED",
+                "profile_snapshot": {"artifact_id": "other"},
+            },
+        )
+        store.put("deployment_set", {"id": "old-pool", "member_ids": ["old"]})
         blocked = await client.get(path)
         assert blocked.status_code == 409
-        assert "applied runtime" in blocked.json()["error"]
+        assert "current deployment" in blocked.json()["error"]
         assert (snapshot / names[0]).is_file()
     await app.state.manager.client.aclose()
 
