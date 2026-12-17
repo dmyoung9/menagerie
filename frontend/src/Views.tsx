@@ -1046,12 +1046,21 @@ export function ModelLibrary({
             showName={siblings.length > 1}
           />
           {!!current.storage_missing?.length && (
-            <div className="mb-4">
+            <div className="mb-4 space-y-2">
               <ModelStorageActions
                 key={current.id}
                 model={current}
                 refresh={removed}
               />
+              {modelSection !== 'Files' && (
+                <ModelRemoval
+                  model={current}
+                  removed={() => {
+                    go('models/installed');
+                    removed();
+                  }}
+                />
+              )}
             </div>
           )}
           <Tabs
@@ -1201,6 +1210,10 @@ export function ModelLibrary({
                   host={host}
                   fitOptions={fitOptions}
                   refresh={removed}
+                  modelDeleted={() => {
+                    go('models/installed');
+                    removed();
+                  }}
                 />
                 <div className="flex flex-wrap gap-2">
                   {!current.storage_missing?.length && (
@@ -1224,10 +1237,7 @@ export function ModelLibrary({
                 </div>
                 {referenced && (
                   <div className="muted">
-                    <p>
-                      Removing this model also removes the deployments that use
-                      it. You can review them before confirming:
-                    </p>
+                    <p>Deployments using this model</p>
                     <ul className="mt-2 space-y-1">
                       {deploymentsUsingModel.map((deployment) => (
                         <li key={deployment.id}>

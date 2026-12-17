@@ -134,22 +134,26 @@ test('installed model details show acquired companions and confirmed deletion', 
     dependencies: [{ name: 'candidate.mmproj' }],
   };
   let deletes = 0;
-  await page.route('**/api/models/model/library-removal', (route) =>
+  await page.route('**/api/models/model/deletion', (route) =>
     route.fulfill({
       json: {
         token: 'a'.repeat(64),
         deployments: [],
         blockers: [],
-        files_reason: 'Menagerie does not own these files.',
+        files: [],
+        kept: [],
+        will_stop: [],
+        bytes: 0,
+        external_files: true,
       },
     }),
   );
-  await page.route('**/api/models/model/library-removal?*', async (route) => {
+  await page.route('**/api/models/model/deletion?*', async (route) => {
     expect(route.request().method()).toBe('POST');
     deletes++;
     fixture.registry.models = [];
     await route.fulfill({
-      json: { deleted: 'model', disk_files_preserved: true },
+      json: { removed_bytes: 0 },
     });
   });
   await page.goto('/#/models/installed/model');
@@ -167,21 +171,19 @@ test('installed model details show acquired companions and confirmed deletion', 
       .filter({ hasText: /(?:candidate|missing|undownloaded)\.mmproj/ }),
   ).toHaveCount(0);
   await dialog
-    .getByRole('button', { name: 'Remove model', exact: true })
+    .getByRole('button', { name: 'Delete model', exact: true })
     .click();
   const confirmation = page.getByRole('alertdialog');
-  await expect(confirmation).toContainText(
-    'Menagerie does not own these files.',
-  );
+  await expect(confirmation).toContainText('Local files aren’t deleted.');
   await confirmation
     .getByRole('button', { name: 'Cancel', exact: true })
     .click();
   expect(deletes).toBe(0);
   await dialog
-    .getByRole('button', { name: 'Remove model', exact: true })
+    .getByRole('button', { name: 'Delete model', exact: true })
     .click();
   await confirmation
-    .getByRole('button', { name: 'Remove from library', exact: true })
+    .getByRole('button', { name: 'Delete', exact: true })
     .click();
   await expect(page.getByText('No models yet', { exact: true })).toBeVisible();
   expect(deletes).toBe(1);
@@ -196,33 +198,37 @@ test('installed model deletion preserves references and reports API rejection', 
   const dialog = page.getByRole('region', { name: 'Installed model details' });
   await dialog.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(
-    dialog.getByRole('button', { name: 'Remove model', exact: true }),
+    dialog.getByRole('button', { name: 'Delete model', exact: true }),
   ).toBeEnabled();
-  await expect(
-    dialog.getByText(
-      'Removing this model also removes the deployments that use it. You can review them before confirming:',
-    ),
-  ).toBeVisible();
+  await expect(dialog.getByText('Deployments using this model')).toBeVisible();
   fixture.registry.deployments = [];
   await page.reload();
   await dialog.getByRole('button', { name: 'Files', exact: true }).click();
-  await page.route('**/api/models/model/library-removal', (route) =>
+  await page.route('**/api/models/model/deletion', (route) =>
     route.fulfill({
-      json: { token: 'a'.repeat(64), deployments: [], blockers: [] },
+      json: {
+        token: 'a'.repeat(64),
+        deployments: [],
+        blockers: [],
+        files: [],
+        kept: [],
+        will_stop: [],
+        bytes: 0,
+      },
     }),
   );
-  await page.route('**/api/models/model/library-removal?*', (route) =>
+  await page.route('**/api/models/model/deletion?*', (route) =>
     route.fulfill({
       status: 409,
       json: { detail: 'Scheduled configuration still references this record' },
     }),
   );
   await dialog
-    .getByRole('button', { name: 'Remove model', exact: true })
+    .getByRole('button', { name: 'Delete model', exact: true })
     .click();
   await page
     .getByRole('alertdialog')
-    .getByRole('button', { name: 'Remove from library', exact: true })
+    .getByRole('button', { name: 'Delete', exact: true })
     .click();
   await expect(page.getByRole('alertdialog').getByRole('alert')).toContainText(
     'Scheduled configuration still references this record',
@@ -232,7 +238,7 @@ test('installed model deletion preserves references and reports API rejection', 
     .getByRole('button', { name: 'Cancel', exact: true })
     .click();
   await expect(
-    dialog.getByRole('button', { name: 'Remove model', exact: true }),
+    dialog.getByRole('button', { name: 'Delete model', exact: true }),
   ).toBeEnabled();
 });
 
