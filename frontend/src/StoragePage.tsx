@@ -1,6 +1,15 @@
 import { AlertTriangle, ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -48,6 +57,26 @@ const removal = d.object({
   bytes: d.number,
   skipped: d.number,
   deployments_removed: d.optional(d.array(d.string)),
+  model_removed: d.optional(d.boolean),
+});
+const cleanupBlock = d.object({ label: d.string, reason: d.string });
+const cleanupReview = d.object({
+  token: d.string,
+  targets: d.array(
+    d.object({
+      id: d.string,
+      type: d.string,
+      label: d.string,
+      bytes: d.number,
+      deployments: d.array(d.string),
+    }),
+  ),
+  blocked: d.array(cleanupBlock),
+});
+const cleanupResult = d.object({
+  removed: d.number,
+  bytes: d.number,
+  errors: d.array(cleanupBlock),
 });
 const sections = [
   {
@@ -83,6 +112,12 @@ export function StoragePage() {
   const [busy, setBusy] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [cleanup, setCleanup] = useState<ReturnType<
+    typeof cleanupReview
+  > | null>(null);
+  const [cleanupErrors, setCleanupErrors] = useState<
+    ReturnType<typeof cleanupBlock>[]
+  >([]);
   const seq = useRef(0);
   const details = useRef<Partial<Record<Section, HTMLDetailsElement>>>({});
   const pendingSection = useRef<Section | null>(null);
@@ -129,36 +164,84 @@ export function StoragePage() {
     } else reveal(id);
   }
 
+  async function reviewCleanup() {
+    setWorking('cleanup-review');
+    setActionError('');
+    setNotice('');
+    setCleanupErrors([]);
+    try {
+      setCleanup(await readApi('/api/storage/model-cleanup', cleanupReview));
+    } catch (err) {
+      setActionError(message(err));
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function applyCleanup() {
+    if (!cleanup || working) return;
+    setWorking('cleanup-apply');
+    try {
+      const result = await readApi(
+        '/api/storage/model-cleanup?token=' + encodeURIComponent(cleanup.token),
+        cleanupResult,
+        {},
+      );
+      setNotice(
+        `Removed ${result.removed} ${result.removed === 1 ? 'entry' : 'entries'}. Freed ${bytes(result.bytes)}.`,
+      );
+      setCleanupErrors(result.errors);
+      setCleanup(null);
+      await load();
+    } catch (err) {
+      setActionError(message(err));
+      setCleanup(null);
+      await load();
+    } finally {
+      setWorking(null);
+    }
+  }
+
   async function act(row: Item) {
     setWorking(row.id);
     setNotice('');
     setActionError('');
     try {
-      if (row.model_id && row.kind === 'weights') {
+      if (
+        row.model_id &&
+        (row.kind === 'weights' || row.kind === 'retained-weights')
+      ) {
         const path = '/api/storage/models/' + encodeURIComponent(row.model_id);
         const plan = await readApi(path + '/removal', reviewModel);
+        const registered = row.kind === 'weights';
         const affected = plan.deployments.length
-          ? ` Saved deployments that will need these files restored: ${plan.deployments.join(', ')}.`
+          ? ` Deployments: ${plan.deployments.join(', ')}.`
           : '';
         const stopping = plan.will_stop.length
           ? ` Menagerie will stop ${plan.will_stop.join(', ')} first.`
           : '';
-        let deleteDeployments = false;
+        let deleteModel = registered;
         if (
           !(await confirm(
-            `Reclaim ${bytes(plan.bytes)} by removing the weights for “${row.label}”?${stopping} Deployment settings stay saved.${affected} Nothing is downloaded again until you choose Restore.`,
-            plan.will_stop.length ? 'Stop and remove files' : 'Remove files',
+            registered
+              ? `Remove “${row.label}” from Models and reclaim ${bytes(plan.bytes)}?${affected}${stopping} By default, this also removes the listed deployments.`
+              : `Reclaim ${bytes(plan.bytes)} by removing the retained files for “${row.label}”?`,
+            registered
+              ? plan.will_stop.length
+                ? 'Stop and remove model and files'
+                : 'Remove model and files'
+              : 'Remove files',
             {
               title: 'Review file removal',
-              choice: plan.deployments.length
+              choice: registered
                 ? {
                     label:
-                      'Also delete the listed deployments and their settings',
+                      'Keep the model and deployment settings so I can restore the files later',
                     actionLabel: plan.will_stop.length
-                      ? 'Stop and remove files and deployments'
-                      : 'Remove files and deployments',
+                      ? 'Stop and remove files only'
+                      : 'Remove files only',
                     onChoose: () => {
-                      deleteDeployments = true;
+                      deleteModel = false;
                     },
                   }
                 : undefined,
@@ -170,12 +253,16 @@ export function StoragePage() {
           path +
             '/remove?token=' +
             encodeURIComponent(plan.token) +
-            (deleteDeployments ? '&delete_deployments=true' : ''),
+            (deleteModel ? '&delete_model=true' : ''),
           removal,
           {},
         );
         setNotice(
-          `Removed ${bytes(outcome.bytes)}.${outcome.skipped ? ' Some files were busy or changed and were left in place.' : ''}${outcome.deployments_removed?.length ? ` Removed ${outcome.deployments_removed.length} deployment(s).` : deleteDeployments ? ' Deployment settings were kept.' : ''}`,
+          outcome.skipped
+            ? `Freed ${bytes(outcome.bytes)}. Some files were busy or changed and are still on disk. Review them again.`
+            : outcome.bytes === 0
+              ? 'The download was removed, but no disk space was freed because another copy still uses the same data.'
+              : `Removed ${bytes(outcome.bytes)}.${outcome.model_removed ? ' The model was removed from Models.' : ''}${outcome.deployments_removed?.length ? ` Removed ${outcome.deployments_removed.length} deployment(s).` : ''}`,
         );
       } else if (row.kind === 'companion' && row.file_id) {
         const path = row.model_id
@@ -227,7 +314,8 @@ export function StoragePage() {
       }
       await load();
     } catch (err) {
-      setActionError(message(err));
+      setActionError(`${row.label}: ${message(err)}`);
+      await load();
     } finally {
       setWorking(null);
     }
@@ -255,6 +343,70 @@ export function StoragePage() {
   return (
     <Card className="max-w-5xl">
       {confirmation}
+      <AlertDialog
+        open={cleanup !== null}
+        onOpenChange={(open) => {
+          if (!open && working !== 'cleanup-apply') setCleanup(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Review model cleanup</AlertDialogTitle>
+            <AlertDialogDescription>
+              {cleanup?.targets.length
+                ? `Remove ${cleanup.targets.length} listed entries and free an estimated ${bytes(cleanup.targets.reduce((sum, row) => sum + row.bytes, 0))}. Listed deployments will be deleted. Engines and external files are not touched.`
+                : 'There are no verified model downloads or missing-file entries to remove.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="max-h-[45vh] space-y-3 overflow-auto text-sm">
+            {!!cleanup?.targets.length && (
+              <ul aria-label="Will be removed" className="space-y-2">
+                {cleanup.targets.map((row) => (
+                  <li key={row.type + row.id}>
+                    <strong className="break-all">{row.label}</strong>
+                    <span className="block text-muted-foreground">
+                      {row.type === 'missing'
+                        ? 'Library entry only. No files on disk.'
+                        : bytes(row.bytes)}
+                      {row.deployments.length
+                        ? ' · Deployments: ' + row.deployments.join(', ')
+                        : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!!cleanup?.blocked.length && (
+              <section>
+                <h3 className="font-medium">Will stay</h3>
+                <ul className="space-y-1 text-muted-foreground">
+                  {cleanup.blocked.map((row, i) => (
+                    <li key={i}>
+                      {row.label}: {row.reason}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={working === 'cleanup-apply'}>
+              Cancel
+            </AlertDialogCancel>
+            {!!cleanup?.targets.length && (
+              <Button
+                variant="destructive"
+                onClick={() => void applyCleanup()}
+                disabled={working !== null}
+              >
+                {working === 'cleanup-apply'
+                  ? 'Removing…'
+                  : 'Remove listed entries'}
+              </Button>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Menagerie storage</CardTitle>
@@ -327,6 +479,19 @@ export function StoragePage() {
             />
             {notice && <p role="status">{notice}</p>}
             {actionError && <p role="alert">{actionError}</p>}
+            {!!cleanupErrors.length && (
+              <ul
+                role="alert"
+                aria-label="Entries not removed"
+                className="text-sm"
+              >
+                {cleanupErrors.map((row, i) => (
+                  <li key={i}>
+                    {row.label}: {row.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
             {sections.map((s) => {
               const items = storedItems.filter(
                 (row) =>
@@ -364,7 +529,21 @@ export function StoragePage() {
                     </span>
                   </summary>
                   <div className="space-y-2 border-t p-3">
-                    <p className="text-sm text-muted-foreground">{s.help}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm text-muted-foreground">{s.help}</p>
+                      {s.id === 'models' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={working !== null}
+                          onClick={() => void reviewCleanup()}
+                        >
+                          {working === 'cleanup-review'
+                            ? 'Checking cleanup…'
+                            : 'Review model cleanup…'}
+                        </Button>
+                      )}
+                    </div>
                     {items.length === 0 && (
                       <p className="text-sm text-muted-foreground">
                         {amount(s.id) > 0
@@ -375,7 +554,9 @@ export function StoragePage() {
                     {items.map((row) => {
                       const uses = row.used_by?.join(', ');
                       const removeModel =
-                        (row.kind === 'weights' && row.model_id) ||
+                        ((row.kind === 'weights' ||
+                          row.kind === 'retained-weights') &&
+                          row.model_id) ||
                         (row.kind === 'companion' && row.file_id);
                       const removeEngine =
                         row.kind === 'engine' && row.runtime_id && !uses;
@@ -407,6 +588,13 @@ export function StoragePage() {
                             {uses && (
                               <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                                 Used by: {uses}
+                              </p>
+                            )}
+                            {!action && row.kind !== 'partial' && (
+                              <p className="text-xs text-muted-foreground">
+                                {uses
+                                  ? 'Remove the references listed above before uninstalling.'
+                                  : 'Not removable here: no verified individual download or install record.'}
                               </p>
                             )}
                             {row.files.length > 0 && (

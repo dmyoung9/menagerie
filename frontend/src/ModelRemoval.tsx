@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -11,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { bytes } from '@/lib/formatters';
-import { api, message, readApi } from '@/ui';
+import { message, readApi } from '@/ui';
 import * as d from './decode';
 import type { Artifact } from './types';
 
@@ -19,7 +20,16 @@ const reviewShape = d.object({
   token: d.string,
   blockers: d.array(d.string),
   deployments: d.array(d.object({ id: d.string, name: d.string })),
-  files: d.optional(d.nullable(d.object({ bytes: d.number, token: d.string }))),
+  files: d.optional(
+    d.nullable(
+      d.object({
+        bytes: d.number,
+        token: d.string,
+        remove: d.optional(d.array(d.string)),
+        keep: d.optional(d.array(d.string)),
+      }),
+    ),
+  ),
   files_reason: d.optional(d.string),
 });
 type Review = ReturnType<typeof reviewShape>;
@@ -59,7 +69,23 @@ export function ModelRemoval({
     if (removeFiles && review.files)
       query.set('file_token', review.files.token);
     try {
-      await api(endpoint + '?' + query.toString(), {});
+      const result = await readApi(
+        endpoint + '?' + query.toString(),
+        d.object({
+          disk_files_preserved: d.boolean,
+          removed_bytes: d.optional(d.number),
+        }),
+        {},
+      );
+      toast.success('Model removed', {
+        description: result.disk_files_preserved
+          ? model.storage_missing?.length
+            ? undefined
+            : 'Downloaded files were kept.'
+          : result.removed_bytes
+            ? `Freed ${bytes(result.removed_bytes)}.`
+            : 'No disk space was freed. Shared files may still be in use.',
+      });
       setReview(null);
       removed();
     } catch (err) {
@@ -130,8 +156,20 @@ export function ModelRemoval({
               <span>
                 <strong>Also remove downloaded files</strong>
                 <span className="block text-muted-foreground">
-                  Free {bytes(review.files.bytes)}. Uncheck to keep the files.
+                  {review.files.bytes > 0
+                    ? `Free ${bytes(review.files.bytes)}. Uncheck to keep the files.`
+                    : 'Remove this download. Shared copies may still use the same disk space.'}
                 </span>
+                {Boolean(review.files.remove?.length) && (
+                  <span className="block break-all text-muted-foreground">
+                    Also removes: {review.files.remove?.join(', ')}
+                  </span>
+                )}
+                {Boolean(review.files.keep?.length) && (
+                  <span className="block break-all text-muted-foreground">
+                    Stays on disk: {review.files.keep?.join(', ')}
+                  </span>
+                )}
               </span>
             </label>
           ) : (
@@ -168,7 +206,9 @@ export function ModelRemoval({
                   ? 'Remove model and files'
                   : review?.deployments.length
                     ? 'Remove model and deployments'
-                    : 'Remove from library'}
+                    : model.storage_missing?.length
+                      ? 'Remove from library'
+                      : 'Remove model, keep files'}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

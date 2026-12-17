@@ -15,7 +15,9 @@ CACHE = {
 
 class Inventory:
     def __init__(self, store):
+        self.store = store
         self.root = store.root
+        self.detached = {}
         self.items = {}
         self.models = {row["id"]: row for row in store.list("artifact")}
         self.model_paths = {}
@@ -56,6 +58,30 @@ class Inventory:
             self.model_paths.setdefault(rel, []).append(
                 (model, name, repo, role, file_id, revision)
             )
+
+    def _detached_weights(self, matches):
+        if len(matches) != 1:
+            return None
+        mid, name, repo, role, fid, revision = matches[0]
+        if not (mid and fid) or role in {"projector", "draft-head"}:
+            return None
+        if mid not in self.detached:
+            history = self.store.history("artifact", mid)
+            self.detached[mid] = history[0] if history else None
+        row = self.detached[mid]
+        if not row or row.get("source") != "huggingface":
+            return None
+        extension = {"gguf": ".gguf", "safetensors": ".safetensors"}.get(
+            row.get("format")
+        )
+        if (
+            extension
+            and name.lower().endswith(extension)
+            and row.get("repo") == repo
+            and row.get("source_revision") == revision
+        ):
+            return row
+        return None
 
     def _uses(self, field, ident):
         return sorted(
@@ -143,6 +169,16 @@ class Inventory:
                     model_id=mid,
                     description=context,
                     used_by=self._uses("artifact_id", mid),
+                )
+            elif not owners and (archive := self._detached_weights(matches)):
+                mid = archive["id"]
+                item = self._item(
+                    "models",
+                    "retained-weights",
+                    archive["name"],
+                    mid,
+                    model_id=mid,
+                    description="Downloaded weights kept after model removal",
                 )
             else:
                 kind = "shared" if owners else "model-cache"

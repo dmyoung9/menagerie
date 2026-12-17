@@ -1046,12 +1046,21 @@ export function ModelLibrary({
             showName={siblings.length > 1}
           />
           {!!current.storage_missing?.length && (
-            <div className="mb-4">
+            <div className="mb-4 space-y-2">
               <ModelStorageActions
                 key={current.id}
                 model={current}
                 refresh={removed}
               />
+              {modelSection !== 'Files' && (
+                <ModelRemoval
+                  model={current}
+                  removed={() => {
+                    go('models/installed');
+                    removed();
+                  }}
+                />
+              )}
             </div>
           )}
           <Tabs

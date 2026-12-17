@@ -651,3 +651,212 @@ async def test_projector_downloaded_later_appears_on_next_registry_read(tmp_path
         store.put("downloaded_file", row)
         assert (await attached())["path"] == str(path)
         assert "projector" not in store.get("artifact", model["id"])["metadata"]
+
+
+@pytest.mark.parametrize("split", [False, True])
+async def test_remove_retained_weights_after_library_removal(tmp_path, split):
+    store, _, snapshot, names = inventory(tmp_path, split=split)
+    app = create_app(store.root)
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        library = "/api/models/model/library-removal"
+        plan = (await client.get(library)).json()
+        result = await client.post(
+            library, params={"token": plan["token"]}, json={}, headers=headers
+        )
+        assert result.json()["disk_files_preserved"] is True
+        assert all((snapshot / name).exists() for name in names)
+        row = next(
+            item
+            for item in (await client.get("/api/storage")).json()["items"]
+            if item.get("model_id") == "model"
+        )
+        assert row["kind"] == "retained-weights"
+        assert sorted(row["files"]) == sorted(names)
+
+        endpoint = "/api/storage/models/model"
+        preview = await client.get(endpoint + "/removal")
+        assert preview.status_code == 200, preview.text
+        plan = preview.json()
+        assert plan["bytes"] == len(names) * (len(CONTENT) + 1)
+        assert plan["will_stop"] == []
+        assert all((snapshot / name).exists() for name in names)
+        result = await client.post(
+            endpoint + "/remove",
+            params={"token": plan["token"]},
+            json={},
+            headers=headers,
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["bytes"] == plan["bytes"]
+        assert all(not (snapshot / name).exists() for name in names)
+        assert not any(
+            item.get("model_id") == "model"
+            for item in (await client.get("/api/storage")).json()["items"]
+        )
+        with pytest.raises(KeyError):
+            store.get("artifact", "model")
+
+
+def test_detached_review_rejects_existing_saved_reference(tmp_path):
+    store, _, snapshot, names = inventory(tmp_path)
+    store.delete("artifact", "model")
+    artifact = model_storage.detached_artifact(store, "model")
+    store.put("profile", {"id": "saved", "weights": str(snapshot / names[0])})
+    with pytest.raises(ValueError, match="still uses these weights"):
+        model_storage.plan(store, artifact, detached=True)
+    assert (snapshot / names[0]).exists()
+
+
+def test_detached_embedded_template_does_not_pin_shared_weights(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path)
+    pointer = snapshot / names[0]
+    _, payload = _publish_shared(store, pointer, "b" * 64)
+    model = store.put(
+        "artifact",
+        model
+        | {
+            "local_path": str(payload),
+            "metadata": {"tokenizer.chat_template": "{{ messages }}"},
+        },
+    )
+    row = store.get("downloaded_file", "weight-0")
+    store.put("downloaded_file", row | {"local_path": str(payload)})
+    template = templates.persist_embedded_assets(store, model)[0]
+    store.delete("artifact", model["id"])
+    model = model_storage.detached_artifact(store, model["id"])
+    review, _, _ = model_storage.plan(store, model, detached=True)
+    assert review["bytes"] == payload.stat().st_size
+    assert (
+        model_storage.remove(store, model, review["token"], detached=True)["bytes"]
+        == review["bytes"]
+    )
+    assert not pointer.exists()
+    assert store.get("template", template["id"])["content"] == "{{ messages }}"
+
+
+async def test_unrelated_loaded_model_does_not_prevent_library_file_removal(tmp_path):
+    store, _, snapshot, names = inventory(tmp_path)
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        store.put(
+            "deployment",
+            {
+                "id": "other",
+                "state": "READY",
+                "profile_snapshot": {"artifact_id": "other"},
+            },
+        )
+        store.put(
+            "job",
+            {"id": "another-download", "state": "RUNNING", "repo": "other/repository"},
+        )
+        endpoint = "/api/models/model/library-removal"
+        plan = (await client.get(endpoint)).json()
+        assert plan["files"]["bytes"] > 0
+        res = await client.post(
+            endpoint,
+            params={"token": plan["token"], "file_token": plan["files"]["token"]},
+            json={},
+            headers=headers,
+        )
+        assert res.status_code == 200, res.text
+        assert not (snapshot / names[0]).exists()
+        assert store.get("deployment", "other")["state"] == "READY"
+
+
+async def test_storage_can_remove_model_and_files_without_a_missing_entry(tmp_path):
+    store, _, snapshot, names = inventory(tmp_path)
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        endpoint = "/api/storage/models/model"
+        plan = (await client.get(endpoint + "/removal")).json()
+        res = await client.post(
+            endpoint + "/remove",
+            params={"token": plan["token"], "delete_model": True},
+            json={},
+            headers=headers,
+        )
+        assert res.status_code == 200, res.text
+        assert res.json()["model_removed"]
+        assert (await client.get("/api/models")).json() == []
+        assert not (snapshot / names[0]).exists()
+
+
+async def test_storage_cleanup_reviews_and_removes_managed_downloads_and_missing_entries(
+    tmp_path,
+):
+    store, _, snapshot, names = inventory(tmp_path)
+    companion = _companion(store, snapshot, "companion", "mmproj.gguf")
+    path = snapshot / names[0]
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        endpoint = "/api/storage/model-cleanup"
+        review = (await client.get(endpoint)).json()
+        assert {row["type"] for row in review["targets"]} == {"weights", "companion"}
+        assert path.exists() and companion.exists()
+
+        # An unrelated state change doesn't invalidate the review, but a selected
+        # file's dependency changing does, before any files are removed.
+        store.put("profile", {"id": "pending-projector", "path": str(companion)})
+        stale = await client.post(
+            endpoint, params={"token": review["token"]}, json={}, headers=headers
+        )
+        assert stale.status_code == 409 and path.is_file() and companion.is_file()
+        store.delete("profile", "pending-projector")
+        storage = "/api/storage/models/model"
+        individual = (await client.get(storage + "/removal")).json()
+        res = await client.post(
+            storage + "/remove",
+            params={"token": individual["token"]},
+            json={},
+            headers=headers,
+        )
+        assert (
+            res.status_code == 200 and store.get("artifact", "model")["storage_missing"]
+        )
+
+        review = (await client.get(endpoint)).json()
+        assert {row["type"] for row in review["targets"]} == {"missing", "companion"}, (
+            review
+        )
+        res = await client.post(
+            endpoint, params={"token": review["token"]}, json={}, headers=headers
+        )
+        assert res.status_code == 200, res.text
+        assert res.json() == {"removed": 2, "bytes": len(b"companion"), "errors": []}
+        assert not companion.exists()
+        assert (await client.get("/api/models")).json() == []
+
+
+async def test_library_removal_includes_unused_companion(tmp_path):
+    store, _, snapshot, names = inventory(tmp_path)
+    companion = _companion(store, snapshot, "companion", "mmproj.gguf")
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        endpoint = "/api/models/model/library-removal"
+        plan = (await client.get(endpoint)).json()
+        assert plan["files"]["remove"] == ["mmproj.gguf"], plan
+        result = await client.post(
+            endpoint,
+            params={"token": plan["token"], "file_token": plan["files"]["token"]},
+            json={},
+            headers=headers,
+        )
+        assert result.status_code == 200, result.text
+        assert not (snapshot / names[0]).exists() and not companion.exists()

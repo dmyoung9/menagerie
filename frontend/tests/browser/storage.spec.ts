@@ -66,6 +66,9 @@ test('the full-drive map opens details and reviews removal in Storage', async ({
     expect(new URL(route.request().url()).searchParams.get('token')).toBe(
       token,
     );
+    expect(
+      new URL(route.request().url()).searchParams.get('delete_model'),
+    ).toBe('true');
     calls++;
     removed = true;
     return route.fulfill({ json: { bytes: size, skipped: 0 } });
@@ -85,15 +88,17 @@ test('the full-drive map opens details and reviews removal in Storage', async ({
   await expect(dialog).toContainText(
     'Menagerie will stop Example service first',
   );
-  await expect(dialog).toContainText('Deployment settings stay saved');
+  await expect(dialog).toContainText(
+    'this also removes the listed deployments',
+  );
   await dialog
     .getByRole('checkbox', {
-      name: 'Also delete the listed deployments and their settings',
+      name: 'Keep the model and deployment settings so I can restore the files later',
     })
     .check();
   await expect(
     dialog.getByRole('button', {
-      name: 'Stop and remove files and deployments',
+      name: 'Stop and remove files only',
     }),
   ).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -101,7 +106,10 @@ test('the full-drive map opens details and reviews removal in Storage', async ({
   await action.click();
   await expect(dialog.getByRole('checkbox')).not.toBeChecked();
   await dialog
-    .getByRole('button', { name: 'Stop and remove files', exact: true })
+    .getByRole('button', {
+      name: 'Stop and remove model and files',
+      exact: true,
+    })
     .click();
   await expect(
     page.getByText('Removed 256.0 MiB.', { exact: true }),
@@ -642,4 +650,116 @@ test('installed Files use the last fit reading without making one up', async ({
   await expect(
     files.getByRole('table').getByTitle(/^Likely GPU fit/),
   ).toBeVisible();
+});
+
+test('Storage can remove weights retained after a model leaves the library', async ({
+  page,
+}) => {
+  const size = 256 * 1024 ** 2;
+  const token = 'a'.repeat(64);
+  let removed = false;
+  await page.route('**/api/storage', (route) =>
+    route.fulfill({
+      json: {
+        categories: [
+          { id: 'models', bytes: removed ? 0 : size, complete: true },
+        ],
+        items: removed
+          ? []
+          : [
+              {
+                id: 'retained',
+                category: 'models',
+                kind: 'retained-weights',
+                label: 'Removed model',
+                model_id: 'model',
+                bytes: size,
+                file_count: 1,
+                files: ['retained.gguf'],
+              },
+            ],
+        volume: { total_bytes: 2 * size, free_bytes: size },
+      },
+    }),
+  );
+  await page.route('**/api/storage/models/model/removal', (route) =>
+    route.fulfill({
+      json: { token, bytes: size, deployments: [], will_stop: [] },
+    }),
+  );
+  await page.route('**/api/storage/models/model/remove?*', (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(new URL(route.request().url()).searchParams.get('token')).toBe(
+      token,
+    );
+    removed = true;
+    return route.fulfill({ json: { bytes: size, skipped: 0 } });
+  });
+  await page.goto('/#/settings/storage');
+  await page.getByRole('button', { name: 'Remove… Removed model' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('removing the retained files');
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog
+    .getByRole('button', { name: 'Remove files', exact: true })
+    .click();
+  await expect(
+    page.getByText('Removed 256.0 MiB.', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('Removed model', { exact: true })).toHaveCount(0);
+});
+
+test('Storage previews bulk cleanup and names what will stay', async ({
+  page,
+}) => {
+  const token = 'a'.repeat(64);
+  let writes = 0;
+  await page.route('**/api/storage', (route) =>
+    route.fulfill({
+      json: {
+        categories: [{ id: 'models', bytes: 0, complete: true }],
+        items: [],
+        volume: { total_bytes: 1024, free_bytes: 512 },
+      },
+    }),
+  );
+  await page.route('**/api/storage/model-cleanup', (route) =>
+    route.fulfill({
+      json: {
+        token,
+        targets: [
+          {
+            id: 'missing',
+            type: 'missing',
+            label: 'Old model',
+            bytes: 0,
+            deployments: ['Old deployment'],
+          },
+        ],
+        blocked: [{ label: 'Current model', reason: 'Serving requests' }],
+      },
+    }),
+  );
+  await page.route('**/api/storage/model-cleanup?*', (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(new URL(route.request().url()).searchParams.get('token')).toBe(
+      token,
+    );
+    writes++;
+    return route.fulfill({ json: { removed: 1, bytes: 0, errors: [] } });
+  });
+  await page.goto('/#/settings/storage');
+  const review = page.getByRole('button', { name: 'Review model cleanup…' });
+  if (!(await review.isVisible())) {
+    await page.getByRole('button', { name: /^Models 0 MiB$/ }).click();
+  }
+  await review.click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(
+    dialog.getByRole('list', { name: 'Will be removed' }),
+  ).toContainText('Old deployment');
+  await expect(dialog).toContainText('Current model: Serving requests');
+  expect(writes).toBe(0);
+  await dialog.getByRole('button', { name: 'Remove listed entries' }).click();
+  await expect(page.getByText('Removed 1 entry. Freed 0 MiB.')).toBeVisible();
 });

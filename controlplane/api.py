@@ -2950,17 +2950,50 @@ def create_app(
 
         return await asyncio.to_thread(load)
 
-    def require_idle_model_storage():
+    def check_model_storage_jobs(repo=None, ident=None):
         if any(
-            j.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
-            for j in store.list("job")
+            job.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
+            and (
+                not repo
+                or not job.get("repo")
+                or job["repo"] == repo
+                or (
+                    ident
+                    and ident in (job.get("model_id"), job.get("restore_artifact_id"))
+                )
+            )
+            for job in store.list("job")
         ):
-            raise Conflict("Wait for active operations before removing model files.")
-        if any(d["state"] in ACTIVE for d in store.list("deployment")):
-            raise Conflict("Unload running models before removing model files.")
+            raise Conflict(
+                "A download or import may still use these files. Try again after it finishes."
+            )
+
+    def check_model_storage_in_use(ident):
+        if any(
+            d.get("profile_snapshot", {}).get("artifact_id") == ident
+            and (d["state"] in ACTIVE or manager.inflight.get(d["id"]))
+            for d in store.list("deployment")
+        ):
+            raise Conflict(
+                "Unload the deployment using these weights before removing them."
+            )
+        current_ids = {d["id"] for d in store.list("deployment")}
+        current_units = current_ids | {d["id"] for d in store.list("deployment_set")}
+        if any(
+            r.get("data", {}).get("artifact_id") == ident
+            and store.get("deployment", r["id"])["state"] in ACTIVE
+            for applied in store.list("applied")
+            if applied["id"] in current_units
+            for r in applied.get("rows", [])
+            if r.get("id") in current_ids
+        ):
+            raise Conflict(
+                "A running deployment still uses this model in its applied settings."
+            )
 
     async def clear_managed_weights(ident, artifact, token):
-        require_idle_model_storage()
+        check_model_storage_jobs(artifact.get("repo"), ident)
+        check_model_storage_in_use(ident)
         try:
             result = await asyncio.to_thread(
                 model_storage.remove, store, artifact, token
@@ -2976,6 +3009,47 @@ def create_app(
         store.event("model_storage_removed", {"artifact_id": ident, **result})
         return result
 
+    def library_file_plan(artifact):
+        repo, revision = artifact.get("repo"), artifact.get("source_revision")
+        companions = [
+            row
+            for row in model_storage.companion_rows(
+                artifact, store.list("downloaded_file")
+            )
+            if row.get("status") == "downloaded"
+        ]
+        shared_repo = any(
+            row["id"] != artifact["id"]
+            and row.get("repo") == repo
+            and row.get("source_revision") == revision
+            for row in store.list("artifact")
+        )
+        chosen = [
+            "weights",
+            *(
+                []
+                if shared_repo or len(companions) >= 128
+                else [r["id"] for r in companions]
+            ),
+        ]
+        plan, _ = model_storage.batch_plan(store, artifact, chosen)
+        if not any(row["id"] == "weights" for row in plan["allowed"]):
+            reason = next(
+                row["reason"] for row in plan["blocked"] if row["id"] == "weights"
+            )
+            raise ValueError(reason)
+        kept = [row["name"] for row in plan["blocked"]]
+        if len(chosen) == 1:
+            kept = [row["name"] for row in companions]
+        return {
+            "bytes": sum(row["bytes"] for row in plan["allowed"]),
+            "token": plan["token"],
+            "remove": [
+                row["name"] for row in plan["allowed"] if row["id"] != "weights"
+            ],
+            "keep": kept,
+        }, chosen
+
     @app.get("/api/models/{ident}/library-removal")
     async def preview_model_library_removal(ident: str):
         async with manager.lock:
@@ -2987,10 +3061,9 @@ def create_app(
                     "files_reason": "Menagerie does not own these files.",
                 }
             try:
-                require_idle_model_storage()
-                files, _, _ = await asyncio.to_thread(
-                    model_storage.plan, store, artifact
-                )
+                check_model_storage_jobs(artifact.get("repo"), ident)
+                check_model_storage_in_use(ident)
+                files, _ = await asyncio.to_thread(library_file_plan, artifact)
             except ValueError as exc:
                 return review | {"files": None, "files_reason": str(exc)}
             except (OSError, RuntimeError):
@@ -2998,9 +3071,7 @@ def create_app(
                     "files": None,
                     "files_reason": "Menagerie could not verify these downloaded files.",
                 }
-            return review | {
-                "files": {"bytes": files["bytes"], "token": files["token"]}
-            }
+            return review | {"files": files}
 
     @app.post("/api/models/{ident}/library-removal")
     async def remove_model_from_library(
@@ -3019,7 +3090,24 @@ def create_app(
             if review["blockers"]:
                 raise Conflict(" ".join(review["blockers"]))
             artifact = store.get("artifact", ident)
-            result = await clear_managed_weights(ident, artifact, file_token)
+            check_model_storage_jobs(artifact.get("repo"), ident)
+            check_model_storage_in_use(ident)
+            try:
+                files, chosen = await asyncio.to_thread(library_file_plan, artifact)
+                if file_token != files["token"]:
+                    raise Conflict("The file list changed. Review removal again.")
+                result = await asyncio.to_thread(
+                    model_storage.batch_remove, store, artifact, chosen, file_token
+                )
+            except (OSError, RuntimeError) as exc:
+                raise Conflict(
+                    "The files are busy or changed. Review them again."
+                ) from exc
+            try:
+                await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
+            except (OSError, RuntimeError, ValueError):
+                store.event("model_library_unavailable", {})
+            store.event("model_storage_removed", {"artifact_id": ident, **result})
             if result["skipped"]:
                 raise Conflict(
                     "Some files could not be removed. The model and deployments were kept."
@@ -3128,12 +3216,15 @@ def create_app(
         token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
     ):
         async with manager.lock:
-            require_idle_model_storage()
+            artifact = store.get("artifact", ident)
+            check_model_storage_jobs(artifact.get("repo"), ident)
+            if "weights" in selected:
+                check_model_storage_in_use(ident)
             try:
                 result = await asyncio.to_thread(
                     model_storage.batch_remove,
                     store,
-                    store.get("artifact", ident),
+                    artifact,
                     selected,
                     token,
                 )
@@ -3192,24 +3283,23 @@ def create_app(
         )
 
     async def storage_model_impact(ident):
-        artifact = store.get("artifact", ident)
-        files, _, _ = await asyncio.to_thread(model_storage.plan, store, artifact)
+        try:
+            artifact = store.get("artifact", ident)
+        except KeyError:
+            artifact = model_storage.detached_artifact(store, ident)
+            detached = True
+        else:
+            detached = False
+        files, _, _ = await asyncio.to_thread(
+            model_storage.plan, store, artifact, detached=detached
+        )
         related = [
             d
             for d in store.list("deployment")
             if (d.get("profile_snapshot") or {}).get("artifact_id") == ident
         ]
         repo = artifact.get("repo")
-        if any(
-            j.get("state") in {"QUEUED", "RUNNING", "STOPPING"}
-            and (
-                j.get("restore_artifact_id") == ident
-                or j.get("model_id") == ident
-                or (repo and j.get("repo") == repo)
-            )
-            for j in store.list("job")
-        ):
-            raise Conflict("A download or import still uses these files.")
+        check_model_storage_jobs(repo, ident)
         related_ids = {d["id"] for d in related}
         current_ids = {d["id"] for d in store.list("deployment")}
         current_units = current_ids | {d["id"] for d in store.list("deployment_set")}
@@ -3224,14 +3314,16 @@ def create_app(
             for r in applied.get("rows", [])
         ):
             raise Conflict("An applied runtime configuration still uses these files.")
+        if detached and related:
+            raise Conflict("A deployment still uses these files.")
         units = {}
         for row in related:
             unit = manager.unit(row["id"])
             if any(member["state"] in ACTIVE for member in unit["members"]):
                 if len(unit["member_ids"]) != 1 or manager.unit_busy(unit):
                     raise Conflict(
-                        "These files are in a shared runtime or serving requests. "
-                        "The running workload was left unchanged."
+                        f"“{row['name']}” is in a running shared runtime or serving requests. "
+                        "Stop the runtime when it is idle, then try again. Nothing was removed."
                     )
                 if row["state"] not in {"READY", "DEGRADED"}:
                     raise Conflict("This deployment is still changing state.")
@@ -3241,12 +3333,12 @@ def create_app(
             [(d["id"], d["revision"]) for d in related],
             [(d["id"], d["revision"]) for d in units.values()],
         )
-        return artifact, files, related, units, guard
+        return artifact, files, related, units, guard, detached
 
     @app.get("/api/storage/models/{ident}/removal")
     async def storage_model_review(ident: str):
         async with manager.lock:
-            _, files, related, units, guard = await storage_model_impact(ident)
+            _, files, related, units, guard, _ = await storage_model_impact(ident)
             return {
                 "token": guard,
                 "bytes": files["bytes"],
@@ -3259,9 +3351,12 @@ def create_app(
         ident: str,
         token: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
         delete_deployments: bool = False,
+        delete_model: bool = False,
     ):
         async with manager.lock:
-            artifact, files, _, units, guard = await storage_model_impact(ident)
+            artifact, files, _, units, guard, detached = await storage_model_impact(
+                ident
+            )
             if token != guard:
                 raise Conflict(
                     "The storage or deployment state changed. Review removal again."
@@ -3269,22 +3364,31 @@ def create_app(
             for row in units.values():
                 await manager._stop_unit_locked(row["id"], "Removing model files")
             cleanup = (
-                model_removal.preview(manager, ident) if delete_deployments else None
+                model_removal.preview(manager, ident)
+                if (delete_deployments or delete_model) and not detached
+                else None
             )
             if cleanup and cleanup["blockers"]:
                 raise Conflict(" ".join(cleanup["blockers"]))
             try:
                 result = await asyncio.to_thread(
-                    model_storage.remove, store, artifact, files["token"]
+                    model_storage.remove,
+                    store,
+                    artifact,
+                    files["token"],
+                    detached=detached,
                 )
             except (OSError, RuntimeError) as exc:
                 raise Conflict(
                     "The model files are busy or changed. Review them again."
                 ) from exc
-            try:
-                await asyncio.to_thread(model_library.sync, store, artifact_id=ident)
-            except (OSError, RuntimeError, ValueError):
-                store.event("model_library_unavailable", {})
+            if not detached:
+                try:
+                    await asyncio.to_thread(
+                        model_library.sync, store, artifact_id=ident
+                    )
+                except (OSError, RuntimeError, ValueError):
+                    store.event("model_library_unavailable", {})
             if cleanup and not result["skipped"]:
                 deleted = model_removal.remove(
                     manager,
@@ -3292,9 +3396,10 @@ def create_app(
                     cleanup["token"],
                     before_files_revision=artifact["revision"],
                     removed_bytes=result["bytes"],
-                    keep_model=True,
+                    keep_model=not delete_model,
                 )
                 result["deployments_removed"] = deleted["deployments_removed"]
+                result["model_removed"] = bool(deleted["deleted"])
             store.event("model_storage_removed", {"artifact_id": ident, **result})
             return result
 
@@ -3312,8 +3417,8 @@ def create_app(
         ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
     ):
         async with manager.lock:
-            require_idle_model_storage()
             subject = model_storage.standalone_companion(store, ident)
+            check_model_storage_jobs(subject.get("repo"))
             try:
                 result = await asyncio.to_thread(
                     model_storage.batch_remove, store, subject, [ident], token
@@ -3324,6 +3429,172 @@ def create_app(
                 ) from exc
             store.event("model_storage_removed", {"file_id": ident, **result})
             return result
+
+    async def model_cleanup_plan():
+        inventory = await storage()
+        targets, blocked = [], []
+        for row in inventory["items"]:
+            kind, label = row["kind"], row["label"]
+            ident = row.get("model_id")
+            try:
+                if kind in {"weights", "retained-weights"} and ident:
+                    review = await storage_model_review(ident)
+                    if review["will_stop"]:
+                        raise Conflict(
+                            "Stop the listed deployment before bulk cleanup."
+                        )
+                    if kind == "weights":
+                        async with manager.lock:
+                            library = model_removal.preview(manager, ident)
+                        if library["blockers"]:
+                            raise Conflict(" ".join(library["blockers"]))
+                    targets.append(
+                        {
+                            "type": "weights",
+                            "id": ident,
+                            "label": label,
+                            "token": review["token"],
+                            "bytes": review["bytes"],
+                            "deployments": review["deployments"],
+                            "registered": kind == "weights",
+                        }
+                    )
+                elif kind == "companion" and (file_id := row.get("file_id")):
+                    review = await storage_companion_review(file_id)
+                    check_model_storage_jobs(
+                        model_storage.standalone_companion(store, file_id).get("repo")
+                    )
+                    if not review["allowed"]:
+                        raise Conflict(review["blocked"][0]["reason"])
+                    targets.append(
+                        {
+                            "type": "companion",
+                            "id": file_id,
+                            "label": label,
+                            "token": review["token"],
+                            "bytes": review["allowed"][0]["bytes"],
+                            "deployments": [],
+                        }
+                    )
+                elif row["category"] == "models" and kind != "partial":
+                    blocked.append(
+                        {
+                            "label": label,
+                            "reason": "No verified, individually removable download.",
+                        }
+                    )
+            except (KeyError, ValueError, OSError, RuntimeError) as exc:
+                blocked.append(
+                    {
+                        "label": label,
+                        "reason": str(exc)
+                        if isinstance(exc, ValueError)
+                        else "Could not verify this download.",
+                    }
+                )
+        represented = {
+            row.get("model_id")
+            for row in inventory["items"]
+            if row["kind"] == "weights"
+        }
+        for model in store.list("artifact"):
+            if not model.get("storage_missing") or model["id"] in represented:
+                continue
+            ident, label = model["id"], model["name"]
+            try:
+                async with manager.lock:
+                    review = model_removal.preview(manager, ident)
+                    if review["blockers"]:
+                        raise Conflict(" ".join(review["blockers"]))
+                    _, root = model_storage._root(store, model)
+                    pointers = model_storage._pointers(
+                        root, model, model_storage._rows(store, model)
+                    )
+                    for pointer in pointers.values():
+                        try:
+                            pointer.stat()
+                        except FileNotFoundError:
+                            continue
+                        raise Conflict(
+                            "Some files remain outside the verified removal list."
+                        )
+            except (ValueError, OSError, KeyError, RuntimeError) as exc:
+                blocked.append(
+                    {
+                        "label": label,
+                        "reason": str(exc)
+                        if isinstance(exc, ValueError)
+                        else "Could not verify the missing files.",
+                    }
+                )
+                continue
+            targets.append(
+                {
+                    "type": "missing",
+                    "id": ident,
+                    "label": label,
+                    "token": review["token"],
+                    "bytes": 0,
+                    "deployments": [d["name"] for d in review["deployments"]],
+                }
+            )
+        # Review a bounded set. A large library can repeat the same flow.
+        targets.sort(key=lambda row: (row["type"], row["id"]))
+        for row in targets[128:]:
+            blocked.append(
+                {"label": row["label"], "reason": "Review again after the first batch."}
+            )
+        targets = targets[:128]
+        return {"targets": targets, "blocked": blocked, "token": identity(targets)}
+
+    @app.get("/api/storage/model-cleanup")
+    async def review_model_cleanup():
+        return await model_cleanup_plan()
+
+    @app.post("/api/storage/model-cleanup")
+    async def remove_model_cleanup(token: str = Query(..., pattern=r"^[0-9a-f]{64}$")):
+        plan = await model_cleanup_plan()
+        if token != plan["token"]:
+            raise Conflict(
+                "The cleanup list changed. Review it again before removing anything."
+            )
+        removed, freed, errors = 0, 0, []
+        for row in plan["targets"]:
+            ident = row["id"]
+            try:
+                if row["type"] == "missing":
+                    await remove_model_from_library(
+                        ident, row["token"], file_token=None
+                    )
+                    result = {"bytes": 0, "skipped": 0}
+                elif row["type"] == "companion":
+                    result = await storage_remove_companion(ident, row["token"])
+                else:
+                    result = await storage_remove_model(
+                        ident,
+                        row["token"],
+                        delete_model=row["registered"],
+                    )
+                freed += result["bytes"]
+                if result["skipped"]:
+                    errors.append(
+                        {
+                            "label": row["label"],
+                            "reason": "Some files were busy or changed.",
+                        }
+                    )
+                else:
+                    removed += 1
+            except (KeyError, ValueError, OSError, RuntimeError) as exc:
+                errors.append(
+                    {
+                        "label": row["label"],
+                        "reason": str(exc)
+                        if isinstance(exc, ValueError)
+                        else "Could not verify this download.",
+                    }
+                )
+        return {"removed": removed, "bytes": freed, "errors": errors}
 
     @app.get("/api/storage")
     async def storage():
