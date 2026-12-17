@@ -1,0 +1,7 @@
+extends:
+  - recommended
+rules:
+  operation-4xx-response: off
+  # The shared default error response covers all boundary and application failures.
+  # SSE data schemas are referenced through x-data-schema, outside OpenAPI's wire string.
+  no-unused-components: off

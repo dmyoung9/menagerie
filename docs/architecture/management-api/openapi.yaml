@@ -1,0 +1,1775 @@
+openapi: 3.1.0
+info:
+  title: Menagerie management contract
+  version: 1.0.0
+  summary: Proposed management interface, not implemented routes
+  description: |
+    Contract for Menagerie 4. Implementation and release evidence are separate.
+    Read README.md for normative authorization, replay, revision and stream rules.
+    This document does not version the consumer gateway or private node protocol.
+  license:
+    name: AGPL-3.0-or-later
+    identifier: AGPL-3.0-or-later
+servers:
+  - url: /
+    description: Same-origin management service; remote access requires TLS.
+security:
+  - localToken: []
+  - managementBearer: []
+tags:
+  - name: discovery
+    description: Local identity and authenticated fleet inventory.
+  - name: grants
+    description: Node-owned delegated authority.
+  - name: inventory
+    description: Immutable artifacts and engine builds; mutable local copies.
+  - name: provisioning
+    description: Reviewed, typed acquisition on one target.
+  - name: deployments
+    description: Node-owned serving units, proposals and lifecycle.
+  - name: operations
+    description: Durable management receipts and executing jobs.
+  - name: activity
+    description: Redacted activity and bounded event streams.
+  - name: settings
+    description: Revisioned local settings.
+paths:
+  /api/v1/capabilities:
+    get:
+      operationId: getManagementCapabilities
+      summary: Negotiate the management contract
+      tags: [discovery]
+      x-required-permissions: [inventory:read]
+      responses:
+        '200':
+          description: Implemented versions and features, not all proposed features.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagementCapabilities'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/node:
+    get:
+      operationId: getLocalNode
+      summary: Read this installation's node
+      tags: [discovery]
+      x-required-permissions: [inventory:read]
+      responses:
+        '200':
+          $ref: '#/components/responses/Node'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/nodes:
+    get:
+      operationId: listNodes
+      summary: List visible paired nodes or untrusted discovery candidates
+      tags: [discovery]
+      x-required-permissions: [inventory:read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: relationship
+          in: query
+          schema:
+            type: string
+            enum: [local, paired, discovered]
+      responses:
+        '200':
+          description: Snapshot of visible nodes; discovery does not confer authority.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Node'
+                  next_cursor:
+                    $ref: '#/components/schemas/NullableCursor'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/nodes/{node_id}:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    get:
+      operationId: getNode
+      summary: Read capability evidence for one node
+      tags: [discovery]
+      x-required-permissions: [inventory:read]
+      responses:
+        '200':
+          $ref: '#/components/responses/Node'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: detachNode
+      summary: Detach fleet membership without deleting worker data
+      description: |
+        Requires membership revision. The operation result reports whether worker
+        revocation was acknowledged. Offline detach does not prove revocation.
+      tags: [discovery]
+      x-required-permissions: [fleet:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/nodes/{node_id}/grants:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    get:
+      operationId: listGrants
+      summary: Read redacted grants on the target node
+      tags: [grants]
+      x-required-permissions: [grants:read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: principal_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: No credentials or pairing proofs.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Grant'
+                  next_cursor:
+                    $ref: '#/components/schemas/NullableCursor'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createGrant
+      summary: Commit a locally approved grant
+      description: |
+        Local grants:write authority is required. A remote caller cannot approve
+        its own enrollment or escalate its own scopes. Pairing proofs and TLS
+        enrollment belong to the separate trust and node contracts.
+      tags: [grants]
+      x-required-permissions: [grants:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantCreate'
+      responses:
+        '201':
+          description: Redacted grant; Location identifies its node-scoped resource.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Grant'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/nodes/{node_id}/grants/{grant_id}:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+    get:
+      operationId: getGrant
+      summary: Read one redacted grant
+      tags: [grants]
+      x-required-permissions: [grants:read]
+      responses:
+        '200':
+          description: Current grant.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Grant'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: replaceGrantPolicy
+      summary: Replace scopes and expiry without expanding caller authority
+      tags: [grants]
+      x-required-permissions: [grants:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantPolicy'
+      responses:
+        '200':
+          description: New revision and generation; obsolete authority is invalid.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Grant'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: revokeGrant
+      summary: Revoke authority and cancel active delegated requests
+      tags: [grants]
+      x-required-permissions: [grants:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/engines:
+    get:
+      operationId: listEngines
+      summary: List immutable engine builds and verified target installations
+      tags: [inventory]
+      x-required-permissions: [inventory:read]
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: provider
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+        - name: installed
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Build and runtime identities remain distinct from allocations.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Engine'
+                  next_cursor:
+                    $ref: '#/components/schemas/NullableCursor'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/engines/{engine_build_id}:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+      - name: engine_build_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+    get:
+      operationId: getEngine
+      summary: Read an immutable build and its local installation evidence
+      tags: [inventory]
+      x-required-permissions: [inventory:read]
+      responses:
+        '200':
+          description: No executable paths or command lines.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Engine'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/artifacts:
+    get:
+      operationId: listArtifacts
+      summary: List content manifests and verified local copies
+      tags: [inventory]
+      x-required-permissions: [inventory:read]
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: locality
+          in: query
+          schema:
+            type: string
+            enum: [absent, partial, verified]
+        - name: variant_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: Verified presence is not evidence of successful inference.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Artifact'
+                  next_cursor:
+                    $ref: '#/components/schemas/NullableCursor'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/artifacts/{artifact_id}:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+      - name: artifact_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+    get:
+      operationId: getArtifact
+      summary: Read an immutable manifest and node-owned copy revision
+      tags: [inventory]
+      x-required-permissions: [inventory:read]
+      responses:
+        '200':
+          description: ETag identifies the local copy, not mutable content.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Artifact'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: removeArtifactCopy
+      summary: Delete an unreferenced local copy, not shared or external files
+      description: Reject with resource_in_use while any deployment references it.
+      tags: [inventory]
+      x-required-permissions: [artifacts:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/nodes/{node_id}/provisioning-plans:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      operationId: reviewProvisioning
+      summary: Review a typed manifest on one node
+      tags: [provisioning]
+      x-required-permissions: [artifacts:write, engines:write, deployments:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProvisionManifest'
+      responses:
+        '200':
+          $ref: '#/components/responses/Plan'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/nodes/{node_id}/provision:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      operationId: provisionNode
+      summary: Execute exactly the reviewed provisioning manifest
+      tags: [provisioning]
+      x-required-permissions: [artifacts:write, engines:write, deployments:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/Approval'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments:
+    get:
+      operationId: listDeployments
+      summary: List complete serving units, not independent pool members
+      tags: [deployments]
+      x-required-permissions: [deployments:read]
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: state
+          in: query
+          schema:
+            $ref: '#/components/schemas/DeploymentState'
+        - name: artifact_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: Node-scoped deployment snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Deployment'
+                  next_cursor:
+                    $ref: '#/components/schemas/NullableCursor'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createDeployment
+      summary: Create an unloaded serving unit from installed content
+      tags: [deployments]
+      x-required-permissions: [deployments:write]
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentConfiguration'
+      responses:
+        '201':
+          description: New durable identity, revision and scoped link.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deployment'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{deployment_id}:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+      - $ref: '#/components/parameters/TargetNode'
+    get:
+      operationId: getDeployment
+      summary: Read committed and proposed configuration separately
+      tags: [deployments]
+      x-required-permissions: [deployments:read]
+      responses:
+        '200':
+          $ref: '#/components/responses/Deployment'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: proposeDeployment
+      summary: Save a complete desired configuration without changing live routing
+      description: |
+        PATCH replaces the desired subresource, not individual configuration
+        fields. Omitted engine options stay omitted. It never reloads a pool.
+      tags: [deployments]
+      x-required-permissions: [deployments:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [desired]
+              properties:
+                desired:
+                  $ref: '#/components/schemas/DeploymentConfiguration'
+      responses:
+        '200':
+          $ref: '#/components/responses/Deployment'
+        '412':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteDeployment
+      summary: Tombstone an unloaded unit without deleting weights or history
+      tags: [deployments]
+      x-required-permissions: [deployments:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{deployment_id}/proposal:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+      - $ref: '#/components/parameters/TargetNode'
+    delete:
+      operationId: discardDeploymentProposal
+      summary: Discard the saved proposal and preserve committed configuration
+      tags: [deployments]
+      x-required-permissions: [deployments:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          $ref: '#/components/responses/Deployment'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{deployment_id}/validate:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+      - $ref: '#/components/parameters/TargetNode'
+    post:
+      operationId: reviewDeployment
+      summary: Review start, apply or whole-unit stop and its exact effects
+      tags: [deployments]
+      x-required-permissions: [deployments:operate]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/Plan'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{deployment_id}/start:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+      - $ref: '#/components/parameters/TargetNode'
+    post:
+      operationId: startDeployment
+      summary: Admit the reviewed launch once through the node lifecycle owner
+      tags: [deployments]
+      x-required-permissions: [deployments:operate]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/Approval'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{deployment_id}/apply:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+      - $ref: '#/components/parameters/TargetNode'
+    post:
+      operationId: applyDeployment
+      summary: Apply a proposal only with reviewed unload or interruption consent
+      description: Also requires deployments:write; queued idle work revalidates before execution.
+      tags: [deployments]
+      x-required-permissions: [deployments:operate, deployments:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/Approval'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{deployment_id}/stop:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+      - $ref: '#/components/parameters/TargetNode'
+    post:
+      operationId: stopDeployment
+      summary: Stop the complete reviewed unit, retaining configuration and files
+      tags: [deployments]
+      x-required-permissions: [deployments:operate]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/Approval'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{deployment_id}/live:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+      - $ref: '#/components/parameters/TargetNode'
+    get:
+      operationId: streamDeploymentSnapshots
+      summary: Stream replaceable deployment observations, with no replay queue
+      tags: [activity]
+      x-required-permissions: [deployments:read]
+      responses:
+        '200':
+          description: SSE snapshot events; each data value is LiveSnapshot.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          x-data-schema:
+            $ref: '#/components/schemas/LiveSnapshot'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/operations:
+    get:
+      operationId: listOperations
+      summary: Find durable receipts after ambiguous acknowledgements
+      tags: [operations]
+      x-required-permissions: [activity:read]
+      x-owner-access: true
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: state
+          in: query
+          schema:
+            $ref: '#/components/schemas/WorkState'
+        - name: idempotency_key
+          in: query
+          description: Exact lookup; limited to the authenticated principal and generation.
+          schema:
+            $ref: '#/components/schemas/OperationKey'
+      responses:
+        '200':
+          description: Receipts visible to this identity in this node scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Operation'
+                  next_cursor:
+                    $ref: '#/components/schemas/NullableCursor'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/operations/{operation_id}:
+    parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/TargetNode'
+    get:
+      operationId: getOperation
+      summary: Read a durable receipt and its executing job
+      tags: [operations]
+      x-required-permissions: [activity:read]
+      x-owner-access: true
+      responses:
+        '200':
+          description: Current status; unreachable is an observation, not a terminal outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/operations/{operation_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/TargetNode'
+    post:
+      operationId: cancelOperation
+      summary: Request bounded cancellation, without claiming that work has stopped
+      description: |
+        Requires the original operation's permissions and ownership, or local
+        administrative authority. Cancelling a completed launch does not stop it.
+      tags: [operations]
+      x-required-permissions: [activity:read]
+      x-owner-access: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        '200':
+          description: Completion already won; return its unchanged terminal result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/jobs:
+    get:
+      operationId: listJobs
+      summary: List node-owned executing jobs
+      tags: [operations]
+      x-required-permissions: [activity:read]
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: state
+          in: query
+          schema:
+            $ref: '#/components/schemas/WorkState'
+        - name: kind
+          in: query
+          schema:
+            $ref: '#/components/schemas/WorkKind'
+      responses:
+        '200':
+          description: Jobs are not inference requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Job'
+                  next_cursor:
+                    $ref: '#/components/schemas/NullableCursor'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/jobs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+    get:
+      operationId: getJob
+      summary: Read authoritative execution progress and retained content
+      tags: [operations]
+      x-required-permissions: [activity:read]
+      x-owner-access: true
+      responses:
+        '200':
+          description: Follow operation link to request cancellation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/activity:
+    get:
+      operationId: listActivity
+      summary: Read redacted management and inference activity metadata
+      tags: [activity]
+      x-required-permissions: [activity:read]
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: deployment_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: since
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: No prompts, outputs, raw logs or private host details.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Activity'
+                  next_cursor:
+                    $ref: '#/components/schemas/NullableCursor'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/events:
+    get:
+      operationId: streamEvents
+      summary: Resume ordered node-scoped management events
+      tags: [activity]
+      x-required-permissions: [activity:read]
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - $ref: '#/components/parameters/Cursor'
+        - name: Last-Event-ID
+          in: header
+          schema:
+            $ref: '#/components/schemas/Cursor'
+        - name: deployment_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: SSE; data is Event. No inference token data.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          x-data-schema:
+            $ref: '#/components/schemas/Event'
+        '410':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/settings:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+    get:
+      operationId: getSettings
+      summary: Read safe, editable settings for one node
+      tags: [settings]
+      x-required-permissions: [settings:read]
+      responses:
+        '200':
+          $ref: '#/components/responses/Settings'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: replaceSettings
+      summary: Replace this version's complete settings document
+      description: Listener, trust and filesystem configuration are not remotely editable here.
+      tags: [settings]
+      x-required-permissions: [settings:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsValues'
+      responses:
+        '200':
+          $ref: '#/components/responses/Settings'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    localToken:
+      type: apiKey
+      in: header
+      name: X-Menagerie-Token
+      description: Process-scoped local credential, only on the loopback listener.
+    managementBearer:
+      type: http
+      scheme: bearer
+      description: Authenticated, expiring principal credential over TLS; not an inference grant.
+  parameters:
+    NodeId:
+      name: node_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    TargetNode:
+      name: node_id
+      in: query
+      required: true
+      description: No implicit local-to-remote fallback or unscoped object lookup.
+      schema:
+        $ref: '#/components/schemas/Id'
+    DeploymentId:
+      name: deployment_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    OperationId:
+      name: operation_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        $ref: '#/components/schemas/Cursor'
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 30
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Exact strong ETag from the same node and resource; no wildcard or lists.
+      schema:
+        $ref: '#/components/schemas/StrongETag'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Timestamped key; see the exact scope and lifetime rules in README.md.
+      schema:
+        $ref: '#/components/schemas/OperationKey'
+  headers:
+    ETag:
+      description: Strong, node/resource-bound configuration revision.
+      schema:
+        $ref: '#/components/schemas/StrongETag'
+    Location:
+      description: Same-origin scoped link, including node_id for top-level resources.
+      schema:
+        $ref: '#/components/schemas/ScopedLink'
+    CorrelationId:
+      description: Safe opaque correlation ID, also present in errors and events.
+      schema:
+        $ref: '#/components/schemas/Id'
+    RetryAfter:
+      description: Whole seconds before retrying a safe read or the identical accepted key.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 3600
+  requestBodies:
+    Approval:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Approval'
+  responses:
+    Error:
+      description: |
+        Stable management error envelope. See README.md for the status/code table.
+        default covers 400, 401, 403, 404, 405, 406, 409, 410, 411, 412, 413,
+        414, 415, 422, 428, 429, 431, 500, 501, 503 and 504; no legacy envelope translation.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+        WWW-Authenticate:
+          description: Required on a 401 response to a bearer request.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Node:
+      description: Node evidence, with a membership revision for detach.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Node'
+    Deployment:
+      description: Node-owned configuration revision, independent of observations.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Deployment'
+    Settings:
+      description: Revisioned safe settings.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Settings'
+    Plan:
+      description: Short-lived node-issued review, not admission or a reservation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Plan'
+    Accepted:
+      description: |
+        Durable receipt committed before dispatch. Location and operation.self
+        identify the same node-scoped status resource. A 202 is not completion.
+      headers:
+        Location:
+          $ref: '#/components/headers/Location'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+        Idempotency-Replayed:
+          description: True only for an identical, still-authorized replay.
+          schema:
+            type: boolean
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Operation'
+  schemas:
+    Id:
+      type: string
+      pattern: '^[a-z][a-z0-9_-]{2,95}$'
+      description: Opaque typed ID; unique only with its owning node, never reused.
+    Revision:
+      type: string
+      pattern: '^[1-9][0-9]{0,19}$'
+      description: Unsigned monotonic decimal; string avoids JavaScript precision loss.
+    StrongETag:
+      type: string
+      pattern: '^"[a-z][a-z0-9_-]{2,95}/[a-z][a-z0-9_-]{2,95}/[1-9][0-9]{0,19}"$'
+    Digest:
+      type: string
+      pattern: '^sha256:[0-9a-f]{64}$'
+    Cursor:
+      type: string
+      minLength: 1
+      maxLength: 2048
+      description: Opaque authenticated cursor bound to principal, generation, scope and filters.
+    NullableCursor:
+      oneOf:
+        - $ref: '#/components/schemas/Cursor'
+        - type: 'null'
+    ScopedLink:
+      type: string
+      format: uri-reference
+      pattern: '^/api/v1/[A-Za-z0-9_/?=&.%-]+$'
+      maxLength: 4096
+    OperationKey:
+      type: string
+      pattern: '^m1\.[0-9]{13}\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+      description: m1, Unix creation milliseconds, random UUIDv4; never an inference replay key.
+    Permission:
+      type: string
+      enum:
+        - inventory:read
+        - fleet:write
+        - grants:read
+        - grants:write
+        - artifacts:write
+        - engines:write
+        - deployments:read
+        - deployments:write
+        - deployments:operate
+        - activity:read
+        - settings:read
+        - settings:write
+        - inference:execute
+    ObjectRef:
+      type: object
+      additionalProperties: false
+      required: [node_id, id]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        id:
+          $ref: '#/components/schemas/Id'
+    ManagementCapabilities:
+      type: object
+      additionalProperties: false
+      required: [management_versions, features, server_time, max_body_bytes, self]
+      properties:
+        management_versions:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            pattern: '^[1-9][0-9]*\.[0-9]+\.[0-9]+$'
+        features:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            maxLength: 128
+        server_time:
+          type: string
+          format: date-time
+        max_body_bytes:
+          type: integer
+          const: 1048576
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+    Evidence:
+      type: object
+      additionalProperties: false
+      required: [feature, status, source, sampled_at, age_ms]
+      properties:
+        feature:
+          type: string
+          maxLength: 128
+        status:
+          type: string
+          enum: [supported, unsupported, unknown]
+        source:
+          type: string
+          enum: [measured, executable_help, manifest, unavailable]
+        sampled_at:
+          type: [string, 'null']
+          format: date-time
+        age_ms:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 9007199254740991
+    Node:
+      type: object
+      additionalProperties: false
+      required: [node_id, name, revision, relationship, reachability, evidence, self]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          maxLength: 128
+        revision:
+          $ref: '#/components/schemas/Revision'
+        relationship:
+          type: string
+          enum: [local, paired, discovered]
+        reachability:
+          type: string
+          enum: [reachable, unreachable, incompatible, unknown]
+        evidence:
+          type: array
+          maxItems: 128
+          items:
+            $ref: '#/components/schemas/Evidence'
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+    GrantPolicy:
+      type: object
+      additionalProperties: false
+      required: [permissions, deployment_ids, expires_at]
+      properties:
+        permissions:
+          type: array
+          minItems: 1
+          maxItems: 32
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Permission'
+        deployment_ids:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          description: Empty means no deployment access, not a wildcard.
+          items:
+            $ref: '#/components/schemas/Id'
+        expires_at:
+          type: string
+          format: date-time
+    GrantCreate:
+      type: object
+      additionalProperties: false
+      required: [principal_id, policy]
+      properties:
+        principal_id:
+          $ref: '#/components/schemas/Id'
+        policy:
+          $ref: '#/components/schemas/GrantPolicy'
+    Grant:
+      type: object
+      additionalProperties: false
+      required: [node_id, grant_id, principal_id, revision, generation, policy, revoked, self]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        grant_id:
+          $ref: '#/components/schemas/Id'
+        principal_id:
+          $ref: '#/components/schemas/Id'
+        revision:
+          $ref: '#/components/schemas/Revision'
+        generation:
+          $ref: '#/components/schemas/Revision'
+        policy:
+          $ref: '#/components/schemas/GrantPolicy'
+        revoked:
+          type: boolean
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+    Engine:
+      type: object
+      additionalProperties: false
+      required: [node_id, engine_build_id, provider, version, digest, platform, runtime_id, integrity, evidence, self]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        engine_build_id:
+          $ref: '#/components/schemas/Id'
+        provider:
+          type: string
+          maxLength: 128
+        version:
+          type: string
+          maxLength: 128
+        digest:
+          $ref: '#/components/schemas/Digest'
+        platform:
+          type: string
+          maxLength: 128
+        runtime_id:
+          type: [string, 'null']
+          description: Null when this immutable build has no local runtime installation.
+        integrity:
+          type: string
+          enum: [absent, verified, changed, unknown]
+        evidence:
+          type: array
+          maxItems: 128
+          items:
+            $ref: '#/components/schemas/Evidence'
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+    Artifact:
+      type: object
+      additionalProperties: false
+      required: [node_id, artifact_id, variant_id, content_revision, digest, size_bytes, locality, copy_revision, self]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        artifact_id:
+          $ref: '#/components/schemas/Id'
+        variant_id:
+          $ref: '#/components/schemas/Id'
+        content_revision:
+          type: string
+          minLength: 1
+          maxLength: 128
+        digest:
+          $ref: '#/components/schemas/Digest'
+        size_bytes:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 9007199254740991
+        locality:
+          type: string
+          enum: [absent, partial, verified]
+        copy_revision:
+          $ref: '#/components/schemas/Revision'
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+    ConfigurationValue:
+      description: Scalar engine setting; omission is inheritance, not null or automatic.
+      type: [string, number, boolean]
+    InstanceConfiguration:
+      type: object
+      additionalProperties: false
+      required: [instance_id, variant_id, artifact_ids, alias, options]
+      properties:
+        instance_id:
+          $ref: '#/components/schemas/Id'
+        variant_id:
+          $ref: '#/components/schemas/Id'
+        artifact_ids:
+          type: array
+          minItems: 1
+          maxItems: 32
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Id'
+        alias:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$'
+        options:
+          type: object
+          maxProperties: 128
+          additionalProperties:
+            $ref: '#/components/schemas/ConfigurationValue'
+    DeploymentConfiguration:
+      type: object
+      additionalProperties: false
+      required: [name, engine_build_id, instances, policy]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        engine_build_id:
+          $ref: '#/components/schemas/Id'
+        instances:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/InstanceConfiguration'
+        policy:
+          type: object
+          additionalProperties: false
+          required: [enabled, max_loaded, allow_idle_unload]
+          properties:
+            enabled:
+              type: boolean
+            max_loaded:
+              type: integer
+              minimum: 1
+              maximum: 100
+            allow_idle_unload:
+              type: boolean
+    DeploymentState:
+      type: string
+      enum: [unloaded, starting, ready, stopping, failed, unknown]
+    Deployment:
+      type: object
+      additionalProperties: false
+      required: [node_id, deployment_id, revision, applied_revision, configuration, desired, state, allocation_id, self]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        deployment_id:
+          $ref: '#/components/schemas/Id'
+        revision:
+          $ref: '#/components/schemas/Revision'
+        applied_revision:
+          $ref: '#/components/schemas/Revision'
+        configuration:
+          $ref: '#/components/schemas/DeploymentConfiguration'
+        desired:
+          oneOf:
+            - $ref: '#/components/schemas/DeploymentConfiguration'
+            - type: 'null'
+        state:
+          $ref: '#/components/schemas/DeploymentState'
+        allocation_id:
+          type: [string, 'null']
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+    ApprovedSource:
+      type: object
+      additionalProperties: false
+      required: [source_id, immutable_revision, digest]
+      properties:
+        source_id:
+          $ref: '#/components/schemas/Id'
+        immutable_revision:
+          type: string
+          minLength: 1
+          maxLength: 128
+        digest:
+          $ref: '#/components/schemas/Digest'
+    ProvisionManifest:
+      type: object
+      additionalProperties: false
+      required: [engine, artifacts, deployment]
+      properties:
+        engine:
+          $ref: '#/components/schemas/ApprovedSource'
+        artifacts:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/ApprovedSource'
+        deployment:
+          $ref: '#/components/schemas/DeploymentConfiguration'
+    ReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [action, mode, unload_ids, confirm_interrupt]
+      properties:
+        action:
+          type: string
+          enum: [start, apply, stop]
+        mode:
+          type: string
+          enum: [apply, reload, idle, now]
+        unload_ids:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/ObjectRef'
+        confirm_interrupt:
+          type: boolean
+    Plan:
+      type: object
+      additionalProperties: false
+      required: [node_id, plan_token, action, payload_digest, scope_fingerprint, revisions, expires_at, ttl_ms, effects, warnings]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        plan_token:
+          type: string
+          minLength: 16
+          maxLength: 2048
+        action:
+          type: string
+          enum: [provision, start, apply, stop]
+        payload_digest:
+          $ref: '#/components/schemas/Digest'
+        scope_fingerprint:
+          $ref: '#/components/schemas/Digest'
+        revisions:
+          type: array
+          maxItems: 100
+          description: All mutable dependencies used in the review, sorted by node_id and id.
+          items:
+            type: object
+            additionalProperties: false
+            required: [node_id, id, revision]
+            properties:
+              node_id:
+                $ref: '#/components/schemas/Id'
+              id:
+                $ref: '#/components/schemas/Id'
+              revision:
+                $ref: '#/components/schemas/Revision'
+        expires_at:
+          type: string
+          format: date-time
+        ttl_ms:
+          type: integer
+          minimum: 1
+          maximum: 120000
+        effects:
+          type: object
+          additionalProperties: false
+          required: [affected, unload, required_permissions, disk_bytes, downloads, interrupt_requests]
+          properties:
+            affected:
+              type: array
+              maxItems: 100
+              items:
+                $ref: '#/components/schemas/ObjectRef'
+            unload:
+              type: array
+              maxItems: 100
+              items:
+                $ref: '#/components/schemas/ObjectRef'
+            required_permissions:
+              type: array
+              maxItems: 32
+              uniqueItems: true
+              items:
+                $ref: '#/components/schemas/Permission'
+            disk_bytes:
+              type: [integer, 'null']
+              minimum: 0
+              maximum: 9007199254740991
+            downloads:
+              type: array
+              maxItems: 33
+              items:
+                $ref: '#/components/schemas/ApprovedSource'
+            interrupt_requests:
+              type: boolean
+        warnings:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 256
+    Approval:
+      type: object
+      additionalProperties: false
+      required: [plan_token, payload_digest, scope_fingerprint]
+      properties:
+        plan_token:
+          type: string
+          minLength: 16
+          maxLength: 2048
+        payload_digest:
+          $ref: '#/components/schemas/Digest'
+        scope_fingerprint:
+          $ref: '#/components/schemas/Digest'
+    WorkState:
+      type: string
+      enum: [queued, running, stopping, succeeded, failed, cancelled, rejected]
+    WorkKind:
+      type: string
+      enum: [provision, start, apply, stop, delete, revoke, detach]
+    Operation:
+      type: object
+      additionalProperties: false
+      required: [node_id, operation_id, kind, state, job_id, created_at, self, job]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        operation_id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          $ref: '#/components/schemas/WorkKind'
+        state:
+          $ref: '#/components/schemas/WorkState'
+        job_id:
+          $ref: '#/components/schemas/Id'
+        created_at:
+          type: string
+          format: date-time
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+        job:
+          $ref: '#/components/schemas/ScopedLink'
+    Job:
+      type: object
+      additionalProperties: false
+      required: [node_id, job_id, operation_id, kind, state, progress, retained, result, error, operation, self]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        job_id:
+          $ref: '#/components/schemas/Id'
+        operation_id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          $ref: '#/components/schemas/WorkKind'
+        state:
+          $ref: '#/components/schemas/WorkState'
+        progress:
+          type: object
+          additionalProperties: false
+          required: [completed_bytes, total_bytes]
+          properties:
+            completed_bytes:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            total_bytes:
+              type: [integer, 'null']
+              minimum: 0
+              maximum: 9007199254740991
+        retained:
+          type: array
+          maxItems: 100
+          description: Verified content retained after partial completion or cancellation.
+          items:
+            $ref: '#/components/schemas/ObjectRef'
+        result:
+          oneOf:
+            - $ref: '#/components/schemas/JobResult'
+            - type: 'null'
+        error:
+          oneOf:
+            - $ref: '#/components/schemas/ErrorDetail'
+            - type: 'null'
+        operation:
+          $ref: '#/components/schemas/ScopedLink'
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+    JobResult:
+      type: object
+      additionalProperties: false
+      required: [resources, cleanup_confirmed, remote_revocation_confirmed]
+      properties:
+        resources:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ScopedLink'
+        cleanup_confirmed:
+          type: boolean
+        remote_revocation_confirmed:
+          type: [boolean, 'null']
+    LiveSnapshot:
+      type: object
+      additionalProperties: false
+      required: [node_id, deployment_id, state, sampled_at, age_ms, in_flight, tokens_per_second]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        deployment_id:
+          $ref: '#/components/schemas/Id'
+        state:
+          $ref: '#/components/schemas/DeploymentState'
+        sampled_at:
+          type: [string, 'null']
+          format: date-time
+        age_ms:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 9007199254740991
+        in_flight:
+          type: [integer, 'null']
+          minimum: 0
+        tokens_per_second:
+          type: [number, 'null']
+          minimum: 0
+    Activity:
+      type: object
+      additionalProperties: false
+      required: [node_id, activity_id, at, kind, subject, code, correlation_id]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        activity_id:
+          $ref: '#/components/schemas/Id'
+        at:
+          type: string
+          format: date-time
+        kind:
+          type: string
+          enum: [management, inference, security]
+        subject:
+          $ref: '#/components/schemas/ObjectRef'
+        code:
+          type: string
+          pattern: '^[a-z][a-z0-9_.]{0,127}$'
+        correlation_id:
+          $ref: '#/components/schemas/Id'
+    Event:
+      type: object
+      additionalProperties: false
+      required: [cursor, node_id, type, at, subject, correlation_id, state]
+      properties:
+        cursor:
+          $ref: '#/components/schemas/Cursor'
+        node_id:
+          $ref: '#/components/schemas/Id'
+        type:
+          type: string
+          enum: [operation, deployment, inventory, grant, resync_required]
+        at:
+          type: string
+          format: date-time
+        subject:
+          $ref: '#/components/schemas/ObjectRef'
+        correlation_id:
+          $ref: '#/components/schemas/Id'
+        state:
+          type: [string, 'null']
+          maxLength: 128
+    SettingsValues:
+      type: object
+      additionalProperties: false
+      required: [theme, history_days]
+      properties:
+        theme:
+          type: string
+          enum: [system, light, dark]
+        history_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+    Settings:
+      type: object
+      additionalProperties: false
+      required: [node_id, revision, values, self]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        revision:
+          $ref: '#/components/schemas/Revision'
+        values:
+          $ref: '#/components/schemas/SettingsValues'
+        self:
+          $ref: '#/components/schemas/ScopedLink'
+    ErrorCode:
+      type: string
+      enum:
+        - invalid_request
+        - unauthenticated
+        - scope_denied
+        - not_found
+        - method_not_allowed
+        - version_unsupported
+        - revision_conflict
+        - precondition_required
+        - lifecycle_conflict
+        - resource_in_use
+        - plan_invalid
+        - plan_expired
+        - operation_key_conflict
+        - operation_key_expired
+        - cursor_expired
+        - length_required
+        - body_too_large
+        - unsupported_media_type
+        - validation_failed
+        - rate_limited
+        - unsupported_operation
+        - unavailable
+        - deadline_exceeded
+        - internal_error
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable, current_revision, resync]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          maxLength: 256
+        retryable:
+          type: boolean
+        current_revision:
+          oneOf:
+            - $ref: '#/components/schemas/Revision'
+            - type: 'null'
+        resync:
+          oneOf:
+            - $ref: '#/components/schemas/ScopedLink'
+            - type: 'null'
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error, correlation_id]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+        correlation_id:
+          $ref: '#/components/schemas/Id'
