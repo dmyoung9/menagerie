@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -60,6 +61,11 @@ const removal = d.object({
   deployments_removed: d.optional(d.array(d.string)),
   model_removed: d.optional(d.boolean),
 });
+const cacheReview = d.object({
+  token: d.string,
+  bytes: d.number,
+  files: d.array(d.string),
+});
 const cleanupBlock = d.object({ label: d.string, reason: d.string });
 const cleanupReview = d.object({
   token: d.string,
@@ -116,6 +122,7 @@ export function StoragePage() {
   const [cleanup, setCleanup] = useState<ReturnType<
     typeof cleanupReview
   > | null>(null);
+  const [checked, setChecked] = useState<string[]>([]);
   const [cleanupErrors, setCleanupErrors] = useState<
     ReturnType<typeof cleanupBlock>[]
   >([]);
@@ -170,6 +177,7 @@ export function StoragePage() {
     setActionError('');
     setNotice('');
     setCleanupErrors([]);
+    setChecked([]);
     try {
       setCleanup(await readApi('/api/storage/model-cleanup', cleanupReview));
     } catch (err) {
@@ -180,13 +188,13 @@ export function StoragePage() {
   }
 
   async function applyCleanup() {
-    if (!cleanup || working) return;
+    if (!cleanup || working || !checked.length) return;
     setWorking('cleanup-apply');
     try {
       const result = await readApi(
         '/api/storage/model-cleanup?token=' + encodeURIComponent(cleanup.token),
         cleanupResult,
-        {},
+        checked,
       );
       setNotice(
         `Removed ${result.removed} ${result.removed === 1 ? 'entry' : 'entries'}. Freed ${bytes(result.bytes)}.`,
@@ -229,6 +237,26 @@ export function StoragePage() {
             ? `Some files could not be deleted. Freed ${bytes(outcome.bytes)}.`
             : `Files deleted. Freed ${bytes(outcome.bytes)}.`,
         );
+      } else if (row.kind === 'cached-file' && row.file_id) {
+        const path =
+          '/api/storage/cached-files/' +
+          encodeURIComponent(row.file_id) +
+          '/deletion';
+        const plan = await readApi(path, cacheReview);
+        if (
+          !(await confirm(
+            plan.files.join(', ') + ' · ' + bytes(plan.bytes),
+            'Delete',
+            { title: 'Delete this file?' },
+          ))
+        )
+          return;
+        const outcome = await readApi(
+          path + '?token=' + encodeURIComponent(plan.token),
+          removal,
+          {},
+        );
+        setNotice(`File deleted. Freed ${bytes(outcome.bytes)}.`);
       } else if (row.kind === 'companion' && row.file_id) {
         const path = row.model_id
           ? '/api/models/' + encodeURIComponent(row.model_id) + '/storage'
@@ -316,27 +344,57 @@ export function StoragePage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete models?</AlertDialogTitle>
+            <AlertDialogTitle>Select models and files</AlertDialogTitle>
             <AlertDialogDescription>
               {cleanup?.targets.length
-                ? `${cleanup.targets.length} items · ${bytes(cleanup.targets.reduce((sum, row) => sum + row.bytes, 0))}`
+                ? checked.length
+                  ? `${checked.length} selected · ${bytes(cleanup.targets.filter((row) => checked.includes(row.id)).reduce((sum, row) => sum + row.bytes, 0))}`
+                  : 'Choose which models and files to delete.'
                 : 'No models or files can be deleted.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="max-h-[45vh] space-y-3 overflow-auto text-sm">
             {!!cleanup?.targets.length && (
-              <ul aria-label="Will be removed" className="space-y-2">
+              <ul aria-label="Available to delete" className="space-y-2">
+                <li className="flex items-center gap-2 pb-2">
+                  <Checkbox
+                    id="select-all-cleanup"
+                    checked={checked.length === cleanup.targets.length}
+                    onCheckedChange={(value) =>
+                      setChecked(
+                        value ? cleanup.targets.map((row) => row.id) : [],
+                      )
+                    }
+                  />
+                  <label htmlFor="select-all-cleanup">Select all</label>
+                </li>
                 {cleanup.targets.map((row) => (
-                  <li key={row.type + row.id}>
-                    <strong className="break-all">{row.label}</strong>
-                    <span className="block text-muted-foreground">
-                      {row.type === 'missing'
-                        ? 'Library entry only. No files on disk.'
-                        : bytes(row.bytes)}
-                      {row.deployments.length
-                        ? ' · Deployments: ' + row.deployments.join(', ')
-                        : ''}
-                    </span>
+                  <li
+                    key={row.type + row.id}
+                    className="flex items-start gap-2"
+                  >
+                    <Checkbox
+                      id={`cleanup-${row.id}`}
+                      checked={checked.includes(row.id)}
+                      onCheckedChange={(value) =>
+                        setChecked((current) =>
+                          value
+                            ? [...current, row.id]
+                            : current.filter((id) => id !== row.id),
+                        )
+                      }
+                    />
+                    <label htmlFor={`cleanup-${row.id}`}>
+                      <strong className="break-all">{row.label}</strong>
+                      <span className="block text-muted-foreground">
+                        {row.type === 'missing'
+                          ? 'Library entry only'
+                          : bytes(row.bytes)}
+                        {row.deployments.length
+                          ? ' · Deletes: ' + row.deployments.join(', ')
+                          : ''}
+                      </span>
+                    </label>
                   </li>
                 ))}
               </ul>
@@ -362,11 +420,11 @@ export function StoragePage() {
               <Button
                 variant="destructive"
                 onClick={() => void applyCleanup()}
-                disabled={working !== null}
+                disabled={working !== null || checked.length === 0}
               >
                 {working === 'cleanup-apply'
-                  ? 'Removing…'
-                  : 'Delete listed items'}
+                  ? 'Deleting…'
+                  : `Delete selected (${checked.length})`}
               </Button>
             )}
           </AlertDialogFooter>
@@ -505,7 +563,7 @@ export function StoragePage() {
                         >
                           {working === 'cleanup-review'
                             ? 'Checking…'
-                            : 'Delete models…'}
+                            : 'Select models and files…'}
                         </Button>
                       )}
                     </div>
@@ -521,11 +579,13 @@ export function StoragePage() {
                       const registered = row.kind === 'weights' && row.model_id;
                       const removeModel =
                         (row.kind === 'retained-weights' && row.model_id) ||
-                        (row.kind === 'companion' && row.file_id);
+                        ((row.kind === 'companion' ||
+                          row.kind === 'cached-file') &&
+                          row.file_id);
                       const removeEngine =
                         row.kind === 'engine' && row.runtime_id && !uses;
                       const action = removeModel
-                        ? 'Remove…'
+                        ? 'Delete…'
                         : removeEngine
                           ? 'Uninstall…'
                           : null;

@@ -580,7 +580,7 @@ test('Storage lets users review a companion with no model entry', async ({
   });
   await page.setViewportSize({ width: 390, height: 840 });
   await page.goto('/#/settings/storage');
-  const action = page.getByRole('button', { name: 'Remove… ' + label });
+  const action = page.getByRole('button', { name: 'Delete… ' + label });
   await action.click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText(label);
@@ -669,7 +669,7 @@ test('Storage can remove weights retained after a model leaves the library', asy
     return route.fulfill({ json: { bytes: size, skipped: 0 } });
   });
   await page.goto('/#/settings/storage');
-  await page.getByRole('button', { name: 'Remove… Removed model' }).click();
+  await page.getByRole('button', { name: 'Delete… Removed model' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('Delete files?');
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
@@ -716,21 +716,82 @@ test('Storage previews bulk cleanup and names what will stay', async ({
     expect(new URL(route.request().url()).searchParams.get('token')).toBe(
       token,
     );
+    expect(route.request().postDataJSON()).toEqual(['missing']);
     writes++;
     return route.fulfill({ json: { removed: 1, bytes: 0, errors: [] } });
   });
   await page.goto('/#/settings/storage');
-  const review = page.getByRole('button', { name: 'Delete models…' });
+  const review = page.getByRole('button', { name: 'Select models and files…' });
   if (!(await review.isVisible())) {
     await page.getByRole('button', { name: /^Models 0 MiB$/ }).click();
   }
   await review.click();
   const dialog = page.getByRole('alertdialog');
   await expect(
-    dialog.getByRole('list', { name: 'Will be removed' }),
+    dialog.getByRole('list', { name: 'Available to delete' }),
   ).toContainText('Old deployment');
   await expect(dialog).toContainText('Current model: Serving requests');
   expect(writes).toBe(0);
-  await dialog.getByRole('button', { name: 'Delete listed items' }).click();
+  await expect(
+    dialog.getByRole('button', { name: 'Delete selected (0)' }),
+  ).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: /Old model/ }).check();
+  await dialog.getByRole('button', { name: 'Delete selected (1)' }).click();
   await expect(page.getByText('Removed 1 entry. Freed 0 MiB.')).toBeVisible();
+});
+
+test('Storage shows actual unregistered filenames and deletes one without deleting its sibling', async ({
+  page,
+}) => {
+  const token = 'a'.repeat(64);
+  let removed = false;
+  const size = 256 * 1024 ** 2;
+  await page.route('**/api/storage', (route) =>
+    route.fulfill({
+      json: {
+        categories: [
+          { id: 'models', bytes: size * (removed ? 1 : 2), complete: true },
+        ],
+        items: ['part-1.gguf', 'part-2.gguf']
+          .filter((name) => !removed || name !== 'part-1.gguf')
+          .map((name) => ({
+            id: name,
+            file_id: name,
+            category: 'models',
+            kind: 'cached-file',
+            label: name,
+            description: 'publisher/model',
+            bytes: size,
+            file_count: 1,
+            files: [],
+          })),
+        volume: { total_bytes: size * 4, free_bytes: size },
+      },
+    }),
+  );
+  await page.route(
+    '**/api/storage/cached-files/part-1.gguf/deletion',
+    (route) =>
+      route.fulfill({ json: { token, bytes: size, files: ['part-1.gguf'] } }),
+  );
+  await page.route(
+    '**/api/storage/cached-files/part-1.gguf/deletion?*',
+    (route) => {
+      expect(route.request().method()).toBe('POST');
+      expect(new URL(route.request().url()).searchParams.get('token')).toBe(
+        token,
+      );
+      removed = true;
+      return route.fulfill({ json: { bytes: size, skipped: 0 } });
+    },
+  );
+  await page.goto('/#/settings/storage');
+  await page.getByRole('button', { name: 'Delete… part-1.gguf' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('part-1.gguf');
+  await expect(dialog).not.toContainText('part-2.gguf');
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('File deleted. Freed 256.0 MiB.')).toBeVisible();
+  await expect(page.getByText('part-1.gguf', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('part-2.gguf', { exact: true })).toBeVisible();
 });

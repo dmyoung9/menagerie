@@ -3592,6 +3592,32 @@ def create_app(
             store.event("model_storage_removed", {"file_id": ident, **result})
             return result
 
+    @app.get("/api/storage/cached-files/{ident}/deletion")
+    async def review_cached_file(ident: str):
+        from . import cache_storage
+
+        async with manager.lock:
+            plan, _ = await asyncio.to_thread(cache_storage.review, store, ident)
+        return plan
+
+    @app.post("/api/storage/cached-files/{ident}/deletion")
+    async def delete_cached_file(
+        ident: str, token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+    ):
+        from . import cache_storage
+
+        async with manager.lock:
+            try:
+                result = await asyncio.to_thread(
+                    cache_storage.remove, store, ident, token
+                )
+            except (OSError, RuntimeError) as exc:
+                raise Conflict(
+                    "Could not delete the cached file. Refresh Storage."
+                ) from exc
+            store.event("model_storage_removed", {"file_id": ident, **result})
+            return result
+
     async def model_cleanup_plan():
         inventory = await storage()
         targets, blocked = [], []
@@ -3654,6 +3680,18 @@ def create_app(
                             "label": label,
                             "token": review["token"],
                             "bytes": review["allowed"][0]["bytes"],
+                            "deployments": [],
+                        }
+                    )
+                elif kind == "cached-file" and (file_id := row.get("file_id")):
+                    review = await review_cached_file(file_id)
+                    targets.append(
+                        {
+                            "type": "cached",
+                            "id": file_id,
+                            "label": label,
+                            "token": review["token"],
+                            "bytes": review["bytes"],
                             "deployments": [],
                         }
                     )
@@ -3744,21 +3782,32 @@ def create_app(
         return await model_cleanup_plan()
 
     @app.post("/api/storage/model-cleanup")
-    async def remove_model_cleanup(token: str = Query(..., pattern=r"^[0-9a-f]{64}$")):
+    async def remove_model_cleanup(
+        selected: list[str], token: str = Query(..., pattern=r"^[0-9a-f]{64}$")
+    ):
         plan = await model_cleanup_plan()
         if token != plan["token"]:
             raise Conflict(
                 "The cleanup list changed. Review it again before removing anything."
             )
+        selected_ids = set(selected)
+        if not selected_ids or not selected_ids <= {
+            row["id"] for row in plan["targets"]
+        }:
+            raise ValueError("Select the downloads you want to delete.")
         removed, freed, errors = 0, 0, []
         for row in plan["targets"]:
             ident = row["id"]
+            if ident not in selected_ids:
+                continue
             try:
                 if row["type"] == "missing":
                     await remove_model_from_library(
                         ident, row["token"], file_token=None
                     )
                     result = {"bytes": 0, "skipped": 0}
+                elif row["type"] == "cached":
+                    result = await delete_cached_file(ident, row["token"])
                 elif row["type"] == "companion":
                     result = await storage_remove_companion(ident, row["token"])
                 elif row["registered"]:

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from . import cache_storage
 from .store import identity
 
 CACHE = {
@@ -21,6 +22,7 @@ class Inventory:
         self.items = {}
         self.models = {row["id"]: row for row in store.list("artifact")}
         self.model_paths = {}
+        self.cache_entries = cache_storage.entries(self.root)
         self.engines = {}
         self.deployments = store.list("deployment")
         self.pools = store.list("deployment_set")
@@ -180,6 +182,18 @@ class Inventory:
                     model_id=mid,
                     description="Downloaded weights kept after model removal",
                 )
+            elif not matches and (cached := self.cache_entries.get(parts)):
+                repo, _, _, name = cached[0]
+                key = cache_storage.file_id(parts)
+                item = self._item(
+                    "models",
+                    "cached-file",
+                    name,
+                    key,
+                    file_id=key,
+                    description=repo[8:].replace("--", "/", 1),
+                )
+                name = None
             else:
                 kind = "shared" if owners else "model-cache"
                 label = "Shared model files" if owners else "Other model files"

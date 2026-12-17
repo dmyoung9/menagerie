@@ -812,7 +812,10 @@ async def test_storage_cleanup_reviews_and_removes_managed_downloads_and_missing
         # file's dependency changing does, before any files are removed.
         store.put("profile", {"id": "pending-projector", "path": str(companion)})
         stale = await client.post(
-            endpoint, params={"token": review["token"]}, json={}, headers=headers
+            endpoint,
+            params={"token": review["token"]},
+            json=[row["id"] for row in review["targets"]],
+            headers=headers,
         )
         assert stale.status_code == 409 and path.is_file() and companion.is_file()
         store.delete("profile", "pending-projector")
@@ -821,7 +824,7 @@ async def test_storage_cleanup_reviews_and_removes_managed_downloads_and_missing
         res = await client.post(
             storage + "/remove",
             params={"token": individual["token"]},
-            json={},
+            json=[row["id"] for row in review["targets"]],
             headers=headers,
         )
         assert (
@@ -833,7 +836,10 @@ async def test_storage_cleanup_reviews_and_removes_managed_downloads_and_missing
             review
         )
         res = await client.post(
-            endpoint, params={"token": review["token"]}, json={}, headers=headers
+            endpoint,
+            params={"token": review["token"]},
+            json=[row["id"] for row in review["targets"]],
+            headers=headers,
         )
         assert res.status_code == 200, res.text
         assert res.json() == {"removed": 2, "bytes": len(b"companion"), "errors": []}
@@ -922,3 +928,68 @@ def test_delete_imported_single_gguf_without_download_record_or_lock_dir(tmp_pat
     result = model_storage.remove(store, model, preview["token"])
     assert result["bytes"] == len(CONTENT) + 1 and not pointer.exists()
     assert store.get("downloaded_file", rows[0]["id"])["status"] == "not_downloaded"
+
+
+@pytest.mark.parametrize("shared_payload", [False, True])
+async def test_storage_names_and_removes_only_selected_unregistered_file(
+    tmp_path, shared_payload
+):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    first, second = [snapshot / name for name in names]
+    if shared_payload:
+        _publish_shared(store, first, "b" * 64)
+        _publish_shared(store, second, "c" * 64)
+    store.delete("artifact", model["id"])
+    store.delete("downloaded_file", "weight-0")
+    store.delete("downloaded_file", "weight-1")
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        rows = (await client.get("/api/storage")).json()["items"]
+        cache = {row["label"]: row for row in rows if row["kind"] == "cached-file"}
+        assert set(cache) == set(names)
+        assert all(row["description"] == "example/test" for row in cache.values())
+        endpoint = f"/api/storage/cached-files/{cache[names[0]]['file_id']}/deletion"
+        plan = (await client.get(endpoint)).json()
+        assert plan["files"] == [first.name] and first.exists() and second.exists()
+        store.put("profile", {"id": "protect", "path": str(first)})
+        stale = await client.post(
+            endpoint, params={"token": plan["token"]}, json={}, headers=headers
+        )
+        assert stale.status_code in {400, 409}, stale.text
+        assert first.exists()
+        store.delete("profile", "protect")
+        delete = await client.post(
+            endpoint, params={"token": plan["token"]}, json={}, headers=headers
+        )
+        assert delete.status_code == 200, delete.text
+        assert delete.json()["bytes"] == len(CONTENT) + 1
+        assert not first.exists() and second.exists()
+
+
+async def test_storage_can_select_one_of_two_orphan_files_in_bulk(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path, split=True)
+    store.delete("artifact", model["id"])
+    store.delete("downloaded_file", "weight-0")
+    store.delete("downloaded_file", "weight-1")
+    origin = "http://127.0.0.1:8017"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(store.root)), base_url=origin
+    ) as client:
+        headers = {"Origin": origin, "X-Menagerie-Token": await dashboard_token(client)}
+        endpoint = "/api/storage/model-cleanup"
+        review = (await client.get(endpoint)).json()
+        assert len(review["targets"]) == 2
+        only = next(row["id"] for row in review["targets"] if row["label"] == names[1])
+        invalid = await client.post(
+            endpoint, params={"token": review["token"]}, json=[], headers=headers
+        )
+        assert invalid.status_code == 400
+        result = await client.post(
+            endpoint, params={"token": review["token"]}, json=[only], headers=headers
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["removed"] == 1
+        assert (snapshot / names[0]).exists() and not (snapshot / names[1]).exists()
