@@ -255,6 +255,18 @@ def lock_blob(stack, root, repo, name, prior, *, link_target=None, lock_key=None
 
     folders = ("models", "hf")
     blobs, device = open_storage_dir(stack, root, (*folders, repo, "blobs"))
+    # Imports can populate a verified cache without running the downloader.
+    # Create only the two scoped lock directories, never follow a link.
+    hub, _ = open_storage_dir(stack, root, folders)
+    try:
+        os.mkdir(".locks", 0o700, dir_fd=hub)
+    except FileExistsError:
+        pass
+    lock_root, _ = open_storage_dir(stack, root, (*folders, ".locks"))
+    try:
+        os.mkdir(repo, 0o700, dir_fd=lock_root)
+    except FileExistsError:
+        pass
     locks, _ = open_storage_dir(stack, root, (*folders, ".locks", repo))
     lock_name = (lock_key or name.removesuffix(".incomplete")) + ".lock"
     lock = os.open(

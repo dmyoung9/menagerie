@@ -899,3 +899,26 @@ async def test_delete_model_removes_its_deployment_and_projector(tmp_path):
         assert not store.list("artifact") and not store.list("deployment")
         assert all(not (snapshot / name).exists() for name in names)
         assert not own.exists() and other.exists()
+
+
+def test_delete_imported_single_gguf_without_download_record_or_lock_dir(tmp_path):
+    store, model, snapshot, names = inventory(tmp_path)
+    pointer = snapshot / names[0]
+    model = store.put(
+        "artifact",
+        model
+        | {
+            "sha256": hashlib.sha256(pointer.read_bytes()).hexdigest(),
+            "local_path": str(pointer.resolve()),
+        },
+    )
+    store.delete("downloaded_file", "weight-0")
+    locks = store.root / "models" / "hf" / ".locks"
+    (locks / "models--example--test").rmdir()
+    locks.rmdir()
+    preview, rows, _ = model_storage.plan(store, model)
+    assert len(rows) == 1 and rows[0]["revision"] == 0
+    assert pointer.is_file() and not locks.exists()  # review is read-only
+    result = model_storage.remove(store, model, preview["token"])
+    assert result["bytes"] == len(CONTENT) + 1 and not pointer.exists()
+    assert store.get("downloaded_file", rows[0]["id"])["status"] == "not_downloaded"

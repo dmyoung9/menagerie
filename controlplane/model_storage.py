@@ -50,6 +50,8 @@ def _rows(store, artifact):
         ):
             raise ValueError("The model’s pinned file inventory is incomplete.")
         rows.append(row)
+    if not rows and fmt == "gguf":
+        rows = _legacy_gguf_row(store, artifact)
     if not rows or len(rows) > 128:
         raise ValueError("The model’s pinned file inventory is incomplete.")
     return sorted(rows, key=lambda row: row["name"])
@@ -61,6 +63,71 @@ def _root(store, artifact):
     if root.resolve() != root:
         raise ValueError("This model’s cache is outside managed storage.")
     return repo, root
+
+
+def _legacy_gguf_row(store, artifact):
+    """Recognize one exact managed GGUF from imports that only saved the model."""
+    from .jobs import downloaded_file_id
+
+    digest = artifact.get("sha256") or ""
+    stored = Path(artifact.get("local_path") or "")
+    if (
+        not _DIGEST.fullmatch(digest)
+        or not stored.is_absolute()
+        or artifact.get("storage_missing")
+        or (artifact.get("metadata") or {}).get("shards")
+    ):
+        return []
+    _, root = _root(store, artifact)
+    snapshot = root / "snapshots" / artifact["source_revision"]
+    if snapshot.resolve() != snapshot:
+        return []
+    try:
+        expected = stored.resolve(strict=True)
+    except FileNotFoundError:
+        return []
+    matches, entries = [], 0
+    for directory, dirs, files in os.walk(snapshot, followlinks=False):
+        entries += len(dirs) + len(files)
+        if entries > storage_usage.MAX_ENTRIES:
+            return []
+        for name in files:
+            if not name.lower().endswith(".gguf") or "mmproj" in name.lower():
+                continue
+            pointer = Path(directory) / name
+            # Each target must be an actual snapshot symlink. The normal
+            # planner below still proves cache ownership and other references.
+            if not pointer.is_symlink():
+                continue
+            try:
+                if pointer.resolve(strict=True) == expected:
+                    matches.append(pointer)
+            except FileNotFoundError:
+                continue
+    if len(matches) != 1:
+        return []
+    pointer = matches[0]
+    name = pointer.relative_to(snapshot).as_posix()
+    if chr(92) in name:
+        return []
+    ident = downloaded_file_id(artifact["repo"], artifact["source_revision"], name)
+    try:
+        store.get("downloaded_file", ident)
+    except KeyError:
+        return [
+            {
+                "id": ident,
+                "revision": 0,
+                "repo": artifact["repo"],
+                "source_revision": artifact["source_revision"],
+                "registered_artifact_id": artifact["id"],
+                "name": name,
+                "status": "downloaded",
+                "sha256": digest,
+                "local_path": str(pointer),
+            }
+        ]
+    return []
 
 
 def _pointers(root, artifact, rows):
