@@ -1,0 +1,181 @@
+[
+  {
+    "type": "hello",
+    "node_id": "node-a",
+    "versions": ["1.1", "1.0"],
+    "required_features": ["core"]
+  },
+  {
+    "type": "welcome",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "inventory_revision": 7,
+    "grant_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "features": ["core", "provisioning"]
+  },
+  {
+    "type": "command",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "operation_id": "review-a", "correlation_id": "trace-a", "budget_ms": 3000,
+    "operation": {
+      "kind": "review",
+      "effect": {
+        "kind": "deployment.launch",
+        "target": {"node_id": "node-a", "kind": "deployment", "id": "pool"},
+        "expected_revision": 7
+      }
+    }
+  },
+  {
+    "type": "result", "operation_id": "review-a", "job_id": "job-review-a",
+    "state": "succeeded",
+    "target": {"node_id": "node-a", "kind": "deployment", "id": "pool"},
+    "plan_token": "plan-a"
+  },
+  {
+    "type": "command",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "operation_id": "launch-a", "correlation_id": "trace-a", "budget_ms": 3000,
+    "operation": {
+      "kind": "deployment.launch",
+      "target": {"node_id": "node-a", "kind": "deployment", "id": "pool"},
+      "expected_revision": 7, "plan_token": "plan-a"
+    }
+  },
+  {
+    "type": "result", "operation_id": "launch-a", "job_id": "job-launch-a",
+    "state": "running",
+    "target": {"node_id": "node-a", "kind": "deployment", "id": "pool"}
+  },
+  {
+    "type": "inventory", "node_id": "node-a", "enrollment_generation": 1,
+    "grant_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "revision": 7,
+    "rows": [
+      {"ref": {"node_id": "node-a", "kind": "deployment", "id": "pool"}, "revision": 7, "deleted": false},
+      {"ref": {"node_id": "node-a", "kind": "artifact", "id": "old-copy"}, "revision": 3, "deleted": true}
+    ]
+  },
+  {
+    "type": "heartbeat",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "sequence": 4
+  },
+  {
+    "type": "command",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "operation_id": "acquire-a", "correlation_id": "trace-b", "budget_ms": 3000,
+    "operation": {
+      "kind": "artifact.acquire",
+      "target": {"node_id": "node-a", "kind": "artifact", "id": "weights-a"},
+      "expected_revision": 0, "plan_token": "plan-b",
+      "manifest": {
+        "source_id": "approved-source",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "storage_handle": "managed-cache"
+      }
+    }
+  },
+  {
+    "type": "command",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "operation_id": "install-a", "correlation_id": "trace-c", "budget_ms": 3000,
+    "operation": {
+      "kind": "engine.install",
+      "target": {"node_id": "node-a", "kind": "engine", "id": "engine-a"},
+      "expected_revision": 0, "plan_token": "plan-c",
+      "manifest": {
+        "source_id": "approved-source",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "storage_handle": "managed-cache"
+      }
+    }
+  },
+  {
+    "type": "command",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "operation_id": "serve-a", "correlation_id": "trace-d", "budget_ms": 8000,
+    "operation": {
+      "kind": "serve",
+      "target": {"node_id": "node-a", "kind": "instance", "id": "model"},
+      "expected_revision": 1, "request_id": "request-a",
+      "input": "Synthetic input", "lease_ms": 1000
+    }
+  },
+  {"type": "stream", "request_id": "request-a", "sequence": 0, "data": "Synthetic output"},
+  {
+    "type": "renew",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "operation_id": "serve-a", "correlation_id": "trace-d", "sequence": 1, "lease_ms": 1000
+  },
+  {
+    "type": "cancel",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-a",
+      "boot_generation": 1, "enrollment_generation": 1
+    },
+    "operation_id": "serve-a", "correlation_id": "trace-d"
+  },
+  {"type": "stream", "request_id": "request-a", "sequence": 1, "terminal": "cancelled"},
+  {
+    "type": "status",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-b",
+      "boot_generation": 2, "enrollment_generation": 3
+    },
+    "operation_id": "launch-a", "correlation_id": "trace-e"
+  },
+  {
+    "type": "result", "operation_id": "launch-a", "job_id": "job-launch-a",
+    "state": "uncertain",
+    "target": {"node_id": "node-a", "kind": "deployment", "id": "pool"}
+  },
+  {"type": "error", "code": "generation_conflict", "correlation_id": "trace-e"},
+  {
+    "type": "result", "operation_id": "acquire-partial", "job_id": "job-partial",
+    "state": "failed",
+    "target": {"node_id": "node-a", "kind": "artifact", "id": "weights-a"},
+    "progress": {
+      "completed": ["acquire", "verify"], "unfinished": ["register"],
+      "retained": [{"node_id": "node-a", "kind": "artifact", "id": "weights-a"}]
+    }
+  },
+  {
+    "type": "capabilities",
+    "context": {
+      "version": "1.1", "node_id": "node-a", "session_id": "session-b",
+      "boot_generation": 2, "enrollment_generation": 3
+    },
+    "grant_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sequence": 1,
+    "findings": [
+      {
+        "target": {"node_id": "node-a", "kind": "instance", "id": "model"},
+        "capability": "text_generation", "status": "unknown", "source": "unavailable"
+      }
+    ]
+  }
+]

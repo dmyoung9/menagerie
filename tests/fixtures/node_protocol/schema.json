@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Menagerie private node protocol 1",
+  "oneOf": [
+    {"$ref": "#/$defs/hello"},
+    {"$ref": "#/$defs/welcome"},
+    {"$ref": "#/$defs/command"},
+    {"$ref": "#/$defs/query"},
+    {"$ref": "#/$defs/renew"},
+    {"$ref": "#/$defs/inventory"},
+    {"$ref": "#/$defs/capabilities"},
+    {"$ref": "#/$defs/result"},
+    {"$ref": "#/$defs/heartbeat"},
+    {"$ref": "#/$defs/stream"},
+    {"$ref": "#/$defs/error"}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,80}$"},
+    "counter": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "duration": {"type": "integer", "minimum": 0, "maximum": 86400000},
+    "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "version": {"type": "string", "pattern": "^[0-9]{1,3}\\.[0-9]{1,3}$"},
+    "ref": {
+      "type": "object", "additionalProperties": false,
+      "required": ["node_id", "kind", "id"],
+      "properties": {
+        "node_id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["deployment", "instance", "engine", "artifact"]},
+        "id": {"$ref": "#/$defs/id"}
+      }
+    },
+    "context": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "node_id", "session_id", "boot_generation", "enrollment_generation"],
+      "properties": {
+        "version": {"$ref": "#/$defs/version"},
+        "node_id": {"$ref": "#/$defs/id"},
+        "session_id": {"$ref": "#/$defs/id"},
+        "boot_generation": {"$ref": "#/$defs/counter"},
+        "enrollment_generation": {"$ref": "#/$defs/counter"}
+      }
+    },
+    "hello": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "node_id", "versions", "required_features"],
+      "properties": {
+        "type": {"const": "hello"},
+        "node_id": {"$ref": "#/$defs/id"},
+        "versions": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/version"}},
+        "required_features": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/id"}}
+      }
+    },
+    "welcome": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "context", "inventory_revision", "grant_digest", "features"],
+      "properties": {
+        "type": {"const": "welcome"},
+        "context": {"$ref": "#/$defs/context"},
+        "inventory_revision": {"$ref": "#/$defs/counter"},
+        "grant_digest": {"$ref": "#/$defs/digest"},
+        "features": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/id"}}
+      }
+    },
+    "effect": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "target", "expected_revision"],
+          "properties": {
+            "kind": {"enum": ["deployment.launch", "deployment.stop"]},
+            "target": {"$ref": "#/$defs/ref"},
+            "expected_revision": {"$ref": "#/$defs/counter"},
+            "plan_token": {"$ref": "#/$defs/id"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "target", "expected_revision", "configuration_digest"],
+          "properties": {
+            "kind": {"const": "deployment.apply"},
+            "target": {"$ref": "#/$defs/ref"},
+            "expected_revision": {"$ref": "#/$defs/counter"},
+            "configuration_digest": {"$ref": "#/$defs/digest"},
+            "plan_token": {"$ref": "#/$defs/id"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "target", "expected_revision", "manifest"],
+          "properties": {
+            "kind": {"enum": ["engine.install", "artifact.acquire"]},
+            "target": {"$ref": "#/$defs/ref"},
+            "expected_revision": {"$ref": "#/$defs/counter"},
+            "plan_token": {"$ref": "#/$defs/id"},
+            "manifest": {
+              "type": "object", "additionalProperties": false,
+              "required": ["source_id", "sha256", "storage_handle"],
+              "properties": {
+                "source_id": {"$ref": "#/$defs/id"},
+                "sha256": {"$ref": "#/$defs/digest"},
+                "storage_handle": {"$ref": "#/$defs/id"}
+              }
+            }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "target", "expected_revision", "request_id", "input", "lease_ms"],
+          "properties": {
+            "kind": {"const": "serve"},
+            "target": {"$ref": "#/$defs/ref"},
+            "expected_revision": {"$ref": "#/$defs/counter"},
+            "request_id": {"$ref": "#/$defs/id"},
+            "input": {"type": "string", "maxLength": 16384},
+            "lease_ms": {"type": "integer", "minimum": 1, "maximum": 5000}
+          }
+        }
+      ]
+    },
+    "operation": {
+      "oneOf": [
+        {"$ref": "#/$defs/effect"},
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "effect"],
+          "properties": {
+            "kind": {"const": "review"},
+            "effect": {"$ref": "#/$defs/effect"}
+          }
+        }
+      ]
+    },
+    "command": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "context", "operation_id", "correlation_id", "budget_ms", "operation"],
+      "properties": {
+        "type": {"const": "command"},
+        "context": {"$ref": "#/$defs/context"},
+        "operation_id": {"$ref": "#/$defs/id"},
+        "correlation_id": {"$ref": "#/$defs/id"},
+        "budget_ms": {"$ref": "#/$defs/duration"},
+        "operation": {"$ref": "#/$defs/operation"}
+      }
+    },
+    "query": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["type", "context", "correlation_id", "operation_id"],
+          "properties": {
+            "type": {"enum": ["status", "cancel"]},
+            "context": {"$ref": "#/$defs/context"},
+            "operation_id": {"$ref": "#/$defs/id"},
+            "correlation_id": {"$ref": "#/$defs/id"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["type", "context", "correlation_id"],
+          "properties": {
+            "type": {"enum": ["inventory.get", "heartbeat.get", "capabilities.get"]},
+            "context": {"$ref": "#/$defs/context"},
+            "correlation_id": {"$ref": "#/$defs/id"}
+          }
+        }
+      ]
+    },
+    "renew": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "context", "correlation_id", "operation_id", "sequence", "lease_ms"],
+      "properties": {
+        "type": {"const": "renew"},
+        "context": {"$ref": "#/$defs/context"},
+        "correlation_id": {"$ref": "#/$defs/id"},
+        "operation_id": {"$ref": "#/$defs/id"},
+        "sequence": {"$ref": "#/$defs/counter"},
+        "lease_ms": {"type": "integer", "minimum": 1, "maximum": 5000}
+      }
+    },
+    "row": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ref", "revision", "deleted"],
+      "properties": {
+        "ref": {"$ref": "#/$defs/ref"},
+        "revision": {"$ref": "#/$defs/counter"},
+        "deleted": {"type": "boolean"},
+        "configuration_digest": {"$ref": "#/$defs/digest"},
+        "manifest_digest": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "inventory": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "node_id", "enrollment_generation", "grant_digest", "revision", "rows"],
+      "properties": {
+        "type": {"const": "inventory"},
+        "node_id": {"$ref": "#/$defs/id"},
+        "enrollment_generation": {"$ref": "#/$defs/counter"},
+        "grant_digest": {"$ref": "#/$defs/digest"},
+        "revision": {"$ref": "#/$defs/counter"},
+        "rows": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/row"}}
+      }
+    },
+    "state": {"enum": ["queued", "running", "stopping", "succeeded", "failed", "cancelled", "rejected", "uncertain"]},
+    "capabilities": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "context", "grant_digest", "sequence", "findings"],
+      "properties": {
+        "type": {"const": "capabilities"},
+        "context": {"$ref": "#/$defs/context"},
+        "grant_digest": {"$ref": "#/$defs/digest"},
+        "sequence": {"$ref": "#/$defs/counter"},
+        "findings": {
+          "type": "array", "maxItems": 256,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["target", "capability", "status", "source"],
+            "properties": {
+              "target": {"$ref": "#/$defs/ref"},
+              "capability": {"$ref": "#/$defs/id"},
+              "status": {"enum": ["supported", "unsupported", "unknown"]},
+              "source": {"enum": ["engine_help", "execution", "local_policy", "unavailable"]},
+              "evidence_digest": {"$ref": "#/$defs/digest"}
+            }
+          }
+        }
+      }
+    },
+    "result": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "operation_id", "job_id", "state", "target"],
+      "properties": {
+        "type": {"const": "result"},
+        "operation_id": {"$ref": "#/$defs/id"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "state": {"$ref": "#/$defs/state"},
+        "target": {"$ref": "#/$defs/ref"},
+        "plan_token": {"$ref": "#/$defs/id"},
+        "error_code": {"$ref": "#/$defs/id"},
+        "progress": {
+          "type": "object", "additionalProperties": false,
+          "required": ["completed", "unfinished", "retained"],
+          "properties": {
+            "completed": {
+              "type": "array", "maxItems": 16,
+              "items": {"enum": ["acquire", "verify", "install", "register"]}
+            },
+            "unfinished": {
+              "type": "array", "maxItems": 16,
+              "items": {"enum": ["acquire", "verify", "install", "register"]}
+            },
+            "retained": {
+              "type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/ref"}
+            }
+          }
+        }
+      }
+    },
+    "heartbeat": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "context", "sequence"],
+      "properties": {
+        "type": {"const": "heartbeat"},
+        "context": {"$ref": "#/$defs/context"},
+        "sequence": {"$ref": "#/$defs/counter"}
+      }
+    },
+    "stream": {
+      "oneOf": [
+        {"$ref": "#/$defs/stream_data"},
+        {"$ref": "#/$defs/stream_terminal"}
+      ]
+    },
+    "stream_data": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "request_id", "sequence", "data"],
+      "properties": {
+        "type": {"const": "stream"},
+        "request_id": {"$ref": "#/$defs/id"},
+        "sequence": {"$ref": "#/$defs/counter"},
+        "data": {"type": "string", "maxLength": 16384}
+      }
+    },
+    "stream_terminal": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "request_id", "sequence", "terminal"],
+      "properties": {
+        "type": {"const": "stream"},
+        "request_id": {"$ref": "#/$defs/id"},
+        "sequence": {"$ref": "#/$defs/counter"},
+        "terminal": {"enum": ["succeeded", "failed", "cancelled", "rejected", "uncertain"]}
+      }
+    },
+    "error": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "code", "correlation_id"],
+      "properties": {
+        "type": {"const": "error"},
+        "correlation_id": {"$ref": "#/$defs/id"},
+        "code": {"enum": ["invalid_message", "incompatible", "unsupported", "identity_mismatch", "stale_session", "revoked", "forbidden", "revision_conflict", "deleted", "invalid_plan", "duplicate_conflict", "generation_conflict", "operation_expired", "not_found", "already_running", "deadline_exceeded", "overloaded"]}
+      }
+    }
+  }
+}
