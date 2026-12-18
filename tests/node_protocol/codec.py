@@ -8,6 +8,10 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "node_protocol"
 SCHEMA = json.loads((FIXTURES / "schema.json").read_text(encoding="utf-8"))
 MAX_INTEGER = 2**53 - 1
+# Bounded UTF-8 text fields (serve input, stream data): at most 16 KiB per data
+# frame per docs/architecture/node-protocol.md, matching the schema's
+# maxLength: 16384.
+MAX_MESSAGE_BYTES = 16384
 
 
 class ProtocolError(Exception):
@@ -112,8 +116,8 @@ def validate(value, schema=None):
         for child in value:
             validate(child, schema["items"])
     elif kind == "string":
-        if schema.get("maxLength") == 16384:
-            require(len(value.encode("utf-8")) <= 16384, "invalid_message")
+        if schema.get("maxLength") == MAX_MESSAGE_BYTES:
+            require(len(value.encode("utf-8")) <= MAX_MESSAGE_BYTES, "invalid_message")
         require(
             schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", 65536),
             "invalid_message",
