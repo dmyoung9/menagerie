@@ -1,0 +1,401 @@
+{
+  "clock": "2030-01-01T00:00:00Z",
+  "samples": {
+    "capabilities": {
+      "schema": "ManagementCapabilities",
+      "value": {
+        "management_versions": ["1.0.0"],
+        "features": ["provisioning", "deployments", "events"],
+        "server_time": "2030-01-01T00:00:00Z",
+        "max_body_bytes": 1048576,
+        "self": "/api/v1/capabilities"
+      }
+    },
+    "node": {
+      "schema": "Node",
+      "value": {
+        "node_id": "node-example",
+        "name": "Example node",
+        "revision": "1",
+        "relationship": "local",
+        "reachability": "reachable",
+        "evidence": [
+          {"feature": "cpu_execution", "status": "unknown", "source": "unavailable", "sampled_at": null, "age_ms": null}
+        ],
+        "self": "/api/v1/nodes/node-example"
+      }
+    },
+    "configuration": {
+      "schema": "DeploymentConfiguration",
+      "value": {
+        "name": "Example pool",
+        "engine_build_id": "engine-example",
+        "instances": [
+          {
+            "instance_id": "instance-example",
+            "variant_id": "variant-example",
+            "artifact_ids": ["artifact-example"],
+            "alias": "example-model",
+            "options": {"context": 0, "gpu_layers": "auto", "parallel": -1, "capture": false}
+          }
+        ],
+        "policy": {"enabled": true, "max_loaded": 1, "allow_idle_unload": false}
+      }
+    },
+    "desired": {
+      "schema": "DeploymentConfiguration",
+      "value": {"$sample": "configuration", "with": {"name": "Renamed pool"}}
+    },
+    "source": {
+      "schema": "ApprovedSource",
+      "value": {
+        "source_id": "source-engine",
+        "immutable_revision": "example-engine-1",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "artifact_source": {
+      "schema": "ApprovedSource",
+      "value": {
+        "source_id": "source-model",
+        "immutable_revision": "example-model-1",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    "manifest": {
+      "schema": "ProvisionManifest",
+      "value": {
+        "engine": {"$sample": "source"},
+        "artifacts": [{"$sample": "artifact_source"}],
+        "deployment": {"$sample": "configuration"}
+      }
+    },
+    "provision_plan": {
+      "schema": "Plan",
+      "value": {
+        "node_id": "node-example",
+        "plan_token": "example-provision-review-only",
+        "action": "provision",
+        "payload_digest": "sha256:6bc959d0882f388037f80ad78b2e0a30ffd40bebd96e986245be64ff50f9f6d0",
+        "scope_fingerprint": "sha256:80226bb6ed6bb59ed88b0a9bdd66e1c46c7b57275c049f4e03e23a6721f8b693",
+        "revisions": [],
+        "expires_at": "2030-01-01T00:02:00Z",
+        "ttl_ms": 120000,
+        "effects": {
+          "affected": [{"node_id": "node-example", "id": "deployment-example"}],
+          "unload": [],
+          "required_permissions": ["artifacts:write", "engines:write", "deployments:write"],
+          "disk_bytes": 4096,
+          "downloads": [{"$sample": "source"}, {"$sample": "artifact_source"}],
+          "interrupt_requests": false
+        },
+        "warnings": ["Execution support is unverified."]
+      }
+    },
+    "provision_approval": {
+      "schema": "Approval",
+      "value": {
+        "plan_token": "example-provision-review-only",
+        "payload_digest": "sha256:6bc959d0882f388037f80ad78b2e0a30ffd40bebd96e986245be64ff50f9f6d0",
+        "scope_fingerprint": "sha256:80226bb6ed6bb59ed88b0a9bdd66e1c46c7b57275c049f4e03e23a6721f8b693"
+      }
+    },
+    "operation": {
+      "schema": "Operation",
+      "value": {
+        "node_id": "node-example",
+        "operation_id": "operation-provision",
+        "kind": "provision",
+        "state": "queued",
+        "job_id": "job-provision",
+        "created_at": "2030-01-01T00:00:00Z",
+        "self": "/api/v1/operations/operation-provision?node_id=node-example",
+        "job": "/api/v1/jobs/job-provision?node_id=node-example"
+      }
+    },
+    "job": {
+      "schema": "Job",
+      "value": {
+        "node_id": "node-example",
+        "job_id": "job-provision",
+        "operation_id": "operation-provision",
+        "kind": "provision",
+        "state": "succeeded",
+        "progress": {"completed_bytes": 4096, "total_bytes": 4096},
+        "retained": [{"node_id": "node-example", "id": "artifact-example"}],
+        "result": {
+          "resources": ["/api/v1/deployments/deployment-example?node_id=node-example"],
+          "cleanup_confirmed": true,
+          "remote_revocation_confirmed": null
+        },
+        "error": null,
+        "operation": "/api/v1/operations/operation-provision?node_id=node-example",
+        "self": "/api/v1/jobs/job-provision?node_id=node-example"
+      }
+    },
+    "artifact": {
+      "schema": "Artifact",
+      "value": {
+        "node_id": "node-example",
+        "artifact_id": "artifact-example",
+        "variant_id": "variant-example",
+        "content_revision": "example-model-1",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "size_bytes": 3072,
+        "locality": "verified",
+        "copy_revision": "1",
+        "self": "/api/v1/artifacts/artifact-example?node_id=node-example"
+      }
+    },
+    "engine": {
+      "schema": "Engine",
+      "value": {
+        "node_id": "node-example",
+        "engine_build_id": "engine-example",
+        "provider": "example-provider",
+        "version": "example-engine-1",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "platform": "example-cpu",
+        "runtime_id": "runtime-example",
+        "integrity": "verified",
+        "evidence": [],
+        "self": "/api/v1/engines/engine-example?node_id=node-example"
+      }
+    },
+    "deployment": {
+      "schema": "Deployment",
+      "value": {
+        "node_id": "node-example",
+        "deployment_id": "deployment-example",
+        "revision": "1",
+        "applied_revision": "1",
+        "configuration": {"$sample": "configuration"},
+        "desired": null,
+        "state": "unloaded",
+        "allocation_id": null,
+        "self": "/api/v1/deployments/deployment-example?node_id=node-example"
+      }
+    },
+    "proposed": {
+      "schema": "Deployment",
+      "value": {"$sample": "deployment", "with": {"revision": "2", "desired": {"$sample": "desired"}}}
+    },
+    "applied": {
+      "schema": "Deployment",
+      "value": {"$sample": "deployment", "with": {"revision": "3", "applied_revision": "3", "configuration": {"$sample": "desired"}}}
+    },
+    "review": {
+      "schema": "ReviewRequest",
+      "value": {"action": "start", "mode": "apply", "unload_ids": [], "confirm_interrupt": false}
+    },
+    "start_plan": {
+      "schema": "Plan",
+      "value": {
+        "$sample": "provision_plan",
+        "with": {
+          "plan_token": "example-start-review-only",
+          "action": "start",
+          "payload_digest": "sha256:507695ad50a335810c868e4d0f27d04674bf40d791596507b3a4a584b953a59a",
+          "scope_fingerprint": "sha256:24f36521f116e0ef89b95db222fe6b389277b6d55966628055b877f0ab8108c7",
+          "revisions": [{"node_id": "node-example", "id": "deployment-example", "revision": "3"}],
+          "effects": {
+            "affected": [{"node_id": "node-example", "id": "deployment-example"}],
+            "unload": [],
+            "required_permissions": ["deployments:operate"],
+            "disk_bytes": 0,
+            "downloads": [],
+            "interrupt_requests": false
+          }
+        }
+      }
+    },
+    "start_approval": {
+      "schema": "Approval",
+      "value": {
+        "$sample": "provision_approval",
+        "with": {
+          "plan_token": "example-start-review-only",
+          "payload_digest": "sha256:507695ad50a335810c868e4d0f27d04674bf40d791596507b3a4a584b953a59a",
+          "scope_fingerprint": "sha256:24f36521f116e0ef89b95db222fe6b389277b6d55966628055b877f0ab8108c7"
+        }
+      }
+    },
+    "start_operation": {
+      "schema": "Operation",
+      "value": {
+        "$sample": "operation",
+        "with": {
+          "operation_id": "operation-start", "job_id": "job-start", "kind": "start",
+          "self": "/api/v1/operations/operation-start?node_id=node-example",
+          "job": "/api/v1/jobs/job-start?node_id=node-example"
+        }
+      }
+    },
+    "apply_plan": {
+      "schema": "Plan",
+      "value": {
+        "$sample": "start_plan",
+        "with": {
+          "plan_token": "example-apply-review-only", "action": "apply",
+          "payload_digest": "sha256:b8a16c9b9fb408646435e7275ab4d225eedf0c95afd19e651cf7449c8b9dbfdd",
+          "scope_fingerprint": "sha256:305eda80d8a957136b78c62a73af72f94c0b321c2c54b8221b0d059c995511c2",
+          "revisions": [{"node_id": "node-example", "id": "deployment-example", "revision": "2"}],
+          "effects": {
+            "affected": [{"node_id": "node-example", "id": "deployment-example"}],
+            "unload": [],
+            "required_permissions": ["deployments:operate", "deployments:write"],
+            "disk_bytes": 0, "downloads": [], "interrupt_requests": false
+          }
+        }
+      }
+    },
+    "apply_approval": {
+      "schema": "Approval",
+      "value": {
+        "$sample": "start_approval",
+        "with": {
+          "plan_token": "example-apply-review-only",
+          "payload_digest": "sha256:b8a16c9b9fb408646435e7275ab4d225eedf0c95afd19e651cf7449c8b9dbfdd",
+          "scope_fingerprint": "sha256:305eda80d8a957136b78c62a73af72f94c0b321c2c54b8221b0d059c995511c2"
+        }
+      }
+    },
+    "apply_operation": {
+      "schema": "Operation",
+      "value": {
+        "$sample": "operation",
+        "with": {
+          "operation_id": "operation-apply", "job_id": "job-apply", "kind": "apply",
+          "self": "/api/v1/operations/operation-apply?node_id=node-example",
+          "job": "/api/v1/jobs/job-apply?node_id=node-example"
+        }
+      }
+    },
+    "stop_plan": {
+      "schema": "Plan",
+      "value": {
+        "$sample": "start_plan",
+        "with": {
+          "plan_token": "example-stop-review-only", "action": "stop",
+          "payload_digest": "sha256:f9710b8d6d8450ca6aa0612e39d6f9d3318d489219db10934a12868d25a1254c",
+          "scope_fingerprint": "sha256:8d32140e5e9a7998b39bd8a96e24171ef22f37ddefb94e89054eab14b7cdfda8",
+          "effects": {
+            "affected": [{"node_id": "node-example", "id": "deployment-example"}],
+            "unload": [{"node_id": "node-example", "id": "deployment-example"}],
+            "required_permissions": ["deployments:operate"],
+            "disk_bytes": 0, "downloads": [], "interrupt_requests": false
+          }
+        }
+      }
+    },
+    "stop_approval": {
+      "schema": "Approval",
+      "value": {
+        "$sample": "start_approval",
+        "with": {
+          "plan_token": "example-stop-review-only",
+          "payload_digest": "sha256:f9710b8d6d8450ca6aa0612e39d6f9d3318d489219db10934a12868d25a1254c",
+          "scope_fingerprint": "sha256:8d32140e5e9a7998b39bd8a96e24171ef22f37ddefb94e89054eab14b7cdfda8"
+        }
+      }
+    },
+    "stop_operation": {
+      "schema": "Operation",
+      "value": {
+        "$sample": "operation",
+        "with": {
+          "operation_id": "operation-stop", "job_id": "job-stop", "kind": "stop",
+          "self": "/api/v1/operations/operation-stop?node_id=node-example",
+          "job": "/api/v1/jobs/job-stop?node_id=node-example"
+        }
+      }
+    },
+    "error": {
+      "schema": "Error",
+      "value": {
+        "error": {"code": "revision_conflict", "message": "Read the current revision and review again.", "retryable": false, "current_revision": "3", "resync": "/api/v1/deployments/deployment-example?node_id=node-example"},
+        "correlation_id": "correlation-example"
+      }
+    },
+    "event": {
+      "schema": "Event",
+      "value": {
+        "cursor": "example-event-cursor", "node_id": "node-example", "type": "operation",
+        "at": "2030-01-01T00:00:01Z",
+        "subject": {"node_id": "node-example", "id": "operation-start"},
+        "correlation_id": "correlation-example", "state": "running"
+      }
+    },
+    "snapshot": {
+      "schema": "LiveSnapshot",
+      "value": {
+        "node_id": "node-example", "deployment_id": "deployment-example", "state": "ready",
+        "sampled_at": "2030-01-01T00:00:01Z", "age_ms": 0, "in_flight": 0, "tokens_per_second": null
+      }
+    }
+  },
+  "walkthrough": [
+    {"id": "negotiate", "operation": "getManagementCapabilities", "status": 200, "response": {"$sample": "capabilities"}},
+    {"id": "local", "operation": "getLocalNode", "status": 200, "response_headers": {"ETag": "\"node-example/node-example/1\""}, "response": {"$sample": "node"}},
+    {"id": "empty", "operation": "listDeployments", "query": {"node_id": "node-example"}, "status": 200, "response": {"items": [], "next_cursor": null}},
+    {"id": "discover", "operation": "listNodes", "query": {"relationship": "local", "limit": 30}, "status": 200, "response": {"items": [{"$sample": "node"}], "next_cursor": null}},
+    {"id": "review-provision", "operation": "reviewProvisioning", "path": {"node_id": "node-example"}, "key": 1, "request": {"$sample": "manifest"}, "status": 200, "response": {"$sample": "provision_plan"}},
+    {"id": "provision", "operation": "provisionNode", "path": {"node_id": "node-example"}, "key": 2, "request": {"$sample": "provision_approval"}, "status": 202, "response_headers": {"Location": "/api/v1/operations/operation-provision?node_id=node-example", "Retry-After": 1}, "response": {"$sample": "operation"}},
+    {"id": "provision-job", "operation": "getJob", "path": {"job_id": "job-provision"}, "query": {"node_id": "node-example"}, "status": 200, "response": {"$sample": "job"}},
+    {"id": "engines", "operation": "listEngines", "query": {"node_id": "node-example", "installed": true}, "status": 200, "response": {"items": [{"$sample": "engine"}], "next_cursor": null}},
+    {"id": "artifacts", "operation": "listArtifacts", "query": {"node_id": "node-example", "locality": "verified"}, "status": 200, "response": {"items": [{"$sample": "artifact"}], "next_cursor": null}},
+    {"id": "created", "operation": "getDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "status": 200, "response_headers": {"ETag": "\"node-example/deployment-example/1\""}, "response": {"$sample": "deployment"}},
+    {"id": "propose", "operation": "proposeDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 3, "headers": {"If-Match": "\"node-example/deployment-example/1\""}, "request": {"desired": {"$sample": "desired"}}, "status": 200, "response_headers": {"ETag": "\"node-example/deployment-example/2\""}, "response": {"$sample": "proposed"}},
+    {"id": "review-apply", "operation": "reviewDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 4, "headers": {"If-Match": "\"node-example/deployment-example/2\""}, "request": {"$sample": "review", "with": {"action": "apply"}}, "status": 200, "response": {"$sample": "apply_plan"}},
+    {"id": "apply", "operation": "applyDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 5, "headers": {"If-Match": "\"node-example/deployment-example/2\""}, "request": {"$sample": "apply_approval"}, "status": 202, "response_headers": {"Location": "/api/v1/operations/operation-apply?node_id=node-example", "Retry-After": 1}, "response": {"$sample": "apply_operation"}},
+    {"id": "applied", "operation": "getDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "status": 200, "response_headers": {"ETag": "\"node-example/deployment-example/3\""}, "response": {"$sample": "applied"}},
+    {"id": "review-start", "operation": "reviewDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 6, "headers": {"If-Match": "\"node-example/deployment-example/3\""}, "request": {"$sample": "review"}, "status": 200, "response": {"$sample": "start_plan"}},
+    {"id": "start", "operation": "startDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 7, "headers": {"If-Match": "\"node-example/deployment-example/3\""}, "request": {"$sample": "start_approval"}, "status": 202, "response_headers": {"Location": "/api/v1/operations/operation-start?node_id=node-example", "Retry-After": 1}, "response": {"$sample": "start_operation"}},
+    {"id": "start-replay", "operation": "startDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 7, "headers": {"If-Match": "\"node-example/deployment-example/3\""}, "request": {"$sample": "start_approval"}, "status": 202, "response_headers": {"Location": "/api/v1/operations/operation-start?node_id=node-example", "Retry-After": 1, "Idempotency-Replayed": true}, "response": {"$sample": "start_operation"}},
+    {"id": "start-done", "operation": "getOperation", "path": {"operation_id": "operation-start"}, "query": {"node_id": "node-example"}, "status": 200, "response": {"$sample": "start_operation", "with": {"state": "succeeded"}}},
+    {"id": "ready", "operation": "getDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "status": 200, "response_headers": {"ETag": "\"node-example/deployment-example/3\""}, "response": {"$sample": "applied", "with": {"state": "ready", "allocation_id": "allocation-example"}}},
+    {"id": "live", "operation": "streamDeploymentSnapshots", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "status": 200, "stream": [{"$sample": "snapshot"}]},
+    {"id": "events", "operation": "streamEvents", "query": {"node_id": "node-example"}, "status": 200, "stream": [{"$sample": "event"}]},
+    {"id": "consumer-stream", "consumer": "chat"},
+    {"id": "review-stop", "operation": "reviewDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 8, "headers": {"If-Match": "\"node-example/deployment-example/3\""}, "request": {"$sample": "review", "with": {"action": "stop"}}, "status": 200, "response": {"$sample": "stop_plan"}},
+    {"id": "stop", "operation": "stopDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 9, "headers": {"If-Match": "\"node-example/deployment-example/3\""}, "request": {"$sample": "stop_approval"}, "status": 202, "response_headers": {"Location": "/api/v1/operations/operation-stop?node_id=node-example", "Retry-After": 1}, "response": {"$sample": "stop_operation"}},
+    {"id": "stop-done", "operation": "getOperation", "path": {"operation_id": "operation-stop"}, "query": {"node_id": "node-example"}, "status": 200, "response": {"$sample": "stop_operation", "with": {"state": "succeeded"}}},
+    {"id": "stopped", "operation": "getDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "status": 200, "response_headers": {"ETag": "\"node-example/deployment-example/3\""}, "response": {"$sample": "applied"}}
+  ],
+  "failures": [
+    {"id": "stale-update", "operation": "proposeDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 10, "headers": {"If-Match": "\"node-example/deployment-example/1\""}, "request": {"desired": {"$sample": "desired"}}, "status": 412, "response": {"$sample": "error"}},
+    {"id": "invalid-token", "operation": "startDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 11, "headers": {"If-Match": "\"node-example/deployment-example/3\""}, "request": {"$sample": "start_approval", "with": {"plan_token": "example-invalid-review-only"}}, "status": 409, "response": {"$sample": "error", "with": {"error": {"code": "plan_invalid", "message": "Review the current effects.", "retryable": false, "current_revision": null, "resync": null}}}},
+    {"id": "scope-denied", "operation": "startDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-denied"}, "key": 12, "headers": {"If-Match": "\"node-denied/deployment-example/3\""}, "request": {"$sample": "start_approval"}, "status": 403, "response": {"$sample": "error", "with": {"error": {"code": "scope_denied", "message": "The selected scope is not permitted.", "retryable": false, "current_revision": null, "resync": null}}}},
+    {"id": "cursor-expired", "operation": "streamEvents", "query": {"node_id": "node-example", "cursor": "example-expired-cursor"}, "status": 410, "response": {"$sample": "error", "with": {"error": {"code": "cursor_expired", "message": "Refresh the inventory.", "retryable": false, "current_revision": null, "resync": "/api/v1/deployments?node_id=node-example"}}}},
+    {"id": "key-conflict", "operation": "startDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 7, "headers": {"If-Match": "\"node-example/deployment-example/3\""}, "request": {"$sample": "start_approval", "with": {"scope_fingerprint": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}}, "status": 409, "response": {"$sample": "error", "with": {"error": {"code": "operation_key_conflict", "message": "Inspect the original operation.", "retryable": false, "current_revision": null, "resync": null}}}},
+    {"id": "key-expired", "operation": "startDeployment", "path": {"deployment_id": "deployment-example"}, "query": {"node_id": "node-example"}, "key": 13, "key_time_ms": 1893369600000, "headers": {"If-Match": "\"node-example/deployment-example/3\""}, "request": {"$sample": "start_approval"}, "status": 409, "response": {"$sample": "error", "with": {"error": {"code": "operation_key_expired", "message": "Inspect the original operation.", "retryable": false, "current_revision": null, "resync": null}}}}
+  ],
+  "cancellation": [
+    {"id": "transfer-running", "operation": "getOperation", "path": {"operation_id": "operation-provision"}, "query": {"node_id": "node-example"}, "status": 200, "response": {"$sample": "operation", "with": {"state": "running"}}},
+    {"id": "cancel-transfer", "operation": "cancelOperation", "path": {"operation_id": "operation-provision"}, "query": {"node_id": "node-example"}, "key": 14, "status": 202, "response_headers": {"Location": "/api/v1/operations/operation-provision?node_id=node-example", "Retry-After": 1}, "response": {"$sample": "operation", "with": {"state": "stopping"}}},
+    {"id": "transfer-stopped", "operation": "getJob", "path": {"job_id": "job-provision"}, "query": {"node_id": "node-example"}, "status": 200, "response": {"$sample": "job", "with": {"state": "cancelled", "progress": {"completed_bytes": 3072, "total_bytes": 4096}, "result": {"resources": [], "cleanup_confirmed": true, "remote_revocation_confirmed": null}}}},
+    {"id": "completion-wins", "operation": "cancelOperation", "path": {"operation_id": "operation-start"}, "query": {"node_id": "node-example"}, "key": 15, "status": 200, "response": {"$sample": "start_operation", "with": {"state": "succeeded"}}}
+  ],
+  "consumers": {
+    "chat": {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "request": {"model": "example-model", "messages": [{"role": "user", "content": "Reply briefly."}], "stream": true},
+      "status": 200,
+      "content_type": "text/event-stream",
+      "frames": [
+        {"id": "chatcmpl-example", "object": "chat.completion.chunk", "created": 1893456000, "model": "example-model", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Example."}, "finish_reason": null}]},
+        {"id": "chatcmpl-example", "object": "chat.completion.chunk", "created": 1893456000, "model": "example-model", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+        "[DONE]"
+      ],
+      "on_disconnect": "cancel_selected_request_without_replay"
+    }
+  },
+  "cli": [
+    {"argv": ["status", "--json"], "exchange_ids": ["negotiate", "local"], "exit": 0},
+    {"argv": ["start", "deployment-example", "--approve", "--json"], "exchange_ids": ["applied", "review-start", "start"], "exit": 0},
+    {"argv": ["stop", "deployment-example", "--json"], "exchange_ids": ["ready", "review-stop", "stop"], "exit": 0},
+    {"argv": ["start", "deployment-example", "--approve", "--json"], "exchange_ids": ["invalid-token"], "exit": 1},
+    {"argv": ["start", "deployment-example", "--approve", "--json"], "exchange_ids": ["scope-denied"], "exit": 1}
+  ]
+}
