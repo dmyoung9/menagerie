@@ -17,6 +17,7 @@ def faults(requests, children, stopping, now, budget):
     for id in sorted(children):
         result.append(f"child:{id}")
     for id, timestamp in sorted(stopping.items()):
+        # Strictly greater: a cancellation that took exactly budget ms is not a fault.
         if now - timestamp > budget:
             result.append(f"cancellation:{id}")
     return result
@@ -72,10 +73,12 @@ class Case:
         self.stopping.setdefault(request, self.clock())
 
     def complete(self, request):
+        if request not in self.requests:
+            raise ValueError(f"unknown request: {request}")
         self.requests.remove(request)
         self.stopping.pop(request, None)
 
-    def __exit__(self, kind, exc, traceback):
+    def __exit__(self, kind, exc, tb):
         try:
             live = {pid for pid, child in self.children.items() if child.poll() is None}
             issues = faults(
@@ -87,4 +90,14 @@ class Case:
                     raise AssertionError(message)
                 exc.add_note(message)
         finally:
-            self.stack.close()
+            try:
+                self.stack.close()
+            except BaseException as err:
+                # Preserve the cleanup failure even when a leak report or the
+                # original exception is propagating.  String formatting avoids
+                # a second exception path that could mask everything.
+                self.stack = None  # best-effort: let any running callbacks finish
+                note = f"cleanup failed: {err.__class__.__name__}: {err}"
+                if exc is None:
+                    raise AssertionError(note) from err
+                exc.add_note(note)

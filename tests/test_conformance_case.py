@@ -62,3 +62,13 @@ class ConformanceCaseTests(unittest.TestCase):
                 raise ValueError("fixture")
         self.assertEqual(caught.exception.__notes__, ["leaks: request:2"])
         self.assertFalse(case.root.exists())
+
+    def test_complete_unknown_request_raises_value_error(self):
+        with Case(lambda: 0, 5) as case:
+            with self.assertRaisesRegex(ValueError, r"unknown request: 42"):
+                case.complete(42)
+
+    def test_acknowledge_stop_unknown_request_raises_value_error(self):
+        with Case(lambda: 0, 5) as case:
+            with self.assertRaisesRegex(ValueError, "unknown request"):
+                case.acknowledge_stop(42)
