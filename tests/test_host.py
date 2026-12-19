@@ -439,7 +439,9 @@ async def test_daemon_restart_recovery(tmp_path):
         "asyncio.run(main())\n"
     )
     daemon = subprocess.Popen(
-        [sys.executable, str(script)], stdout=subprocess.PIPE, env={**os.environ, "PYTHONPATH": "."}
+        [sys.executable, str(script)],
+        stdout=subprocess.PIPE,
+        env={**os.environ, "PYTHONPATH": "."},
     )
     try:
         worker = int(daemon.stdout.readline())
