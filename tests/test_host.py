@@ -331,7 +331,7 @@ def test_daemon_crash_closes_worker_job(tmp_path):
             psutil.Process(grandchild).kill()
 
 
-def test_occupied_port_rejected_on_bind(tmp_path):
+def test_occupied_port_rejected_on_bind():
     """Bound a socket on 127.0.0.1 and verify a second bind fails."""
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
