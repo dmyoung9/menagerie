@@ -5,6 +5,7 @@ public interfaces (CLI, API, daemon lifecycle) through the conformance
 harness, answering the same behavioral tests through each implementation.
 """
 
+import httpx
 import asyncio
 import subprocess
 import time
@@ -93,7 +94,6 @@ class LifecycleDriver:
 
             import httpx
 
-            import httpx
             with profile.record("gateway"):
                 response = httpx.post(
                     f"http://127.0.0.1:{gateway_port}/v1/chat/completions",
@@ -157,8 +157,6 @@ class ConcurrentDriver:
         profile = PerformanceProfile(clock=self._clock)
 
         async def request(request_id):
-            import httpx
-
             async with httpx.AsyncClient(
                 base_url=gateway_url, trust_env=False, timeout=30
             ) as client:
@@ -206,7 +204,6 @@ class DownloadDriver:
     @contextmanager
     def run(self, conformance_case, download_url, target_path):
         """Run a download under controlled conditions."""
-        import httpx
         profile = PerformanceProfile(clock=self._clock)
 
         with conformance_case as case:
@@ -217,7 +214,7 @@ class DownloadDriver:
                         timeout=300,
                     )
                     target_path.write_bytes(response.content)
-                except Exception:
+                except (httpx.HTTPError, OSError):
                     result = DriverResult(
                         success=False,
                         startup_ms=0,

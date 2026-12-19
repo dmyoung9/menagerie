@@ -59,7 +59,7 @@ class StalledStreamServer:
                         b'data:{"choices":[{"delta":{"content":"word"}}]}\n\n')
                     self.wfile.flush()
                     source._tokens_sent += 1
-                    if source._stall_after_tokens and i >= source._stall_after_tokens:
+                    if source._stall_after_tokens and i >= source._stall_after_tokens - 1:
                         time.sleep(3600)
                 if source._drop_connections > 0:
                     self.close_connection = True

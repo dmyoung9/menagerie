@@ -103,6 +103,3 @@ class DriverConfigTests(unittest.TestCase):
         self.assertEqual(config.stall_after_tokens, 100)
         self.assertEqual(config.concurrent_requests, 10)
 
-</content>
-<parameter=path>
-/home/drinf/Projects/menagerie/tests/test_drivers.py

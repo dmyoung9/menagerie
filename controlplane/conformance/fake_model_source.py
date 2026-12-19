@@ -38,7 +38,12 @@ class FakeModelSource:
                     return
                 file_size = file_path.stat().st_size
                 if source._drop_remaining > 0:
-                    source._drop_remaining -= 1
+                    with source._lock:
+                        source._drop_remaining -= 1
+                        drop_now = True
+                else:
+                    drop_now = False
+                if drop_now:
                     self.close_connection = True
                     return
                 self.send_response(200)
@@ -53,14 +58,21 @@ class FakeModelSource:
                             break
                         if source._slow_factor > 1.0:
                             time.sleep(chunk_size / 1024 * source._slow_factor / 100)
-                        source._bytes_in_flight += len(chunk)
-                        if (source._fail_after_bytes is not None
-                                and source._bytes_served + len(chunk) > source._fail_after_bytes):
+                        with source._lock:
+                            source._bytes_in_flight += len(chunk)
+                            exceeded = (
+                                source._fail_after_bytes is not None
+                                and source._bytes_served + len(chunk)
+                                    > source._fail_after_bytes
+                            )
+                            if exceeded:
+                                source._bytes_dropped += len(chunk)
+                        if exceeded:
                             self.close_connection = True
-                            source._bytes_dropped += len(chunk)
                             return
                         self.wfile.write(chunk)
-                        source._bytes_served += len(chunk)
+                        with source._lock:
+                            source._bytes_served += len(chunk)
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         port = self._server.server_address[1]
@@ -69,8 +81,8 @@ class FakeModelSource:
         self._bytes_dropped = 0
         self._bytes_in_flight = 0
         self._drop_remaining = self._drop_connections
-        import threading as _th
-        _th.Thread(target=self._server.serve_forever, daemon=True).start()
+        self._lock = threading.Lock()
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
         return self._server_url
 
     def stop(self):
