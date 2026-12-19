@@ -173,18 +173,7 @@ async def test_owned_tree_cleanup_and_stale_identity(tmp_path):
         assert worker.returncode is None
         await processes.terminate(identity, grace=0.1)
         await asyncio.wait_for(worker.wait(), 10)
-        for _ in range(50):
-            try:
-                alive = (
-                    psutil.Process(child).is_running()
-                    and psutil.Process(child).status() != psutil.STATUS_ZOMBIE
-                )
-            except psutil.NoSuchProcess:
-                alive = False
-            if not alive:
-                break
-            await asyncio.sleep(0.1)
-        assert not alive
+        assert not await _wait_for_death(child)
         assert sentinel.poll() is None
     finally:
         await processes.terminate(identity, grace=0)
@@ -215,15 +204,7 @@ async def test_probe_timeout_cleans_up(tmp_path):
         await adapters.command([sys.executable, str(script), str(marker)], timeout=2)
     assert marker.exists()
     pid = int(marker.read_text())
-    for _ in range(50):
-        try:
-            alive = psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
-        except psutil.NoSuchProcess:
-            alive = False
-        if not alive:
-            break
-        await asyncio.sleep(0.1)
-    assert not alive
+    assert not await _wait_for_death(pid)
 
 
 @pytest.mark.asyncio
@@ -368,18 +349,7 @@ async def test_delayed_shutdown_cleans_child_tree(tmp_path):
         await asyncio.wait_for(worker.wait(), 10)
         assert worker.returncode is not None
         # Grandchild must also be dead after terminate.
-        for _ in range(50):
-            try:
-                alive = (
-                    psutil.Process(grandchild_pid).is_running()
-                    and psutil.Process(grandchild_pid).status() != psutil.STATUS_ZOMBIE
-                )
-            except psutil.NoSuchProcess:
-                alive = False
-            if not alive:
-                break
-            await asyncio.sleep(0.1)
-        assert not alive
+        assert not await _wait_for_death(grandchild_pid)
     finally:
         if worker.returncode is None:
             worker.kill()
@@ -419,18 +389,7 @@ async def test_grandchild_dies_on_parent_termination(tmp_path):
         await processes.terminate(identity, grace=0)
         await asyncio.wait_for(worker.wait(), 10)
         # Grandchild must also be dead.
-        for _ in range(50):
-            try:
-                alive = (
-                    psutil.Process(child_pid).is_running()
-                    and psutil.Process(child_pid).status() != psutil.STATUS_ZOMBIE
-                )
-            except psutil.NoSuchProcess:
-                alive = False
-            if not alive:
-                break
-            await asyncio.sleep(0.1)
-        assert not alive
+        assert not await _wait_for_death(child_pid)
     finally:
         if worker.returncode is None:
             worker.kill()
