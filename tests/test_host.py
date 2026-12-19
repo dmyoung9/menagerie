@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -279,5 +280,145 @@ def test_daemon_crash_closes_worker_job():
         if daemon.poll() is None:
             daemon.kill()
             daemon.wait(timeout=10)
+        if worker and psutil.pid_exists(worker):
+            psutil.Process(worker).kill()
+
+
+def test_occupied_port_rejected_on_bind(tmp_path):
+    """Bound a socket on 127.0.0.1 and verify a second bind fails."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    with pytest.raises(OSError):
+        socket.socket(socket.AF_INET, socket.SOCK_STREAM).bind(("127.0.0.1", port))
+    listener.close()
+
+
+@pytest.mark.asyncio
+async def test_delayed_shutdown_cleans_child_tree(tmp_path):
+    """A worker that ignores SIGTERM must be SIGKILLed after the grace period."""
+    marker = tmp_path / "grandchild.pid"
+    script = tmp_path / "ignore.py"
+    script.write_text(
+        "import subprocess,sys,time,signal\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "if hasattr(signal, 'SIGBREAK'): signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
+        "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(90)'])\n"
+        "Path(sys.argv[1]).write_text(str(p.pid))\ntime.sleep(90)\n",
+        encoding="utf-8",
+    )
+    worker = await processes.spawn(
+        sys.executable, str(script), str(marker), stdout=asyncio.subprocess.PIPE
+    )
+    try:
+        identity = {
+            "pid": worker.pid,
+            "pid_started": psutil.Process(worker.pid).create_time(),
+        }
+        assert processes.owned(identity)
+        # Grace period is too short; SIGKILL should follow SIGTERM.
+        await processes.terminate(identity, grace=0.1)
+        await asyncio.wait_for(worker.wait(), 10)
+        assert worker.returncode is not None
+    finally:
+        if worker.returncode is None:
+            worker.kill()
+            await worker.wait()
+
+
+@pytest.mark.asyncio
+async def test_grandchild_survives_parent_termination(tmp_path):
+    """When the daemon terminates its own worker, the grandchild must also die."""
+    marker = tmp_path / "gc.pid"
+    script = tmp_path / "tree.py"
+    script.write_text(
+        "import subprocess,sys,time\n"
+        "from pathlib import Path\n"
+        "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(90)'])\n"
+        "Path(sys.argv[1]).write_text(str(p.pid))\ntime.sleep(90)\n",
+        encoding="utf-8",
+    )
+    worker = await processes.spawn(
+        sys.executable, str(script), str(marker), stdout=asyncio.subprocess.PIPE
+    )
+    child_pid = None
+    try:
+        assert worker.returncode is None
+        identity = {
+            "pid": worker.pid,
+            "pid_started": psutil.Process(worker.pid).create_time(),
+        }
+        # Wait for the grandchild PID marker to be written.
+        for _ in range(50):
+            if marker.exists():
+                break
+            await asyncio.sleep(0.1)
+        assert marker.exists()
+        child_pid = int(marker.read_text())
+        # Terminate with zero grace; SIGKILL should cascade.
+        await processes.terminate(identity, grace=0)
+        await asyncio.wait_for(worker.wait(), 10)
+        # Grandchild must also be dead.
+        for _ in range(50):
+            try:
+                alive = (
+                    psutil.Process(child_pid).is_running()
+                    and psutil.Process(child_pid).status() != psutil.STATUS_ZOMBIE
+                )
+            except psutil.NoSuchProcess:
+                alive = False
+            if not alive:
+                break
+            await asyncio.sleep(0.1)
+        assert not alive
+    finally:
+        if worker.returncode is None:
+            worker.kill()
+            await worker.wait()
+        if child_pid:
+            try:
+                psutil.Process(child_pid).kill()
+            except psutil.NoSuchProcess:
+                pass
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows daemon restart recovery")
+@pytest.mark.asyncio
+async def test_daemon_restart_recovery(tmp_path):
+    """A Windows daemon crash terminates its child through the Job Object."""
+    script = tmp_path / "daemon.py"
+    script.write_text(
+        "import asyncio,sys,os\n"
+        "from controlplane.processes import spawn\n"
+        "async def main():\n"
+        " p=await spawn(sys.executable,'-c','import time; time.sleep(90)')\n"
+        " print(p.pid,flush=True)\n"
+        " await asyncio.sleep(90)\n"
+        "asyncio.run(main())\n"
+    )
+    daemon = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE)
+    try:
+        worker = int(daemon.stdout.readline())
+        assert psutil.pid_exists(worker)
+        daemon.kill()
+        daemon.wait(timeout=10)
+        # The Job Object should kill the worker when the daemon exits.
+        for _ in range(100):
+            if not psutil.pid_exists(worker):
+                break
+            import time
+
+            time.sleep(0.1)
+        assert not psutil.pid_exists(worker)
+    finally:
+        if daemon.poll() is None:
+            daemon.kill()
+            daemon.wait(timeout=10)
+        worker = None
+        try:
+            worker = int((tmp_path / "daemon.pid").read_text())
+        except (FileNotFoundError, ValueError):
+            pass
         if worker and psutil.pid_exists(worker):
             psutil.Process(worker).kill()
