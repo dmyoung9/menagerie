@@ -340,6 +340,7 @@ async def test_delayed_shutdown_cleans_child_tree(tmp_path):
     script = tmp_path / "ignore.py"
     script.write_text(
         "import subprocess,sys,time,signal\n"
+        "from pathlib import Path\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
         "if hasattr(signal, 'SIGBREAK'): signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
         "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(90)'])\n"
@@ -350,6 +351,13 @@ async def test_delayed_shutdown_cleans_child_tree(tmp_path):
         sys.executable, str(script), str(marker), stdout=asyncio.subprocess.PIPE
     )
     try:
+        # Wait for the grandchild PID marker to be written.
+        for _ in range(50):
+            if marker.exists():
+                break
+            await asyncio.sleep(0.1)
+        assert marker.exists()
+        grandchild_pid = int(marker.read_text())
         identity = {
             "pid": worker.pid,
             "pid_started": psutil.Process(worker.pid).create_time(),
@@ -359,6 +367,19 @@ async def test_delayed_shutdown_cleans_child_tree(tmp_path):
         await processes.terminate(identity, grace=0.1)
         await asyncio.wait_for(worker.wait(), 10)
         assert worker.returncode is not None
+        # Grandchild must also be dead after terminate.
+        for _ in range(50):
+            try:
+                alive = (
+                    psutil.Process(grandchild_pid).is_running()
+                    and psutil.Process(grandchild_pid).status() != psutil.STATUS_ZOMBIE
+                )
+            except psutil.NoSuchProcess:
+                alive = False
+            if not alive:
+                break
+            await asyncio.sleep(0.1)
+        assert not alive
     finally:
         if worker.returncode is None:
             worker.kill()
@@ -394,7 +415,7 @@ async def test_grandchild_dies_on_parent_termination(tmp_path):
             await asyncio.sleep(0.1)
         assert marker.exists()
         child_pid = int(marker.read_text())
-        # Terminate with zero grace; SIGKILL should cascade.
+        # Terminate with zero grace; grandchild dies via orphan reaping.
         await processes.terminate(identity, grace=0)
         await asyncio.wait_for(worker.wait(), 10)
         # Grandchild must also be dead.
