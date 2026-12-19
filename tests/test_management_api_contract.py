@@ -236,9 +236,10 @@ def test_management_api_response_identity_on_walkthrough(contract):
     Walkthrough samples use schema-specific IDs (deployment_id, operation_id, etc.).
     Altering one should cause check_links to raise.
     """
-    spec, fixtures = contract
-    fixtures = copy.deepcopy(fixtures)
+    spec, pristine = contract
+
     # Mutate the "created" deployment response to use a wrong deployment_id.
+    fixtures = copy.deepcopy(pristine)
     row = next(r for r in fixtures["walkthrough"] if r["id"] == "created")
     row["response"] = expand(fixtures, row["response"])
     row["response"]["deployment_id"] = "wrong-deployment"
@@ -247,15 +248,14 @@ def test_management_api_response_identity_on_walkthrough(contract):
 
     # Also mutate self-link path while leaving the resource ID field valid,
     # so the self-link segment assertion gets its own regression coverage.
-    spec2, fixtures2 = contract
-    fixtures2 = copy.deepcopy(fixtures2)
+    fixtures2 = copy.deepcopy(pristine)
     row = next(r for r in fixtures2["walkthrough"] if r["id"] == "created")
     row["response"] = expand(fixtures2, row["response"])
     row["response"]["self"] = (
         "/api/v1/deployments/deployment-other?node_id=node-example"
     )
-    with pytest.raises(AssertionError):
-        check_all(spec2, fixtures2)
+    with pytest.raises(AssertionError, match=r"Self link segment"):
+        check_all(spec, fixtures2)
 
 
 @pytest.mark.parametrize(
