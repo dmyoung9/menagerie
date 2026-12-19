@@ -277,6 +277,7 @@ def test_daemon_crash_closes_worker_job(tmp_path):
     daemon = subprocess.Popen(
         [sys.executable, str(script), str(worker_marker), str(grandchild_marker)],
         stdout=subprocess.PIPE,
+        env={**os.environ, "PYTHONPATH": "."},
     )
     worker = None
     grandchild = None
@@ -437,7 +438,9 @@ async def test_daemon_restart_recovery(tmp_path):
         " await asyncio.sleep(90)\n"
         "asyncio.run(main())\n"
     )
-    daemon = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE)
+    daemon = subprocess.Popen(
+        [sys.executable, str(script)], stdout=subprocess.PIPE, env={**os.environ, "PYTHONPATH": "."}
+    )
     try:
         worker = int(daemon.stdout.readline())
         assert psutil.pid_exists(worker)
