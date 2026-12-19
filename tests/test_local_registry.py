@@ -110,7 +110,7 @@ class TestCrashRecovery:
         # Verify deploy-1 is still intact
         assert store.get("deployment", "deploy-1")["name"] == "initial"
 
-    def test_committed_events_survive_crash(self, tmp_path):
+    def test_events_persist_across_transactions(self, tmp_path):
         store = Store(tmp_path)
 
         # Write some events
@@ -149,7 +149,7 @@ class TestIncompatibleState:
 
 
 class TestBackupRestore:
-    """Verify backup/restore and bounded pruning."""
+    """Verify backup and restore of state from a snapshot."""
 
     def test_backup_creates_snapshot(self, tmp_path):
         store = Store(tmp_path)

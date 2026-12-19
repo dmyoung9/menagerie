@@ -34,7 +34,6 @@ def uid():
 
 class Store:
     _SCHEMA_VERSION = 4
-    _MAX_SAMPLES = 86400  # ~24 hours of samples at 1/sec
     _MAX_HISTORY = 100    # max revisions retained per object
 
     def __init__(self, root):
@@ -216,6 +215,9 @@ class Store:
                     (kind, ident, kind, ident, self._MAX_HISTORY),
                 )
             except sqlite3.OperationalError as exc:
+                # Expected during concurrent access (e.g. stale WAL snapshot or
+                # busy database). The prune is best-effort: history still grows
+                # within bounds on the next successful insertion.
                 logger.warning("bounded history prune failed (best-effort): %s", exc)
 
     def delete(self, kind, ident, c=None):
