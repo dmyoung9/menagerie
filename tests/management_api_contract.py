@@ -18,17 +18,6 @@ FIXTURES = ROOT / "tests/fixtures/management_api"
 METHODS = {"get", "post", "patch", "put", "delete"}
 NOW_MS = 1893456000000
 
-# Map resource path parameter names to their schema field names.
-# These are the IDs that appear in response bodies and self link segments.
-RESOURCE_ID_FIELDS = {
-    "deployment_id": "deployment_id",
-    "operation_id": "operation_id",
-    "job_id": "job_id",
-    "artifact_id": "artifact_id",
-    "engine_build_id": "engine_build_id",
-    "grant_id": "grant_id",
-}
-
 
 def load():
     return (
@@ -191,14 +180,20 @@ def _extract_resource_id_from_self(self_path, expected_resource_id):
     """Extract the resource ID from a self link path for cross-checking.
 
     The self link has the form /api/v1/{resource_type}/{resource_id}?node_id=...
-    We compare its segment against expected_resource_id to ensure the link
-    points to the correct resource.
+    or /api/v1/{resource_type}/{resource_id}/{nested}/{nested_id}?node_id=...
+
+    We compare its last non-empty path segment against expected_resource_id
+    to ensure the link points to the correct resource. Using the trailing
+    segment supports nested grant routes without pulling the parent ID.
     """
     parts = self_path.split("?")[0].split("/")
     # path is /api/v1/resource_type/resource_id
     # parts[0] = '', parts[1] = 'api', parts[2] = 'v1', parts[3] = resource_type, parts[4] = resource_id
-    if len(parts) >= 5:
-        return parts[4]
+    # For nested routes the last segment is the resource ID.
+    for i in range(len(parts) - 1, -1, -1):
+        segment = parts[i]
+        if segment and segment not in (".", ".."):
+            return segment
     return None
 
 

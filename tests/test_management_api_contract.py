@@ -245,6 +245,15 @@ def test_management_api_response_identity_on_walkthrough(contract):
     with pytest.raises(AssertionError):
         check_all(spec, fixtures)
 
+    # Also mutate self-link path while leaving the resource ID field valid,
+    # so the self-link segment assertion gets its own regression coverage.
+    fixtures = copy.deepcopy(fixtures)
+    row = next(r for r in fixtures["walkthrough"] if r["id"] == "created")
+    row["response"] = expand(fixtures, row["response"])
+    row["response"]["self"] = "/api/v1/deployments/deployment-other?node_id=node-example"
+    with pytest.raises(AssertionError):
+        check_all(spec, fixtures)
+
 
 @pytest.mark.parametrize(
     ("step", "field", "value"),
@@ -274,8 +283,10 @@ def test_management_api_detects_consumed_token_key_mismatch(contract):
     fixtures = copy.deepcopy(fixtures)
     row = next(r for r in fixtures["walkthrough"] if r["id"] == "start-replay")
     # Change the key so the accepting key differs from the original consumed key.
-    row["key"] = 8
-    with pytest.raises(AssertionError):
+    # Use an unused key (16) — key 8 collides with "review-stop" and would
+    # cause an unrelated collision instead of exercising the binding assertion.
+    row["key"] = 16
+    with pytest.raises(AssertionError, match=r"previously consumed by key"):
         audit_walkthrough(spec, fixtures)
 
 
