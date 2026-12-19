@@ -18,7 +18,7 @@ sample_host = telemetry.sample
 
 
 async def _wait_for_death(pid):
-    """Return True when the process at ``pid`` has exited, False while alive.
+    """Return True when the process at ``pid`` is alive, False when it has exited.
 
     Polls with ``psutil.Process(pid).is_running()`` and checks for
     ``psutil.STATUS_ZOMBIE``, catching ``psutil.NoSuchProcess`` when the
@@ -408,7 +408,7 @@ async def test_grandchild_dies_on_parent_termination(tmp_path):
             await asyncio.sleep(0.1)
         assert marker.exists()
         child_pid = int(marker.read_text())
-        # Terminate with zero grace; grandchild dies via orphan reaping.
+        # Terminate with zero grace; SIGKILL cascades and kills the grandchild.
         await processes.terminate(identity, grace=0)
         await asyncio.wait_for(worker.wait(), 10)
         # Grandchild must also be dead.
@@ -458,3 +458,5 @@ async def test_daemon_restart_recovery(tmp_path):
         if daemon.poll() is None:
             daemon.kill()
             daemon.wait(timeout=10)
+        if worker and psutil.pid_exists(worker):
+            psutil.Process(worker).kill()
