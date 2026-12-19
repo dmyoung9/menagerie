@@ -17,6 +17,28 @@ from controlplane import adapters, host, processes, telemetry
 sample_host = telemetry.sample
 
 
+async def _wait_for_death(pid):
+    """Return True when the process at ``pid`` has exited, False while alive.
+
+    Polls with ``psutil.Process(pid).is_running()`` and checks for
+    ``psutil.STATUS_ZOMBIE``, catching ``psutil.NoSuchProcess`` when the
+    process no longer exists. Sleeps 0.1 s between polls, up to 50
+    attempts (≈ 5 s total).
+    """
+    for _ in range(50):
+        try:
+            alive = (
+                psutil.Process(pid).is_running()
+                and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+            )
+        except psutil.NoSuchProcess:
+            alive = False
+        if not alive:
+            break
+        await asyncio.sleep(0.1)
+    return alive
+
+
 def test_state_precedence(tmp_path, monkeypatch):
     monkeypatch.setenv("MENAGERIE_STATE", str(tmp_path / "override"))
     assert host.state_path() == tmp_path / "override"
