@@ -92,8 +92,6 @@ class LifecycleDriver:
                 case.children[process.pid] = process
                 case.stack.callback(case._reap, process)
 
-            import httpx
-
             with profile.record("gateway"):
                 response = httpx.post(
                     f"http://127.0.0.1:{gateway_port}/v1/chat/completions",
