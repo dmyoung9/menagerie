@@ -215,8 +215,8 @@ class Store:
                     "ORDER BY revision DESC LIMIT ?)",
                     (kind, ident, kind, ident, self._MAX_HISTORY),
                 )
-            except sqlite3.OperationalError:
-                pass
+            except sqlite3.OperationalError as exc:
+                logger.warning("bounded history prune failed (best-effort): %s", exc)
 
     def delete(self, kind, ident, c=None):
         if c is None:
@@ -312,10 +312,10 @@ class Store:
         backup_path = Path(path).expanduser().resolve()
         if not backup_path.exists():
             raise FileNotFoundError(f"Backup file not found: {backup_path}")
-        # Close any open connections and swap files
-        self.path.rename(self.path.with_name(f"{self.path.name}.corrupt"))
+        # Swap files atomically; os.replace() is atomic on POSIX
+        os.replace(self.path, self.path.with_name(f"{self.path.name}.corrupt"))
         try:
-            backup_path.rename(self.path)
+            os.replace(str(backup_path), str(self.path))
         except Exception:
             # Restore the corrupt file and re-initialise
             self.path.unlink(missing_ok=True)
@@ -333,7 +333,7 @@ class Store:
                 )
             }
 
-    def telemetry(self, kind, data, deployment=None, c=None):
+    def telemetry(self, kind, data, deployment=None):
         """Record operational telemetry without generating configuration revisions.
 
         Writes to the samples table; does not create or modify objects.
@@ -342,7 +342,6 @@ class Store:
             kind: Telemetry category (e.g., 'resource', 'system').
             data: Arbitrary telemetry payload.
             deployment: Optional deployment identifier for context.
-            c: Optional existing connection.
         """
         with self.connect() as c:
             c.execute(
