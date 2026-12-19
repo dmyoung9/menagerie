@@ -254,19 +254,48 @@ async def test_cancel_during_process_creation_recovers_handle(monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows kill-on-close Job Object contract")
-def test_daemon_crash_closes_worker_job():
-    script = (
-        "import asyncio,sys\nfrom controlplane.processes import spawn\n"
+def test_daemon_crash_closes_worker_job(tmp_path):
+    worker_marker = tmp_path / "worker.pid"
+    grandchild_marker = tmp_path / "gc.pid"
+    script = tmp_path / "daemon_crash.py"
+    script.write_text(
+        "import asyncio,sys,time\n"
+        "from pathlib import Path\n"
+        "from controlplane.processes import spawn\n"
         "async def main():\n"
-        " p=await spawn(sys.executable,'-c','import time; time.sleep(90)')\n"
-        " print(p.pid,flush=True)\n await asyncio.sleep(90)\n"
-        "asyncio.run(main())\n"
+        " gc=await spawn(sys.executable,'-c','import time; time.sleep(90)')\n"
+        " Path(sys.argv[2]).write_text(str(gc.pid))\n"
+        " w=await spawn(sys.executable,'-c','import time; time.sleep(90)')\n"
+        " Path(sys.argv[1]).write_text(str(w.pid))\n"
+        " await asyncio.sleep(90)\n"
+        "asyncio.run(main())\n",
+        encoding="utf-8",
     )
-    daemon = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE)
+    daemon = subprocess.Popen(
+        [sys.executable, str(script), str(worker_marker), str(grandchild_marker)],
+        stdout=subprocess.PIPE,
+    )
     worker = None
+    grandchild = None
     try:
-        worker = int(daemon.stdout.readline())
+        for _ in range(50):
+            if worker_marker.exists():
+                break
+            import time
+
+            time.sleep(0.1)
+        assert worker_marker.exists()
+        worker = int(worker_marker.read_text())
         assert psutil.pid_exists(worker)
+        # Wait for the grandchild marker file.
+        for _ in range(50):
+            if grandchild_marker.exists():
+                break
+            import time
+
+            time.sleep(0.1)
+        assert grandchild_marker.exists()
+        grandchild = int(grandchild_marker.read_text())
         daemon.kill()
         daemon.wait(timeout=10)
         for _ in range(100):
@@ -276,12 +305,21 @@ def test_daemon_crash_closes_worker_job():
 
             time.sleep(0.1)
         assert not psutil.pid_exists(worker)
+        for _ in range(50):
+            if not psutil.pid_exists(grandchild):
+                break
+            import time
+
+            time.sleep(0.1)
+        assert not psutil.pid_exists(grandchild)
     finally:
         if daemon.poll() is None:
             daemon.kill()
             daemon.wait(timeout=10)
         if worker and psutil.pid_exists(worker):
             psutil.Process(worker).kill()
+        if grandchild and psutil.pid_exists(grandchild):
+            psutil.Process(grandchild).kill()
 
 
 def test_occupied_port_rejected_on_bind(tmp_path):
@@ -328,7 +366,7 @@ async def test_delayed_shutdown_cleans_child_tree(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_grandchild_survives_parent_termination(tmp_path):
+async def test_grandchild_dies_on_parent_termination(tmp_path):
     """When the daemon terminates its own worker, the grandchild must also die."""
     marker = tmp_path / "gc.pid"
     script = tmp_path / "tree.py"
@@ -415,10 +453,3 @@ async def test_daemon_restart_recovery(tmp_path):
         if daemon.poll() is None:
             daemon.kill()
             daemon.wait(timeout=10)
-        worker = None
-        try:
-            worker = int((tmp_path / "daemon.pid").read_text())
-        except (FileNotFoundError, ValueError):
-            pass
-        if worker and psutil.pid_exists(worker):
-            psutil.Process(worker).kill()
