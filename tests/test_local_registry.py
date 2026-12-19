@@ -9,14 +9,9 @@ Tests verify:
 """
 
 import json
-import os
-import shutil
 import sqlite3
-import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
 
@@ -44,7 +39,9 @@ class TestRevisionRace:
             except ValueError:
                 results.append(("conflict", None))
 
-        threads = [threading.Thread(target=writer, args=(f"writer-{i}",)) for i in range(4)]
+        threads = [
+            threading.Thread(target=writer, args=(f"writer-{i}",)) for i in range(4)
+        ]
         for t in threads:
             t.start()
         for t in threads:
@@ -132,7 +129,9 @@ class TestIncompatibleState:
         with sqlite3.connect(path) as db:
             db.execute("CREATE TABLE schema_version(version INTEGER PRIMARY KEY)")
             db.execute("INSERT INTO schema_version VALUES(3)")
-            db.execute("CREATE TABLE objects(kind TEXT, id TEXT, revision INTEGER, data TEXT)")
+            db.execute(
+                "CREATE TABLE objects(kind TEXT, id TEXT, revision INTEGER, data TEXT)"
+            )
 
         with pytest.raises(ValueError, match="requires fresh state"):
             Store(tmp_path)
@@ -162,7 +161,9 @@ class TestBackupRestore:
 
         # Verify backup contains the data
         with sqlite3.connect(backup) as db:
-            row = db.execute("SELECT data FROM objects WHERE kind='deployment'").fetchone()
+            row = db.execute(
+                "SELECT data FROM objects WHERE kind='deployment'"
+            ).fetchone()
             assert row is not None
             data = json.loads(row[0])
             assert data["id"] == "deploy-1"
@@ -225,7 +226,9 @@ class TestBoundedPruning:
         # Prune to keep only 2 revisions
         store.prune_history("deployment", "deploy-1", max_revisions=2)
         history = store.history("deployment", "deploy-1")
-        assert len(history) == 2, f"Expected 2 history entries after prune, got {len(history)}"
+        assert len(history) == 2, (
+            f"Expected 2 history entries after prune, got {len(history)}"
+        )
 
 
 class TestTelemetryNoRevision:
