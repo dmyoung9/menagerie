@@ -416,10 +416,11 @@ Generate the TypeScript contract into an owned temporary directory, copy
 Export `CHECK_DIR` as an owned temp path before running:
 
 ```sh
-export CHECK_DIR="/tmp/menagerie-check-$$"
-mkdir -p "$CHECK_DIR"
+export CHECK_DIR="$(mktemp -d)"
+cp tests/fixtures/management_api/consumer.ts "$CHECK_DIR/consumer.ts"
 npm exec --yes --package=openapi-typescript@7.6.1 -- openapi-typescript docs/architecture/management-api/openapi.yaml -o "$CHECK_DIR/management-api.generated.ts"
 npm exec --yes --package=typescript@5.7.3 -- tsc --strict --noEmit --lib ES2022,DOM --moduleResolution node "$CHECK_DIR/consumer.ts"
+rm -rf "$CHECK_DIR"
 ```
 
 The consumer imports only generated types. CLI request and response fixtures name

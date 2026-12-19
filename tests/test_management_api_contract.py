@@ -211,11 +211,11 @@ def test_management_api_links_cannot_escape_scope(link):
             "self": "/api/v1/deployments/deployment-example?node_id=node-other",
         },
         {
-            "id": "deployment-other",
+            "deployment_id": "deployment-other",
             "self": "/api/v1/deployments/deployment-example?node_id=node-example",
         },
         {
-            "id": "deployment-other",
+            "deployment_id": "deployment-other",
             "self": "/api/v1/deployments/deployment-other?node_id=node-example",
         },
     ],
@@ -227,7 +227,23 @@ def test_management_api_responses_must_match_request_scope(response):
     """
     # For node_id mismatch: pass expected_node and check the response's node_id
     with pytest.raises(AssertionError):
-        check_links(response, "node-example", "deployment-example")
+        check_links(response, "node-example", "deployment-example", "deployment_id")
+
+
+def test_management_api_response_identity_on_walkthrough(contract):
+    """Mutate an expanded walkthrough response and verify the oracle catches it.
+
+    Walkthrough samples use schema-specific IDs (deployment_id, operation_id, etc.).
+    Altering one should cause check_links to raise.
+    """
+    spec, fixtures = contract
+    fixtures = copy.deepcopy(fixtures)
+    # Mutate the "created" deployment response to use a wrong deployment_id.
+    row = next(r for r in fixtures["walkthrough"] if r["id"] == "created")
+    row["response"] = expand(fixtures, row["response"])
+    row["response"]["deployment_id"] = "wrong-deployment"
+    with pytest.raises(AssertionError):
+        check_all(spec, fixtures)
 
 
 @pytest.mark.parametrize(
@@ -245,6 +261,21 @@ def test_management_api_detects_changed_review_or_replay(contract, step, field, 
     row["request"] = expand(fixtures, row["request"])
     row["request"][field] = value
     with pytest.raises((AssertionError, KeyError)):
+        audit_walkthrough(spec, fixtures)
+
+
+def test_management_api_detects_consumed_token_key_mismatch(contract):
+    """A consumed plan token replayed under a different Idempotency-Key must fail.
+
+    The audit tracks token → accepting key; altering the key for a replay
+    step breaks the binding and should raise.
+    """
+    spec, fixtures = contract
+    fixtures = copy.deepcopy(fixtures)
+    row = next(r for r in fixtures["walkthrough"] if r["id"] == "start-replay")
+    # Change the key so the accepting key differs from the original consumed key.
+    row["key"] = 8
+    with pytest.raises(AssertionError):
         audit_walkthrough(spec, fixtures)
 
 

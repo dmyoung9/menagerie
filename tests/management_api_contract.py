@@ -18,6 +18,17 @@ FIXTURES = ROOT / "tests/fixtures/management_api"
 METHODS = {"get", "post", "patch", "put", "delete"}
 NOW_MS = 1893456000000
 
+# Map resource path parameter names to their schema field names.
+# These are the IDs that appear in response bodies and self link segments.
+RESOURCE_ID_FIELDS = {
+    "deployment_id": "deployment_id",
+    "operation_id": "operation_id",
+    "job_id": "job_id",
+    "artifact_id": "artifact_id",
+    "engine_build_id": "engine_build_id",
+    "grant_id": "grant_id",
+}
+
 
 def load():
     return (
@@ -176,17 +187,37 @@ def headers_for(exchange):
     return headers
 
 
-def check_links(value, expected_node=None, expected_resource_id=None):
+def _extract_resource_id_from_self(self_path, expected_resource_id):
+    """Extract the resource ID from a self link path for cross-checking.
+
+    The self link has the form /api/v1/{resource_type}/{resource_id}?node_id=...
+    We compare its segment against expected_resource_id to ensure the link
+    points to the correct resource.
+    """
+    parts = self_path.split("?")[0].split("/")
+    # path is /api/v1/resource_type/resource_id
+    # parts[0] = '', parts[1] = 'api', parts[2] = 'v1', parts[3] = resource_type, parts[4] = resource_id
+    if len(parts) >= 5:
+        return parts[4]
+    return None
+
+
+def check_links(
+    value, expected_node=None, expected_resource_id=None, resource_id_field=None
+):
     """Validate API links and response identity against the request target.
 
     For single-object responses:
       - The response's node_id must match the request target node.
-      - The response's resource ID (in the 'id' field) must match the request path.
+      - If resource_id_field is provided, the response's matching schema-specific
+        resource ID field (e.g., deployment_id, job_id) must match the expected
+        resource ID from the request path.
+      - The self link's path segment must match the expected resource ID.
 
     For links and nested objects:
       - Links must point to the correct node scope.
       - Nested objects' links are validated recursively, but their own
-        'id' or 'node_id' fields are not compared against the request target.
+        resource IDs are not compared against the request target.
     """
     if isinstance(value, dict):
         # Determine the effective node for link validation.
@@ -203,20 +234,35 @@ def check_links(value, expected_node=None, expected_resource_id=None):
                 f"Response node_id {resp_node!r} does not match "
                 f"request target {expected_node!r}"
             )
-        # Validate the response's resource ID (the 'id' field) matches
-        # the expected resource ID from the request path.
+        # Validate the response's resource ID field against the expected
+        # resource ID from the request path.
         # Only validate on top-level response objects (those with a 'self' link).
         # Nested dicts in arrays (like retained) don't have 'self' at the top level.
-        if expected_resource_id is not None and "self" in value and "id" in value:
-            assert value["id"] == expected_resource_id, (
-                f"Response id {value['id']!r} does not match "
-                f"request target {expected_resource_id!r}"
-            )
+        if expected_resource_id is not None and "self" in value:
+            # Only validate resource identity when the response schema includes
+            # the expected resource ID field (e.g., deployment_id for Deployment).
+            # Operations like applyDeployment return Operation resources that
+            # have operation_id, not deployment_id — skip checks for those.
+            if resource_id_field is not None and resource_id_field in value:
+                assert value[resource_id_field] == expected_resource_id, (
+                    f"Response {resource_id_field} {value[resource_id_field]!r} "
+                    f"does not match request target {expected_resource_id!r}"
+                )
+                # Also validate that the self link's path segment matches.
+                self_path = value["self"]
+                self_resource_id = _extract_resource_id_from_self(
+                    self_path, expected_resource_id
+                )
+                if self_resource_id is not None:
+                    assert self_resource_id == expected_resource_id, (
+                        f"Self link segment {self_resource_id!r} does not match "
+                        f"expected resource ID {expected_resource_id!r}"
+                    )
         # Recurse into dict values. Only propagate expected_node; don't
         # propagate expected_resource_id since nested links may point to
         # different resources.
         for item in value.values():
-            check_links(item, effective_node, None)
+            check_links(item, effective_node, None, None)
     elif isinstance(value, list):
         for item in value:
             check_links(item, expected_node, None)
@@ -311,6 +357,7 @@ def check_exchange(spec, exchange, full=False):
     # last path segment (the resource ID) to validate against the
     # response object and self links.
     expected_resource_id = None
+    expected_resource_field = None
     if supplied["path"]:
         # Find which path parameter is the resource ID by matching
         # the operation's path placeholders.
@@ -325,7 +372,9 @@ def check_exchange(spec, exchange, full=False):
         if len(path_params) >= 2:
             # Multiple params: the last one is the resource ID (e.g., deployment_id).
             # Get the corresponding value from supplied["path"].
-            expected_resource_id = supplied["path"].get(path_params[-1])
+            resource_field = path_params[-1]
+            expected_resource_id = supplied["path"].get(resource_field)
+            expected_resource_field = resource_field
         elif len(path_params) == 1:
             # Single param: could be {node_id} or {deployment_id}.
             # If it's {node_id}, there's no separate resource ID in the path.
@@ -333,11 +382,14 @@ def check_exchange(spec, exchange, full=False):
             param_name = path_params[0]
             if param_name not in ("node_id",):
                 expected_resource_id = supplied["path"].get(param_name)
+                expected_resource_field = param_name
             else:
                 # node_id is the only param; resource ID would be in the response.
                 # No separate path resource ID to validate.
                 pass
-    check_links(exchange.get("response"), node, expected_resource_id)
+    check_links(
+        exchange.get("response"), node, expected_resource_id, expected_resource_field
+    )
 
 
 def binding(spec, exchange):
@@ -385,7 +437,7 @@ def audit_walkthrough(spec, fixtures):
     rows = expand(fixtures, fixtures["walkthrough"])
     by_id = {row["id"]: row for row in rows}
     reviews = {}
-    consumed = set()
+    consumed = {}  # token -> accepting key (first key that used the token)
     keys = {}
     configuration = None
     desired = None
@@ -468,11 +520,18 @@ def audit_walkthrough(spec, fixtures):
             # Verify the plan token is consumed (replayed) on subsequent
             # approval attempts. Consumed plan tokens must be replayed,
             # not produce new operations.
-            if approval["plan_token"] in consumed:
+            # Bind each consumed token to its accepting Idempotency-Key.
+            plan_token = approval["plan_token"]
+            accepting_key = key_for(row)
+            if plan_token in consumed:
+                assert consumed[plan_token] == accepting_key, (
+                    f"Plan token {plan_token!r} was previously consumed by "
+                    f"key {consumed[plan_token]!r}, not {accepting_key!r}"
+                )
                 assert (
                     row.get("response_headers", {}).get("Idempotency-Replayed") is True
                 )
-            consumed.add(approval["plan_token"])
+            consumed[plan_token] = accepting_key
     created = by_id["created"]["response"]
     proposed = by_id["propose"]["response"]
     applied = by_id["applied"]["response"]
