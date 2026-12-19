@@ -79,12 +79,12 @@ class Case:
         self.stopping.pop(request, None)
 
     def __exit__(self, kind, exc, tb):
+        failure = None
         try:
             live = {pid for pid, child in self.children.items() if child.poll() is None}
             issues = faults(
                 self.requests, live, self.stopping, self.clock(), self.budget
             )
-            failure = None
             if issues:
                 message = "leaks: " + ", ".join(issues)
                 if exc is None:

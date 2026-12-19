@@ -2,9 +2,15 @@
 
 import socket
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from conformance_case import Case, faults
+
+
+def _cleanup_boom():
+    """Raise inside stack close to exercise cleanup-failure path without spawning a child."""
+    raise RuntimeError("cleanup boom")
 
 
 class ConformanceCaseTests(unittest.TestCase):
@@ -76,19 +82,15 @@ class ConformanceCaseTests(unittest.TestCase):
     def test_cleanup_failure_does_not_hide_leak_report(self):
         """Regression: when body exits cleanly with leaks and cleanup raises,
         the leak message must survive in the final AssertionError."""
-        import unittest.mock
-
         with unittest.mock.patch.object(
             Case,
             "_reap",
-            staticmethod(
-                lambda child: (_ for _ in ()).throw(RuntimeError("cleanup boom"))
-            ),
+            _cleanup_boom,
         ):
             with self.assertRaisesRegex(AssertionError, "leaks: request:1") as caught:
                 with Case(lambda: 0, 5) as case:
-                    case.fake_child()
                     case.requests.add(1)
+                    case.stack.callback(_cleanup_boom)
             # The leak message must be present; the cleanup note should also
             # be attached as a note (not replace the leak message).
             self.assertEqual(
