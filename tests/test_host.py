@@ -258,6 +258,11 @@ async def test_cancel_during_process_creation_recovers_handle(monkeypatch):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows kill-on-close Job Object contract")
 def test_daemon_crash_closes_worker_job(tmp_path):
+    """When a Windows daemon crashes, its worker and grandchild are killed via the Job Object.
+
+    On Linux a daemon crash does not automatically terminate its children; this
+    test is platform-skipped because it verifies the Windows Job Object contract.
+    """
     worker_marker = tmp_path / "worker.pid"
     grandchild_marker = tmp_path / "gc.pid"
     script = tmp_path / "daemon_crash.py"
