@@ -1,13 +1,11 @@
 """Conformance harness: stalled stream and disconnect controls."""
 
 import asyncio
+import json
 import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable
-
-import json
 
 
 class StalledStreamServer:
@@ -15,8 +13,9 @@ class StalledStreamServer:
     respond with controlled delays for testing cancellation and resilience.
     """
 
-    def __init__(self, clock=None, stall_after_tokens=0,
-                 drop_connections=0, initial_delay_ms=0):
+    def __init__(
+        self, clock=None, stall_after_tokens=0, drop_connections=0, initial_delay_ms=0
+    ):
         self._clock = clock or time.monotonic
         self._stall_after_tokens = stall_after_tokens
         self._drop_connections = drop_connections
@@ -47,8 +46,7 @@ class StalledStreamServer:
                 pass
 
             def do_POST(self):
-                body = json.loads(
-                    self.rfile.read(int(self.headers["Content-Length"])))
+                json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if source._initial_delay_ms > 0:
                     time.sleep(source._initial_delay_ms / 1000)
                 self.send_response(200)
@@ -56,10 +54,14 @@ class StalledStreamServer:
                 self.end_headers()
                 for i in range(source._stall_after_tokens):
                     self.wfile.write(
-                        b'data:{"choices":[{"delta":{"content":"word"}}]}\n\n')
+                        b'data:{"choices":[{"delta":{"content":"word"}}]}\n\n'
+                    )
                     self.wfile.flush()
                     source._tokens_sent += 1
-                    if source._stall_after_tokens and i >= source._stall_after_tokens - 1:
+                    if (
+                        source._stall_after_tokens
+                        and i >= source._stall_after_tokens - 1
+                    ):
                         time.sleep(3600)
                 if source._drop_connections > 0:
                     self.close_connection = True
@@ -67,7 +69,8 @@ class StalledStreamServer:
                 self.wfile.write(
                     b'data:{"usage":{"prompt_tokens":5,"completion_tokens":8},'
                     b'"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
-                    b"data: [DONE]\n\n")
+                    b"data: [DONE]\n\n"
+                )
 
         return Handler
 
@@ -95,6 +98,7 @@ class AsyncStalledStream:
                 self._tokens_sent += 1
                 await asyncio.sleep(0.001)
             await asyncio.Event().wait()
+
         self._stream = stream()
         return self._stream
 
@@ -123,8 +127,9 @@ class DisconnectionSimulator:
         return self._drop_count
 
 
-def stalled_stream_server(clock=None, stall_after_tokens=0,
-                          drop_connections=0, initial_delay_ms=0):
+def stalled_stream_server(
+    clock=None, stall_after_tokens=0, drop_connections=0, initial_delay_ms=0
+):
     return StalledStreamServer(
         clock=clock,
         stall_after_tokens=stall_after_tokens,

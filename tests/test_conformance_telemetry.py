@@ -16,7 +16,10 @@ class FakeTelemetryTests(unittest.TestCase):
 
     def test_record_sample_captures_snapshot(self):
         clock_value = [0.0]
-        clock = lambda: clock_value[0]
+
+        def clock():
+            return clock_value[0]
+
         telemetry = FakeTelemetry(clock=clock)
 
         snapshot = telemetry.record_sample()
@@ -43,7 +46,10 @@ class FakeTelemetryTests(unittest.TestCase):
 
     def test_clock_is_callable(self):
         counter = [0]
-        clock = lambda: counter[0]
+
+        def clock():
+            return counter[0]
+
         telemetry = FakeTelemetry(clock=clock)
         telemetry.record_sample()
         counter[0] = 100

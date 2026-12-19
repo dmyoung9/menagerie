@@ -1,7 +1,6 @@
 """Tests for conformance harness stream controls."""
 
 import socket
-import threading
 import time
 import unittest
 

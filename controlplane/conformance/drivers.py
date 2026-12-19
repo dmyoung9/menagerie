@@ -5,14 +5,14 @@ public interfaces (CLI, API, daemon lifecycle) through the conformance
 harness, answering the same behavioral tests through each implementation.
 """
 
-import httpx
 import asyncio
 import subprocess
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Callable
+
+import httpx
 
 from scripts.check_support import isolated_environment
 
@@ -204,7 +204,7 @@ class DownloadDriver:
         """Run a download under controlled conditions."""
         profile = PerformanceProfile(clock=self._clock)
 
-        with conformance_case as case:
+        with conformance_case:
             with profile.record("download"):
                 try:
                     response = httpx.get(
@@ -261,10 +261,7 @@ def compare_results(left: DriverResult, right: DriverResult) -> ComparisonResult
     tests_failed = []
 
     # Check startup parity (within 10% tolerance)
-    if (
-        left.startup_ms is not None
-        and right.startup_ms is not None
-    ):
+    if left.startup_ms is not None and right.startup_ms is not None:
         max_val = max(left.startup_ms, right.startup_ms)
         if max_val == 0:
             tests_passed.append("startup_parity")
@@ -274,10 +271,7 @@ def compare_results(left: DriverResult, right: DriverResult) -> ComparisonResult
             tests_failed.append("startup_parity")
 
     # Check gateway overhead parity (within 20% tolerance)
-    if (
-        left.gateway_overhead is not None
-        and right.gateway_overhead is not None
-    ):
+    if left.gateway_overhead is not None and right.gateway_overhead is not None:
         max_val = max(left.gateway_overhead, right.gateway_overhead)
         if max_val == 0:
             tests_passed.append("gateway_overhead_parity")

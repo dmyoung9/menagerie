@@ -1,12 +1,10 @@
 """Tests for conformance harness performance measurement."""
 
-import statistics
-import time
 import unittest
 
 from controlplane.conformance.performance import (
-    PerformanceProfile,
     Measurement,
+    PerformanceProfile,
     baseline_report,
 )
 
@@ -14,7 +12,10 @@ from controlplane.conformance.performance import (
 class PerformanceProfileTests(unittest.TestCase):
     def test_record_tracks_duration(self):
         counter = [0.0]
-        clock = lambda: counter[0]
+
+        def clock():
+            return counter[0]
+
         profile = PerformanceProfile(clock=clock)
 
         with profile.record("test"):
@@ -43,14 +44,19 @@ class PerformanceProfileTests(unittest.TestCase):
 
     def test_gateway_overhead_median(self):
         counter = [0.0]
-        clock = lambda: counter[0]
+
+        def clock():
+            return counter[0]
+
         profile = PerformanceProfile(clock=clock)
         for _ in range(5):
             with profile.record("gateway"):
                 pass
         profile.finish("gateway")
 
-        gateway_times = [m.duration_ms for m in profile.measurements if m.name == "gateway"]
+        gateway_times = [
+            m.duration_ms for m in profile.measurements if m.name == "gateway"
+        ]
         self.assertEqual(gateway_times, [0] * 5)
         self.assertEqual(profile.gateway_overhead_ms(), 0)
 

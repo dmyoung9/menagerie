@@ -2,17 +2,15 @@
 
 import threading
 import time
-from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from typing import Callable
 
 
 class FakeModelSource:
     """Serve synthetic model files through a local HTTP server."""
 
-    def __init__(self, clock=None, slow_factor=1.0, fail_after_bytes=None,
-                 drop_connections=0):
+    def __init__(
+        self, clock=None, slow_factor=1.0, fail_after_bytes=None, drop_connections=0
+    ):
         self._clock = clock or time.monotonic
         self._slow_factor = slow_factor
         self._fail_after_bytes = fail_after_bytes
@@ -63,7 +61,7 @@ class FakeModelSource:
                             exceeded = (
                                 source._fail_after_bytes is not None
                                 and source._bytes_served + len(chunk)
-                                    > source._fail_after_bytes
+                                > source._fail_after_bytes
                             )
                             if exceeded:
                                 source._bytes_dropped += len(chunk)
@@ -102,10 +100,14 @@ class FakeModelSource:
         return self._bytes_dropped
 
 
-def create_fake_model_source(root, clock=None, slow_factor=1.0,
-                             fail_after_bytes=None, drop_connections=0):
+def create_fake_model_source(
+    root, clock=None, slow_factor=1.0, fail_after_bytes=None, drop_connections=0
+):
     source = FakeModelSource(
-        clock=clock, slow_factor=slow_factor,
-        fail_after_bytes=fail_after_bytes, drop_connections=drop_connections)
+        clock=clock,
+        slow_factor=slow_factor,
+        fail_after_bytes=fail_after_bytes,
+        drop_connections=drop_connections,
+    )
     url = source.start(root)
     return source, url

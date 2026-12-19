@@ -76,9 +76,7 @@ class PerformanceProfile:
             return {"p50": None, "p95": None}
         rates = [s.get("rate", 0) for s in self.concurrent_samples]
         p50 = median(rates) if rates else None
-        p95 = (
-            sorted(rates)[int(len(rates) * 0.95)] if len(rates) >= 20 else None
-        )
+        p95 = sorted(rates)[int(len(rates) * 0.95)] if len(rates) >= 20 else None
         return {"p50": p50, "p95": p95}
 
     def gateway_overhead_ms(self):
