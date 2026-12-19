@@ -84,11 +84,22 @@ class Case:
             issues = faults(
                 self.requests, live, self.stopping, self.clock(), self.budget
             )
+            failure = None
             if issues:
                 message = "leaks: " + ", ".join(issues)
                 if exc is None:
-                    raise AssertionError(message)
-                exc.add_note(message)
+                    # Capture the leak failure in a local variable instead of
+                    # raising immediately; this lets the finally block attach
+                    # a cleanup note to the same failure when cleanup also
+                    # raises (the class contract says cleanup must not hide a
+                    # failing case).
+                    failure = AssertionError(message)
+                else:
+                    exc.add_note(message)
+                # Raise the leak failure only when the body did not raise;
+                # otherwise the body exception continues with the leak note.
+                if exc is None:
+                    raise failure
         finally:
             try:
                 self.stack.close()
@@ -96,8 +107,13 @@ class Case:
                 # Preserve the cleanup failure even when a leak report or the
                 # original exception is propagating.  String formatting avoids
                 # a second exception path that could mask everything.
-                self.stack = None  # best-effort: let any running callbacks finish
                 note = f"cleanup failed: {err.__class__.__name__}: {err}"
-                if exc is None:
+                if failure is not None and exc is None:
+                    # Leak failure stored locally (clean body with leaks):
+                    # attach the cleanup note to it instead of raising a
+                    # replacement AssertionError.
+                    failure.add_note(note)
+                elif exc is None:
                     raise AssertionError(note) from err
-                exc.add_note(note)
+                else:
+                    exc.add_note(note)
