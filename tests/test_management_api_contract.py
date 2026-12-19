@@ -200,6 +200,37 @@ def test_management_api_links_cannot_escape_scope(link):
 
 
 @pytest.mark.parametrize(
+    "response",
+    [
+        {
+            "node_id": "node-other",
+            "self": "/api/v1/deployments/deployment-example?node_id=node-example",
+        },
+        {
+            "node_id": "node-other",
+            "self": "/api/v1/deployments/deployment-example?node_id=node-other",
+        },
+        {
+            "id": "deployment-other",
+            "self": "/api/v1/deployments/deployment-example?node_id=node-example",
+        },
+        {
+            "id": "deployment-other",
+            "self": "/api/v1/deployments/deployment-other?node_id=node-example",
+        },
+    ],
+)
+def test_management_api_responses_must_match_request_scope(response):
+    """Response node_id and resource ID must match the request target.
+
+    Wrong-scope or wrong-resource responses should fail the oracle.
+    """
+    # For node_id mismatch: pass expected_node and check the response's node_id
+    with pytest.raises(AssertionError):
+        check_links(response, "node-example", "deployment-example")
+
+
+@pytest.mark.parametrize(
     ("step", "field", "value"),
     [
         ("start", "scope_fingerprint", "sha256:" + "e" * 64),

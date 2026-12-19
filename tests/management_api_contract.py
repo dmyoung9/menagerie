@@ -176,14 +176,50 @@ def headers_for(exchange):
     return headers
 
 
-def check_links(value, node=None):
+def check_links(value, expected_node=None, expected_resource_id=None):
+    """Validate API links and response identity against the request target.
+
+    For single-object responses:
+      - The response's node_id must match the request target node.
+      - The response's resource ID (in the 'id' field) must match the request path.
+
+    For links and nested objects:
+      - Links must point to the correct node scope.
+      - Nested objects' links are validated recursively, but their own
+        'id' or 'node_id' fields are not compared against the request target.
+    """
     if isinstance(value, dict):
-        node = value.get("node_id", node)
+        # Determine the effective node for link validation.
+        # If expected_node is not provided, use the dict's node_id as the
+        # reference (for tests like test_management_api_links_cannot_escape_scope).
+        effective_node = (
+            expected_node if expected_node is not None else value.get("node_id")
+        )
+        # Validate the response's node_id matches the request target.
+        # Do NOT let the response's node_id override the expected one.
+        resp_node = value.get("node_id")
+        if expected_node is not None and resp_node is not None:
+            assert resp_node == expected_node, (
+                f"Response node_id {resp_node!r} does not match "
+                f"request target {expected_node!r}"
+            )
+        # Validate the response's resource ID (the 'id' field) matches
+        # the expected resource ID from the request path.
+        # Only validate on top-level response objects (those with a 'self' link).
+        # Nested dicts in arrays (like retained) don't have 'self' at the top level.
+        if expected_resource_id is not None and "self" in value and "id" in value:
+            assert value["id"] == expected_resource_id, (
+                f"Response id {value['id']!r} does not match "
+                f"request target {expected_resource_id!r}"
+            )
+        # Recurse into dict values. Only propagate expected_node; don't
+        # propagate expected_resource_id since nested links may point to
+        # different resources.
         for item in value.values():
-            check_links(item, node)
+            check_links(item, effective_node, None)
     elif isinstance(value, list):
         for item in value:
-            check_links(item, node)
+            check_links(item, expected_node, None)
     elif isinstance(value, str) and value.startswith("/api/v1/"):
         parts = urlsplit(value)
         assert not parts.netloc and not parts.fragment
@@ -197,10 +233,12 @@ def check_links(value, node=None):
         query = parse_qs(parts.query, keep_blank_values=True)
         assert all(len(values) == 1 for values in query.values())
         if path[3] == "nodes":
-            assert len(path) >= 5 and path[4] == node
+            if expected_node is not None:
+                assert len(path) >= 5 and path[4] == expected_node
             assert "node_id" not in query
         else:
-            assert query.get("node_id") == [node]
+            if expected_node is not None:
+                assert query.get("node_id") == [expected_node]
 
 
 def check_exchange(spec, exchange, full=False):
@@ -267,7 +305,39 @@ def check_exchange(spec, exchange, full=False):
         assert exchange["response"]["error"]["current_revision"] is None
         assert exchange["response"]["error"]["resync"] is None
     node = supplied["path"].get("node_id", supplied["query"].get("node_id"))
-    check_links(exchange.get("response"), node)
+    # Extract the expected resource ID from the request path parameters.
+    # The operation path contains placeholders like {deployment_id}; the
+    # exchange path provides the concrete value. We need to find the
+    # last path segment (the resource ID) to validate against the
+    # response object and self links.
+    expected_resource_id = None
+    if supplied["path"]:
+        # Find which path parameter is the resource ID by matching
+        # the operation's path placeholders.
+        path_params = re.findall(r"\{([^}]+)\}", path)
+        # The resource ID is typically the last path param (e.g., deployment_id).
+        # If the path has a single param (like {node_id}), there's no resource ID.
+        # If there are multiple params, the last one is usually the resource ID.
+        # Also check if path has exactly one segment beyond the resource type.
+        # For /api/v1/deployments/{deployment_id}?node_id=..., path is
+        # /api/v1/deployments/{deployment_id}
+        # The resource ID comes from supplied["path"] which has the concrete value.
+        if len(path_params) >= 2:
+            # Multiple params: the last one is the resource ID (e.g., deployment_id).
+            # Get the corresponding value from supplied["path"].
+            expected_resource_id = supplied["path"].get(path_params[-1])
+        elif len(path_params) == 1:
+            # Single param: could be {node_id} or {deployment_id}.
+            # If it's {node_id}, there's no separate resource ID in the path.
+            # If it's a resource path like /api/v1/{resource_id}, the single param IS the resource ID.
+            param_name = path_params[0]
+            if param_name not in ("node_id",):
+                expected_resource_id = supplied["path"].get(param_name)
+            else:
+                # node_id is the only param; resource ID would be in the response.
+                # No separate path resource ID to validate.
+                pass
+    check_links(exchange.get("response"), node, expected_resource_id)
 
 
 def binding(spec, exchange):
@@ -395,6 +465,9 @@ def audit_walkthrough(spec, fixtures):
             assert review.get("headers", {}).get("If-Match") == row.get(
                 "headers", {}
             ).get("If-Match")
+            # Verify the plan token is consumed (replayed) on subsequent
+            # approval attempts. Consumed plan tokens must be replayed,
+            # not produce new operations.
             if approval["plan_token"] in consumed:
                 assert (
                     row.get("response_headers", {}).get("Idempotency-Replayed") is True

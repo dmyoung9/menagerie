@@ -377,9 +377,12 @@ Cancellation and terminal failure are observable results, not localized exceptio
 [destinations.json](destinations.json) joins **every** row of both #188 inventories
 and both delta sets to one explicit family decision. Each row retains its exact
 surface key, declaration, consumer and source authority in the frozen inventory.
-The test rejects an unmapped family and any missing proposed operation destination.
-This is a total decision mapping, not a claim that a family-level route replaces
-every legacy workflow. No legacy route is retired.
+The test rejects an unmapped family and verifies every mapped operation has a
+destination entry. Operations without a destination in `destinations.json` are
+retained as legacy handler adapters until their delivery owners supply schemas
+and parity evidence; the test does not assert full OpenAPI coverage.
+This is a total decision mapping for the inventoried families, not a claim that
+every OpenAPI operation has a destination. No legacy route is retired.
 For unmodeled workflows the decision is to retain the exact legacy handler adapter
 until its delivery owner supplies schemas and parity evidence.
 
@@ -409,9 +412,12 @@ npm exec --yes --package=@redocly/cli@1.34.3 -- redocly lint docs/architecture/m
 ```
 
 Generate the TypeScript contract into an owned temporary directory, copy
-`tests/fixtures/management_api/consumer.ts` beside it and typecheck both:
+`tests/fixtures/management_api/consumer.ts` beside it and typecheck both.
+Export `CHECK_DIR` as an owned temp path before running:
 
 ```sh
+export CHECK_DIR="/tmp/menagerie-check-$$"
+mkdir -p "$CHECK_DIR"
 npm exec --yes --package=openapi-typescript@7.6.1 -- openapi-typescript docs/architecture/management-api/openapi.yaml -o "$CHECK_DIR/management-api.generated.ts"
 npm exec --yes --package=typescript@5.7.3 -- tsc --strict --noEmit --lib ES2022,DOM --moduleResolution node "$CHECK_DIR/consumer.ts"
 ```
