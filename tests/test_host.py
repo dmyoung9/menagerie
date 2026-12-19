@@ -20,17 +20,14 @@ sample_host = telemetry.sample
 async def _wait_for_death(pid):
     """Return True when the process at ``pid`` is alive, False when it has exited.
 
-    Polls with ``psutil.Process(pid).is_running()`` and checks for
-    ``psutil.STATUS_ZOMBIE``, catching ``psutil.NoSuchProcess`` when the
-    process no longer exists. Sleeps 0.1 s between polls, up to 50
-    attempts (≈ 5 s total).
+    Polls with ``psutil.Process(pid).is_running()`` up to 50 times (≈ 5 s
+    total), catching ``psutil.NoSuchProcess`` when the process no longer
+    exists. ``is_running()`` returns ``False`` for zombies, so the
+    explicit status check was redundant.
     """
     for _ in range(50):
         try:
-            alive = (
-                psutil.Process(pid).is_running()
-                and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
-            )
+            alive = psutil.Process(pid).is_running()
         except psutil.NoSuchProcess:
             alive = False
         if not alive:
@@ -457,9 +454,7 @@ async def test_daemon_restart_recovery(tmp_path):
         for _ in range(100):
             if not psutil.pid_exists(worker):
                 break
-            import time
-
-            time.sleep(0.1)
+            await asyncio.sleep(0.1)
         assert not psutil.pid_exists(worker)
     finally:
         if daemon.poll() is None:
