@@ -20,7 +20,7 @@ test('Page head offers model setup and keeps pool management advanced', async ({
 }) => {
   await page.goto('/#/deployments');
   await expect(
-    pageHead(page).getByRole('button', { name: 'New pool', exact: true }),
+    pageHead(page).getByRole('button', { name: 'New runtime', exact: true }),
   ).toHaveCount(0);
   await expect(
     pageHead(page).getByRole('button', { name: 'Deploy model', exact: true }),
@@ -48,29 +48,31 @@ test('Page head offers model setup and keeps pool management advanced', async ({
   await expect(engine).toBeVisible();
   await expect(engine).toHaveAttribute('data-value', 'engine');
   await expect(
-    dialog.getByRole('button', { name: 'New pool', exact: true }),
+    dialog.getByRole('button', { name: 'New runtime', exact: true }),
   ).toHaveCount(0);
 });
 
-test('New pool opens a pool wizard that lists the pool-ready engine', async ({
+test('New runtime opens a pool wizard that lists the pool-ready engine', async ({
   page,
 }) => {
   await page.goto('/#/deployments');
-  await page.getByText('Advanced: runtime pools', { exact: true }).click();
-  await page.getByRole('button', { name: 'New pool', exact: true }).click();
+  await page.getByText('Advanced: runtimes', { exact: true }).click();
+  await page.getByRole('button', { name: 'New runtime', exact: true }).click();
   const dialog = dialogOf(page);
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('New pool', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('New runtime', { exact: true })).toBeVisible();
   // With the fixture runtime advertising models-preset, the engine dropdown
-  // is populated instead of "No pool-ready engines". Selecting the offered
+  // is populated instead of "No engines support model routing". Selecting the offered
   // engine both verifies it is present and exercises the dropdown.
   await expect(dialog.getByLabel('Shared installed engine')).toBeVisible();
-  await expect(dialog.getByText('No pool-ready engines')).toHaveCount(0);
+  await expect(
+    dialog.getByText('No engines support model routing'),
+  ).toHaveCount(0);
   await pickOption(dialog.getByLabel('Shared installed engine'), {
     label: 'Example engine',
   });
   await expect(
-    dialog.getByRole('button', { name: 'Create pool', exact: true }),
+    dialog.getByRole('button', { name: 'Create runtime', exact: true }),
   ).toBeVisible();
 });
 

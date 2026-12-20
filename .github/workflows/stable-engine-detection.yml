@@ -1,0 +1,31 @@
+name: Stable engine detection
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/stable-engine-detection.yml'
+      - 'scripts/stable_llama.py'
+      - 'scripts/check_stable_engine.py'
+      - 'controlplane/adapters.py'
+      - 'controlplane/capabilities.py'
+      - 'controlplane/runtime_protocol.py'
+  workflow_dispatch:
+  schedule:
+    - cron: '23 10 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  llama-cpp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked --no-install-project
+      - name: Check current stable llama.cpp discovery
+        run: uv run --no-sync python -m scripts.check_stable_engine
+        env:
+          GH_TOKEN: ${{ github.token }}

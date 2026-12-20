@@ -9,10 +9,10 @@ test('configured models and setup lead; runtime ownership is advanced', async ({
     page.locator('.page-head').getByRole('button', { name: 'Deploy model' }),
   ).toBeVisible();
   await expect(
-    page.locator('.page-head').getByRole('button', { name: 'New pool' }),
+    page.locator('.page-head').getByRole('button', { name: 'New runtime' }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole('button', { name: 'New pool', exact: true }),
+    page.getByRole('button', { name: 'New runtime', exact: true }),
   ).not.toBeVisible();
   await expect(
     page.getByRole('link', { name: 'Example pool', exact: true }),
@@ -29,9 +29,9 @@ test('configured models and setup lead; runtime ownership is advanced', async ({
   await expect(
     page.getByText('No matching models', { exact: true }),
   ).toBeVisible();
-  await page.getByText('Advanced: runtime pools', { exact: true }).click();
+  await page.getByText('Advanced: runtimes', { exact: true }).click();
   await expect(
-    page.getByRole('button', { name: 'New pool', exact: true }),
+    page.getByRole('button', { name: 'New runtime', exact: true }),
   ).toBeVisible();
 });
 
