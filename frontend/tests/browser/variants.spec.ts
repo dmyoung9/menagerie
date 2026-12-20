@@ -725,7 +725,10 @@ test('existing mappings, order, IDs and disabled default survive unrelated saves
   await page
     .getByLabel('Display name', { exact: true })
     .fill('Preserved variants');
-  await page.getByRole('button', { name: /^Apply(?: and Reload)?$/ }).click();
+  // The save button may cycle through "Apply" / "Apply and Reload" / "Saving..." before becoming interactive.
+  const saveButton = page.getByRole('button', { name: /Apply/ }).first();
+  await expect(saveButton).toBeVisible();
+  await saveButton.click();
   await page
     .getByRole('button', {
       name: 'Rename and update API model ID',
