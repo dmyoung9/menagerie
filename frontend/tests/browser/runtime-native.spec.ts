@@ -37,8 +37,8 @@ test('a native pool remains a pool even with one model and round-trips its polic
 }) => {
   // Explicit pool management remains available in the advanced disclosure.
   await page.goto('/#/deployments');
-  await page.getByText('Advanced: runtime pools', { exact: true }).click();
-  await page.getByRole('button', { name: 'New pool', exact: true }).click();
+  await page.getByText('Advanced: runtimes', { exact: true }).click();
+  await page.getByRole('button', { name: 'New runtime', exact: true }).click();
   const wizard = page.getByRole('dialog');
   await wizard.getByLabel('Name', { exact: true }).fill('Native pool');
   await pickOption(
@@ -49,9 +49,15 @@ test('a native pool remains a pool even with one model and round-trips its polic
   await wizard.getByLabel('Serving port', { exact: true }).fill('8125');
   await wizard.getByLabel('Serving port', { exact: true }).blur();
   await wizard
-    .getByRole('button', { name: 'Create pool', exact: true })
+    .getByRole('button', { name: 'Create runtime', exact: true })
     .click();
   await expect(wizard).toBeHidden();
+  // The success toast persists on navigation and can cover Deploy model.
+  const notification = page.locator('[data-sonner-toast]').filter({
+    hasText: 'Runtime created',
+  });
+  await notification.getByRole('button', { name: 'Close toast' }).click();
+  await expect(notification).toBeHidden();
   // Step 2: pool creation navigates to the pool's detail page, which has no
   // page-level "New deployment" action. Members are added from the deployments
   // list, so return to it before joining the new pool.

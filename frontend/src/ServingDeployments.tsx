@@ -329,7 +329,7 @@ export function PoolSection({
           </div>
         ) : (
           <div className="px-5 pb-5">
-            <p className="muted">No models in this pool yet.</p>
+            <p className="muted">No models in this runtime yet.</p>
           </div>
         )}
       </CardContent>
@@ -372,7 +372,7 @@ export function DeploymentSetEditor({
     reset,
   } = useDraftForm<DeploymentSetDraft>(
     initial?.proposed_configuration ?? {
-      name: 'New pool',
+      name: 'New runtime',
       engine_pool: true,
       // Whole-object pool saves require every shared field, including the
       // ones that may legitimately be null.
@@ -483,7 +483,7 @@ export function DeploymentSetEditor({
   const Shell = embedded ? EmbeddedEditor : Dialog;
   return (
     <Shell
-      title={initial ? initial.name : 'New pool'}
+      title={initial ? initial.name : 'New runtime'}
       close={close}
       busy={busy}
       wide
@@ -519,10 +519,10 @@ export function DeploymentSetEditor({
                 <>
                   <p className="text-muted-foreground text-sm">
                     Shared engine, device visibility, loading policy and
-                    resident-model limit affect every pool member. Resource
-                    estimates are per-model advice, not individual shares of the
-                    pool process allocation. Unload the entire pool before
-                    editing.
+                    resident-model limit affect every deployment in this
+                    runtime. Resource estimates are per-model advice, not
+                    individual shares of the shared process allocation. Unload
+                    the runtime before editing.
                   </p>
                   <Field label="Shared installed engine">
                     <ChoicePicker
@@ -532,7 +532,7 @@ export function DeploymentSetEditor({
                         const runtimeId = pickedValue;
                         if (
                           !(await confirm(
-                            'Change the shared engine? Engine-specific options for every pool member will be reset.',
+                            'Change the shared engine? Engine-specific options for every deployment in this runtime will be reset.',
                           ))
                         )
                           return;
@@ -598,11 +598,11 @@ export function DeploymentSetEditor({
               )}
               <Field
                 label="Lifecycle owner"
-                hint="Runtime pools share one native router and load models independently on request. Pools require one compatible native runtime and shared device visibility."
+                hint="A shared runtime loads models independently on request. Its deployments use the same engine and devices."
               >
                 <p>
                   {value.engine_pool
-                    ? 'Runtime — native model pool'
+                    ? 'Shared runtime'
                     : 'Menagerie — coordinated processes'}
                 </p>
               </Field>
@@ -760,7 +760,7 @@ export function DeploymentSetEditor({
                     ? 'Applying…'
                     : initial
                       ? applyLabels[mode]
-                      : 'Save pool'}
+                      : 'Save runtime'}
                 </Button>
               </>
             )}

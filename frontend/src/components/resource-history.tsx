@@ -97,7 +97,7 @@ export function ResourceHistory({ artifactId }: { artifactId?: string }) {
                 >
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Observed pool</TableHead>
+                      <TableHead>Observed runtime</TableHead>
                       <TableHead className="numeric">Measured runs</TableHead>
                       <TableHead className="numeric">Mean run peak</TableHead>
                       <TableHead className="numeric">Max run peak</TableHead>

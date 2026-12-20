@@ -81,11 +81,12 @@ def estimate(artifact, config, measured=()):
         cache.get(str(config.get("cache-type-k", "f16"))),
         cache.get(str(config.get("cache-type-v", "f16"))),
     )
-    kv = (
-        ctx * layers * heads * (headsize * k + value_size * v) / 1048576
-        if all((ctx, layers, heads, headsize, value_size, k, v))
+    kv_bytes_per_token = (
+        layers * heads * (headsize * k + value_size * v)
+        if all((layers, heads, headsize, value_size, k, v))
         else None
     )
+    kv = ctx * kv_bytes_per_token / 1048576 if ctx and kv_bytes_per_token else None
     size = artifact.get("size_bytes")
     weights = size / 1048576 if isinstance(size, (int, float)) and size >= 0 else None
     offload = config.get("gpu-layers", "auto")
@@ -134,6 +135,7 @@ def estimate(artifact, config, measured=()):
         else ram,
         "file_size_bytes": size,
         "kv_mib": kv,
+        "kv_bytes_per_token": kv_bytes_per_token,
         "components": None
         if observed or fraction is None or weights is None
         else {

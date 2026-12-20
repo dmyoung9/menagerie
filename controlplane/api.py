@@ -73,6 +73,9 @@ from .schema import (
     Settings,
     profile_view,
 )
+from .setup_helper import MODELS as HELPER_MODELS
+from .setup_helper import SetupHelper
+from .setup_suggestions import SuggestionService
 from .slug import resolve_alias, slug
 from .store import Store, encode, identity, uid
 from .system_operations import CoordinatedRestart
@@ -262,6 +265,9 @@ def create_app(
     manager = Manager(store)
     gateway_url = f"http://127.0.0.1:{gateway_port}/v1"
     jobs = Jobs(manager)
+    helper_lock = asyncio.Lock()
+    helpers = {k: SetupHelper(store, k, helper_lock) for k in HELPER_MODELS}
+    suggestions = {k: SuggestionService(jobs, h) for k, h in helpers.items()}
     updates = AppUpdates(store.root)
     update_installer = UpdateInstaller(store.root)
     csrf = secrets.token_urlsafe(32)
@@ -3577,6 +3583,52 @@ def create_app(
             "content": await jobs.hf_readme(repo, revision),
         }
 
+    def helper_info(selected):
+        choices = [
+            {
+                "id": k,
+                "label": h.model.label,
+                "status": h.status(),
+                "download_bytes": h.model.size,
+                "ram_mib": h.model.ram_mib,
+            }
+            for k, h in helpers.items()
+        ]
+        current = next((item for item in choices if item["id"] == selected), None)
+        if current is None:
+            raise ValueError("Unknown setup helper")
+        return {
+            "status": current["status"],
+            "download_bytes": current["download_bytes"],
+            "choices": choices,
+        }
+
+    @app.post("/api/setup-suggestions/card")
+    async def suggest_setup_card(
+        repo: str,
+        revision: str = Query(pattern=r"^[a-f0-9]{40}$"),
+        helper: str = "smol",
+    ):
+        selected = "smol" if helper == "rules" else helper
+        if selected not in suggestions:
+            raise ValueError("Unknown setup helper")
+        result = await suggestions[selected].card(
+            repo, revision, rules_only=helper == "rules"
+        )
+        details = helper_info(selected)
+        return result | {"helper": details.pop("status"), **details}
+
+    @app.get("/api/setup-suggestions/helper")
+    async def setup_helper_status(helper: str = "smol"):
+        return helper_info(helper)
+
+    @app.post("/api/setup-suggestions/helper")
+    async def provision_setup_helper(helper: str = "smol"):
+        if helper not in helpers:
+            raise ValueError("Unknown setup helper")
+        await helpers[helper].provision()
+        return helper_info(helper)
+
     async def submit_model_download(repo, filename, selection, **context):
         return await jobs.submit_download(
             f"Download {repo} · {filename}",
@@ -3746,23 +3798,36 @@ def create_app(
                 "lfm3-d1",
                 "lfm3-d1-omni",
             )
-            details = (runtime_protocol.observation(store, d) or {}).get(
-                "capabilities", {}
-            )
+            observation = runtime_protocol.observation(store, d) or {}
+            details = observation.get("capabilities", {})
+            # A configured catalog or model card is not a video handshake.
+            architecture = {}
+            if (
+                observation.get("residency") == "resident"
+                and details.get("input_video") is True
+            ):
+                architecture["input_modalities"] = [
+                    modality
+                    for modality in ("text", "image", "audio", "video")
+                    if details.get(
+                        "input_" + modality,
+                        modality == "text"
+                        and "text" in catalog["model"]["capabilities"].get("input", []),
+                    )
+                    is True
+                ]
             decision_only = (
                 details.get("decisions") is True and details.get("output_text") is False
             ) or (native_d1 and details.get("output_text") is not True)
+            if decision_only:
+                architecture["output_modalities"] = ["decisions"]
             rows.append(
                 {
                     "id": served_alias,
                     "object": "model",
                     "created": 0,
                     "owned_by": "menagerie",
-                    **(
-                        {"architecture": {"output_modalities": ["decisions"]}}
-                        if decision_only
-                        else {}
-                    ),
+                    **({"architecture": architecture} if architecture else {}),
                     "menagerie": {
                         "catalog": catalog,
                         "deployment_id": d["id"],

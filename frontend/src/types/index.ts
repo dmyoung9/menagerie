@@ -30,6 +30,7 @@ export type ParameterRecommendation = {
   detail: string;
 };
 export type CapabilityPreview = {
+  video_setup?: boolean;
   model: Record<string, Capability>;
   effective: Record<string, Capability>;
   warnings: string[];
@@ -562,6 +563,7 @@ export type ResourceEstimate = {
   ram_mib: number | null;
   file_size_bytes: number | null;
   kv_mib: number | null;
+  kv_bytes_per_token?: number | null;
   components?: Record<string, number> | null;
   basis: 'observed' | 'derived' | 'engine' | 'unavailable';
   sample_count: number;
@@ -732,6 +734,8 @@ export type AcquisitionStatus =
 
 export type ManifestFile = {
   name: string;
+  role?: string;
+  mtp?: 'built-in' | 'detached-head';
   size: number | null;
   sha256?: string | null;
   status: AcquisitionStatus;
@@ -766,6 +770,7 @@ export type RepositoryManifest = {
   gated?: boolean | string | null;
   files: ManifestFile[];
   groups: ManifestGroup[];
+  dependencies?: NonNullable<CatalogFiles['capabilities']>['dependencies'];
   selected?: string[];
   required_files?: string[];
   pending?: string[];

@@ -42,6 +42,7 @@ export const parameterRecommendation = d.object<T.ParameterRecommendation>({
   detail: d.string,
 });
 export const capabilityPreview = d.object<T.CapabilityPreview>({
+  video_setup: opt(d.boolean),
   model: d.record(capability),
   effective: d.record(capability),
   warnings: stringArray,
@@ -716,6 +717,7 @@ export const resourceEstimate = d.object<T.ResourceEstimate>({
   ram_mib: d.nullable(d.number),
   file_size_bytes: d.nullable(d.number),
   kv_mib: d.nullable(d.number),
+  kv_bytes_per_token: maybeNumber,
   components: opt(d.nullable(d.record(d.number))),
   basis: d.oneOf('observed', 'derived', 'engine', 'unavailable'),
   sample_count: d.number,
@@ -859,6 +861,19 @@ const catalogFile = d.object<import('./variants').CatalogFile>({
   size: d.nullable(d.number),
   sha256: maybeString,
 });
+const catalogDependencies = d.array(
+  d.object({
+    name: d.string,
+    size: d.nullable(d.number),
+    sha256: maybeString,
+    suggested: opt(d.boolean),
+    matched_weights: opt(stringArray),
+    match_reason: opt(d.string),
+    modalities: opt(stringArray),
+    kind: opt(d.string),
+    status: opt(d.string),
+  }),
+);
 export const catalogFiles = d.object<T.CatalogFiles>({
   revision: d.string,
   bundle_map: opt(d.object({ 'Model snapshot': opt(stringArray) })),
@@ -873,19 +888,7 @@ export const catalogFiles = d.object<T.CatalogFiles>({
       evidence: stringArray,
       note: opt(d.string),
       warnings: opt(stringArray),
-      dependencies: d.array(
-        d.object({
-          name: d.string,
-          size: d.nullable(d.number),
-          sha256: maybeString,
-          suggested: opt(d.boolean),
-          matched_weights: opt(stringArray),
-          match_reason: opt(d.string),
-          modalities: opt(stringArray),
-          kind: opt(d.string),
-          status: opt(d.string),
-        }),
-      ),
+      dependencies: catalogDependencies,
     }),
   ),
 });
@@ -903,6 +906,8 @@ const acquisitionStatus = d.oneOf(
 );
 const manifestFile = d.object<T.ManifestFile>({
   name: d.string,
+  role: opt(d.string),
+  mtp: opt(d.oneOf('built-in', 'detached-head')),
   size: d.nullable(d.number),
   sha256: maybeString,
   status: acquisitionStatus,
@@ -931,6 +936,7 @@ export const repositoryManifest = d.object<T.RepositoryManifest>({
   gated: opt(d.nullable(d.union(d.boolean, d.string))),
   files: d.array(manifestFile),
   groups: d.array(manifestGroup),
+  dependencies: opt(catalogDependencies),
   selected: opt(stringArray),
   required_files: opt(stringArray),
   pending: opt(stringArray),

@@ -1,10 +1,22 @@
+import { SuggestAction, SetupField } from '@/components/setup-suggest';
+import {
+  useDraftSuggestions,
+  type SetupBindings,
+} from '@/hooks/use-draft-suggestions';
+import {
+  allowedNumber,
+  samplingKeys,
+  setupLabels,
+  suggestedEngine,
+  type SetupKey,
+} from '@/setup-suggestions';
+import { reasoningOptions, setReasoningOptions } from './capabilityOptions';
 import { useOverrideDrawer } from '@/hooks/use-override-drawer';
 import {
   AddOverride,
   EffectiveSettingGroup,
   type SettingObservation,
 } from '@/components/effective-setting';
-import { usesDraftTokenRange } from './companion-options';
 import {
   ATTENTION_KEYS,
   BATCH_KEYS,
@@ -18,7 +30,7 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { SettingsSection } from '@/components/settings-section';
 import { CardAdvanced } from '@/components/card-advanced';
 import { ConfigurationSearchProvider } from '@/components/configuration-search';
@@ -29,7 +41,7 @@ import { Duration, Placement, RuntimeControl } from './FormControls';
 import { RuntimeFlagCard } from './RuntimeFlagCard';
 import { DraftResources } from './Resources';
 import { useResourcePreview } from './hooks/use-resource-preview';
-import { Capabilities, OutputLimit } from './Capabilities';
+import { OutputLimit } from './Capabilities';
 import { DefaultReasoning, Variants } from './ReasoningVariants';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import { useSuggestedAlias } from '@/hooks/use-suggested-alias';
@@ -65,16 +77,13 @@ import type {
   RuntimeRecommendation,
 } from './types';
 import { ChatTemplateSettings } from './ChatTemplateSettings';
-import { ModelCompanions, MtpTuning } from './ModelCompanions';
+import { ModelCompanions } from './ModelCompanions';
 import { NumberControl } from './NumberControl';
 import { byteSize, quantization } from './variants';
 import type { RuntimeCapabilities } from './types';
 import { DraftFormProvider, useDraftForm } from './use-draft-form';
 import type { ConfigPath } from './draft-form';
-import {
-  CapabilityIntelligence,
-  SamplingRecommendations,
-} from './CapabilityIntelligence';
+import { SamplingRecommendations } from './CapabilityIntelligence';
 import { capabilityPreview } from './contracts';
 import type { CapabilityPreview, TemplateSelection } from './types';
 
@@ -127,6 +136,7 @@ export function ConfigurationFields({
   set,
   onValid,
   recommendation,
+  previewBudget,
   modelFields,
   placementFields,
   formPath = 'config',
@@ -139,12 +149,14 @@ export function ConfigurationFields({
   search = '',
   availability,
   forecast,
+  suggestionTarget,
 }: {
   value: DeploymentDraft;
   data: Registry;
   set: (value: DeploymentDraft) => void;
   onValid: (valid: boolean) => void;
   recommendation?: RuntimeRecommendation;
+  previewBudget?: import('./types').ResourcePreview | null;
   modelFields?: ReactNode;
   placementFields?: ReactNode;
   formPath?: ConfigPath;
@@ -157,6 +169,7 @@ export function ConfigurationFields({
   search?: string;
   availability?: ReactNode;
   forecast?: ReactNode;
+  suggestionTarget?: HTMLElement | null;
 }) {
   const { confirm, confirmation } = useConfirmation();
   const runtime = data.runtimes?.find((r) => r.id === value.runtime_id);
@@ -296,6 +309,120 @@ export function ConfigurationFields({
   delete catalog.catalog_id;
   if (catalog.model) delete catalog.model.name;
 
+  const bindings: SetupBindings = {};
+  const source = { repo: artifact?.repo, revision: artifact?.source_revision };
+  const draftScope = JSON.stringify([
+    value.id,
+    data.deployments?.find((deployment) => deployment.id === value.id)
+      ?.revision,
+    artifact?.id,
+    source.revision,
+    value.runtime_id,
+  ]);
+  const supportsSuggest = Boolean(
+    suggestionTarget &&
+    source.repo &&
+    source.revision &&
+    !artifact?.storage_missing?.length,
+  );
+  const contextSetting = schema['ctx-size']
+    ? 'ctx-size'
+    : schema['max-model-len']
+      ? 'max-model-len'
+      : undefined;
+  const reading = (key: string) => {
+    const current = value.config[key];
+    return typeof current === 'number' || typeof current === 'string'
+      ? current
+      : undefined;
+  };
+  if (supportsSuggest) {
+    for (const key of samplingKeys) {
+      if (!schema[key]) continue;
+      bindings[key] = {
+        label: setupLabels[key],
+        current: reading(key),
+        resolve: (next) =>
+          allowedNumber(next, schema[key]) ? next : undefined,
+      };
+    }
+    if (contextSetting) {
+      bindings.context = {
+        label: 'Context size',
+        current: reading(contextSetting),
+        resolve: (next) => {
+          if (typeof next !== 'number') return;
+          const bound = recommendation?.context_recommended_max;
+          const tokens =
+            typeof bound === 'number' && bound > 0
+              ? Math.min(bound, next)
+              : next;
+          return allowedNumber(tokens, schema[contextSetting])
+            ? tokens
+            : undefined;
+        },
+        reason: recommendation?.context_recommended_max
+          ? 'The model-card value is capped by the current resource estimate. Actual fit can vary.'
+          : undefined,
+      };
+    }
+    if (!runtimeLocked) {
+      bindings.engine = {
+        label: 'Engine',
+        current: value.runtime_id,
+        resolve: (next) => suggestedEngine(next, artifact?.format, engines),
+        display: (id) =>
+          engines.find((engine) => engine.id === id)?.name ?? String(id),
+        advisory: !!value.runtime_id,
+        reason: value.runtime_id
+          ? 'Use the engine picker to review engine changes. Switching can reset engine-specific settings.'
+          : undefined,
+      };
+    }
+    bindings.reasoning = {
+      label: 'Default reasoning level',
+      current: catalog.reasoning?.default_mode,
+      resolve: (next) =>
+        reasoningOptions(catalog).some(
+          (mode) => mode.id === next && mode.enabled,
+        )
+          ? next
+          : undefined,
+    };
+  }
+  const setup = useDraftSuggestions(draftScope, bindings, (patch) => {
+    const config = { ...value.config };
+    for (const key of samplingKeys) {
+      if (!Object.hasOwn(patch, key)) continue;
+      const val = patch[key];
+      if (val === undefined) delete config[key];
+      else config[key] = val;
+    }
+    if (contextSetting && patch.context !== undefined)
+      config[contextSetting] = patch.context;
+    let nextCatalog = value.catalog;
+    if (typeof patch.reasoning === 'string') {
+      const next = setReasoningOptions(catalog, reasoningOptions(catalog));
+      next.reasoning.default_mode = patch.reasoning;
+      nextCatalog = next;
+    }
+    set({
+      ...value,
+      config,
+      catalog: nextCatalog,
+      ...(typeof patch.engine === 'string' ? { runtime_id: patch.engine } : {}),
+    });
+  });
+  const setupByFlag = (key: string) =>
+    setup.field((key === contextSetting ? 'context' : key) as SetupKey);
+  const editedConfig = (config: DeploymentDraft['config']) => {
+    for (const key of [contextSetting, ...samplingKeys]) {
+      if (key && value.config[key] !== config[key])
+        setup.mark((key === contextSetting ? 'context' : key) as SetupKey);
+    }
+    set({ ...value, config });
+  };
+
   const query = search.trim().toLowerCase();
   const matches = (...parts: (string | undefined)[]) =>
     !query || parts.filter(Boolean).join(' ').toLowerCase().includes(query);
@@ -313,6 +440,7 @@ export function ConfigurationFields({
   const overrides = (keys: string[]) =>
     keys.filter((key) => value.config[key] !== undefined);
   const setConfig = (key: string, next: JsonValue | undefined) => {
+    setup.mark((key === contextSetting ? 'context' : key) as SetupKey);
     const config = { ...value.config };
     if (next === undefined) delete config[key];
     else config[key] = next;
@@ -349,7 +477,6 @@ export function ConfigurationFields({
     ...batchKeys,
   ];
   const advancedGenerationKeys = generationKeys.filter((key) => key !== 'temp');
-  const modelTuningKeys = MODEL_TUNING_KEYS.filter((key) => schema[key]);
   const knownConfigKeys = new Set([
     ...Object.keys(schema),
     ...(schema['spec-type'] ? MODEL_COMPONENT_KEYS : []),
@@ -413,6 +540,59 @@ export function ConfigurationFields({
 
   return (
     <ConfigurationSearchProvider value={search}>
+      {supportsSuggest &&
+        suggestionTarget &&
+        createPortal(
+          <SuggestAction
+            plan={{
+              model: artifact,
+              runtime,
+              host: data.host?.[0],
+              preview: previewBudget?.members?.[0],
+              budget: previewBudget,
+              suggestedContext: setup.field('context').applied,
+              schema,
+              config: value.config,
+              slots:
+                contextSetting === 'ctx-size' &&
+                typeof value.config.parallel === 'number'
+                  ? value.config.parallel
+                  : 1,
+              output: catalog.model?.limit?.output,
+              setOutput: (output) =>
+                set({
+                  ...value,
+                  catalog: {
+                    ...catalog,
+                    model: {
+                      ...catalog.model,
+                      limit: { ...catalog.model?.limit, output },
+                    },
+                  },
+                }),
+              setContext: contextSetting
+                ? (tokens) =>
+                    setConfig(
+                      contextSetting,
+                      tokens *
+                        (contextSetting === 'ctx-size' &&
+                        typeof value.config.parallel === 'number'
+                          ? value.config.parallel
+                          : 1),
+                    )
+                : undefined,
+            }}
+            source={source}
+            requestScope={draftScope}
+            onHints={setup.apply}
+            publisher={{
+              apply: setup.applyPreset,
+              supports: setup.presetSupports,
+              selected: setup.selectedPreset,
+            }}
+          />,
+          suggestionTarget,
+        )}
       {confirmation}
       <SettingsSection
         name="model"
@@ -480,49 +660,52 @@ export function ConfigurationFields({
                 ))}
             </ChoicePicker>
           </Field>
-          <Field label="Engine">
-            <ChoicePicker
-              label="Engine"
-              disabled={runtimeLocked}
-              value={value.runtime_id || ''}
-              onValueChange={async (pickedValue) => {
-                const id = pickedValue;
-                if (
-                  value.runtime_id &&
-                  !(await confirm(
-                    'Change engine? Engine-specific settings and arguments will be reset.',
-                  ))
-                )
-                  return;
-                const config: Record<string, JsonValue> = {};
-                setValidity({});
-                onValid(true);
-                set({ ...value, runtime_id: id, config, raw_args: [] });
-              }}
-            >
-              <PickerOption value="" disabled>
-                Select compatible engine
-              </PickerOption>
-              {engines.map((r) => (
-                <PickerOption key={r.id} value={r.id}>
-                  {r.name}
-                  {engineHint.engine === r.engine &&
-                  (!engineHint.source ||
-                    r.managed?.source === engineHint.source)
-                    ? ' · Recommended'
-                    : ''}
+          <SetupField {...setup.field('engine')}>
+            <Field label="Engine">
+              <ChoicePicker
+                label="Engine"
+                disabled={runtimeLocked}
+                value={value.runtime_id || ''}
+                onValueChange={async (pickedValue) => {
+                  const id = pickedValue;
+                  if (
+                    value.runtime_id &&
+                    !(await confirm(
+                      'Change engine? Engine-specific settings and arguments will be reset.',
+                    ))
+                  )
+                    return;
+                  setup.mark('engine');
+                  const config: Record<string, JsonValue> = {};
+                  setValidity({});
+                  onValid(true);
+                  set({ ...value, runtime_id: id, config, raw_args: [] });
+                }}
+              >
+                <PickerOption value="" disabled>
+                  Select compatible engine
                 </PickerOption>
-              ))}
-            </ChoicePicker>
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => setInstalling(!installing)}
-              disabled={runtimeLocked}
-            >
-              {installing ? 'Hide engine downloads' : 'Install an engine'}
-            </Button>
-          </Field>
+                {engines.map((r) => (
+                  <PickerOption key={r.id} value={r.id}>
+                    {r.name}
+                    {engineHint.engine === r.engine &&
+                    (!engineHint.source ||
+                      r.managed?.source === engineHint.source)
+                      ? ' · Recommended'
+                      : ''}
+                  </PickerOption>
+                ))}
+              </ChoicePicker>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setInstalling(!installing)}
+                disabled={runtimeLocked}
+              >
+                {installing ? 'Hide engine downloads' : 'Install an engine'}
+              </Button>
+            </Field>
+          </SetupField>
         </FieldGroup>
         {installing && (
           <EngineCatalog
@@ -538,23 +721,20 @@ export function ConfigurationFields({
           value={value}
           schema={schema}
           change={set}
+          showCapabilities
+          allowProjectorPath
+          preview={capabilityData}
+          declarations={{
+            catalog,
+            change: (next) => set({ ...value, catalog: next }),
+            valid,
+          }}
         />
         <CardAdvanced
-          title={
-            effectiveContext === undefined
-              ? 'Capabilities, tuning & model details'
-              : 'Model details & capabilities'
-          }
-          overrides={[
-            ...overrides(modelTuningKeys),
-            ...(catalog.model?.capabilities ? ['client declarations'] : []),
-          ]}
+          title="Model details"
           forceOpen={Boolean(
             query &&
-            matches(
-              'capabilities evidence declarations mtp draft',
-              ...describe(modelTuningKeys),
-            ),
+            matches('architecture file size quantization training context'),
           )}
         >
           {artifact && (
@@ -577,23 +757,6 @@ export function ConfigurationFields({
               </dd>
             </dl>
           )}
-          {modelTuningKeys.length > 0 && (
-            <MtpTuning
-              schema={schema}
-              value={value.config}
-              change={(config) => set({ ...value, config })}
-              disabled={!usesDraftTokenRange(value.config)}
-            />
-          )}
-          <Capabilities
-            key={value.artifact_id + ':' + value.runtime_id}
-            catalog={catalog}
-            change={(catalog) => set({ ...value, catalog })}
-            valid={valid}
-            showOutputLimit={false}
-          />
-          {/* Keep asynchronous evidence below the controls it describes. */}
-          <CapabilityIntelligence preview={capabilityData} />
         </CardAdvanced>
         <p className="text-muted-foreground text-sm">
           Startup settings apply on the next load.
@@ -648,6 +811,7 @@ export function ConfigurationFields({
               config={value.config}
               set={setConfig}
               observation={effectiveContext ?? undefined}
+              suggestion={setupByFlag}
             />
             {placementFields}
             {deviceKey && (
@@ -676,14 +840,16 @@ export function ConfigurationFields({
           <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {contextKey && (
               <div className="configuration-primary">
-                <RuntimeControl
-                  configKey={contextKey}
-                  schema={schema}
-                  value={value.config}
-                  change={(config) => set({ ...value, config })}
-                  recommendation={recommendation}
-                  compact
-                />
+                <SetupField {...setup.field('context')}>
+                  <RuntimeControl
+                    configKey={contextKey}
+                    schema={schema}
+                    value={value.config}
+                    change={editedConfig}
+                    recommendation={recommendation}
+                    compact
+                  />
+                </SetupField>
                 <div className="preset-row">
                   {contextStops.map((stop) => (
                     <Button
@@ -920,14 +1086,16 @@ export function ConfigurationFields({
           />
           {effectiveContext === undefined && schema.temp && (
             <div className="configuration-primary">
-              <RuntimeControl
-                configKey="temp"
-                schema={schema}
-                value={value.config}
-                change={(config) => set({ ...value, config })}
-                recommendation={recommendation}
-                compact
-              />
+              <SetupField {...setup.field('temp')}>
+                <RuntimeControl
+                  configKey="temp"
+                  schema={schema}
+                  value={value.config}
+                  change={editedConfig}
+                  recommendation={recommendation}
+                  compact
+                />
+              </SetupField>
               <div className="preset-row">
                 <Button
                   type="button"
@@ -940,10 +1108,15 @@ export function ConfigurationFields({
               </div>
             </div>
           )}
-          <DefaultReasoning
-            catalog={catalog}
-            change={(catalog) => set({ ...value, catalog })}
-          />
+          <SetupField {...setup.field('reasoning')}>
+            <DefaultReasoning
+              catalog={catalog}
+              change={(catalog) => {
+                setup.mark('reasoning');
+                set({ ...value, catalog });
+              }}
+            />
+          </SetupField>
         </FieldGroup>
         {effectiveContext !== undefined ? (
           <EffectiveSettingGroup
@@ -954,6 +1127,7 @@ export function ConfigurationFields({
             schema={schema}
             config={value.config}
             set={setConfig}
+            suggestion={setupByFlag}
           />
         ) : generationKeys.length > 0 ||
           capabilityData?.recommendations.length ? (
@@ -975,7 +1149,8 @@ export function ConfigurationFields({
               keys={advancedGenerationKeys}
               schema={schema}
               value={value.config}
-              change={(config) => set({ ...value, config })}
+              change={editedConfig}
+              suggestion={setupByFlag}
               host={data.host?.[0] || {}}
               disabled={!runtime}
               formPath={formPath}
@@ -984,12 +1159,7 @@ export function ConfigurationFields({
             />
             <SamplingRecommendations
               preview={capabilityData}
-              apply={(values) =>
-                set({
-                  ...value,
-                  config: { ...value.config, ...values },
-                })
-              }
+              apply={(values) => editedConfig({ ...value.config, ...values })}
             />
           </CardAdvanced>
         ) : null}
@@ -1124,7 +1294,7 @@ export function ConfigurationFields({
           label="Runtime options (JSON)"
           decode={jsonObject}
           value={value.config}
-          onChange={(config) => set({ ...value, config })}
+          onChange={editedConfig}
           onValid={(ok) => valid('config', ok)}
         />
         <JsonEdit
@@ -1216,6 +1386,8 @@ export function Editor(props: EditorProps) {
     return () => media.removeEventListener('change', update);
   }, []);
   const formElement = useRef<HTMLFormElement>(null);
+  const [suggestionTarget, setSuggestionTarget] =
+    useState<HTMLDivElement | null>(null);
   const [hiddenCards, setHiddenCards] = useState(0);
   useEffect(() => {
     setHiddenCards(
@@ -1618,6 +1790,10 @@ export function Editor(props: EditorProps) {
         {navigationGuard}
         {deployment ? (
           <>
+            <div
+              className="configuration-suggest-target"
+              ref={setSuggestionTarget}
+            />
             <div className="configuration-toolbar">
               <Field label="Filter configuration">
                 <Input
@@ -1651,6 +1827,9 @@ export function Editor(props: EditorProps) {
               {deployment && (
                 <ConfigurationFields
                   value={deployment}
+                  suggestionTarget={
+                    busy || props.disabled ? null : suggestionTarget
+                  }
                   deploymentId={deployment.id}
                   templateOverride={deployment.template_override}
                   runtimeLocked={Boolean(owner?.engine_pool)}
@@ -1687,6 +1866,7 @@ export function Editor(props: EditorProps) {
                     }))
                   }
                   recommendation={preview.data?.members?.[0]?.recommendation}
+                  previewBudget={preview.data}
                   search={search}
                   availability={availability}
                   forecast={!wide && forecast}

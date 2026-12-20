@@ -110,6 +110,15 @@ def test_metadata_only_kv_without_overhead_margin_or_guessed_fallbacks(
     e = estimate(artifact, config)
     assert e["kv_mib"] == 8192 * 32 * 8 * 128 * 4 / 1048576
     assert e["peak_mib"] == 4096 + e["kv_mib"]
+    blank = estimate(artifact, {})
+    assert blank["kv_mib"] is None
+    assert blank["kv_bytes_per_token"] * 8192 / 2**20 == e["kv_mib"]
+    assert (
+        estimate(artifact, {"cache-type-k": "q8_0", "cache-type-v": "q8_0"})[
+            "kv_bytes_per_token"
+        ]
+        == 32 * 8 * 128 * 2 * 1.0625
+    )
     assert (
         estimate(artifact, config | {"parallel": 4})["kv_mib"] == e["kv_mib"]
     )  # llama.cpp ctx-size is shared.

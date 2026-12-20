@@ -318,3 +318,57 @@ function ggufWeightFit(
     ramBudgetBytes,
   };
 }
+
+/** Separate CPU-only guidance for Suggest; the existing GPU badge remains a GPU estimate. */
+export function repositoryCpuSuggestionFit(
+  row: WeightRow,
+  dependencies: readonly Dependency[],
+  host?: HostSnapshot | null,
+  {
+    ramHeadroomMiB,
+    sampleSeconds = 2,
+    now = Date.now(),
+  }: RepositoryWeightFitOptions = {},
+): RepositoryWeightFit | undefined {
+  const available = host?.ram_available_mib;
+  const total = host?.ram_total_mib;
+  if (
+    !host?.gpus ||
+    host.gpus.length ||
+    host.stale ||
+    host.pressure ||
+    !positive(host.ts) ||
+    now / 1000 - host.ts > Math.max(10, 2 * sampleSeconds) ||
+    !positive(total) ||
+    !positive(available) ||
+    available > total ||
+    row.type !== 'Model weights' ||
+    !row.complete ||
+    !positive(row.size) ||
+    !row.files.length ||
+    row.files.some(
+      (file) => !positive(file.size) || !/\.gguf$/i.test(file.name),
+    )
+  )
+    return;
+  const companionBytes = projectorBudget(dependencies, row.id);
+  if (companionBytes === null) return;
+  const ramBudgetBytes =
+    Math.max(
+      0,
+      available -
+        Math.max(1024, available * 0.15) -
+        (Number.isFinite(ramHeadroomMiB) ? Math.max(0, ramHeadroomMiB!) : 1024),
+    ) * mib;
+  const bytes = row.size + companionBytes;
+  return {
+    kind: bytes <= ramBudgetBytes ? 'fits' : 'exceeds',
+    reason:
+      bytes <= ramBudgetBytes
+        ? 'Likely fits in available system RAM with a CPU engine. Context size and performance are not measured.'
+        : 'Exceeds the current CPU-only memory budget.',
+    bytes,
+    companionBytes,
+    ramBudgetBytes,
+  };
+}

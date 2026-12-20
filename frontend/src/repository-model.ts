@@ -129,6 +129,8 @@ export function groupQuantization(group: ManifestGroup): string {
 /** Extract a quantization label from a single file name. */
 export function detectQuant(name: string): string {
   const stem = name.replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/i, '');
+  const packing = stem.match(/(?:^|[-_/])(P?T?Q\d+_[01])(?=$|[-.])/i);
+  if (packing && /^[PT]/i.test(packing[1])) return packing[1].toUpperCase();
   const fp4 = stem.match(/(?:^|[-_/])(NVFP4|MXFP4(?:_MOE)?)(?=$|[-_.])/i);
   if (fp4) return fp4[1].toUpperCase();
   const m = stem.match(
@@ -183,9 +185,18 @@ const TYPE_ORDER: Record<string, number> = {
 export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
   const sizeBy = new Map<string, number | null>();
   const localAliases = new Set<string>();
+  const roles = new Map<string, RepoType>();
   for (const f of manifest.files) {
     sizeBy.set(f.name, f.size);
     if (f.available_locally) localAliases.add(f.name);
+    if (f.role === 'projector' || f.role === 'projector-candidate')
+      roles.set(f.name, 'Projector candidate');
+    if (
+      f.role === 'draft-head' ||
+      f.role === 'draft-candidate' ||
+      f.mtp === 'detached-head'
+    )
+      roles.set(f.name, 'Drafting head candidate');
   }
   return manifest.groups.map((group) => {
     let size: number | null = null;
@@ -218,7 +229,7 @@ export function buildGroupRows(manifest: RepositoryManifest): GroupRow[] {
       kind: group.kind,
       count: group.required.length,
       complete: group.complete,
-      type: groupType(group),
+      type: roles.get(group.required[0]) ?? groupType(group),
       quantization: groupQuantization(group),
       size,
       statusBucket: showAsDownloaded ? 'downloaded' : groupStatusBucket(group),

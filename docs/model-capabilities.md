@@ -29,6 +29,18 @@ Streamed audio and structured decisions need a compatible engine and client.
 See the [client API reference](maintainers/capability-contract.md#lfm3-media-and-typed-decisions)
 if you are connecting your own app.
 
+## Configure video input
+
+In **Deploy model** or **Configure**, look under **Inputs**. Menagerie shows
+**Video** when it detects video support in the model metadata and the selected
+llama.cpp engine exposes video options. Select **Video** to choose the model's
+projector. With llama.cpp, images and video use the same projector file.
+
+Load the deployment with an engine built for video and with FFmpeg and FFprobe
+available on the server. Then send an `input_video` part through the local
+[chat completions API](maintainers/capability-contract.md#lfm3-media-and-typed-decisions).
+Selecting a projector configures the deployment; it does not test a video.
+
 ## Change the chat template
 
 A chat template tells the engine how to format a conversation. Open the
