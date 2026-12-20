@@ -34,7 +34,7 @@ def uid():
 
 class Store:
     _SCHEMA_VERSION = 4
-    _MAX_HISTORY = 100    # max revisions retained per object
+    _MAX_HISTORY = 100  # max revisions retained per object
 
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
@@ -348,7 +348,10 @@ class Store:
         with self.connect() as c:
             c.execute(
                 "INSERT INTO samples(ts, data) VALUES(?,?)",
-                (time.time(), encode({"kind": kind, "data": data, "deployment_id": deployment})),
+                (
+                    time.time(),
+                    encode({"kind": kind, "data": data, "deployment_id": deployment}),
+                ),
             )
 
     def prune_samples(self, before=None):
