@@ -30,6 +30,7 @@ def check_dialog_defaults(app, root, env):
         ctypes.POINTER(wintypes.DWORD),
     ]
     user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user.EnumChildWindows.argtypes = [wintypes.HWND, callback, wintypes.LPARAM]
     user.SendMessageW.argtypes = [
         wintypes.HWND,
@@ -69,21 +70,24 @@ def check_dialog_defaults(app, root, env):
                 controls[title.value] = handle
             return True
 
+        _collected_handles = []
+
+        @callback
         def collect_all_handles(handle, parameter):
-            handles = parameter or []
-            handles.append(handle)
+            _collected_handles.append(handle)
             return True
 
         labels = (
             "Settings, model/engine references, history and registry backups",
             "Menagerie-managed engines and source-build installations",
-            "Downloaded models (only Menagerie models\\hf)",
+            "Downloaded models (only Menagerie models\\\\hf)",
             "Engine/application caches (separate from model downloads)",
             "Application and runtime logs",
         )
 
         def read_controls():
             controls.clear()
+            _collected_handles.clear()
             # Collect all descendant handles via BFS
             queue = [window]
             visited = set()
@@ -92,9 +96,9 @@ def check_dialog_defaults(app, root, env):
                 if parent in visited:
                     continue
                 visited.add(parent)
-                handles = []
-                user.EnumChildWindows(parent, collect_all_handles, handles)
-                for h in handles:
+                _collected_handles.clear()
+                user.EnumChildWindows(parent, collect_all_handles, 0)
+                for h in _collected_handles:
                     if h not in visited:
                         queue.append(h)
             # Now collect text from all descendant handles

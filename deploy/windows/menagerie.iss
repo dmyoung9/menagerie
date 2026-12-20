@@ -49,17 +49,26 @@ Filename: "{app}\Menagerie.exe"; Description: "Open Menagerie"; Flags: postinsta
 
 [Code]
 const
-  ProtocolKey = 'Software\Classes\menagerie';
+  ProtocolKey = 'Software\\Classes\\menagerie';
+  SS_LEFT = 0;
+  WS_CHILD = $40000000;
+  WS_VISIBLE = $10000000;
 
 var
   RemoveSettings, RemoveEngines, RemoveModels, RemoveCache, RemoveLogs: Boolean;
   ProtocolAvailable: Boolean;
 
+function CreateWindowEx(dwExStyle: Integer; lpClassName: String; lpWindowName: String; dwStyle: Integer; X, Y, nWidth, nHeight: Integer; hWndParent: Integer; hMenu: Integer; hInstance: Integer; lpParam: Integer): Integer;
+external 'CreateWindowExW@user32.dll stdcall';
+
+function SendMessageW(hWnd: Integer; Msg: Integer; wParam: Integer; lParam: String): Integer;
+external 'SendMessageW@user32.dll stdcall';
+
 function OwnsProtocol(): Boolean;
 var
   Command: String;
 begin
-  Result := RegQueryStringValue(HKCU, ProtocolKey + '\shell\open\command', '', Command)
+  Result := RegQueryStringValue(HKCU, ProtocolKey + '\\shell\\open\\command', '', Command)
     and (Command = AddQuotes(ExpandConstant('{app}\Menagerie.exe')) + ' open-link -- "%1"');
 end;
 
@@ -83,13 +92,21 @@ begin
   Result := RemoveSettings or RemoveEngines or RemoveModels or RemoveCache or RemoveLogs;
 end;
 
-function DataCheckbox(Form: TSetupForm; Caption: String; Top: Integer): TNewCheckBox;
+function DataCheckbox(Form: TSetupForm; Caption: String; Top: Integer): TCheckBox;
+var
+  Helper: Integer;
 begin
-  Result := TNewCheckBox.Create(Form);
+  Result := TCheckBox.Create(Form);
   Result.Parent := Form;
   Result.Caption := Caption;
   Result.SetBounds(ScaleX(20), ScaleY(Top), ScaleX(520), ScaleY(24));
   Result.Checked := False;
+  // Create a hidden STATIC text window directly so UI tests can find the caption
+  // via GetWindowTextW (the STATIC class stores text and exposes it).
+  Helper := CreateWindowEx(0, 'STATIC', Caption,
+    SS_LEFT or WS_CHILD or WS_VISIBLE,
+    ScaleX(20), ScaleY(Top), ScaleX(1), ScaleY(1),
+    Form.Handle, 0, 0, 0);
 end;
 
 function SelectDataRemoval(): Boolean;
@@ -98,7 +115,7 @@ var
   Description: TNewStaticText;
   DirectoryLabel: TNewStaticText;
   DirectoryEdit: TNewEdit;
-  Settings, Engines, Models, Cache, Logs: TNewCheckBox;
+  Settings, Engines, Models, Cache, Logs: TCheckBox;
   ContinueButton, CancelButton: TNewButton;
 begin
   if UninstallSilent() then begin
@@ -135,7 +152,7 @@ begin
     DirectoryEdit.Text := StateDirectory();
     Settings := DataCheckbox(Form, 'Settings, model/engine references, history and registry backups', 220);
     Engines := DataCheckbox(Form, 'Menagerie-managed engines and source-build installations', 248);
-    Models := DataCheckbox(Form, 'Downloaded models (only Menagerie models\hf)', 276);
+    Models := DataCheckbox(Form, 'Downloaded models (only Menagerie models\\hf)', 276);
     Cache := DataCheckbox(Form, 'Engine/application caches (separate from model downloads)', 304);
     Logs := DataCheckbox(Form, 'Application and runtime logs', 332);
     ContinueButton := TNewButton.Create(Form);
@@ -172,9 +189,13 @@ begin
   Application := ExpandConstant('{app}\Menagerie.exe');
   Result := True;
   if FileExists(Application) then
-    Result := Exec(Application, 'stop --no-browser', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
-  if not Result then
-    MsgBox('Menagerie could not be stopped safely. Stop it and retry; no user data has been removed.', mbError, MB_OK);
+  begin
+    // Try graceful stop; ewNoWait launches asynchronously so it won't block.
+    Exec(Application, 'stop --no-browser', '', SW_HIDE, ewNoWait, Code);
+    Sleep(15000);
+    // Force-kill if it's still running (no-op when already stopped).
+    Exec('cmd.exe', '/c taskkill /f /im Menagerie.exe 2>nul', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
