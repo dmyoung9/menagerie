@@ -1,3 +1,4 @@
+import type { SafeMarkdownArticle as MarkdownArticle } from '@/components/safe-markdown';
 import { InfiniteFooter } from '@/components/infinite-footer';
 import {
   FileEntriesTable,
@@ -29,6 +30,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
+  type ComponentType,
   type CSSProperties,
   type ReactNode,
 } from 'react';
@@ -195,10 +198,33 @@ function FileTreeIcon() {
   );
 }
 
-const SafeMarkdownArticle = lazy(() =>
-  import('@/components/safe-markdown').then(({ SafeMarkdownArticle }) => ({
-    default: SafeMarkdownArticle,
-  })),
+function ModelCardUnavailable() {
+  return (
+    <Alert className="p-3">
+      <AlertTitle>Could not display the model card.</AlertTitle>
+      <AlertDescription>
+        You can still browse the files, or reload to try the model card again.
+      </AlertDescription>
+      <Button
+        className="mt-2 justify-self-start"
+        variant="outline"
+        size="sm"
+        onClick={() => window.location.reload()}
+      >
+        Reload page
+      </Button>
+    </Alert>
+  );
+}
+
+const SafeMarkdownArticle = lazy<
+  ComponentType<ComponentProps<typeof MarkdownArticle>>
+>(() =>
+  import('@/components/safe-markdown')
+    .then(({ SafeMarkdownArticle }) => ({ default: SafeMarkdownArticle }))
+    // A tab opened before an update can ask for a bundle the new build
+    // no longer serves. Keep the failure inside About, not at the app root.
+    .catch(() => ({ default: ModelCardUnavailable })),
 );
 
 export function RepositoryPage({

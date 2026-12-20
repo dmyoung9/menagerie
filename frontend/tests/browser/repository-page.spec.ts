@@ -4,6 +4,30 @@ import type { Page } from '@playwright/test';
 
 const REPO = 'fixture/model';
 
+test('a missing model card script leaves Discover navigation and repository files usable', async ({
+  page,
+}) => {
+  let missingBundle = false;
+  await page.route(
+    /\/safe-markdown(?:-[^/?]+\.js|\.tsx)(?:\?.*)?$/,
+    (route) => {
+      missingBundle = true;
+      return route.fulfill({ status: 404, body: 'Not found' });
+    },
+  );
+  await page.goto('/#/models/discover');
+  await page.getByRole('link', { name: 'Open ' + REPO, exact: true }).click();
+  await expect(
+    page.getByText('Could not display the model card.'),
+  ).toBeVisible();
+  expect(missingBundle).toBe(true);
+  await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await expect(
+    page.getByRole('checkbox', { name: 'Select all visible files' }),
+  ).toBeVisible();
+});
+
 test('labels gated models and disables download controls before queuing work', async ({
   page,
   fixture,

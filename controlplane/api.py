@@ -58,7 +58,7 @@ from .app_updates import AppUpdates, UpdatePreferences, _authorized_local
 from .benchmark_api import mount_benchmarks
 from .catalog import apply_reasoning, export_config, normalize
 from .dashboard_reads import DashboardReads
-from .jobs import Jobs
+from .jobs import DownloadAdmissionBusy, Jobs
 from .manager import ACTIVE, Conflict, Manager, redact
 from .schema import (
     PROFILE_FIELDS,
@@ -556,6 +556,14 @@ def create_app(
     async def invalid(request, exc):
         return JSONResponse(
             {"error": str(exc)}, status_code=409 if isinstance(exc, Conflict) else 400
+        )
+
+    @app.exception_handler(DownloadAdmissionBusy)
+    async def download_admission_busy(request, exc):
+        return JSONResponse(
+            {"detail": "The database is busy. No download was started. Try again."},
+            status_code=503,
+            headers={"Retry-After": "1"},
         )
 
     @app.middleware("http")
