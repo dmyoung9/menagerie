@@ -49,7 +49,7 @@ Filename: "{app}\Menagerie.exe"; Description: "Open Menagerie"; Flags: postinsta
 
 [Code]
 const
-  ProtocolKey = 'Software\Classes\menagerie';
+  ProtocolKey = 'Software\\Classes\\menagerie';
 
 var
   RemoveSettings, RemoveEngines, RemoveModels, RemoveCache, RemoveLogs: Boolean;
@@ -59,7 +59,7 @@ function OwnsProtocol(): Boolean;
 var
   Command: String;
 begin
-  Result := RegQueryStringValue(HKCU, ProtocolKey + '\shell\open\command', '', Command)
+  Result := RegQueryStringValue(HKCU, ProtocolKey + '\\shell\\open\\command', '', Command)
     and (Command = AddQuotes(ExpandConstant('{app}\Menagerie.exe')) + ' open-link -- "%1"');
 end;
 
@@ -135,7 +135,7 @@ begin
     DirectoryEdit.Text := StateDirectory();
     Settings := DataCheckbox(Form, 'Settings, model/engine references, history and registry backups', 220);
     Engines := DataCheckbox(Form, 'Menagerie-managed engines and source-build installations', 248);
-    Models := DataCheckbox(Form, 'Downloaded models (only Menagerie models\hf)', 276);
+    Models := DataCheckbox(Form, 'Downloaded models (only Menagerie models\\hf)', 276);
     Cache := DataCheckbox(Form, 'Engine/application caches (separate from model downloads)', 304);
     Logs := DataCheckbox(Form, 'Application and runtime logs', 332);
     ContinueButton := TNewButton.Create(Form);
