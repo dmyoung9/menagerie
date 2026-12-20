@@ -1,5 +1,6 @@
 """Behavioral contracts for engine-led execution; all resources are synthetic."""
 
+import asyncio
 import sqlite3
 import time
 
@@ -112,7 +113,10 @@ def test_schema_inspection_closes_its_read_only_handle(tmp_path, monkeypatch):
         inspected[0].execute("SELECT 1")
 
 
-async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(tmp_path):
+@pytest.mark.parametrize("manual", [False, True], ids=["request", "load-button"])
+async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(
+    tmp_path, monkeypatch, manual
+):
     app = create_app(tmp_path / "state")
     store, manager = app.state.store, app.state.manager
     await seed(store, tmp_path)
@@ -145,10 +149,59 @@ async def test_pool_routes_models_with_one_process_and_stops_as_one_unit(tmp_pat
     )
     try:
         assert not runtime_pool.validate(manager.unit("pool"), store)
+        starting, proceed = asyncio.Event(), asyncio.Event()
+        start = manager._start
+
+        async def pause_initial_start(ident, activation_id):
+            if ident == "a":
+                starting.set()
+                await proceed.wait()
+            await start(ident, activation_id)
+
+        monkeypatch.setattr(manager, "_start", pause_initial_start)
+        phases = []
+        if manual:
+            cold = asyncio.create_task(
+                manager.load_model(
+                    "b", manager.plan(["b"])["plan_token"], step=phases.append
+                )
+            )
+        else:
+            cold = asyncio.create_task(manager.acquire("b"))
+        try:
+            await asyncio.wait_for(starting.wait(), 3)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                response = await client.get("/api/deployments")
+                response.raise_for_status()
+                rows = {row["id"]: row for row in response.json()}
+                assert rows["a"]["state"] == rows["b"]["state"] == "QUEUED"
+                assert rows["a"]["router_start_target"] is False
+                assert rows["b"]["router_start_target"] is True
+                serving = await client.get("/api/serving-deployments")
+                serving.raise_for_status()
+                pool = next(row for row in serving.json() if row["id"] == "pool")
+                assert {
+                    member["id"]: member["router_start_target"]
+                    for member in pool["members"]
+                } == {"a": False, "b": True}
+        finally:
+            proceed.set()
+            result = await cold
+            if manual:
+                assert result == {"model_id": "b", "residency": "resident"}
+                assert phases == [
+                    "Starting shared runtime",
+                    "Loading model weights",
+                    "Model loaded",
+                ]
+                await manager.unload_model("b")
+            else:
+                manager.release(result)
+        assert manager.router_start_targets == {}
         first = await manager.acquire("a")
         manager.release(first)
-        second = await manager.acquire("b")
-        manager.release(second)
         a, b = store.get("deployment", "a"), store.get("deployment", "b")
         assert a["pid"] == b["pid"]
         assert a["log_path"] == b["log_path"]
@@ -449,7 +502,9 @@ async def test_switch_between_different_runtime_builds_without_changing_model_id
         snapshots.append(set(manager.processes))
         return baseline() | {"ts": time.time()}
 
-    monkeypatch.setattr("controlplane.telemetry.sample", after_unload)
+    monkeypatch.setattr(
+        "controlplane.telemetry.sample_hardware", lambda: (after_unload(), {})
+    )
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver"

@@ -6,7 +6,7 @@ import { useSidebar } from '@/components/ui/sidebar';
 import { updateStatusLabel } from '@/lib/app-update-labels';
 import type { AppStatus } from './types';
 
-const updatesHref = '#/settings/updates';
+const updatesHref = '#/settings/system';
 type Props = { status: AppStatus | null };
 
 function candidate(status: Props['status']) {

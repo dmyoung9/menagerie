@@ -101,3 +101,95 @@ for (const width of [320, 1440]) {
     ).toHaveCount(0);
   });
 }
+
+test('a cold request marks only the requested model as loading', async ({
+  page,
+  fixture,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const [sibling, requested] = fixture.registry.deployments;
+  Object.assign(sibling, {
+    state: 'STARTING',
+    router_start_target: false,
+    runtime_observation: null,
+  });
+  Object.assign(requested, {
+    state: 'QUEUED',
+    router_start_target: true,
+    runtime_observation: null,
+  });
+  await page.goto('/#/deployments');
+  const model = (name: string) =>
+    page.getByRole('article', { name, exact: true }).getByLabel('Model memory');
+  await expect(model('Example ready')).toHaveText('Unloaded');
+  await expect(model('Example idle')).toHaveText('Loading');
+
+  Object.assign(sibling, {
+    state: 'READY',
+    router_start_target: null,
+    runtime_observation: { residency: 'unloaded', source: 'fixture' },
+  });
+  Object.assign(requested, {
+    state: 'READY',
+    router_start_target: null,
+    runtime_observation: { residency: 'resident', source: 'fixture' },
+  });
+  fixture.sets[0].state = 'READY';
+  await page.reload();
+  await expect(model('Example ready')).toHaveText('Unloaded');
+  await expect(model('Example idle')).toHaveText('Loaded');
+
+  await page.getByText('Advanced: runtime pools', { exact: true }).click();
+  const running = page.getByText('Running', { exact: true });
+  await expect(running).toHaveAttribute('data-tone', 'success');
+  await expect(running.locator('svg.lucide-check')).toBeVisible();
+  await expect(page.getByText('Available', { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('columnheader', { name: 'Status', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('columnheader', { name: 'Model memory', exact: true }),
+  ).toHaveCount(0);
+});
+
+test('runtime table measures the resident model, not its shared process', async ({
+  page,
+  fixture,
+}) => {
+  const [sibling, selected] = fixture.registry.deployments;
+  const sample = {
+    gpu_mib: 12288,
+    rss_mib: 100,
+    swap_mib: null,
+    cpu_percent: 0,
+    pids: [],
+  };
+  fixture.host.deployments = { [sibling.id]: sample };
+  Object.assign(sibling, {
+    state: 'READY',
+    runtime_observation: { residency: 'unloaded', source: 'fixture' },
+  });
+  Object.assign(selected, {
+    state: 'READY',
+    runtime_observation: {
+      residency: 'resident',
+      source: 'fixture',
+      placement: { devices: [{ kind: 'device', model: 4 * 1024 ** 3 }] },
+    },
+  });
+  await page.goto('/#/deployments');
+  const rows = () => page.getByRole('row');
+  const verify = async () => {
+    await page.getByText('Advanced: runtime pools', { exact: true }).click();
+    await expect(
+      rows().filter({ hasText: 'Example ready' }).getByRole('cell').nth(1),
+    ).toHaveText('—');
+    await expect(
+      rows().filter({ hasText: 'Example idle' }).getByRole('cell').nth(1),
+    ).toHaveText('4');
+  };
+  await verify();
+  fixture.host.deployments = {};
+  await page.reload();
+  await verify();
+});

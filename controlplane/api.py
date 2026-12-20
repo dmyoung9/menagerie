@@ -75,6 +75,7 @@ from .schema import (
 )
 from .slug import resolve_alias, slug
 from .store import Store, encode, identity, uid
+from .system_operations import CoordinatedRestart
 from .update_coordinator import CoordinatedUpdate
 from .update_supervisor import result as restart_result
 from .version import VERSION
@@ -104,15 +105,25 @@ def explicit_nulls(model):
 
 
 def host_view(manager, sample_seconds):
-    # Augment the raw host snapshot with client-facing staleness. `stale`
-    # is true when sampling stopped (missing/old ts) or when the collector
-    # is alive but failing (registry work blocked), so a locked store shows
-    # as stale rather than presenting a fresh-but-partial snapshot as live.
+    # Registry supervision errors are reported separately. Display the last
+    # GPU reading on probe failure, but never give that reading a fresh clock
+    # or feed it back to admission/pressure policy.
     host = manager.host | {
         "os_family": {"linux": "Linux", "win32": "Windows", "darwin": "macOS"}.get(
             sys.platform
         ),
     }
+    gpu_stale = False
+    if host.get("gpu_inventory_valid") is False and manager.last_gpu_snapshot:
+        last_ts, last_gpus = manager.last_gpu_snapshot
+        if last_gpus:
+            host["gpus"] = last_gpus
+            host["gpu_sample_ts"] = last_ts
+            gpu_stale = True
+    if gpu_stale:
+        host["gpu_stale"] = True
+    if manager.hardware_probe_error:
+        host["errors"] = [*host.get("errors", []), manager.hardware_probe_error]
     ts = host.get("ts")
     if not ts:
         return host | {"age_seconds": None, "stale": True}
@@ -120,7 +131,7 @@ def host_view(manager, sample_seconds):
     return host | {
         "age_seconds": round(age, 1),
         "stale": (
-            manager.collector["consecutive_errors"] > 0
+            manager.hardware_probe_error is not None
             or age > max(10, 2 * float(sample_seconds))
         ),
     }
@@ -303,6 +314,7 @@ def create_app(
         finally:
             auxiliary_closed = False
             try:
+                await coordinated_restart.close()
                 await update_installer.close()
                 await updates.close()
                 for task in runtime_schema_tasks.values():
@@ -323,11 +335,16 @@ def create_app(
 
     app = FastAPI(title="Menagerie Control Plane", version=VERSION, lifespan=lifespan)
     app.state.manager, app.state.store = manager, store
+    app.state.boot_id = secrets.token_urlsafe(18)
     app.state.app_updates = updates
     app.state.update_installer = update_installer
     coordinated_update = CoordinatedUpdate(
         app, update_installer, store, manager, jobs, handoff
     )
+    coordinated_restart = CoordinatedRestart(
+        app, store, manager, jobs, coordinated_update
+    )
+    app.state.coordinated_restart = coordinated_restart
     app.include_router(
         create_update_install_router(
             coordinated_update,
@@ -358,7 +375,9 @@ def create_app(
         if totals is None:
             totals = store.request_totals()
         result = []
+        startup_targets = manager.router_start_targets.copy()
         for unit in units:
+            target = startup_targets.get(unit["id"])
             proposed = model_setup.proposed_members(proposals.get(unit["id"]))
             state = deployment_sets.state(unit)
             for d in unit["members"]:
@@ -375,6 +394,9 @@ def create_app(
                         "unit_id": unit["id"],
                         "unit_name": unit["name"],
                         "engine_pool": bool(unit.get("engine_pool")),
+                        "router_start_target": None
+                        if target is None
+                        else target == d["id"],
                         "inflight": manager.inflight.get(d["id"], 0),
                         "historical_requests": totals.get(d["id"], 0),
                         "member_availability": not unit["multi_model"]
@@ -396,10 +418,16 @@ def create_app(
         if totals is None:
             totals = store.request_totals()
         rows = []
+        startup_targets = manager.router_start_targets.copy()
         for unit in units:
             row = deployment_sets.describe(unit, settings, manager.inflight, totals) | {
                 "draining": bool(manager.draining.get(unit["id"]))
             }
+            if (target := startup_targets.get(unit["id"])) is not None:
+                row["members"] = [
+                    member | {"router_start_target": member["id"] == target}
+                    for member in row["members"]
+                ]
             proposal = proposals.get(unit["id"])
             if proposal:
                 pool = next(
@@ -608,6 +636,12 @@ def create_app(
             "HEAD",
             "OPTIONS",
         } or request.url.path.startswith("/v1/")
+        if guarded and coordinated_restart.draining:
+            return JSONResponse(
+                {"error": "Menagerie is draining active work for a restart."},
+                503,
+                headers={"Retry-After": "3"},
+            )
         if guarded and (
             coordinated_update.draining
             or (
@@ -751,6 +785,48 @@ def create_app(
             "gateway_url": gateway_url,
             "state_path": str(store.root),
         }
+
+    def system_dashboard(request: Request) -> bool:
+        # Use the accepted socket, not the browser's Host header. The explicitly
+        # enabled private-LAN dashboard shares the local dashboard's controls.
+        address = (request.scope.get("server") or (None, None))[0]
+        return address in {"127.0.0.1", "testserver"} or (
+            dashboard_address is not None and address == dashboard_address
+        )
+
+    @app.get("/api/system")
+    async def system_status(request: Request):
+        dashboard = system_dashboard(request)
+        supported = dashboard and callable(getattr(app.state, "request_restart", None))
+        state = {
+            "boot_id": app.state.boot_id,
+            "restart_supported": supported,
+            "logs_supported": dashboard
+            and getattr(app.state, "system_log", None) is not None,
+            "restart_state": coordinated_restart.state,
+            "restart_error": coordinated_restart.error,
+        }
+        if not supported:
+            state["restart_reason"] = (
+                "This launcher does not support a graceful restart."
+            )
+        return state
+
+    @app.post("/api/system/restart", status_code=202)
+    async def system_restart(request: Request):
+        if not system_dashboard(request):
+            raise HTTPException(403, "Configured dashboard listener required")
+        coordinated_restart.begin()
+        return {"state": "draining", "boot_id": app.state.boot_id}
+
+    @app.get("/api/system/logs")
+    async def system_logs(request: Request):
+        if not system_dashboard(request):
+            raise HTTPException(403, "Configured dashboard listener required")
+        log = getattr(app.state, "system_log", None)
+        if log is None:
+            raise HTTPException(409, "This launcher does not capture server logs")
+        return {"text": log.text()}
 
     @app.post("/api/daemon/shutdown")
     async def shutdown(request: Request):
@@ -2212,8 +2288,13 @@ def create_app(
             raise Conflict("Review the launch plan before loading")
         return jobs.submit(
             "Load model",
-            lambda job: manager.load_model(ident, body["plan_token"]),
+            lambda job: manager.load_model(
+                ident,
+                body["plan_token"],
+                step=lambda message: jobs.model_load_step(job, ident, message),
+            ),
             deployment_id=ident,
+            operation="load",
         )
 
     @app.post("/api/deployments/{ident}/unload-model")
@@ -2669,23 +2750,41 @@ def create_app(
 
         async def generate():
             cursor = None if recent and after == 0 else after
-            while not manager.stopping and not await request.is_disconnected():
-                sample_seconds = manager.sample_interval
-                # Emit telemetry before touching the store so a locked registry
-                # still delivers a fresh (possibly stale-flagged) snapshot and
-                # does not kill the stream.
-                yield f"event: telemetry\ndata: {encode(host_view(manager, sample_seconds))}\n\n"
-                try:
-                    if cursor is None:
-                        cursor = await asyncio.to_thread(store.recent_event_cursor)
-                    for event in await asyncio.to_thread(store.events, cursor):
-                        cursor = event["seq"]
-                        yield f"id: {cursor}\nevent: operation\ndata: {encode(event)}\n\n"
-                except Exception:
-                    # Keep the stream alive through a store lock; retry the same
-                    # cursor next cycle once the lock clears.
-                    pass
-                await asyncio.sleep(float(sample_seconds))
+            pending = None
+
+            def history_batch(start):
+                if start is None:
+                    start = store.recent_event_cursor()
+                return start, store.events(start)
+
+            try:
+                while not manager.stopping and not await request.is_disconnected():
+                    sample_seconds = manager.sample_interval
+                    yield f"event: telemetry\ndata: {encode(host_view(manager, sample_seconds))}\n\n"
+                    if pending is None:
+                        pending = asyncio.create_task(
+                            asyncio.to_thread(history_batch, cursor)
+                        )
+                    if not pending.done():
+                        await asyncio.wait(
+                            (pending,), timeout=min(0.05, sample_seconds)
+                        )
+                    if pending.done():
+                        try:
+                            cursor, batch = pending.result()
+                        except Exception:
+                            # Retry the same cursor after a registry failure.
+                            pass
+                        else:
+                            for event in batch:
+                                cursor = event["seq"]
+                                yield f"id: {cursor}\nevent: operation\ndata: {encode(event)}\n\n"
+                        pending = None
+                    await asyncio.sleep(float(sample_seconds))
+            finally:
+                if pending is not None:
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
 
         return StreamingResponse(
             generate(),
@@ -3772,6 +3871,9 @@ def create_app(
 
     @app.websocket("/v1/realtime")
     async def realtime(socket: WebSocket):
+        if coordinated_restart.draining:
+            await socket.close(code=1012, reason="Menagerie is restarting")
+            return
         if coordinated_update.draining or (
             boot_check and restart_result(store.root).get("state") == "restarting"
         ):
@@ -3810,6 +3912,9 @@ def create_app(
         await socket.accept()
         deployment = None
         try:
+            if coordinated_restart.draining:
+                await socket.close(code=1012, reason="Menagerie is restarting")
+                return
             deployment = await manager.acquire(alias)
             runtime = store.get("runtime", deployment["profile_snapshot"]["runtime_id"])
             if runtime["engine"] != "llama.cpp":

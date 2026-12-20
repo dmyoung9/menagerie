@@ -296,6 +296,10 @@ export const test = base.extend<{ fixture: Fixture }>({
           revision?: string;
           selected?: string[];
         };
+        if (path === '/api/system')
+          return route.fulfill({
+            json: { restart_supported: false, boot_id: 'fixture-boot' },
+          });
         if (path === '/api/status')
           return send({
             csrf_token: 'fixture-token',

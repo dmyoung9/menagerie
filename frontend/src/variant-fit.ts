@@ -40,6 +40,7 @@ export function variantBudget(
   // Even a formerly fresh cached sample can age out while the tab is asleep.
   if (
     host.stale ||
+    host.gpu_stale ||
     !positive(host.ts) ||
     now / 1000 - host.ts > Math.max(10, 2 * sampleSeconds) ||
     host.pressure

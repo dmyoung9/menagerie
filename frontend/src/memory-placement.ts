@@ -108,3 +108,24 @@ export function measuredMemoryPlacement(
   if (!devices.length) return undefined;
   return { devices, contextTokens: bytes(effective.n_ctx) };
 }
+
+export function measuredModelVramMib(
+  observation: Deployment['runtime_observation'],
+) {
+  // Shared router process totals are not model allocations.
+  const allocations = measuredMemoryPlacement(observation)
+    ?.devices.filter((device) => device.kind === 'device')
+    .flatMap((device) => [
+      device.weightsBytes,
+      device.contextBytes,
+      device.computeBytes,
+      device.kvBytes,
+      device.draftKvBytes,
+      device.draftComputeBytes,
+      device.projectorComputeBytes,
+    ])
+    .filter((value) => value !== undefined);
+  return allocations?.length
+    ? allocations.reduce((total, value) => total + value, 0) / 1024 ** 2
+    : undefined;
+}

@@ -245,8 +245,16 @@ export function activityEntries(
       const action =
         data.to === 'STOPPING' || data.to === 'STOPPED' ? 'Unload' : 'Load';
       const subject = d?.name || text(data.name);
-      title = subject ? `${action} ${subject}` : `${action} deployment`;
-      presentation = emphasize(`${action} deployment`, subject);
+      const runtimeExited =
+        data.to === 'FAILED' &&
+        (data.from === 'READY' || data.from === 'DEGRADED') &&
+        text(data.reason).startsWith('Runtime exited');
+      if (runtimeExited) {
+        title = named('Runtime exited', subject);
+      } else {
+        title = subject ? `${action} ${subject}` : `${action} deployment`;
+        presentation = emphasize(`${action} deployment`, subject);
+      }
     } else if (e.kind === 'deployment_import_step') {
       title = named('Import deployment', text(data.deployment_name));
     } else if (e.kind === 'job') {

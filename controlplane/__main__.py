@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import logging
 import os
 import secrets
 import socket
@@ -10,6 +11,7 @@ import uvicorn
 
 from .api import create_app
 from .host import state_path
+from .system_operations import SystemLog
 from .update_supervisor import BOOT_CHECK, child_handoff
 
 
@@ -22,20 +24,12 @@ async def serve(args):
         from .windows_update_handoff import WindowsHandoff
 
         handoff = WindowsHandoff(state_path(args.state), args.dashboard_address)
-    app = create_app(
-        args.state,
-        dashboard_address=args.dashboard_address,
-        gateway_port=args.gateway_port,
-        handoff=handoff,
-        boot_check=os.environ.pop(BOOT_CHECK, None) == "1",
-    )
-    app.state.instance_metadata = {
-        "pid": os.getpid(),
-        "pid_started": psutil.Process().create_time(),
-        "instance_id": secrets.token_urlsafe(32),
-        "port": args.port,
-        "gateway_port": args.gateway_port,
-    }
+    boot_check = os.environ.pop(BOOT_CHECK, None) == "1"
+    system_log = SystemLog()
+    app_logger = logging.getLogger("menagerie")
+    old_level = app_logger.level
+    app_logger.setLevel(logging.INFO)
+    app_logger.addHandler(system_log)
     sockets = []
     # Keep existing local listeners; optionally add a dashboard-only LAN socket.
     listeners = [
@@ -61,19 +55,70 @@ async def serve(args):
             sock.bind((address, port))
             sock.listen(128)
 
-        class Server(uvicorn.Server):
-            def handle_exit(self, sig, frame):
-                app.state.manager.stopping = True
-                super().handle_exit(sig, frame)
-
-        server = Server(
-            uvicorn.Config(
-                app, log_level="info", access_log=False, timeout_graceful_shutdown=30
+        # Keep the listening sockets reserved while replacing the entire
+        # application lifespan. Requests accepted after startup reach only the
+        # replacement app; the update handoff stays attached to the launcher.
+        while True:
+            app = create_app(
+                args.state,
+                dashboard_address=args.dashboard_address,
+                gateway_port=args.gateway_port,
+                handoff=handoff,
+                boot_check=boot_check,
             )
-        )
-        app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
-        await server.serve(sockets=sockets)
+            app.state.instance_metadata = {
+                "pid": os.getpid(),
+                "pid_started": psutil.Process().create_time(),
+                "instance_id": secrets.token_urlsafe(32),
+                "port": args.port,
+                "gateway_port": args.gateway_port,
+            }
+            app.state.system_log = system_log
+            restart_requested = False
+            interrupted = False
+
+            class Server(uvicorn.Server):
+                def handle_exit(self, sig, frame):
+                    nonlocal interrupted
+                    interrupted = True
+                    app.state.manager.stopping = True
+                    super().handle_exit(sig, frame)
+
+            server = Server(
+                uvicorn.Config(
+                    app,
+                    log_level="info",
+                    access_log=False,
+                    timeout_graceful_shutdown=30,
+                )
+            )
+
+            def request_restart():
+                nonlocal restart_requested
+                restart_requested = True
+                server.should_exit = True
+
+            app.state.request_restart = request_restart
+            app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
+            server_logger = logging.getLogger("uvicorn.error")
+            server_logger.addHandler(system_log)
+            copies = []
+            try:
+                for sock in sockets:
+                    copies.append(sock.dup())
+                await server.serve(sockets=copies)
+            finally:
+                server_logger.removeHandler(system_log)
+                for duplicate in copies:
+                    duplicate.close()
+            if not restart_requested or interrupted:
+                break
+            if server.lifespan.shutdown_failed:
+                raise RuntimeError("Graceful restart stopped because shutdown failed")
+            boot_check = False
     finally:
+        app_logger.removeHandler(system_log)
+        app_logger.setLevel(old_level)
         if handoff is not None:
             handoff.close()
         for sock in sockets:

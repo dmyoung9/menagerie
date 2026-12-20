@@ -62,9 +62,9 @@ def main():
                     sys.executable,
                     "-c",
                     "import time; from controlplane import cli, telemetry; "
-                    "telemetry.sample = lambda: {'ts': time.time(), 'cpu_count': 8, "
+                    "telemetry.sample_hardware = lambda: ({'ts': time.time(), 'cpu_count': 8, "
                     "'ram_total_mib': 32768, 'ram_available_mib': 24000, "
-                    "'gpus': [], 'processes': [], 'errors': []}; cli.main()",
+                    "'gpus': [], 'processes': [], 'errors': []}, {}); cli.main()",
                 ]
                 + [
                     "serve",
@@ -100,6 +100,13 @@ def main():
                         time.sleep(0.1)
                 else:
                     raise AssertionError("Daemon did not become healthy")
+                initial_boot = json.loads(get("/api/system"))["boot_id"]
+                cli("restart", "--port", str(port))
+                assert json.loads(get("/api/system"))["boot_id"] != initial_boot
+                assert (
+                    "Graceful restart: work drained"
+                    in json.loads(get("/api/system/logs"))["text"]
+                )
                 html = get("/").decode()
                 asset = re.search(r'src="(/assets/[^\"]+\.js)"', html)
                 assert asset and len(get(asset[1])) > 100

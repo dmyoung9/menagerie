@@ -116,3 +116,33 @@ test('on mobile freshness is in the navigation drawer without a second page bann
     page.locator('main').getByRole('status', { name: 'Data freshness' }),
   ).toHaveCount(0);
 });
+
+test('fresh hardware remains current when the status endpoint fails', async ({
+  page,
+  fixture,
+}) => {
+  let fail = false;
+  await page.route('**/api/status', (route) =>
+    fail
+      ? route.fulfill({ status: 503, json: { detail: 'Temporarily busy' } })
+      : route.fallback(),
+  );
+  await page.route('**/api/events/stream?*', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: `event: telemetry\ndata: ${JSON.stringify({
+        ...fixture.host,
+        cpu_percent: fail ? 53 : 28,
+        ts: Date.now() / 1000,
+        publication_ts: Date.now() / 1000,
+      })}\n\n`,
+    }),
+  );
+  await page.goto('/#/overview');
+  const live = page.getByRole('region', { name: 'Right now' });
+  await expect(live).toContainText('Current hardware readings');
+  fail = true;
+  await expect(live).toContainText('Fetching current request activity');
+  await expect(live).toContainText('53%');
+  await expect(live).toContainText('Current hardware readings');
+});

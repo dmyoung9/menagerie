@@ -43,6 +43,35 @@ class Client:
         return result
 
 
+def restart_server(client):
+    import time
+
+    accepted = client.request("/api/system/restart", {})
+    old_boot = accepted["boot_id"]
+    deadline = time.monotonic() + 350
+    while time.monotonic() < deadline:
+        try:
+            current = client.request("/api/system")
+        except (OSError, ValueError, urllib.error.URLError):
+            time.sleep(0.5)
+            continue
+        boot = current.get("boot_id")
+        if boot and boot != old_boot:
+            return {
+                "state": "ready",
+                "boot_id": boot,
+                "message": "Menagerie restarted.",
+            }
+        if current.get("restart_state") == "failed":
+            raise RuntimeError(
+                current.get("restart_error") or "Restart did not finish."
+            )
+        time.sleep(0.5)
+    raise RuntimeError(
+        "Menagerie did not confirm that it restarted. Check the system log."
+    )
+
+
 def doctor(args, client):
     root = state_path(args.state)
     ancestor = root
@@ -149,6 +178,9 @@ def parser():
         "export-opencode",
     ):
         commands.add_parser(name, parents=[common])
+    commands.add_parser(
+        "restart", parents=[common], help="Drain active work and restart the server"
+    )
     for name in ("start", "stop"):
         command = commands.add_parser(
             name, parents=[common], help=f"Queue a deployment {name}; returns a job ID"
@@ -331,6 +363,8 @@ def main(argv=None):
                 result, code = doctor(args, client)
             elif args.action in (None, "status", "models", "deployments"):
                 result = client.request("/api/" + (args.action or "status"))
+            elif args.action == "restart":
+                result = restart_server(client)
             elif args.action == "backup":
                 result = client.request("/api/backup", {})
             elif args.action == "export-opencode":
