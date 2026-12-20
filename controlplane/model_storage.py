@@ -50,6 +50,8 @@ def _rows(store, artifact):
         ):
             raise ValueError("The model’s pinned file inventory is incomplete.")
         rows.append(row)
+    if not rows and fmt == "gguf":
+        rows = _legacy_gguf_row(store, artifact)
     if not rows or len(rows) > 128:
         raise ValueError("The model’s pinned file inventory is incomplete.")
     return sorted(rows, key=lambda row: row["name"])
@@ -61,6 +63,71 @@ def _root(store, artifact):
     if root.resolve() != root:
         raise ValueError("This model’s cache is outside managed storage.")
     return repo, root
+
+
+def _legacy_gguf_row(store, artifact):
+    """Recognize one exact managed GGUF from imports that only saved the model."""
+    from .jobs import downloaded_file_id
+
+    digest = artifact.get("sha256") or ""
+    stored = Path(artifact.get("local_path") or "")
+    if (
+        not _DIGEST.fullmatch(digest)
+        or not stored.is_absolute()
+        or artifact.get("storage_missing")
+        or (artifact.get("metadata") or {}).get("shards")
+    ):
+        return []
+    _, root = _root(store, artifact)
+    snapshot = root / "snapshots" / artifact["source_revision"]
+    if snapshot.resolve() != snapshot:
+        return []
+    try:
+        expected = stored.resolve(strict=True)
+    except FileNotFoundError:
+        return []
+    matches, entries = [], 0
+    for directory, dirs, files in os.walk(snapshot, followlinks=False):
+        entries += len(dirs) + len(files)
+        if entries > storage_usage.MAX_ENTRIES:
+            return []
+        for name in files:
+            if not name.lower().endswith(".gguf") or "mmproj" in name.lower():
+                continue
+            pointer = Path(directory) / name
+            # Each target must be an actual snapshot symlink. The normal
+            # planner below still proves cache ownership and other references.
+            if not pointer.is_symlink():
+                continue
+            try:
+                if pointer.resolve(strict=True) == expected:
+                    matches.append(pointer)
+            except FileNotFoundError:
+                continue
+    if len(matches) != 1:
+        return []
+    pointer = matches[0]
+    name = pointer.relative_to(snapshot).as_posix()
+    if chr(92) in name:
+        return []
+    ident = downloaded_file_id(artifact["repo"], artifact["source_revision"], name)
+    try:
+        store.get("downloaded_file", ident)
+    except KeyError:
+        return [
+            {
+                "id": ident,
+                "revision": 0,
+                "repo": artifact["repo"],
+                "source_revision": artifact["source_revision"],
+                "registered_artifact_id": artifact["id"],
+                "name": name,
+                "status": "downloaded",
+                "sha256": digest,
+                "local_path": str(pointer),
+            }
+        ]
+    return []
 
 
 def _pointers(root, artifact, rows):
@@ -119,9 +186,17 @@ def _reference_predicate(blobs, aliases):
     return visit
 
 
-def _external_references(store, artifact_id, blobs, allowed_rows, *, aliases=()):
+def _external_references(
+    store, artifact_id, blobs, allowed_rows, *, aliases=(), detached_artifact=None
+):
     visit = _reference_predicate(blobs, aliases)
-    embedded = None
+    embedded = (
+        templates.template_from_gguf(
+            detached_artifact.get("metadata") or {}, detached_artifact.get("local_path")
+        )
+        if detached_artifact and detached_artifact.get("format") == "gguf"
+        else None
+    )
     for kind in (
         "artifact",
         "downloaded_file",
@@ -259,11 +334,15 @@ def _snapshot_references(root, aliases, pointers):
                 raise ValueError("Another model version still uses this file.")
 
 
-def _shared_reclaim_estimate(store, hub, alias, target, artifact_id, rows):
+def _shared_reclaim_estimate(
+    store, hub, alias, target, artifact_id, rows, *, detached_artifact=None
+):
     if target.canonical is None:
         return target
     canonical = Path(target.canonical)
-    if _external_references(store, artifact_id, {canonical}, rows):
+    if _external_references(
+        store, artifact_id, {canonical}, rows, detached_artifact=detached_artifact
+    ):
         return target
     shared = _shared_store()
     if shared is None:
@@ -303,7 +382,15 @@ def _other_shared_aliases(shared, hub, canonical, *, ignore=None):
 
 
 def _sweep_shared_payload(
-    store, shared, hub, canonical, identity, artifact_id=None, removed_rows=()
+    store,
+    shared,
+    hub,
+    canonical,
+    identity,
+    artifact_id=None,
+    removed_rows=(),
+    *,
+    detached_artifact=None,
 ):
     # Coordinate with the Hub downloader's per-payload lock. Use a directory
     # handle for unlink rather than following paths supplied by the filesystem.
@@ -324,7 +411,13 @@ def _sweep_shared_payload(
                 or info.st_nlink != 1
                 or storage_usage._identity(info) != identity
                 or references(canonical, hub) != set()
-                or _external_references(store, artifact_id, {canonical}, removed_rows)
+                or _external_references(
+                    store,
+                    artifact_id,
+                    {canonical},
+                    removed_rows,
+                    detached_artifact=detached_artifact,
+                )
                 or _other_shared_aliases(shared, hub, canonical)
             ):
                 return 0
@@ -338,7 +431,13 @@ def _sweep_shared_payload(
 
 
 def _remove_locked(
-    store, handles, *, weight_artifact=None, weight_rows=(), weight_files=()
+    store,
+    handles,
+    *,
+    weight_artifact=None,
+    weight_rows=(),
+    weight_files=(),
+    detached_artifact=None,
 ):
     removed = size = 0
     reclaim = {}
@@ -364,7 +463,14 @@ def _remove_locked(
                     weight_rows,
                 )
             else:
-                reclaim.setdefault(canonical, (target.payload_identity, None, ()))
+                reclaim.setdefault(
+                    canonical,
+                    (
+                        target.payload_identity,
+                        getattr(store, "deleting_artifact_id", None),
+                        (),
+                    ),
+                )
         else:
             size += target.reclaim
     if reclaim and (shared := _shared_store()):
@@ -372,7 +478,14 @@ def _remove_locked(
         for canonical, (identity, artifact_id, removed_rows) in reclaim.items():
             try:
                 size += _sweep_shared_payload(
-                    store, shared, hub, canonical, identity, artifact_id, removed_rows
+                    store,
+                    shared,
+                    hub,
+                    canonical,
+                    identity,
+                    artifact_id,
+                    removed_rows,
+                    detached_artifact=detached_artifact,
                 )
             except (OSError, RuntimeError, ValueError):
                 # Safer to retain the payload than to guess at references.
@@ -380,7 +493,21 @@ def _remove_locked(
     return {"removed": removed, "bytes": size, "skipped": len(handles) - removed}
 
 
-def plan(store, artifact):
+def detached_artifact(store, ident):
+    """Recover the last pinned manifest without restoring a removed model."""
+    try:
+        store.get("artifact", ident)
+    except KeyError:
+        pass
+    else:
+        raise ValueError("This model is still installed.")
+    history = store.history("artifact", ident)
+    if not history or history[0].get("source") != "huggingface":
+        raise ValueError("No managed download record was found for this model.")
+    return history[0]
+
+
+def plan(store, artifact, *, detached=False):
     if not storage_usage.partial_cleanup_supported():
         raise ValueError("Model file removal is not supported on this host.")
     rows = _rows(store, artifact)
@@ -405,6 +532,12 @@ def plan(store, artifact):
             except FileNotFoundError:
                 continue
             target_row = row | {"status": "downloaded"}
+        if detached:
+            # A previous removal may already have reclaimed part of this bundle.
+            try:
+                pointer.stat()
+            except FileNotFoundError:
+                continue
         alias, target = _target(
             store,
             root,
@@ -422,16 +555,29 @@ def plan(store, artifact):
     _snapshot_references(root, set(candidates), set(pointers.values()))
     plain = {path for path, target in candidates.items() if not target.canonical}
     aliases = set(candidates) - plain
-    if _external_references(store, artifact["id"], plain, row_ids, aliases=aliases):
+    if _external_references(
+        store,
+        artifact["id"],
+        plain,
+        row_ids,
+        aliases=aliases,
+        detached_artifact=artifact if detached else None,
+    ):
         raise ValueError("Another model or deployment still uses these weights.")
     files = sorted(
         _shared_reclaim_estimate(
-            store, root.parent, alias, target, artifact["id"], row_ids
+            store,
+            root.parent,
+            alias,
+            target,
+            artifact["id"],
+            row_ids,
+            detached_artifact=artifact if detached else None,
         )
         for alias, target in candidates.items()
     )
     token = hashlib.sha256(
-        encode([artifact["revision"], files, rows]).encode()
+        encode([artifact["revision"], files, rows, detached]).encode()
     ).hexdigest()
     names = [
         d["name"]
@@ -449,8 +595,10 @@ def plan(store, artifact):
     )
 
 
-def remove(store, artifact, token):
-    preview, rows, files = plan(store, artifact)
+def remove(store, artifact, token, *, detached=False):
+    if detached:
+        artifact = detached_artifact(store, artifact["id"])
+    preview, rows, files = plan(store, artifact, detached=detached)
     if not hmac.compare_digest(preview["token"], token):
         raise ValueError("The file set changed. Review the removal again.")
     with ExitStack() as stack:
@@ -468,6 +616,31 @@ def remove(store, artifact, token):
             )
             for target in files
         ]
+        if detached:
+            _, root = _root(store, artifact)
+            pointers = _pointers(root, artifact, rows)
+            result = _remove_locked(
+                store,
+                handles,
+                weight_artifact=artifact["id"],
+                weight_rows={row["id"] for row in rows},
+                weight_files=set(files),
+                detached_artifact=artifact,
+            )
+            with store.transaction() as conn:
+                for row in rows:
+                    try:
+                        pointers[row["id"]].stat()
+                    except FileNotFoundError:
+                        if row.get("status") == "downloaded":
+                            store.put(
+                                "downloaded_file",
+                                row | {"status": "not_downloaded", "error": None},
+                                expected=row["revision"],
+                                historical=False,
+                                c=conn,
+                            )
+            return result
         # Persist the restore point before any unlink, including if deletion is
         # interrupted or only some files can be reclaimed.
         with store.transaction() as conn:
@@ -550,6 +723,24 @@ def detected_projector(artifact, companion_files, weight_names):
     return candidates[0] if len(candidates) == 1 else None
 
 
+class DeletingModel:
+    """Ignore only deployment records explicitly included in the same deletion."""
+
+    def __init__(self, store, deployments, artifact_id):
+        self.store = store
+        self.deleting_artifact_id = artifact_id
+        self.deployments = frozenset(deployments)
+
+    def __getattr__(self, attr):
+        return getattr(self.store, attr)
+
+    def list(self, kind, c=None):
+        rows = self.store.list(kind, c)
+        if kind == "deployment":
+            return [row for row in rows if row["id"] not in self.deployments]
+        return rows
+
+
 class FileInUse(ValueError):
     def __init__(self, deployments):
         super().__init__(
@@ -558,6 +749,22 @@ class FileInUse(ValueError):
             else "This file is used by multiple deployments."
         )
         self.deployments = deployments
+
+
+def deletion_companion_rows(artifact, acquired):
+    rows = companion_rows(artifact, acquired)
+    if artifact.get("format") == "safetensors":
+        known = {row["id"] for row in rows}
+        rows += [
+            row
+            for row in acquired
+            if row["id"] not in known
+            and row.get("registered_artifact_id") == artifact["id"]
+            and row.get("repo") == artifact.get("repo")
+            and row.get("source_revision") == artifact.get("source_revision")
+            and not row.get("name", "").lower().endswith(".safetensors")
+        ]
+    return rows
 
 
 def _companion_plan(store, artifact, row):
@@ -594,9 +801,12 @@ def _companion_plan(store, artifact, row):
     ]
     if dependencies:
         raise FileInUse(dependencies)
-    if _external_references(store, None, blobs, allowed, aliases=aliases):
+    retiring = getattr(store, "deleting_artifact_id", None)
+    if _external_references(store, retiring, blobs, allowed, aliases=aliases):
         raise ValueError("A saved model configuration still uses this file.")
-    return _shared_reclaim_estimate(store, root.parent, alias, target, None, allowed)
+    return _shared_reclaim_estimate(
+        store, root.parent, alias, target, retiring, allowed
+    )
 
 
 def standalone_companion(store, ident):
@@ -617,8 +827,13 @@ def batch_plan(store, artifact, selected):
     selected = sorted(set(selected))
     if not selected or len(selected) > 128:
         raise ValueError("Select between 1 and 128 file entries.")
+    list_companions = (
+        deletion_companion_rows
+        if getattr(store, "deleting_artifact_id", None)
+        else companion_rows
+    )
     companions = {
-        r["id"]: r for r in companion_rows(artifact, store.list("downloaded_file"))
+        r["id"]: r for r in list_companions(artifact, store.list("downloaded_file"))
     }
     allowed, blocked, changes = [], [], []
     for ident in selected:
@@ -708,13 +923,37 @@ def batch_remove(store, artifact, selected, token):
             ((rows, files) for ident, rows, files in changes if ident == "weights"),
             ([], []),
         )
-        return _remove_locked(
+        result = _remove_locked(
             store,
             handles,
             weight_artifact=artifact["id"] if weights[0] else None,
             weight_rows={row["id"] for row in weights[0]},
             weight_files=set(weights[1]),
         )
+        if result["skipped"]:
+            # Weights retain their reviewed restore manifest. An unlinked
+            # companion must not become unmanageable on retry if unlink failed.
+            with store.transaction() as conn:
+                for entry, rows, files in changes:
+                    if entry == "weights":
+                        continue
+                    for row, target in zip(rows, files, strict=True):
+                        if os.path.lexists(
+                            store.root
+                            / "models"
+                            / "hf"
+                            / target.repo
+                            / "blobs"
+                            / target.name
+                        ):
+                            store.put(
+                                "downloaded_file",
+                                row,
+                                expected=row["revision"] + 1,
+                                historical=False,
+                                c=conn,
+                            )
+        return result
 
 
 async def restore(jobs, ident, artifact):

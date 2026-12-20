@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
+import { Trash2 } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -9,9 +11,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { bytes } from '@/lib/formatters';
-import { api, message, readApi } from '@/ui';
+import { message, readApi } from '@/ui';
 import * as d from './decode';
 import type { Artifact } from './types';
 
@@ -19,31 +20,39 @@ const reviewShape = d.object({
   token: d.string,
   blockers: d.array(d.string),
   deployments: d.array(d.object({ id: d.string, name: d.string })),
-  files: d.optional(d.nullable(d.object({ bytes: d.number, token: d.string }))),
-  files_reason: d.optional(d.string),
+  will_stop: d.array(
+    d.object({ id: d.string, name: d.string, member_id: d.string }),
+  ),
+  files: d.array(d.string),
+  kept: d.array(d.string),
+  external_files: d.optional(d.boolean),
+  bytes: d.number,
 });
+const resultShape = d.object({ removed_bytes: d.number });
 type Review = ReturnType<typeof reviewShape>;
 
 export function ModelRemoval({
   model,
   removed,
+  storage = false,
+  disabled = false,
+  iconLabel,
 }: {
-  model: Artifact;
+  model: Pick<Artifact, 'id' | 'name'>;
   removed: () => void;
+  storage?: boolean;
+  disabled?: boolean;
+  iconLabel?: string;
 }) {
   const [review, setReview] = useState<Review | null>(null);
-  const [removeFiles, setRemoveFiles] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const endpoint = `/api/models/${encodeURIComponent(model.id)}/library-removal`;
-
+  const endpoint = `/api/models/${encodeURIComponent(model.id)}/deletion`;
   async function openReview() {
     setBusy(true);
     setError('');
     try {
-      const value = await readApi(endpoint, reviewShape);
-      setRemoveFiles(Boolean(value.files));
-      setReview(value);
+      setReview(await readApi(endpoint, reviewShape));
     } catch (err) {
       setError(message(err));
     } finally {
@@ -55,11 +64,17 @@ export function ModelRemoval({
     if (!review || review.blockers.length || busy) return;
     setBusy(true);
     setError('');
-    const query = new URLSearchParams({ token: review.token });
-    if (removeFiles && review.files)
-      query.set('file_token', review.files.token);
     try {
-      await api(endpoint + '?' + query.toString(), {});
+      const result = await readApi(
+        endpoint + '?' + new URLSearchParams({ token: review.token }),
+        resultShape,
+        {},
+      );
+      toast.success('Model deleted', {
+        description: result.removed_bytes
+          ? `Freed ${bytes(result.removed_bytes)}.`
+          : undefined,
+      });
       setReview(null);
       removed();
     } catch (err) {
@@ -73,11 +88,22 @@ export function ModelRemoval({
     <>
       <Button
         type="button"
-        variant="destructive"
-        disabled={busy}
+        variant={storage ? 'outline' : 'destructive'}
+        size={iconLabel ? 'icon-sm' : storage ? 'sm' : 'default'}
+        aria-label={iconLabel ?? (storage ? `Delete ${model.name}` : undefined)}
+        title={iconLabel}
+        disabled={busy || disabled}
         onClick={() => void openReview()}
       >
-        {busy && !review ? 'Checking…' : 'Remove model'}
+        {iconLabel ? (
+          <Trash2 />
+        ) : busy && !review ? (
+          'Checking…'
+        ) : storage ? (
+          'Delete…'
+        ) : (
+          'Delete model'
+        )}
       </Button>
       {!review && error && (
         <p className="text-sm" role="alert">
@@ -95,65 +121,65 @@ export function ModelRemoval({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove this model?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Remove “{model.name}” from the library
-              {review?.deployments.length
-                ? ' and delete the deployments below.'
-                : '.'}
+            <AlertDialogTitle>Delete model?</AlertDialogTitle>
+            <AlertDialogDescription className="break-all">
+              {model.name}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {!!review?.deployments.length && (
-            <ul
-              className="max-h-40 overflow-auto rounded-md border divide-y"
-              aria-label="Deployments to delete"
-            >
-              {review.deployments.map((row) => (
-                <li
-                  key={row.id}
-                  className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+          <div className="max-h-[45vh] space-y-3 overflow-auto text-sm">
+            {!!review?.files.length && (
+              <div>
+                <h3 className="font-medium">
+                  Files to delete
+                  {review.bytes > 0 ? ` · ${bytes(review.bytes)}` : ''}
+                </h3>
+                <ul
+                  aria-label="Files to delete"
+                  className="break-all text-muted-foreground"
                 >
-                  <span className="min-w-0 break-words">{row.name}</span>
-                  <span className="shrink-0 text-muted-foreground">Delete</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {review?.files ? (
-            <label className="flex items-start gap-3 border-t pt-3 text-sm">
-              <Checkbox
-                checked={removeFiles}
-                onCheckedChange={setRemoveFiles}
-                disabled={busy}
-                className="mt-0.5"
-              />
-              <span>
-                <strong>Also remove downloaded files</strong>
-                <span className="block text-muted-foreground">
-                  Free {bytes(review.files.bytes)}. Uncheck to keep the files.
-                </span>
-              </span>
-            </label>
-          ) : (
-            <p className="border-t pt-3 text-sm text-muted-foreground">
-              {review?.files_reason || 'Downloaded files will stay in place.'}
-            </p>
-          )}
-          <p className="rounded-md bg-muted p-3 text-sm">
-            Shared runtimes, other models, and history stay in place.
-          </p>
-          {!!review?.blockers.length && (
-            <ul role="alert" className="text-sm">
-              {review.blockers.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          )}
-          {error && (
-            <p role="alert" className="text-sm">
-              {error}
-            </p>
-          )}
+                  {review.files.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {!!review?.deployments.length && (
+              <div>
+                <h3 className="font-medium">Deployments to delete</h3>
+                <ul
+                  aria-label="Deployments to delete"
+                  className="break-all text-muted-foreground"
+                >
+                  {review.deployments.map((row) => (
+                    <li key={row.id}>{row.name}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {!!review?.will_stop.length && (
+              <p className="text-muted-foreground">
+                Stops: {review.will_stop.map((row) => row.name).join(', ')}
+              </p>
+            )}
+            {review?.external_files && (
+              <p className="text-muted-foreground">
+                Local files aren’t deleted.
+              </p>
+            )}
+            {!!review?.kept.length && (
+              <p className="break-all text-muted-foreground">
+                Not deleted: {review.kept.join(', ')}
+              </p>
+            )}
+            {!!review?.blockers.length && (
+              <ul role="alert">
+                {review.blockers.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <Button
@@ -162,13 +188,7 @@ export function ModelRemoval({
               disabled={busy || Boolean(review?.blockers.length)}
               onClick={() => void submit()}
             >
-              {busy
-                ? 'Removing…'
-                : removeFiles && review?.files
-                  ? 'Remove model and files'
-                  : review?.deployments.length
-                    ? 'Remove model and deployments'
-                    : 'Remove from library'}
+              {busy ? 'Deleting…' : 'Delete'}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

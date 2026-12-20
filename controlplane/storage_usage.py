@@ -83,6 +83,17 @@ def overview(root, *, limit=MAX_ENTRIES, inventory=None):
                             and child.name.endswith(".incomplete")
                             else category
                         )
+                        if target == "models" and relative[:2] == ("models", "hf"):
+                            is_hub_metadata = relative[2:] in {
+                                ("CACHEDIR.TAG",),
+                                ("blobs", ".huggingface-shared-blobs"),
+                            } or (
+                                len(relative) == 5
+                                and relative[2] == "blobs"
+                                and child.name.endswith(".refs")
+                            )
+                            if is_hub_metadata:
+                                target = "cache"
                         totals[target] += info.st_size
                         if inventory is not None:
                             inventory.add(target, relative, info.st_size)
@@ -255,6 +266,18 @@ def lock_blob(stack, root, repo, name, prior, *, link_target=None, lock_key=None
 
     folders = ("models", "hf")
     blobs, device = open_storage_dir(stack, root, (*folders, repo, "blobs"))
+    # Imports can populate a verified cache without running the downloader.
+    # Create only the two scoped lock directories, never follow a link.
+    hub, _ = open_storage_dir(stack, root, folders)
+    try:
+        os.mkdir(".locks", 0o700, dir_fd=hub)
+    except FileExistsError:
+        pass
+    lock_root, _ = open_storage_dir(stack, root, (*folders, ".locks"))
+    try:
+        os.mkdir(repo, 0o700, dir_fd=lock_root)
+    except FileExistsError:
+        pass
     locks, _ = open_storage_dir(stack, root, (*folders, ".locks", repo))
     lock_name = (lock_key or name.removesuffix(".incomplete")) + ".lock"
     lock = os.open(

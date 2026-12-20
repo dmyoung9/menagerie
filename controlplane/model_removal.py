@@ -4,7 +4,7 @@ from .manager import ACTIVE, Conflict
 from .store import identity
 
 
-def _scope(manager, ident, *, before_files_revision=None):
+def _scope(manager, ident, *, before_files_revision=None, allow_stop=False):
     store = manager.store
     model = store.get("artifact", ident)
     members = sorted(
@@ -29,14 +29,23 @@ def _scope(manager, ident, *, before_files_revision=None):
         )
         for snapshot in store.list("desired")
     )
-    busy = [
-        unit["name"]
+    stop = [
+        unit
         for unit in units.values()
-        if manager.unit_busy(unit) or any(m["state"] in ACTIVE for m in unit["members"])
+        if any(m["state"] in ACTIVE for m in unit["members"])
     ]
     blockers = []
-    if busy:
-        blockers.append("Unload before removing: " + ", ".join(busy) + ".")
+    for unit in units.values():
+        if manager.unit_busy(unit):
+            blockers.append(
+                f"“{unit['name']}” is serving requests. Try again when idle."
+            )
+        elif unit in stop and not allow_stop:
+            blockers.append(f"Unload “{unit['name']}” before removing.")
+        elif unit in stop and any(
+            m["state"] in ACTIVE - {"READY", "DEGRADED"} for m in unit["members"]
+        ):
+            blockers.append(f"“{unit['name']}” is changing state. Try again when idle.")
     if pending:
         blockers.append(
             "Apply or discard pending configuration before removing the model."
@@ -73,15 +82,21 @@ def _scope(manager, ident, *, before_files_revision=None):
             ],
         }
     )
-    return model, members, owner_ids, units, token, blockers
+    return model, members, owner_ids, units, token, blockers, stop
 
 
-def preview(manager, ident):
-    _, members, _, _, token, blockers = _scope(manager, ident)
+def preview(manager, ident, *, allow_stop=False):
+    _, members, _, _, token, blockers, stop = _scope(
+        manager, ident, allow_stop=allow_stop
+    )
     return {
         "token": token,
         "blockers": blockers,
         "deployments": [{"id": row["id"], "name": row["name"]} for row in members],
+        "will_stop": [
+            {"id": u["id"], "name": u["name"], "member_id": u["member_ids"][0]}
+            for u in stop
+        ],
     }
 
 
@@ -93,10 +108,11 @@ def remove(
     before_files_revision=None,
     removed_bytes=0,
     keep_model=False,
+    preserve_downloads=None,
 ):
     """Call with Manager.lock held. No disk deletion or runtime-wide deletion."""
     store = manager.store
-    model, members, owner_ids, units, token, blockers = _scope(
+    model, members, owner_ids, units, token, blockers, _ = _scope(
         manager, ident, before_files_revision=before_files_revision
     )
     if expected != token:
@@ -104,6 +120,11 @@ def remove(
     if blockers:
         raise Conflict(" ".join(blockers))
     removed_ids = {member["id"] for member in members}
+    preserved = (
+        before_files_revision is None
+        if preserve_downloads is None
+        else preserve_downloads
+    )
     with store.transaction() as connection:
         if store.get("artifact", ident, connection)["revision"] != model["revision"]:
             raise Conflict("The model changed. Review removal again.")
@@ -144,12 +165,12 @@ def remove(
                     "kind": "models",
                     "id": ident,
                     "deployment_ids": sorted(removed_ids),
-                    "disk_files_preserved": before_files_revision is None,
+                    "disk_files_preserved": preserved,
                 },
                 c=connection,
             )
     return {
         "deleted": None if keep_model else ident,
         "deployments_removed": sorted(removed_ids),
-        "disk_files_preserved": before_files_revision is None,
+        "disk_files_preserved": preserved,
     } | ({"removed_bytes": removed_bytes} if before_files_revision is not None else {})
