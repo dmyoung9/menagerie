@@ -338,12 +338,10 @@ async def test_unrelated_process_survives_termination(tmp_path):
         await processes.terminate(identity, grace=0)
         await asyncio.wait_for(worker.wait(), 10)
         assert worker.returncode is not None
-        # On POSIX the grandchild dies (process group); on Windows it survives
-        # (outside the Job Object). The sentinel survives on all platforms.
-        if os.name == "nt":
-            assert not await _wait_for_death(grandchild_pid)
-        else:
-            assert await _wait_for_death(grandchild_pid)
+        # On POSIX the grandchild dies (process group); on Windows it also dies
+        # because it inherits the worker's Job Object and is killed when the job
+        # closes. The sentinel survives on all platforms.
+        assert await _wait_for_death(grandchild_pid)
         assert sentinel.poll() is None, "unrelated process was terminated"
     finally:
         if worker.returncode is None:
