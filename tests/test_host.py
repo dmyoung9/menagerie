@@ -462,3 +462,47 @@ async def test_daemon_restart_recovery(tmp_path):
             daemon.wait(timeout=10)
         if worker and psutil.pid_exists(worker):
             psutil.Process(worker).kill()
+
+
+@pytest.mark.asyncio
+async def test_unrelated_process_survives_termination(tmp_path):
+    """Terminating an owned daemon worker must not affect an unrelated background process.
+
+    On POSIX this proves that ``os.killpg(pid, signal.SIGTERM/SIGKILL)`` targets
+    only the process group owned by the worker PID, leaving unrelated processes
+    in the same session untouched.  On Windows it proves that
+    ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` only terminates processes assigned to
+    that specific Job Object.
+    """
+    sentinel = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(90)"])
+    script = tmp_path / "worker.py"
+    script.write_text(
+        "import subprocess,sys,time\n"
+        "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(90)'])\n"
+        "print(p.pid,flush=True)\ntime.sleep(90)\n",
+        encoding="utf-8",
+    )
+    worker = await processes.spawn(
+        sys.executable, str(script), stdout=asyncio.subprocess.PIPE
+    )
+    grandchild_pid = None
+    try:
+        # Read grandchild PID from stdout.
+        grandchild_pid = int(await asyncio.wait_for(worker.stdout.readline(), 10))
+        identity = {
+            "pid": worker.pid,
+            "pid_started": psutil.Process(worker.pid).create_time(),
+        }
+        # Terminate only the owned worker tree.
+        await processes.terminate(identity, grace=0)
+        await asyncio.wait_for(worker.wait(), 10)
+        assert worker.returncode is not None
+        assert not await _wait_for_death(grandchild_pid)
+        # The sentinel must survive the terminate call.
+        assert sentinel.poll() is None, "unrelated process was terminated"
+    finally:
+        if worker.returncode is None:
+            worker.kill()
+            await worker.wait()
+        sentinel.kill()
+        sentinel.wait(timeout=10)
