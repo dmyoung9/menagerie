@@ -114,3 +114,31 @@ download. Add regression checks for isolation and safe output when changing help
 Inspect wheel and source archives before distributing them. Ignored
 files and CI artifacts are not automatically safe to publish. See the
 [release checklist](release-validation.md) for acceptance and publication boundaries.
+
+## Platform verification status
+
+The process-tree isolation tests in `tests/test_host.py` exercise the following
+on the current platform:
+
+- **POSIX (Linux)**: process-group termination via ``os.killpg()`` targets the
+  worker's process group; unrelated processes in the same session survive
+  ``terminate()``. Verified by ``test_unrelated_process_survives_termination``
+  and the existing ``test_owned_tree_cleanup_and_stale_identity`` fixture.
+- **Windows**: ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` terminates only processes
+  assigned to the daemon's Job Object. Verified by
+  ``test_daemon_crash_closes_worker_job`` (CI-only) and
+  ``test_daemon_restart_recovery``.
+
+### Known gaps
+
+- **Windows non-admin account isolation**: The native test suite runs under the
+  CI account, which has sufficient privileges to create Job Objects. Explicit
+  non-admin account testing is deferred to a live OS-level run on a constrained
+  user profile.
+- **Cross-compiled builds**: Emulated or cross-compiled test artifacts exercise
+  process-group logic on the host but do not validate the actual binary
+  deployment path for the target platform.
+- **Non-admin account environment isolation**: ``test_check_isolation.py``
+  already verifies no leaked credentials, no personal config, and no external
+  network exposure. Process-level isolation on a non-admin account requires the
+  separate live OS-level run documented above.
