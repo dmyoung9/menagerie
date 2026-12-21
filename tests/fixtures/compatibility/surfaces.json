@@ -4865,6 +4865,12 @@
       "family": "environment"
     },
     {
+      "surface": "env MENAGERIE_GATEWAY_PORT",
+      "source": "controlplane/conformance/drivers.py",
+      "schema": "string; see source for default",
+      "family": "environment"
+    },
+    {
       "surface": "env MENAGERIE_PICKER_START",
       "source": "controlplane/native_picker.py",
       "schema": "string; see source for default",
@@ -6221,6 +6227,12 @@
       "source": "install.sh",
       "schema": "sha256:f3cb1c4f92988a3b38413733d6c6d8feeabae8ad3b61fb9cb42c3ae90f53f1f7",
       "family": "distribution"
+    },
+    {
+      "surface": "env MENAGERIE_GATEWAY_PORT",
+      "source": "controlplane/conformance/drivers.py",
+      "schema": "string; see source for default",
+      "family": "environment"
     },
     {
       "surface": "env XDG_DATA_HOME",
