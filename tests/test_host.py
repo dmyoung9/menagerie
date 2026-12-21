@@ -474,9 +474,7 @@ async def test_unrelated_process_survives_termination(tmp_path):
     ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` only terminates processes assigned to
     that specific Job Object.
     """
-    sentinel = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(90)"]
-    )
+    sentinel = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(90)"])
     script = tmp_path / "worker.py"
     script.write_text(
         "import subprocess,sys,time\n"
