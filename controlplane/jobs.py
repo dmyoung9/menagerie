@@ -5,6 +5,7 @@ import io
 import json
 import re
 import shutil
+import sqlite3
 import time
 from itertools import islice
 from pathlib import Path
@@ -26,6 +27,10 @@ GATED_DOWNLOAD = (
     "Hugging Face access is required. Accept the repository’s terms or request "
     "access on Hugging Face. Menagerie does not support Hugging Face sign-in yet."
 )
+
+
+class DownloadAdmissionBusy(RuntimeError):
+    """The registry did not admit a download; no transfer was started."""
 
 
 def _selected_download_outcome(job):
@@ -275,9 +280,15 @@ class Jobs:
         async def admit():
             # Do not start a worker or acknowledge the job until the QUEUED
             # insert actually commits. No storage wait occupies the API loop.
-            row = await asyncio.to_thread(
-                self.store.put, "job", self._new_job(name, context)
-            )
+            try:
+                row = await asyncio.to_thread(
+                    self.store.put, "job", self._new_job(name, context)
+                )
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc, "sqlite_errorcode", 0)
+                if code & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise
+                raise DownloadAdmissionBusy from exc
             return self._launch_job(row, action, context)
 
         async def admit_once():

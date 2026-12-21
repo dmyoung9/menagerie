@@ -992,7 +992,7 @@ export default function App() {
       <Sidebar>
         <SidebarHeader>
           <a className="brand" href="#/overview">
-            <BrandIcon size={32} />
+            <BrandIcon size={32} navigation />
             <span>menagerie</span>
           </a>
         </SidebarHeader>
@@ -1013,7 +1013,7 @@ export default function App() {
         <div className="flex items-center gap-2 border-b p-3 md:hidden">
           <SidebarTrigger />
           <a className="brand" href="#/overview">
-            <BrandIcon size={24} />
+            <BrandIcon size={24} navigation />
             <span>menagerie</span>
           </a>
         </div>

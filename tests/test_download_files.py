@@ -9,7 +9,9 @@ faked at the client / SDK boundaries, matching the Stage-1
 import asyncio
 import hashlib
 import json
+import sqlite3
 import struct
+from contextlib import closing, contextmanager
 from types import SimpleNamespace
 
 import httpx
@@ -952,3 +954,50 @@ def test_legacy_all_failed_selected_file_job_is_not_reported_as_complete(
     assert result["progress"] == "Download failed"
     assert result["error"] == jobs_module.GATED_DOWNLOAD
     assert old["state"] == "SUCCEEDED"
+
+
+async def test_busy_registry_leaves_download_unqueued_and_safe_to_retry(
+    tmp_path, monkeypatch
+):
+    app = create_app(tmp_path)
+    database = tmp_path / "registry.sqlite3"
+    original_connect = Store.connect
+    launched = []
+
+    @contextmanager
+    def fast_connect(self):
+        with original_connect(self) as connection:
+            connection.execute("PRAGMA busy_timeout=5")
+            yield connection
+
+    def launch(self, row, _action, _context):
+        launched.append(row["id"])
+        return row
+
+    monkeypatch.setattr(Store, "connect", fast_connect)
+    monkeypatch.setattr(Jobs, "_launch_job", launch)
+    body = {"repo": REPO, "revision": SHA, "selected": ["weights.gguf"]}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        token = (await client.get("/api/status")).json()["csrf_token"]
+        headers = {"X-Menagerie-Token": token}
+        with closing(sqlite3.connect(database)) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            response = await client.post(
+                "/api/downloads/files", json=body, headers=headers
+            )
+            assert response.status_code == 503
+            assert response.headers["retry-after"] == "1"
+            assert "No download was started" in response.json()["detail"]
+            assert launched == []
+            assert (
+                lock.execute(
+                    "SELECT count(*) FROM objects WHERE kind='job'"
+                ).fetchone()[0]
+                == 0
+            )
+            lock.rollback()
+        response = await client.post("/api/downloads/files", json=body, headers=headers)
+        assert response.status_code == 200
+        assert launched == [response.json()["id"]]

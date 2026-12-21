@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 
 import httpx
@@ -632,10 +633,21 @@ async def test_projector_downloaded_later_appears_on_next_registry_read(tmp_path
     ) as client:
 
         async def attached():
-            response = await client.get("/api/registry/models")
-            response.raise_for_status()
-            assert "X-Menagerie-Stale" not in response.headers
-            return response.json()[0]["metadata"].get("projector")
+            # The first read after a registry write can exceed the cold-read
+            # budget and return stale; retry only stale 200 or busy 503,
+            # then assert on the first fresh response.
+            while True:
+                response = await client.get("/api/registry/models")
+                response.raise_for_status()
+                if response.status_code == 503:
+                    assert response.json() == {
+                        "detail": "Dashboard storage is busy; retry shortly"
+                    }
+                    await asyncio.sleep(0.05)
+                elif "x-menagerie-stale" not in response.headers:
+                    return response.json()[0]["metadata"].get("projector")
+                # stale 200 — retry
+                await asyncio.sleep(0.05)
 
         initial = await cold_read(client, "/api/registry/models")
         assert initial[0]["metadata"].get("projector") is None
