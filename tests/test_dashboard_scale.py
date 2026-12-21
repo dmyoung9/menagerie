@@ -130,7 +130,7 @@ async def test_dashboard_read_timings(dashboard, monkeypatch):
                 response = await client.get(endpoint)
                 elapsed = (time.perf_counter() - start) * 1000
                 assert response.status_code == 200
-                assert "X-Menagerie-Stale" not in response.headers
+                assert "x-menagerie-stale" not in response.headers
                 if i:  # discard one warmup
                     timings.append(elapsed)
                     counts.append(connections)

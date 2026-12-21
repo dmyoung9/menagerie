@@ -144,7 +144,7 @@ async def test_download(tmp_path, monkeypatch):
                         status = await client.get("/api/status")
                         if server.first is not None and t >= server.first:
                             samples.append((time.monotonic() - t) * 1000)
-                            stale += int("X-Menagerie-Stale" in status.headers)
+                            stale += int("x-menagerie-stale" in status.headers)
                         assert status.status_code == 200
                         await asyncio.sleep(0.01)
                     finish = time.monotonic()

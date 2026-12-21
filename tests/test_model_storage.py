@@ -634,7 +634,7 @@ async def test_projector_downloaded_later_appears_on_next_registry_read(tmp_path
         async def attached():
             response = await client.get("/api/registry/models")
             response.raise_for_status()
-            assert "X-Menagerie-Stale" not in response.headers
+            assert "x-menagerie-stale" not in response.headers
             return response.json()[0]["metadata"].get("projector")
 
         initial = await cold_read(client, "/api/registry/models")

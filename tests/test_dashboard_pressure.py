@@ -72,7 +72,7 @@ async def test_cached_reads_and_cancel_stay_responsive_during_storage_wait(
             assert time.monotonic() - started < 0.75
             assert entered.is_set() and count == 1
             assert all(
-                reply.headers.get("X-Menagerie-Stale") == "1" for reply in replies
+                reply.headers.get("x-menagerie-stale") == "1" for reply in replies
             )
             assert replies[0].json()["host"]["stale"]
             cancelled = await asyncio.wait_for(
