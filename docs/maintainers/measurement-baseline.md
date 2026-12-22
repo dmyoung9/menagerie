@@ -40,12 +40,27 @@ Run the baseline against the 3.x daemon on the pinned revision. Record:
 - **Artifact size:** total model file size on disk for the fixture used in smoke tests
 - **Connection overhead:** time from client connection to first response byte (excluding model load)
 - **Request/stream throughput:** p50 and p95 of time-to-first-visible-text and total time for task-smoke and generation-smoke suites
-- **Stop feedback:** time from `POST /api/deployments/{id}/stop` to confirmed process termination (the API call fires the stop command; measure the wall time until the process PID is no longer running)
-- **Cancellation:** separate measurement for `POST /api/downloads/{id}/stop` against an active download (same approach — API call to confirmed process termination)
+- **Deployment stop feedback:** time from `POST /api/deployments/{id}/stop` to
+  confirmed process termination (the API call fires the stop command; measure
+  the wall time until the process PID is no longer running)
 
-Both stop-feedback and cancellation use the same fixture/action; apply the
-relevant #59/#73 budgets. Record input-to-visible-feedback separately from
-confirmed termination.
+  Record the two phases for the same deployment stop attempt:
+  - Input-to-visible feedback: elapsed from the stop request to the first UI
+    response indicating the stop command was accepted (relevant #59 budget)
+  - Confirmed termination: elapsed from the stop request to the process PID
+    no longer running (the wall time measured above)
+
+- **Download cancellation:** separate measurement for `POST /api/downloads/{id}/stop`
+  against an active download (same two-phase approach)
+
+  Record the two phases for the same cancellation attempt:
+  - Input-to-visible feedback: elapsed from the cancel request to the first UI
+    response indicating the download cancel was accepted
+  - Confirmed stop: elapsed from the cancel request to the download transfer
+    no longer active (relevant #73 budget)
+
+Both use the same fixture/action; apply the relevant #59/#73 budgets to each
+case. Keep deployment stop and download cancellation as distinct cases.
 
 All measurements use loopback-only, synthetic providers, and isolated temporary
 state. No GPU hardware, LAN devices, personal model library, or inference is
