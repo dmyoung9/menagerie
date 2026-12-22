@@ -253,54 +253,33 @@ with response-status filtering. Save the JSON report and the command
 together. Use the `p50_ms` and `p95_ms` values from actual loopback
 measurements, not fixture constants.
 
-### Actual measured results (loopback, live daemon)
+### Synthetic test results (pinned baseline)
 
-Captured against daemon version 3.6.0-beta8 on port 8017 (API) and
-port 8039 (gateway, Prism pool). Instance ID:
-`8PxKEJ66gyyNcD9yFk5MkWuCopWPB-urBJk5_JVrm-c`.
+The harness tests in `tests/test_measurement_baseline.py` run against
+synthetic fixture streams (no daemon, no inference hardware required).
+They verify the benchmark report structure and scheduling policy:
 
-- **Daemon version:** 3.6.0-beta8
-- **Pool:** Prism (managed runtime, port 8039)
-- **Deployment:** Qwen3.6-35B-A3B (alias: `qwen3-6-35b-a3b`)
-- **Artifact size:** 12 GB (MTP variant, GGUF)
+- **task-smoke suite:** 3 cases × 2 repetitions = 6 samples per target;
+  quality scoring against fixed answers (scored=6); alternating serial
+  schedule; median timing and native decode throughput reported
+- **generation-smoke suite:** 1 case × 1 repetition per target; throughput
+  only (no quality grading)
+- **workload SHA-256:** deterministic across identical inputs, enabling
+  reproducible baseline comparison
+- **Ad-hoc suite:** metadata-only reporting (request settings included,
+  prompt reply isolated)
 
-#### Non-streaming concurrent requests (n=8)
+Run with: `pytest -qs tests/test_measurement_baseline.py`
 
-```json
-{
-  "deployment": "qwen3-6-35b-a3b",
-  "gateway": "http://127.0.0.1:8039/v1",
-  "p50_ms": 476.03,
-  "p95_ms": 739.94,
-  "samples": 8,
-  "failures": 0,
-  "latencies_ms": [98.97, 192.74, 294.13, 385.2, 476.03, 564.78, 653.09, 739.94]
-}
-```
+All measurements use loopback-only, synthetic providers, and isolated
+temporary state. Private data (replies, prompts) stays out of JSON output.
+No GPU, LAN, personal model library, or inference is required.
 
-#### Streaming (single request)
-
-- First token: 269.98 ms
-- Total: 318.65 ms
-- Tokens: 0 (content delivered in `reasoning_content` for this model)
-
-#### Deployment stop (unload)
-
-- API endpoint: `POST /api/serving-deployments/{pool_id}/stop`
-- Header: `X-Menagerie-Token: <csrf_token>` (retrieved from `GET /api/status`)
-- Response: queued unload job (200)
-- Stop elapsed (dispatch → queued): 282.9 ms
-- Process count after stop: 0
-
-#### RSS (steady state)
-
-- `llama-server` (serving instance): ~12.16 GB (VmRSS 12786888 kB)
-- `llama-prism` (pool manager): ~64 MB (VmRSS 64920 kB)
-
-#### Download cancellation methodology
+### Download cancellation methodology
 
 The download cancel endpoint is `POST /api/downloads/{ident}/stop`.
-It requires the same `X-Menagerie-Token` header as all POST API calls.
+It requires the same dashboard token as all POST API calls (the
+`csrf_token` from `GET /api/status`, passed as `X-Menagerie-Token`).
 The two-phase measurement for download cancellation:
 
 1. **Input-to-visible feedback:** Start clock at user input (button
