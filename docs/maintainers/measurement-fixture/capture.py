@@ -774,7 +774,8 @@ if __name__ == "__main__":
     try:
         mode = sys.argv[1]
         check(
-            mode in (
+            mode
+            in (
                 "smoke",
                 "baseline",
                 "invalid",
