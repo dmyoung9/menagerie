@@ -10,8 +10,11 @@ publish.workspace = true
 menagerie-core.workspace = true
 menagerie-protocol.workspace = true
 axum.workspace = true
+getrandom.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
+serde_json_canonicalizer.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 
 [lints]

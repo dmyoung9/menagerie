@@ -1,6 +1,8 @@
-//! Bootstrap wire types, not the versioned management API.
+//! Shared bootstrap and disposable node wire types, not the full management API.
 use menagerie_core::Readiness;
 use serde::{Deserialize, Serialize};
+
+pub mod node_demo;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ReadyResponse {
