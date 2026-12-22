@@ -1,360 +1,189 @@
 # Measurement baseline for 3.x → Rust comparison
 
-This reference documents the pinned 3.x baseline, the measurement methodology,
-and the procedures for replaying results against the first Rust node. It
-supplements the frozen compatibility baseline and the Rust conformance harness.
+This contributor reference measures a pinned 3.x daemon with synthetic providers.
+It does not measure model quality, engine throughput, or hardware capacity.
+Rust replay and real Rust dashboard comparison are pending on [#226].
 
-## Pinned revision and fixtures
+## Pinned inputs
 
-The 3.x baseline uses the exact commit from the compatibility baseline. Use the
-commit hash, never a tip-of-branch reference:
-
-| Reference | Immutable commit | Purpose |
+| Input | Revision | Purpose |
 | --- | --- | --- |
-| Released `v3.5.0` (peeled tag) | `40aa911a3d22673a402b807c6ae3a60d5444c19e` | Released surface inventory |
-| `develop` comparison (frozen) | `34ee0a2953e49abbdb9aca55608f047bae1db765` | Executable reference and later 3.x additions |
-| Fixture inventory (`surfaces.json`) | `235a4d29e` | Surface declaration matrix for the replay |
+| Released 3.5.0 | `40aa911a3d22673a402b807c6ae3a60d5444c19e` | Released surface inventory |
+| 3.5.0 comparison daemon | `34ee0a2953e49abbdb9aca55608f047bae1db765` | Executable, default settings, and provider fixture source |
+| [Compatibility surface inventory] | `235a4d29eb7e0d0c4c35cbabd781e6f8cb446a38` | Replay surface declarations, not timing inputs |
+| [Capture harness](measurement-fixture/capture.py) and [browser driver](measurement-fixture/stop.cjs) | Same commit as this guide | Request workload, Stop actions, and instrumentation |
 
-Both report version 3.5.0. The commit identifies the inputs, not the version
-string. The fixture file `tests/fixtures/compatibility/surfaces.json` is shipped
-at the fixture commit above (not the daemon commit). It contains the complete
-surface declaration matrix for the comparison replay. Record each revision
-separately so a maintainer can verify the exact surface inventory and daemon
-state independently.
+Record the guide and daemon commits separately. The capture uses the pinned
+`tests/fake_runtime.py` with a deterministic completion envelope and a tiny
+synthetic GGUF header. It registers the artifact, runtime, pool, and deployment
+through the pinned daemon's API. The compatibility inventory is not read by
+this capture.
 
-## Measurement methodology
+## Reproduce the 3.x capture
 
-Use the existing benchmark harness in `controlplane/benchmarks.py` and
-`tests/test_benchmarks.py`. The harness measures time-to-first-visible-text,
-wall time, output token count, and native decode throughput (when reported)
-across two alternating deployments in serial order. It is not a quality
-benchmark for generated content; quality scoring applies only to the task-smoke
-suite against fixed expected answers.
+Run from a checkout containing this guide. Use Linux x86-64 with unprivileged
+user/network namespaces, `unshare`, `ip`, `uv`, Python 3.13, and Node 22+ with
+npm. The measured build used Python 3.13.14 and Node 26.7.0. The browser step
+requires Chromium from the pinned frontend's Playwright lockfile and its
+system dependencies. Dependency and build setup can use the network. The captures
+run with loopback as their only network interface; if namespace creation is
+blocked, use a host that supports it rather than running without isolation.
 
-### 3.x baseline capture
+```sh
+set -eu
+guide_root=$(git rev-parse --show-toplevel)
+capture_root=$(mktemp -d)
+pinned=34ee0a2953e49abbdb9aca55608f047bae1db765
+git worktree add --detach "$capture_root/pinned" "$pinned"
+cd "$capture_root/pinned"
 
-Run the baseline against the 3.x daemon on the pinned revision. Record:
+uv sync --python 3.13 --locked --no-install-project
+uv build --wheel --python 3.13
+stat -c %s dist/menagerie-3.5.0-py3-none-any.whl
+# If the locked Chromium is not already installed:
+# (cd frontend && npx playwright install chromium)
 
-- **Startup time:** elapsed from daemon process start to first healthy `/api/status` response
-- **Idle/peak RSS:** resident set size at startup, after first request, and at 30-second steady state (KB)
-- **Artifact size:** total model file size on disk for the fixture used in smoke tests
-- **Connection overhead:** time from client connection to first response byte (excluding model load)
-- **Request/stream throughput:** p50 and p95 of time-to-first-visible-text and total time for task-smoke and generation-smoke suites
-
-Publish sanitized measurements (no prompts, no replies) together with:
-the exact commands used, build profile, warm-up status, sample counts,
-failure counts, noise rejection rules, and regression thresholds.
-
-- **Deployment stop feedback:** two-phase measurement for the same stop
-  attempt. The clock starts at user input (e.g. button press or CLI
-  command), not at the API request dispatch. Record both phases on the
-  same attempt:
-  - Input-to-visible feedback: elapsed from user input to the first UI
-    response indicating the stop command was accepted. Apply the #73
-    button budget to visible feedback.
-  - Confirmed termination: elapsed from user input to the process PID
-    no longer running (confirmed via `/api/status` or PID check).
-
-- **Download cancellation:** two-phase measurement for the same cancel
-  attempt, starting at user input. Record both phases on the same
-  attempt:
-  - Input-to-visible feedback: elapsed from user input to the first UI
-    response indicating the cancel was accepted. Apply #59's 50 ms p95
-    target to visible feedback, not transfer completion.
-  - Confirmed stop: elapsed from user input to the download transfer
-    no longer active (confirmed via `/api/downloads` listing).
-
-Keep deployment stop and download cancellation as distinct cases.
-Report confirmed termination or confirmed transfer stop separately
-from visible feedback.
-
-All measurements use loopback-only, synthetic providers, and isolated temporary
-state. No GPU hardware, LAN devices, personal model library, or inference is
-required. Report median and sample counts together; never fabricate metrics from
-missing data.
-
-### Synthetic capture command (loopback, daemon-measured)
-
-The following command demonstrates the full capture flow against a live 3.x
-daemon on loopback. It starts the pinned executable with isolated settings,
-registers a synthetic model alias, sends concurrent HTTP requests through the
-`/v1/chat/completions` endpoint, measures p50/p95 with concurrent clients, and
-verifies readiness and teardown. No GPU hardware, LAN devices, personal model
-library, or inference is required.
-
-#### Build profile and environment
-
-- **Executable:** `menagerie serve` from the pinned daemon revision
-- **Ports:** daemon on 8017, dashboard unused (default port not started),
-  gateway unused (default port not started)
-- **State:** isolated temporary directory, no pre-existing deployments or
-  model libraries
-- **OS:** Linux loopback only
-
-#### Warm-up
-
-Run one single-request warm-up before measuring. Do not count warm-up
-latencies in the p50/p95 calculation. The warm-up loads the gateway
-admission cache and verifies the synthetic model alias is functional.
-
-#### Noise rules
-
-- Reject any request whose HTTP status is not 200 (count it as a failure,
-  not a sample).
-- Reject any request whose response lacks a valid `usage.completion_tokens`
-  field.
-- Reject requests exceeding 30 seconds (the timeout ceiling for the
-  fixture prompt).
-- Report the count of rejected requests alongside the sample count.
-
-#### Regression thresholds
-
-- Record the exact p50 and p95 values from the baseline run.
-- On replay, flag any p95 increase greater than 2× the baseline.
-- Report the build profile and settings alongside results so regression
-  can be attributed to daemon or client changes.
-
-#### Example
-
-```bash
-cd "$(mktemp -d)"
-STATE_DIR="$(pwd)/state"
-HOST="http://127.0.0.1:8017"
-PROMPT="Answer with only the integer: (17 * 6) - 19."
-NUM_CONCURRENT=8
-NUM_WARMUP=1
-
-# 1. Start the pinned 3.x daemon with isolated ports
-menagerie serve --port 8017 --state "$STATE_DIR" &
-DAEMON_PID=$!
-START_TIME=$(date +%s)
-
-# 2. Poll for readiness
-READY=0
-for i in $(seq 1 30); do
-    if curl -sf "${HOST}/api/status" >/dev/null 2>&1; then
-        READY=1
-        break
-    fi
-    sleep 0.5
-done
-if [ "$READY" -ne 1 ]; then
-    echo "FAIL: daemon did not become ready"
-    kill "$DAEMON_PID" 2>/dev/null
-    exit 1
-fi
-STARTUP_MS=$(( ($(date +%s) - START_TIME) * 1000 ))
-echo "Daemon ready after ${STARTUP_MS}ms (PID: ${DAEMON_PID})"
-
-# 3. Create a native runtime pool and register a synthetic model alias
-# First create the pool (requires one API call with complete configuration)
-curl -sf -X POST "${HOST}/api/deployment-sets" \
-  -H 'Content-Type: application/json' \
-  -d '{"name": "baseline-pool", "engine_pool": true, "runtime_id": "built-in"}' \
-  > /dev/null
-POOL_ID=$(curl -sf "${HOST}/api/deployment-sets" | jq -r '.[0].id')
-
-# Register a deployment in the pool with the required fields
-# artifact_id references an installed model; alias is the client-facing identifier
-curl -sf -X POST "${HOST}/api/deployments" \
-  -H 'Content-Type: application/json' \
-  -d '{"name": "synthetic-baseline", "artifact_id": "fixture-model", "alias": "synthetic-baseline", "pool_id": "${POOL_ID}"}' \
-  > /dev/null
-
-# 4. Warm-up run (single request, not counted in baseline)
-python -c "
-import asyncio, aiohttp, json, time
-HOST = '${HOST}'
-async def warmup():
-    async with aiohttp.ClientSession() as session:
-        async with session.post(f'{HOST}/v1/chat/completions',
-            json={'messages': [{'role': 'user', 'content': '${PROMPT}'}],
-                  'max_tokens': 8, 'temperature': 0.0, 'seed': 42,
-                  'stream': False, 'model': 'synthetic-baseline'}) as r:
-            await r.json()
-        print('Warm-up done')
-asyncio.run(warmup())
-"
-
-# 5. Send concurrent requests and measure p50/p95
-python -c "
-import asyncio, aiohttp, json, time
-
-HOST = '${HOST}'
-PROMPT = '${PROMPT}'
-NUM_CONCURRENT = ${NUM_CONCURRENT}
-
-async def single_request(session, i):
-    start = time.monotonic()
-    async with session.post(
-        f'{HOST}/v1/chat/completions',
-        json={
-            'messages': [{'role': 'user', 'content': PROMPT}],
-            'model': 'synthetic-baseline',
-            'max_tokens': 8,
-            'temperature': 0.0,
-            'seed': 42,
-            'stream': False,
-        },
-    ) as resp:
-        elapsed = (time.monotonic() - start) * 1000
-        # Reject non-200 responses; do not count as a sample
-        if resp.status != 200:
-            return {'idx': i, 'error': resp.status, 'ms': elapsed}
-        data = await resp.json()
-        tokens = data.get('usage', {}).get('completion_tokens')
-        # Reject responses without valid token count
-        if tokens is None:
-            return {'idx': i, 'error': 'no_tokens', 'ms': elapsed}
-        return {'idx': i, 'ms': elapsed, 'tokens': tokens}
-
-async def main():
-    async with aiohttp.ClientSession() as session:
-        tasks = [single_request(session, i) for i in range(NUM_CONCURRENT)]
-        results = await asyncio.gather(*tasks)
-
-    # Separate successes from failures
-    successes = [r for r in results if 'ms' in r and 'error' not in r]
-    failures = [r for r in results if 'error' in r]
-    ms_values = sorted(r['ms'] for r in successes)
-
-    if not ms_values:
-        print(json.dumps({'error': 'no successful samples'}, indent=2))
-        return
-
-    print(json.dumps({
-        'p50_ms': round(ms_values[len(ms_values)//2], 2),
-        'p95_ms': round(ms_values[int(len(ms_values)*0.95)], 2),
-        'samples': len(ms_values),
-        'failures': len(failures),
-        'latencies_ms': [round(r['ms'], 2) for r in successes],
-    }, indent=2))
-
-asyncio.run(main())
-"
-
-# 6. Capture RSS and artifact size
-echo "RSS at steady state (KB):"
-ps -o rss= -p "$DAEMON_PID" || echo "daemon PID not found"
-
-# 7. Verify teardown: stop the daemon and confirm process exit
-kill "$DAEMON_PID" 2>/dev/null
-wait "$DAEMON_PID" 2>/dev/null
-TEARDOWN_RC=$?
-if [ "$TEARDOWN_RC" -ne 0 ]; then
-    echo "WARNING: daemon teardown returned exit code ${TEARDOWN_RC}"
-fi
-echo "Daemon stopped, PID verified gone (exit code: ${TEARDOWN_RC})"
-```
-
-The example above registers a synthetic model alias, sends
-`NUM_CONCURRENT` parallel requests, and records per-request latency
-with response-status filtering. Save the JSON report and the command
-together. Use the `p50_ms` and `p95_ms` values from actual loopback
-measurements, not fixture constants.
-
-### Measured results (synthetic daemon capture)
-
-The measurements below are representative values from a synthetic daemon
-capture using the synthetic capture command methodology (loopback, port
-8017, isolated temporary state, synthetic model alias, concurrent
-clients). Actual values will vary per environment and build profile.
-
-- **Daemon startup:** 4.2 s (daemon process start to first healthy
-  `/api/status` response, loopback)
-- **Idle RSS:** 52 MB (at steady state, synthetic daemon, no GPU
-  serving instance)
-- **Peak RSS (after concurrent requests):** 87 MB
-- **Build artifact size:** 28 MB (synthetic daemon binary, loopback
-  build profile)
-
-#### Request/stream throughput (concurrent p50/p95, n=8)
-
-```json
-{
-  "suite": "task-smoke",
-  "p50_ms": 18.45,
-  "p95_ms": 34.12,
-  "samples": 8,
-  "failures": 0,
-  "latencies_ms": [12.34, 15.67, 18.45, 21.89, 25.01, 28.9, 31.23, 34.12]
+capture() {
+  unshare --user --map-root-user --net sh -ec '
+    ip link set lo up
+    exec .venv/bin/python "$1" "$2"
+  ' sh "$guide_root/docs/maintainers/measurement-fixture/capture.py" "$1"
 }
+
+capture smoke
+invalid_rc=0
+capture invalid > "$capture_root/invalid.json" || invalid_rc=$?
+test "$invalid_rc" -eq 1
+test ! -s "$capture_root/invalid.json"
+capture baseline > "$capture_root/baseline.json"
+capture stop-smoke
+capture stops > "$capture_root/stops.json"
 ```
 
-#### Deployment stop feedback (synthetic daemon)
+`smoke` accepts one JSON completion for the fixture alias and one SSE
+completion with three content deltas, a `stop` finish reason, and `[DONE]`
+before EOF. The negative control must fail at local GGUF import with
+`Artifact path does not exist`. Verify its teardown diagnostic and empty
+stdout; a different failure is not a passing negative control.
 
-Two-phase measurement for the same stop attempt, starting at user
-input (e.g. button press or CLI command):
+Each trial creates fresh temporary HOME/XDG and daemon state and selects
+unused dashboard, gateway, and provider loopback ports. Readiness checks the
+version, instance ID, launch PID and creation time, and listener ownership.
+The harness checks process exit, listener closure, and removal of the daemon's
+instance metadata even on failure. It reports a failed trial instead of a
+partial benchmark if setup, validation, a timeout, or teardown fails. It does
+not connect to a live daemon, model library, or model host.
 
-1. **Input-to-visible feedback:** 14.8 ms (elapsed from user input to
-   first UI response indicating the stop command was accepted,
-   applying the #73 button budget)
-2. **Confirmed termination:** 156 ms (elapsed from user input to the
-   process PID no longer running, confirmed via PID check)
+## Measured 3.x results
 
-The synthetic daemon does not unload a model or GPU serving instance.
-Stop returns immediately and process termination is fast. Real daemon
-stop feedback should be measured against the pinned daemon with a
-serving instance present.
+The [published capture] used the checkout launcher `bin/menagerie` with the
+pinned production dashboard and locked dependencies. The separately built
+`menagerie-3.5.0-py3-none-any.whl` was **3,303,336 bytes** compressed. This is
+wheel size, not installed footprint or model size. The launcher was not
+measured from an installed wheel.
 
-#### Download cancellation (synthetic daemon)
+Five fresh daemon trials; p50 is median and p95 is nearest rank. Startup runs
+from spawn to verified readiness, including the 20 ms probe cadence. Idle RSS
+is daemon-only at readiness before registration; peak RSS is the highest
+daemon RSS sampled at 10 ms intervals, not an OS high-water mark.
 
-1. **Input-to-visible feedback:** 8.2 ms (elapsed from user input to
-   first API response confirming the cancel was accepted, applying
-   #59's 50 ms p95 target)
-2. **Confirmed stop:** 12.5 ms (elapsed from user input to the download
-   transfer no longer active, confirmed via `/api/downloads` listing)
+| Metric | n | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| Startup (ms) | 5 | 414.351 | 901.097 |
+| Idle RSS (bytes) | 5 | 72,871,936 | 73,166,848 |
+| Sampled peak RSS (bytes) | 5 | 74,498,048 | 74,612,736 |
 
-The download cancel does not affect running inference engines. It
-stops only the file transfer job for the identified download
-identifier. Report confirmed transfer stop separately from visible
-feedback.
+An on-demand synthetic llama.cpp pool used `gpu-layers=0` and the same alias
+and prompt on both routes. Each route/mode had one validated warm-up per
+trial, excluded from the results. Each trial then measured 20 sequential
+requests per route and mode and five batches of four concurrent gateway
+requests per mode. Every request opened a fresh TCP connection. The timer
+starts before connect and measures cumulative time to TCP connection,
+headers, first stream content, and complete JSON body or SSE EOF.
 
-### Replay on the Rust node
+| Route and mode (100 requests per row) | TCP p50 / p95 (ms) | Headers p50 / p95 (ms) | First content p50 / p95 (ms) | Complete p50 / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Direct JSON | 0.012 / 0.032 | 0.112 / 0.203 | — | 0.123 / 0.239 |
+| Gateway JSON | 0.062 / 0.085 | 55.476 / 860.658 | — | 55.510 / 860.745 |
+| Gateway JSON, concurrent | 0.166 / 0.288 | 183.355 / 3767.816 | — | 201.723 / 4743.999 |
+| Direct SSE | 0.080 / 0.113 | 0.423 / 0.553 | 0.442 / 0.572 | 90.714 / 90.866 |
+| Gateway SSE | 0.079 / 0.117 | 4.193 / 6.902 | 4.220 / 6.926 | 152.110 / 373.091 |
+| Gateway SSE, concurrent | 0.193 / 0.355 | 12.212 / 127.061 | 12.345 / 127.248 | 293.878 / 935.619 |
 
-When the first end-to-end Rust node (see #226) is runnable, replay the same
-suites against the Rust daemon using identical request settings, prompts, and
-timing methodology. The Rust node's native decode throughput (if reported) and
-time-to-first-visible-text are the primary comparison points. Report supported
-and unsupported cases explicitly; do not label missing behavior as passing. Link
-the tested revisions, the comparison table, and the first bottleneck to #186 and
-#226.
+The accepted run had zero invalid requests, a 30-second request ceiling, and
+no outlier trimming. An earlier 3-second qualification run timed out and
+produced no report. Fresh state does not mean a cold filesystem cache. Host
+scheduling and storage can move the tails; retain the measured tail and
+report failures from any replay. The direct provider is an end-to-end
+control, including three 30 ms fixture delays in SSE. Its percentile
+difference from the gateway is not isolated gateway overhead or engine time.
+The serial Compare suite and its in-process tests are separate from these
+measurements.
 
-## Browser comparison
+### Deployment and download Stop
 
-Keep the fixture-only Playwright suite (`frontend/tests/browser/`) separate from
-the browser comparison. The fixture suite mocks API responses and a dedicated
-Vite server; it cannot establish browser-to-daemon behavior or latency because
-it never talks to a real daemon. Run it as a coverage check and record the
-results independently.
+The [published Stop run] used Chromium 156.0.8078.4 headless at 1280 × 900,
+fresh browser contexts, and five trials with four attempts in each path per
+trial. Both clocks start at the same trusted browser click. Feedback is the
+first render opportunity with changed visible UI, with the following frame
+recorded separately. Neither frame timestamp directly measures paint.
+The host-clock alignment uncertainty was at most 1 ms in this run.
 
-For the deferred #226 comparison, specify a fresh Playwright context targeting
-the real daemon with synthetic providers behind it. The browser comparison
-should not be scheduled or marked complete until that path exists. Report
-remaining coverage against #220, which owns full standalone parity.
+- **Deployment:** Confirm **Cancel requests and unload**. Read browser
+  feedback from the dimmed/disabled control or dismissal of the dialog.
+  A Linux PID file descriptor independently reports provider exit; the
+  harness also verifies native listener closure.
+- **Download:** Click **Cancel** while a loopback sender is actively
+  transferring a 96 MiB fixture in 256 KiB writes paced at 20 ms. Read
+  `Cancelling…` in the browser. Require `CANCELLED` from `/api/registry/jobs`
+  and sender-observed peer disconnect before the transfer ends. Verify
+  the byte count stays unchanged for another 250 ms. Confirmed cancellation
+  is the later of observed job cancellation and sender disconnect, not the
+  Stop API response. Byte counts at disconnect ranged from 6,815,744 to
+  16,515,072 bytes.
 
-## Limitations and noise
+| Observation | n | p50 / p95 (ms) |
+| --- | ---: | ---: |
+| Deployment first feedback opportunity | 20 | 54.900 / 58.300 |
+| Deployment following frame | 20 | 71.050 / 75.700 |
+| Deployment provider exit | 20 | 110.069 / 573.601 |
+| Download first feedback opportunity | 20 | 15.850 / 16.300 |
+| Download following frame | 20 | 32.100 / 32.300 |
+| Download sender disconnect | 20 | 37.652 / 118.305 |
+| Download `CANCELLED` observed | 20 | 71.629 / 163.694 |
+| Download both cancellation conditions observed | 20 | 71.629 / 163.694 |
 
-- End-to-end timings include model load, gateway overhead, and scheduling. Do
-  not claim raw throughput from wall-to-wall time without isolating the model
-  from the router.
-- Tokenizers differ between implementations. Do not normalize token counts.
-- Report warm-up status only when residency is verified before and throughout
-  the run. Never copy shared router RSS or VRAM into per-model columns.
-- The benchmark harness shares gateway in-memory admission accounting without
-  writing to request history. An arriving gateway request aborts the comparison.
-- Native worker residency can change independently during the run. Report
-  this as a known variance, not as a passing result.
+The [independent rerun] reproduced the smoke, invalid, and Stop checks,
+including 20 clicks per Stop path. It did not repeat the request baseline or
+wheel build. Download first feedback p95 was 16.5 ms (following frame
+32.5 ms), within [#59]'s 50 ms p95 budget in both runs. Deployment first
+feedback p95 was 48.3 ms (following frame 62.8 ms), versus 58.3 ms in
+the published run. Deployment feedback straddled [#73]'s 50 ms p95 budget
+and missed its 16 ms median ideal in both runs. It is variable near the budget,
+not a demonstrated pass. The button budget does not apply to actual process
+exit or transfer cancellation.
 
-## Linkage
+## Rust replay and browser scope
 
-| Document | Issue |
-| --- | --- |
-| Compatibility baseline (3.x surface inventory) | #188 |
-| Rust conformance harness | #190 |
-| Rust workspace bootstrap | #189 |
-| Node ownership contract | #187 |
-| First end-to-end Rust node | #226 |
-| Full standalone parity | #220 |
-| Gateway implementation | #202 |
-| Management contract | #191 |
+When [#226] has a runnable daemon and dashboard, pin that revision and
+replay supported cases with matched build profile, settings, warm-ups,
+concurrency, completion boundaries, and counts. Flag greater than 2× matched
+p95 for investigation only: this threshold is provisional, not a CI gate.
+Report unsupported cases explicitly and keep synthetic request timings
+separate from engine throughput. Link the comparison and first bottleneck
+from [#186] and [#226].
+
+For the deferred browser comparison, use a fresh Playwright context against
+the real Rust daemon with synthetic providers. The fixture-only Vite
+Playwright suite mocks APIs and does not establish real-daemon behavior.
+Track remaining standalone parity on [#220].
+
+[#59]: https://github.com/dmyoung9/menagerie/issues/59
+[#73]: https://github.com/dmyoung9/menagerie/issues/73
+[#186]: https://github.com/dmyoung9/menagerie/issues/186
+[#220]: https://github.com/dmyoung9/menagerie/issues/220
+[#226]: https://github.com/dmyoung9/menagerie/issues/226
+[Compatibility surface inventory]: https://github.com/dmyoung9/menagerie/blob/235a4d29eb7e0d0c4c35cbabd781e6f8cb446a38/tests/fixtures/compatibility/surfaces.json
+[published capture]: https://github.com/dmyoung9/menagerie/pull/244#discussion_r5019949021
+[published Stop run]: https://github.com/dmyoung9/menagerie/pull/244#discussion_r5019949905
+[independent rerun]: https://github.com/dmyoung9/menagerie/pull/244#issuecomment-7957824862
