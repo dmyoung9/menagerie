@@ -50,8 +50,8 @@ failure counts, noise rejection rules, and regression thresholds.
   command), not at the API request dispatch. Record both phases on the
   same attempt:
   - Input-to-visible feedback: elapsed from user input to the first UI
-    response indicating the stop command was accepted. Apply the #59
-    budget (50 ms p95) to visible feedback.
+    response indicating the stop command was accepted. Apply the #73
+    button budget to visible feedback.
   - Confirmed termination: elapsed from user input to the process PID
     no longer running (confirmed via `/api/status` or PID check).
 
@@ -59,8 +59,8 @@ failure counts, noise rejection rules, and regression thresholds.
   attempt, starting at user input. Record both phases on the same
   attempt:
   - Input-to-visible feedback: elapsed from user input to the first UI
-    response indicating the cancel was accepted. Apply #73's button
-    budget to visible feedback, not transfer completion.
+    response indicating the cancel was accepted. Apply #59's 50 ms p95
+    target to visible feedback, not transfer completion.
   - Confirmed stop: elapsed from user input to the download transfer
     no longer active (confirmed via `/api/downloads` listing).
 
@@ -146,10 +146,19 @@ fi
 STARTUP_MS=$(( ($(date +%s) - START_TIME) * 1000 ))
 echo "Daemon ready after ${STARTUP_MS}ms (PID: ${DAEMON_PID})"
 
-# 3. Register a synthetic model alias
+# 3. Create a native runtime pool and register a synthetic model alias
+# First create the pool (requires one API call with complete configuration)
+curl -sf -X POST "${HOST}/api/deployment-sets" \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "baseline-pool", "engine_pool": true, "runtime_id": "built-in"}' \
+  > /dev/null
+POOL_ID=$(curl -sf "${HOST}/api/deployment-sets" | jq -r '.[0].id')
+
+# Register a deployment in the pool with the required fields
+# artifact_id references an installed model; alias is the client-facing identifier
 curl -sf -X POST "${HOST}/api/deployments" \
   -H 'Content-Type: application/json' \
-  -d '{"alias": "synthetic-baseline", "provider": "fake", "model": "test"}' \
+  -d '{"name": "synthetic-baseline", "artifact_id": "fixture-model", "alias": "synthetic-baseline", "pool_id": "${POOL_ID}"}' \
   > /dev/null
 
 # 4. Warm-up run (single request, not counted in baseline)
