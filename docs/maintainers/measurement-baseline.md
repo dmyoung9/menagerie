@@ -36,31 +36,37 @@ suite against fixed expected answers.
 Run the baseline against the 3.x daemon on the pinned revision. Record:
 
 - **Startup time:** elapsed from daemon process start to first healthy `/api/status` response
-- **Idle/peak RSS:** resident set size at startup, after first request, and at 30-second steady state
+- **Idle/peak RSS:** resident set size at startup, after first request, and at 30-second steady state (KB)
 - **Artifact size:** total model file size on disk for the fixture used in smoke tests
 - **Connection overhead:** time from client connection to first response byte (excluding model load)
 - **Request/stream throughput:** p50 and p95 of time-to-first-visible-text and total time for task-smoke and generation-smoke suites
-- **Deployment stop feedback:** time from `POST /api/deployments/{id}/stop` to
-  confirmed process termination (the API call fires the stop command; measure
-  the wall time until the process PID is no longer running)
 
-  Record the two phases for the same deployment stop attempt:
-  - Input-to-visible feedback: elapsed from the stop request to the first UI
-    response indicating the stop command was accepted (relevant #59 budget)
-  - Confirmed termination: elapsed from the stop request to the process PID
-    no longer running (the wall time measured above)
+Publish sanitized measurements (no prompts, no replies) together with:
+the exact commands used, build profile, warm-up status, sample counts,
+failure counts, noise rejection rules, and regression thresholds.
 
-- **Download cancellation:** separate measurement for `POST /api/downloads/{id}/stop`
-  against an active download (same two-phase approach)
+- **Deployment stop feedback:** two-phase measurement for the same stop
+  attempt. The clock starts at user input (e.g. button press or CLI
+  command), not at the API request dispatch. Record both phases on the
+  same attempt:
+  - Input-to-visible feedback: elapsed from user input to the first UI
+    response indicating the stop command was accepted. Apply the #59
+    budget (50 ms p95) to visible feedback.
+  - Confirmed termination: elapsed from user input to the process PID
+    no longer running (confirmed via `/api/status` or PID check).
 
-  Record the two phases for the same cancellation attempt:
-  - Input-to-visible feedback: elapsed from the cancel request to the first UI
-    response indicating the download cancel was accepted
-  - Confirmed stop: elapsed from the cancel request to the download transfer
-    no longer active (relevant #73 budget)
+- **Download cancellation:** two-phase measurement for the same cancel
+  attempt, starting at user input. Record both phases on the same
+  attempt:
+  - Input-to-visible feedback: elapsed from user input to the first UI
+    response indicating the cancel was accepted. Apply #73's button
+    budget to visible feedback, not transfer completion.
+  - Confirmed stop: elapsed from user input to the download transfer
+    no longer active (confirmed via `/api/downloads` listing).
 
-Both use the same fixture/action; apply the relevant #59/#73 budgets to each
-case. Keep deployment stop and download cancellation as distinct cases.
+Keep deployment stop and download cancellation as distinct cases.
+Report confirmed termination or confirmed transfer stop separately
+from visible feedback.
 
 All measurements use loopback-only, synthetic providers, and isolated temporary
 state. No GPU hardware, LAN devices, personal model library, or inference is
@@ -70,35 +76,104 @@ missing data.
 ### Synthetic capture command (loopback, daemon-measured)
 
 The following command demonstrates the full capture flow against a live 3.x
-daemon on loopback. It uses `aiohttp` to send actual HTTP requests through the
+daemon on loopback. It starts the pinned executable with isolated settings,
+registers a synthetic model alias, sends concurrent HTTP requests through the
 `/v1/chat/completions` endpoint, measures p50/p95 with concurrent clients, and
-verifies readiness and teardown properly. No GPU hardware, LAN devices, personal
-model library, or inference is required.
+verifies readiness and teardown. No GPU hardware, LAN devices, personal model
+library, or inference is required.
+
+#### Build profile and environment
+
+- **Executable:** `menagerie serve` from the pinned daemon revision
+- **Ports:** daemon on 8017, dashboard unused (default port not started),
+  gateway unused (default port not started)
+- **State:** isolated temporary directory, no pre-existing deployments or
+  model libraries
+- **OS:** Linux loopback only
+
+#### Warm-up
+
+Run one single-request warm-up before measuring. Do not count warm-up
+latencies in the p50/p95 calculation. The warm-up loads the gateway
+admission cache and verifies the synthetic model alias is functional.
+
+#### Noise rules
+
+- Reject any request whose HTTP status is not 200 (count it as a failure,
+  not a sample).
+- Reject any request whose response lacks a valid `usage.completion_tokens`
+  field.
+- Reject requests exceeding 30 seconds (the timeout ceiling for the
+  fixture prompt).
+- Report the count of rejected requests alongside the sample count.
+
+#### Regression thresholds
+
+- Record the exact p50 and p95 values from the baseline run.
+- On replay, flag any p95 increase greater than 2× the baseline.
+- Report the build profile and settings alongside results so regression
+  can be attributed to daemon or client changes.
+
+#### Example
 
 ```bash
 cd "$(mktemp -d)"
 STATE_DIR="$(pwd)/state"
+HOST="http://127.0.0.1:8017"
+PROMPT="Answer with only the integer: (17 * 6) - 19."
+NUM_CONCURRENT=8
+NUM_WARMUP=1
 
-# 1. Start the pinned 3.x daemon
+# 1. Start the pinned 3.x daemon with isolated ports
 menagerie serve --port 8017 --state "$STATE_DIR" &
 DAEMON_PID=$!
+START_TIME=$(date +%s)
 
-# 2. Poll for readiness (not a bare sleep)
+# 2. Poll for readiness
+READY=0
 for i in $(seq 1 30); do
-    if curl -sf http://127.0.0.1:8017/api/status >/dev/null 2>&1; then
-        echo "Daemon ready after ${i}s"
+    if curl -sf "${HOST}/api/status" >/dev/null 2>&1; then
+        READY=1
         break
     fi
     sleep 0.5
 done
+if [ "$READY" -ne 1 ]; then
+    echo "FAIL: daemon did not become ready"
+    kill "$DAEMON_PID" 2>/dev/null
+    exit 1
+fi
+STARTUP_MS=$(( ($(date +%s) - START_TIME) * 1000 ))
+echo "Daemon ready after ${STARTUP_MS}ms (PID: ${DAEMON_PID})"
 
-# 3. Send concurrent requests and measure p50/p95
+# 3. Register a synthetic model alias
+curl -sf -X POST "${HOST}/api/deployments" \
+  -H 'Content-Type: application/json' \
+  -d '{"alias": "synthetic-baseline", "provider": "fake", "model": "test"}' \
+  > /dev/null
+
+# 4. Warm-up run (single request, not counted in baseline)
+python -c "
+import asyncio, aiohttp, json, time
+HOST = '${HOST}'
+async def warmup():
+    async with aiohttp.ClientSession() as session:
+        async with session.post(f'{HOST}/v1/chat/completions',
+            json={'messages': [{'role': 'user', 'content': '${PROMPT}'}],
+                  'max_tokens': 8, 'temperature': 0.0, 'seed': 42,
+                  'stream': False, 'model': 'synthetic-baseline'}) as r:
+            await r.json()
+        print('Warm-up done')
+asyncio.run(warmup())
+"
+
+# 5. Send concurrent requests and measure p50/p95
 python -c "
 import asyncio, aiohttp, json, time
 
-HOST = 'http://127.0.0.1:8017'
-PROMPT = 'Answer with only the integer: (17 * 6) - 19.'
-NUM_CONCURRENT = 8
+HOST = '${HOST}'
+PROMPT = '${PROMPT}'
+NUM_CONCURRENT = ${NUM_CONCURRENT}
 
 async def single_request(session, i):
     start = time.monotonic()
@@ -106,43 +181,68 @@ async def single_request(session, i):
         f'{HOST}/v1/chat/completions',
         json={
             'messages': [{'role': 'user', 'content': PROMPT}],
+            'model': 'synthetic-baseline',
             'max_tokens': 8,
             'temperature': 0.0,
             'seed': 42,
             'stream': False,
         },
     ) as resp:
-        data = await resp.json()
         elapsed = (time.monotonic() - start) * 1000
-        tokens = data.get('usage', {}).get('completion_tokens', 0)
-        return {'idx': i, 'ms': elapsed, 'tokens': tokens, 'reply': data}
+        # Reject non-200 responses; do not count as a sample
+        if resp.status != 200:
+            return {'idx': i, 'error': resp.status, 'ms': elapsed}
+        data = await resp.json()
+        tokens = data.get('usage', {}).get('completion_tokens')
+        # Reject responses without valid token count
+        if tokens is None:
+            return {'idx': i, 'error': 'no_tokens', 'ms': elapsed}
+        return {'idx': i, 'ms': elapsed, 'tokens': tokens}
 
 async def main():
     async with aiohttp.ClientSession() as session:
         tasks = [single_request(session, i) for i in range(NUM_CONCURRENT)]
         results = await asyncio.gather(*tasks)
 
-    ms_values = sorted(r['ms'] for r in results)
+    # Separate successes from failures
+    successes = [r for r in results if 'ms' in r and 'error' not in r]
+    failures = [r for r in results if 'error' in r]
+    ms_values = sorted(r['ms'] for r in successes)
+
+    if not ms_values:
+        print(json.dumps({'error': 'no successful samples'}, indent=2))
+        return
+
     print(json.dumps({
-        'p50_ms': ms_values[len(ms_values)//2],
-        'p95_ms': ms_values[int(len(ms_values)*0.95)],
-        'samples': len(results),
-        'latencies': [round(r['ms'], 2) for r in results],
+        'p50_ms': round(ms_values[len(ms_values)//2], 2),
+        'p95_ms': round(ms_values[int(len(ms_values)*0.95)], 2),
+        'samples': len(ms_values),
+        'failures': len(failures),
+        'latencies_ms': [round(r['ms'], 2) for r in successes],
     }, indent=2))
 
 asyncio.run(main())
 "
 
-# 4. Verify teardown: stop the daemon and confirm process exit
-kill $DAEMON_PID 2>/dev/null
-wait $DAEMON_PID 2>/dev/null
-echo "Daemon stopped, PID verified gone"
+# 6. Capture RSS and artifact size
+echo "RSS at steady state (KB):"
+ps -o rss= -p "$DAEMON_PID" || echo "daemon PID not found"
+
+# 7. Verify teardown: stop the daemon and confirm process exit
+kill "$DAEMON_PID" 2>/dev/null
+wait "$DAEMON_PID" 2>/dev/null
+TEARDOWN_RC=$?
+if [ "$TEARDOWN_RC" -ne 0 ]; then
+    echo "WARNING: daemon teardown returned exit code ${TEARDOWN_RC}"
+fi
+echo "Daemon stopped, PID verified gone (exit code: ${TEARDOWN_RC})"
 ```
 
-The example above sends `NUM_CONCURRENT` parallel requests to the daemon and
-records per-request latency. Use this flow to capture a baseline; save the JSON
-report and the command together. The `p50_ms` and `p95_ms` values come from the
-actual loopback measurement, not a fixture constant.
+The example above registers a synthetic model alias, sends
+`NUM_CONCURRENT` parallel requests, and records per-request latency
+with response-status filtering. Save the JSON report and the command
+together. Use the `p50_ms` and `p95_ms` values from actual loopback
+measurements, not fixture constants.
 
 ### Replay on the Rust node
 
