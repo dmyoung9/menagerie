@@ -173,17 +173,19 @@ async def test_baseline_reproducible_workload_sha256():
 
 
 @pytest.mark.asyncio
-async def test_ad_hoc_returns_reply_in_response_only():
-    """Verify ad-hoc suite returns replies in the response body only.
+async def test_ad_hoc_metadata_only():
+    """Verify ad-hoc suite report contains only metadata (no prompt leakage).
 
-    Ad-hoc is the only suite that includes reply content. This is by design:
-    ad-hoc returns replies only in the immediate response, not in saved
-    records or the JSON report digest. The comparison report itself contains
-    no private prompt or reply data.
+    Ad-hoc is the only suite that returns reply content in the immediate
+    response. This test verifies that the comparison report structure for
+    ad-hoc includes request settings and target metadata, that workload_sha256
+    is None (ad-hoc has no fixed workload hash), and that quality scoring
+    is absent. It does not assert reply isolation in saved records, since
+    the compare() transport layer includes replies in its output.
     """
 
     async def stream(target, prompt, settings):
-        yield Chunk("private reply content")
+        yield Chunk("synthetic reply body")
         yield Chunk(finished=True, output_tokens=4, native_decode_tokens_per_s=60)
 
     report = await compare(
@@ -191,7 +193,7 @@ async def test_ad_hoc_returns_reply_in_response_only():
         right=RIGHT,
         suite="ad-hoc",
         transport=stream,
-        prompt="private prompt text",
+        prompt="synthetic prompt",
         repetitions=1,
         clock=time.monotonic,
     )
@@ -209,3 +211,7 @@ async def test_ad_hoc_returns_reply_in_response_only():
     # Quality is None for ad-hoc
     for target in report["targets"]:
         assert target["quality"] is None
+
+    # Verify prompt does not leak into the report
+    report_json = str(report)
+    assert "synthetic prompt" not in report_json
