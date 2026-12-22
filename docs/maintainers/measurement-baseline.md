@@ -22,12 +22,20 @@ this capture.
 ## Reproduce the 3.x capture
 
 Run from a checkout containing this guide. Use Linux x86-64 with unprivileged
-user/network namespaces, `unshare`, `ip`, `uv`, Python 3.13, and Node 22+ with
-npm. The measured build used Python 3.13.14 and Node 26.7.0. The browser step
+user, network, and PID namespaces, `unshare`, `ip`, Bubblewrap (`bwrap`), `uv`,
+Python 3.13, and Node 22+ with npm. The measured build used Python 3.13.14 and
+Node 26.7.0. The browser step
 requires Chromium from the pinned frontend's Playwright lockfile and its
 system dependencies. Dependency and build setup can use the network. The captures
 run with loopback as their only network interface; if namespace creation is
 blocked, use a host that supports it rather than running without isolation.
+
+Capture on a GPU-free host or hide the GPU devices and telemetry from the
+daemon. `gpu-layers=0` configures the synthetic provider; it does not stop
+the daemon from seeing a host GPU and applying its desktop headroom gate.
+The Bubblewrap command below gives the capture a minimal `/dev`, an empty
+`/sys`, and a private PID namespace so it cannot see host GPU device nodes
+or query NVML through them. It leaves the daemon's safeguards unchanged.
 
 ```sh
 set -eu
@@ -46,15 +54,29 @@ stat -c %s dist/menagerie-3.5.0-py3-none-any.whl
 capture() {
   unshare --user --map-root-user --net sh -ec '
     ip link set lo up
-    exec .venv/bin/python "$1" "$2"
-  ' sh "$guide_root/docs/maintainers/measurement-fixture/capture.py" "$1"
+    exec bwrap --ro-bind / / --bind "$1" "$1" \
+      --dev /dev --tmpfs /sys --unshare-pid --proc /proc --die-with-parent \
+      --setenv TMPDIR "$1" -- .venv/bin/python "$2" "$3"
+  ' sh "$capture_root" "$guide_root/docs/maintainers/measurement-fixture/capture.py" "$1"
+}
+
+failed_capture() {
+  mode=$1
+  expected=$2
+  rc=0
+  capture "$mode" > "$capture_root/$mode.json" 2> "$capture_root/$mode.stderr" || rc=$?
+  test "$rc" -eq 1
+  test ! -s "$capture_root/$mode.json"
+  grep -F 'Teardown verified: daemon exited; no fixture descendants, listeners, or instance metadata.' \
+    "$capture_root/$mode.stderr"
+  grep -F "$expected" "$capture_root/$mode.stderr"
 }
 
 capture smoke
-invalid_rc=0
-capture invalid > "$capture_root/invalid.json" || invalid_rc=$?
-test "$invalid_rc" -eq 1
-test ! -s "$capture_root/invalid.json"
+failed_capture invalid 'Artifact path does not exist'
+failed_capture post-start-fail 'post-start daemon kill simulated'
+failed_capture shutdown-timeout 'daemon stalled before graceful shutdown'
+grep -Fx 'Graceful shutdown timed out; daemon killed.' "$capture_root/shutdown-timeout.stderr"
 capture baseline > "$capture_root/baseline.json"
 capture stop-smoke
 capture stops > "$capture_root/stops.json"
@@ -62,15 +84,20 @@ capture stops > "$capture_root/stops.json"
 
 `smoke` accepts one JSON completion for the fixture alias and one SSE
 completion with three content deltas, a `stop` finish reason, and `[DONE]`
-before EOF. The negative control must fail at local GGUF import with
-`Artifact path does not exist`. Verify its teardown diagnostic and empty
-stdout; a different failure is not a passing negative control.
+before EOF. `invalid` fails at local GGUF import. `post-start-fail` kills the
+daemon after the provider starts. `shutdown-timeout` suspends the daemon
+after the provider starts so `SIGTERM` cannot complete; only this control
+shortens the graceful wait to one second. Require the timeout diagnostic
+to distinguish that path from an immediate crash. Each control must exit 1,
+leave stdout empty, and confirm teardown before reporting its expected failure.
 
 Each trial creates fresh temporary HOME/XDG and daemon state and selects
 unused dashboard, gateway, and provider loopback ports. Readiness checks the
 version, instance ID, launch PID and creation time, and listener ownership.
 The harness checks process exit, listener closure, and removal of the daemon's
-instance metadata even on failure. It reports a failed trial instead of a
+instance metadata even on failure. On abnormal daemon exit it removes stale
+instance metadata only from the trial's temporary state, after verifying
+that the processes and listeners are gone. It reports a failed trial instead of a
 partial benchmark if setup, validation, a timeout, or teardown fails. It does
 not connect to a live daemon, model library, or model host.
 

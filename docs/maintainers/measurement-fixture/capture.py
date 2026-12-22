@@ -61,6 +61,15 @@ def listening(port):
         return sock.connect_ex((HOST, port)) == 0
 
 
+def running_descendants(processes):
+    running = []
+    for process in processes:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            if process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
+                running.append(process)
+    return running
+
+
 def fixture_source():
     """Keep pinned router behavior, adding the OpenAI completion envelope."""
     source = (ROOT / "tests/fake_runtime.py").read_text().split("\n", 1)[1]
@@ -295,11 +304,12 @@ def trial(mode, invalid=False):
             model.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0))
         step = "daemon readiness"
         proc = None
-        provider = None
         observed = {}
         stop_sampler = threading.Event()
         sampler = None
         result = {}
+        trial_failed = False
+        stalled_shutdown = False
         with contextlib.ExitStack() as stack:
             stack.enter_context(blocked_socket)
             log = stack.enter_context((root / "daemon.log").open("wb"))
@@ -472,6 +482,7 @@ def trial(mode, invalid=False):
                         },
                         "fixture process/listener ownership mismatch",
                     )
+                    observed.setdefault((parent.pid, parent.create_time()), parent)
                     return parent
 
                 provider = start_provider()
@@ -480,12 +491,14 @@ def trial(mode, invalid=False):
                     "fixture" in [m["id"] for m in models["data"]],
                     "fixture alias absent",
                 )
-                # post-start-fail: daemon fails after provider has launched;
-                # verifies teardown runs even on forced-kill path with no
-                # surviving provider or listener and exits nonzero.
+                step = "post-start control"
                 if mode == "post-start-fail":
-                    os.kill(proc.pid, signal.SIGKILL)
+                    proc.kill()
                     raise RuntimeError("post-start daemon kill simulated")
+                if mode == "shutdown-timeout":
+                    proc.send_signal(signal.SIGSTOP)
+                    stalled_shutdown = True
+                    raise RuntimeError("daemon stalled before graceful shutdown")
 
                 def complete(port, stream):
                     try:
@@ -708,6 +721,7 @@ def trial(mode, invalid=False):
                                 )
                 result["sampled_peak_rss_bytes"] = max(rss)
             except Exception as exc:
+                trial_failed = True
                 text = (
                     str(exc)
                     .replace(str(root), "<temp>")
@@ -715,48 +729,61 @@ def trial(mode, invalid=False):
                 )
                 raise RuntimeError(f"{step}: {type(exc).__name__}: {text}") from None
             finally:
-                forced_kill = False
+                timed_out = False
+                requested_shutdown = False
                 if proc is not None:
                     if proc.poll() is None:
                         proc.terminate()
+                        requested_shutdown = True
                     try:
-                        proc.wait(timeout=35)
+                        proc.wait(timeout=1 if stalled_shutdown else 35)
                     except subprocess.TimeoutExpired:
-                        os.killpg(proc.pid, signal.SIGKILL)
+                        timed_out = True
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(proc.pid, signal.SIGKILL)
                         proc.wait(timeout=5)
-                        forced_kill = True
                     finally:
                         stop_sampler.set()
                         if sampler is not None:
                             sampler.join()
-                if provider is not None:
-                    observed.setdefault(
-                        (provider.pid, provider.create_time()), provider
+                descendants = running_descendants(observed.values())
+                for child in descendants:
+                    with contextlib.suppress(psutil.NoSuchProcess):
+                        child.kill()
+                _, alive = psutil.wait_procs(descendants, timeout=3)
+                check(
+                    not running_descendants(alive), "fixture descendants still running"
+                )
+                until(
+                    lambda: not any(map(listening, (dashboard, gateway, native))),
+                    seconds=3,
+                    description="fixture listener closure",
+                )
+                instance = state / "instance.json"
+                # Uvicorn can re-raise our SIGTERM after lifespan cleanup.
+                abnormal_exit = proc is not None and not (
+                    proc.returncode == 0
+                    or (requested_shutdown and proc.returncode == -signal.SIGTERM)
+                )
+                if abnormal_exit:
+                    # Only discard stale metadata inside this trial's temp state.
+                    instance.unlink(missing_ok=True)
+                check(not instance.exists(), "instance metadata survived")
+                check(
+                    not stalled_shutdown or timed_out,
+                    "shutdown timeout control did not reach the forced-kill path",
+                )
+                if timed_out:
+                    print(
+                        "Graceful shutdown timed out; daemon killed.", file=sys.stderr
                     )
-                survivors = [
-                    p
-                    for p in observed.values()
-                    if p.is_running() and p.status() != psutil.STATUS_ZOMBIE
-                ]
-                for p in survivors:
-                    p.kill()
-                psutil.wait_procs(survivors, timeout=3)
-                check(not survivors, "daemon left fixture descendants running")
-                check(
-                    not any(map(listening, (dashboard, gateway, native))),
-                    "fixture listener still open after teardown",
-                )
-                check(
-                    not (state / "instance.json").exists(),
-                    "instance metadata survived",
-                )
                 print(
                     "Teardown verified: daemon exited; no fixture descendants, "
                     "listeners, or instance metadata.",
                     file=sys.stderr,
                 )
-                if forced_kill:
-                    raise RuntimeError("daemon required SIGKILL")
+                if not trial_failed and (timed_out or descendants or abnormal_exit):
+                    raise RuntimeError("fixture did not shut down cleanly")
         return result
 
 
@@ -780,6 +807,7 @@ if __name__ == "__main__":
                 "baseline",
                 "invalid",
                 "post-start-fail",
+                "shutdown-timeout",
                 "stop-smoke",
                 "stops",
             ),
@@ -820,10 +848,6 @@ if __name__ == "__main__":
                     for kind, samples in trials[0]["stops"].items()
                 },
             }
-        elif mode == "post-start-fail":
-            # Daemon fails after provider has launched; verifies teardown runs
-            # even on forced-kill path and exits nonzero with no survivors.
-            output = trial("post-start-fail")
         else:
             output = trial(mode, invalid=mode == "invalid")
         print(json.dumps({"revision": sha, "mode": mode, **output}, indent=2))
