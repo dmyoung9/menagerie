@@ -21,6 +21,7 @@ use crate::Result;
 const DEADLINE: Duration = Duration::from_secs(2);
 const STREAM_LIMIT: Duration = Duration::from_secs(10);
 const HOST: &str = "127.0.0.1:0";
+const CLIENT_DISCONNECT: u8 = b'C';
 
 struct OwnedChild(Child);
 
@@ -146,10 +147,13 @@ pub(crate) fn run_root() -> Result<()> {
 struct Counts {
     active: bool,
     served: u64,
-    cancelled: u64,
+    last_exit: Option<&'static str>,
 }
 
-struct RequestOwner(Arc<Mutex<Counts>>);
+struct RequestOwner {
+    counts: Arc<Mutex<Counts>>,
+    exit: &'static str,
+}
 
 impl RequestOwner {
     fn accept(counts: Arc<Mutex<Counts>>) -> Option<Self> {
@@ -160,20 +164,28 @@ impl RequestOwner {
             }
             counters.active = true;
             counters.served += 1;
+            counters.last_exit = None;
         }
-        Some(Self(counts))
+        Some(Self {
+            counts,
+            exit: "aborted",
+        })
     }
 }
 
 impl Drop for RequestOwner {
     fn drop(&mut self) {
-        let mut counts = self.0.lock().expect("counts lock");
-        counts.cancelled += 1;
+        let mut counts = self.counts.lock().expect("counts lock");
+        counts.last_exit = Some(self.exit);
         counts.active = false;
     }
 }
 
-async fn engine_request(stream: TcpStream, counts: Arc<Mutex<Counts>>) -> Result<()> {
+async fn engine_request(
+    stream: TcpStream,
+    counts: Arc<Mutex<Counts>>,
+    stream_limit: Duration,
+) -> Result<()> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
     timeout(DEADLINE, (&mut stream).take(16).read_line(&mut line)).await??;
@@ -181,27 +193,37 @@ async fn engine_request(stream: TcpStream, counts: Arc<Mutex<Counts>>) -> Result
         "status\n" => {
             let status = {
                 let counts = counts.lock().expect("counts lock");
-                json!({"active": counts.active, "served": counts.served, "cancelled": counts.cancelled})
+                json!({"active": counts.active, "served": counts.served, "last_exit": counts.last_exit})
             };
             timeout(DEADLINE, stream.write_all(format!("{status}\n").as_bytes())).await??;
         }
         "stream\n" => {
-            let _owner = RequestOwner::accept(counts).ok_or("synthetic request already active")?;
+            let mut owner =
+                RequestOwner::accept(counts).ok_or("synthetic request already active")?;
             let (mut read, mut write) = tokio::io::split(stream);
             let mut tick = tokio::time::interval(Duration::from_millis(25));
-            // The actual work stops on upstream EOF even when no data is being read.
+            // Only the gateway's explicit signal carries the downstream EOF
+            // reason. Upstream EOF alone could be a gateway timeout or error.
             let mut disconnect = [0];
-            timeout(STREAM_LIMIT, async {
+            owner.exit = timeout(stream_limit, async {
                 loop {
                     tokio::select! {
-                        _ = read.read(&mut disconnect) => return Ok::<(), std::io::Error>(()),
+                        result = read.read(&mut disconnect) => return match result {
+                            Ok(0) => "peer_closed",
+                            Ok(_) if disconnect[0] == CLIENT_DISCONNECT => "client_disconnect",
+                            Ok(_) => "unexpected_input",
+                            Err(_) => "read_failed",
+                        },
                         _ = tick.tick() => {
-                            timeout(DEADLINE, write.write_all(b"synthetic\n")).await??;
+                            if !matches!(timeout(DEADLINE, write.write_all(b"synthetic\n")).await, Ok(Ok(()))) {
+                                return "write_failed";
+                            }
                         }
                     }
                 }
             })
-            .await??;
+            .await
+            .unwrap_or("timed_out");
         }
         _ => return Err("unsupported synthetic command".into()),
     }
@@ -221,7 +243,7 @@ pub(crate) async fn run_leaf() -> Result<()> {
             result = parent.read(&mut buffer) => { result?; break; }
             accepted = listener.accept(), if tasks.len() < 8 => {
                 let (stream, _) = accepted?;
-                tasks.spawn(engine_request(stream, Arc::clone(&counts)));
+                tasks.spawn(engine_request(stream, Arc::clone(&counts), STREAM_LIMIT));
             }
             _ = tasks.join_next(), if !tasks.is_empty() => {}
         }
@@ -243,7 +265,13 @@ pub(crate) async fn forward_stream(downstream: TcpStream, address: SocketAddr) -
             line.clear();
             let mut frame = (&mut upstream).take(32);
             tokio::select! {
-                _ = down_read.read(&mut disconnected) => break,
+                biased;
+                result = down_read.read(&mut disconnected) => {
+                    if result? == 0 {
+                        upstream.write_all(&[CLIENT_DISCONNECT]).await?;
+                    }
+                    break;
+                }
                 received = frame.read_line(&mut line) => {
                     if received? == 0 { break; }
                     if !started {
@@ -258,6 +286,26 @@ pub(crate) async fn forward_stream(downstream: TcpStream, address: SocketAddr) -
         Ok::<(), std::io::Error>(())
     })
     .await??;
-    // Closing the upstream transport is what cancels the subprocess request.
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_open_stream_expires_without_reporting_client_disconnect() -> Result<()> {
+        let listener = TcpListener::bind(HOST).await?;
+        let mut client = TcpStream::connect(listener.local_addr()?).await?;
+        let (stream, _) = listener.accept().await?;
+        let counts = Arc::new(Mutex::new(Counts::default()));
+        client.write_all(b"stream\n").await?;
+        // Keep the client socket open and idle until the owner exits.
+        engine_request(stream, Arc::clone(&counts), Duration::from_millis(50)).await?;
+        let counts = counts.lock().expect("counts lock");
+        assert_eq!(counts.served, 1);
+        assert!(!counts.active);
+        assert_eq!(counts.last_exit, Some("timed_out"));
+        Ok(())
+    }
 }

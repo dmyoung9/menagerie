@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 DEADLINE = 5
+CANCELLATION_DEADLINE_MS = 1_500
 UNIT = "/api/v1/deployments/pool"
 STATUS = "/_node_demo/status"
 PEER = "/_node_demo/peer"
@@ -289,16 +290,24 @@ def active_stream(node):
             start = time.monotonic_ns()
             stream.shutdown(socket.SHUT_RDWR)
     disconnect = elapsed(start)
-    while elapsed(start) < 1_500:
+    return disconnect, confirm_cancellation(node, start)
+
+
+def confirm_cancellation(node, start):
+    while elapsed(start) < CANCELLATION_DEADLINE_MS:
         status = node.status()
+        observed = elapsed(start)
+        if observed >= CANCELLATION_DEADLINE_MS:
+            break
         if not status["gateway_active"] and not status["upstream"]["active"]:
             require(
-                status["upstream"] == {"active": False, "served": 1, "cancelled": 1},
-                "disconnect did not stop exactly one upstream request",
+                status["upstream"]
+                == {"active": False, "served": 1, "last_exit": "client_disconnect"},
+                "upstream did not confirm client disconnect for exactly one request",
             )
-            return disconnect, elapsed(start)
+            return observed
         time.sleep(0.005)
-    raise RuntimeError("upstream work survived client disconnect")
+    raise RuntimeError("upstream cancellation was not confirmed within the deadline")
 
 
 @contextmanager

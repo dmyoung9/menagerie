@@ -38,8 +38,9 @@ runtime-import evidence, not an unrestricted debug binary inspection.
   operation and job in SQLite before invoking the process adapter.
 - Closing a client with work in flight doesn't terminate the actual upstream
   request on time, or either side keeps the request active. The fake engine
-  reports its own execution and cancellation counters, not the client's
-  assumption that closing a socket cancelled work.
+  reports its own execution count and exit reason. The gateway signals client
+  EOF explicitly; an upstream timeout, I/O error, or bare transport close
+  does not count as client cancellation.
 - Reviewed stop fails to reap the cooperative synthetic process tree or
   release its listener, or final shutdown leaves a node or coordinator listener.
 - Cutting the coordinator's loopback relay breaks the local API, restart loses
@@ -70,7 +71,8 @@ minimum, median and maximum across runs:
   handshake or an isolated TCP connect measurement.
 - Client disconnect and confirmed cancellation both start at the same instant,
   immediately before transport shutdown. Confirmation ends when the harness
-  observes upstream and gateway accounting return to idle. It includes status
+  receives status showing both sides idle and the upstream client-disconnect
+  exit reason, within 1.5 seconds of transport shutdown. It includes status
   request and sampling overhead; it isn't a scheduler-only latency.
 
 Attach sanitized numbers and limitations to the release evidence issue.

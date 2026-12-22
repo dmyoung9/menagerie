@@ -511,7 +511,7 @@ impl Owner {
                     .transpose()?
                     .unwrap_or((
                         Value::Null,
-                        json!({"active":false,"served":0,"cancelled":0}),
+                        json!({"active":false,"served":0,"last_exit":null}),
                     ));
                 Ok(Reply::new(
                     200,
