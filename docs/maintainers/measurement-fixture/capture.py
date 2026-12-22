@@ -480,6 +480,12 @@ def trial(mode, invalid=False):
                     "fixture" in [m["id"] for m in models["data"]],
                     "fixture alias absent",
                 )
+                # post-start-fail: daemon fails after provider has launched;
+                # verifies teardown runs even on forced-kill path with no
+                # surviving provider or listener and exits nonzero.
+                if mode == "post-start-fail":
+                    os.kill(proc.pid, signal.SIGKILL)
+                    raise RuntimeError("post-start daemon kill simulated")
 
                 def complete(port, stream):
                     try:
@@ -709,6 +715,7 @@ def trial(mode, invalid=False):
                 )
                 raise RuntimeError(f"{step}: {type(exc).__name__}: {text}") from None
             finally:
+                forced_kill = False
                 if proc is not None:
                     if proc.poll() is None:
                         proc.terminate()
@@ -717,37 +724,39 @@ def trial(mode, invalid=False):
                     except subprocess.TimeoutExpired:
                         os.killpg(proc.pid, signal.SIGKILL)
                         proc.wait(timeout=5)
-                        raise RuntimeError("daemon required SIGKILL")
+                        forced_kill = True
                     finally:
                         stop_sampler.set()
                         if sampler is not None:
                             sampler.join()
-                    if provider is not None:
-                        observed.setdefault(
-                            (provider.pid, provider.create_time()), provider
-                        )
-                    survivors = [
-                        p
-                        for p in observed.values()
-                        if p.is_running() and p.status() != psutil.STATUS_ZOMBIE
-                    ]
-                    for p in survivors:
-                        p.kill()
-                    psutil.wait_procs(survivors, timeout=3)
-                    check(not survivors, "daemon left fixture descendants running")
-                    check(
-                        not any(map(listening, (dashboard, gateway, native))),
-                        "fixture listener still open after teardown",
+                if provider is not None:
+                    observed.setdefault(
+                        (provider.pid, provider.create_time()), provider
                     )
-                    check(
-                        not (state / "instance.json").exists(),
-                        "instance metadata survived",
-                    )
-                    print(
-                        "Teardown verified: daemon exited; no fixture descendants, "
-                        "listeners, or instance metadata.",
-                        file=sys.stderr,
-                    )
+                survivors = [
+                    p
+                    for p in observed.values()
+                    if p.is_running() and p.status() != psutil.STATUS_ZOMBIE
+                ]
+                for p in survivors:
+                    p.kill()
+                psutil.wait_procs(survivors, timeout=3)
+                check(not survivors, "daemon left fixture descendants running")
+                check(
+                    not any(map(listening, (dashboard, gateway, native))),
+                    "fixture listener still open after teardown",
+                )
+                check(
+                    not (state / "instance.json").exists(),
+                    "instance metadata survived",
+                )
+                print(
+                    "Teardown verified: daemon exited; no fixture descendants, "
+                    "listeners, or instance metadata.",
+                    file=sys.stderr,
+                )
+                if forced_kill:
+                    raise RuntimeError("daemon required SIGKILL")
         return result
 
 
@@ -765,7 +774,15 @@ if __name__ == "__main__":
     try:
         mode = sys.argv[1]
         check(
-            mode in ("smoke", "baseline", "invalid", "stop-smoke", "stops"), "bad mode"
+            mode in (
+                "smoke",
+                "baseline",
+                "invalid",
+                "post-start-fail",
+                "stop-smoke",
+                "stops",
+            ),
+            "bad mode",
         )
         check(
             [name for _, name in socket.if_nameindex()] == ["lo"],
@@ -802,6 +819,10 @@ if __name__ == "__main__":
                     for kind, samples in trials[0]["stops"].items()
                 },
             }
+        elif mode == "post-start-fail":
+            # Daemon fails after provider has launched; verifies teardown runs
+            # even on forced-kill path and exits nonzero with no survivors.
+            output = trial("post-start-fail")
         else:
             output = trial(mode, invalid=mode == "invalid")
         print(json.dumps({"revision": sha, "mode": mode, **output}, indent=2))
