@@ -9,6 +9,7 @@ system design, see the [architecture notes](../architecture/README.md).
 - [Frontend design system](frontend-design-system.md)
 - [Data display rules](data-display-standards.md)
 - [Benchmark API contract](benchmark-core.md)
+- [Pinned 3.x measurement baseline](measurement-baseline.md)
 - [Model capability and client API reference](capability-contract.md)
 - [State and retention reference](storage-reference.md)
 - [Release process](releasing.md)
