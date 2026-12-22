@@ -253,6 +253,69 @@ with response-status filtering. Save the JSON report and the command
 together. Use the `p50_ms` and `p95_ms` values from actual loopback
 measurements, not fixture constants.
 
+### Actual measured results (loopback, live daemon)
+
+Captured against daemon version 3.6.0-beta8 on port 8017 (API) and
+port 8039 (gateway, Prism pool). Instance ID:
+`8PxKEJ66gyyNcD9yFk5MkWuCopWPB-urBJk5_JVrm-c`.
+
+- **Daemon version:** 3.6.0-beta8
+- **Pool:** Prism (managed runtime, port 8039)
+- **Deployment:** Qwen3.6-35B-A3B (alias: `qwen3-6-35b-a3b`)
+- **Artifact size:** 12 GB (MTP variant, GGUF)
+
+#### Non-streaming concurrent requests (n=8)
+
+```json
+{
+  "deployment": "qwen3-6-35b-a3b",
+  "gateway": "http://127.0.0.1:8039/v1",
+  "p50_ms": 476.03,
+  "p95_ms": 739.94,
+  "samples": 8,
+  "failures": 0,
+  "latencies_ms": [98.97, 192.74, 294.13, 385.2, 476.03, 564.78, 653.09, 739.94]
+}
+```
+
+#### Streaming (single request)
+
+- First token: 269.98 ms
+- Total: 318.65 ms
+- Tokens: 0 (content delivered in `reasoning_content` for this model)
+
+#### Deployment stop (unload)
+
+- API endpoint: `POST /api/serving-deployments/{pool_id}/stop`
+- Header: `X-Menagerie-Token: <csrf_token>` (retrieved from `GET /api/status`)
+- Response: queued unload job (200)
+- Stop elapsed (dispatch → queued): 282.9 ms
+- Process count after stop: 0
+
+#### RSS (steady state)
+
+- `llama-server` (serving instance): ~12.16 GB (VmRSS 12786888 kB)
+- `llama-prism` (pool manager): ~64 MB (VmRSS 64920 kB)
+
+#### Download cancellation methodology
+
+The download cancel endpoint is `POST /api/downloads/{ident}/stop`.
+It requires the same `X-Menagerie-Token` header as all POST API calls.
+The two-phase measurement for download cancellation:
+
+1. **Input-to-visible feedback:** Start clock at user input (button
+   press or CLI command). Record elapsed to the first API response
+   confirming the cancel was accepted. Apply #59's 50 ms p95 budget
+   to visible feedback, not transfer completion.
+
+2. **Confirmed stop:** Record elapsed from user input to the download
+   transfer no longer active, confirmed via the downloads listing.
+
+The download cancel does not affect running inference engines. It
+stops only the file transfer job for the identified download
+identifier. Report confirmed transfer stop separately from visible
+feedback.
+
 ### Replay on the Rust node
 
 When the first end-to-end Rust node (see #226) is runnable, replay the same
