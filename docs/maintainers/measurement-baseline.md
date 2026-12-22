@@ -13,13 +13,14 @@ commit hash, never a tip-of-branch reference:
 | --- | --- | --- |
 | Released `v3.5.0` (peeled tag) | `40aa911a3d22673a402b807c6ae3a60d5444c19e` | Released surface inventory |
 | `develop` comparison (frozen) | `34ee0a2953e49abbdb9aca55608f047bae1db765` | Executable reference and later 3.x additions |
+| Fixture inventory (`surfaces.json`) | `235a4d29e` | Surface declaration matrix for the replay |
 
 Both report version 3.5.0. The commit identifies the inputs, not the version
-string. The only fixture file shipped with the 3.x comparison is
-`tests/fixtures/compatibility/surfaces.json` (from the `develop` commit above);
-it contains the complete surface declaration matrix for the comparison replay.
-Record the fixture file's revision separately from the daemon revision so a
-maintainer can verify the exact surface inventory used.
+string. The fixture file `tests/fixtures/compatibility/surfaces.json` is shipped
+at the fixture commit above (not the daemon commit). It contains the complete
+surface declaration matrix for the comparison replay. Record each revision
+separately so a maintainer can verify the exact surface inventory and daemon
+state independently.
 
 ## Measurement methodology
 
