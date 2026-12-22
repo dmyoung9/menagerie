@@ -146,6 +146,7 @@ async def test_baseline_reproducible_workload_sha256():
     timeout, and scheduling policy. The same inputs should always produce the
     same hash, making baselines reproducible.
     """
+
     async def stream(target, prompt, settings):
         yield Chunk("fixed reply")
         yield Chunk(finished=True, output_tokens=5, native_decode_tokens_per_s=40)
@@ -180,6 +181,7 @@ async def test_ad_hoc_returns_reply_in_response_only():
     records or the JSON report digest. The comparison report itself contains
     no private prompt or reply data.
     """
+
     async def stream(target, prompt, settings):
         yield Chunk("private reply content")
         yield Chunk(finished=True, output_tokens=4, native_decode_tokens_per_s=60)
