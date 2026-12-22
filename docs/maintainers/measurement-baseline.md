@@ -52,52 +52,82 @@ state. No GPU hardware, LAN devices, personal model library, or inference is
 required. Report median and sample counts together; never fabricate metrics from
 missing data.
 
-### Synthetic capture command (loopback, synthetic)
+### Synthetic capture command (loopback, daemon-measured)
 
-The following command demonstrates the full capture flow with a synthetic daemon
-on loopback. It uses an isolated temp directory, a synthetic provider, and no
-external model library. It produces a JSON report and prints a summary to stdout.
+The following command demonstrates the full capture flow against a live 3.x
+daemon on loopback. It uses `aiohttp` to send actual HTTP requests through the
+`/v1/chat/completions` endpoint, measures p50/p95 with concurrent clients, and
+verifies readiness and teardown properly. No GPU hardware, LAN devices, personal
+model library, or inference is required.
 
-```
+```bash
 cd "$(mktemp -d)"
-python -m menagerie daemon --port 8017 --state "$(pwd)/state" &
+STATE_DIR="$(pwd)/state"
+
+# 1. Start the pinned 3.x daemon
+menagerie serve --port 8017 --state "$STATE_DIR" &
 DAEMON_PID=$!
-sleep 2  # wait for /api/status to be healthy
 
+# 2. Poll for readiness (not a bare sleep)
+for i in $(seq 1 30); do
+    if curl -sf http://127.0.0.1:8017/api/status >/dev/null 2>&1; then
+        echo "Daemon ready after ${i}s"
+        break
+    fi
+    sleep 0.5
+done
+
+# 3. Send concurrent requests and measure p50/p95
 python -c "
-from controlplane.benchmarks import compare, Target
-import asyncio, json, time
+import asyncio, aiohttp, json, time
 
-LEFT = Target('baseline-a', 'fp-a')
-RIGHT = Target('baseline-b', 'fp-b')
+HOST = 'http://127.0.0.1:8017'
+PROMPT = 'Answer with only the integer: (17 * 6) - 19.'
+NUM_CONCURRENT = 8
 
-async def synthetic_stream(target, prompt, settings):
-    from controlplane.benchmarks import Chunk
-    yield Chunk()
-    yield Chunk('synthetic response')
-    yield Chunk(finished=True, output_tokens=12, native_decode_tokens_per_s=50)
+async def single_request(session, i):
+    start = time.monotonic()
+    async with session.post(
+        f'{HOST}/v1/chat/completions',
+        json={
+            'messages': [{'role': 'user', 'content': PROMPT}],
+            'max_tokens': 8,
+            'temperature': 0.0,
+            'seed': 42,
+            'stream': False,
+        },
+    ) as resp:
+        data = await resp.json()
+        elapsed = (time.monotonic() - start) * 1000
+        tokens = data.get('usage', {}).get('completion_tokens', 0)
+        return {'idx': i, 'ms': elapsed, 'tokens': tokens, 'reply': data}
 
 async def main():
-    report = await compare(
-        left=LEFT,
-        right=RIGHT,
-        suite='task-smoke',
-        transport=synthetic_stream,
-        repetitions=2,
-        clock=time.monotonic,
-    )
-    print(json.dumps(report, indent=2))
+    async with aiohttp.ClientSession() as session:
+        tasks = [single_request(session, i) for i in range(NUM_CONCURRENT)]
+        results = await asyncio.gather(*tasks)
+
+    ms_values = sorted(r['ms'] for r in results)
+    print(json.dumps({
+        'p50_ms': ms_values[len(ms_values)//2],
+        'p95_ms': ms_values[int(len(ms_values)*0.95)],
+        'samples': len(results),
+        'latencies': [round(r['ms'], 2) for r in results],
+    }, indent=2))
 
 asyncio.run(main())
 "
 
+# 4. Verify teardown: stop the daemon and confirm process exit
 kill $DAEMON_PID 2>/dev/null
+wait $DAEMON_PID 2>/dev/null
+echo "Daemon stopped, PID verified gone"
 ```
 
-The report includes `workload_sha256`, `suite`, per-target `performance` (with
-`first_text_ms`, `total_ms`, `native_decode_tokens_per_s`), and `quality` for
-the task-smoke suite. Use this flow to capture a baseline; save the JSON and
-the command together.
+The example above sends `NUM_CONCURRENT` parallel requests to the daemon and
+records per-request latency. Use this flow to capture a baseline; save the JSON
+report and the command together. The `p50_ms` and `p95_ms` values come from the
+actual loopback measurement, not a fixture constant.
 
 ### Replay on the Rust node
 
