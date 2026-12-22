@@ -58,7 +58,7 @@ export class MakeRoom extends Component<
     _state: unknown,
     before: Snapshot | null,
   ) {
-    if (before) this.play(before);
+    if (before && this.enabled()) this.play(before);
     else if (this.props.paused) this.stop();
   }
 
