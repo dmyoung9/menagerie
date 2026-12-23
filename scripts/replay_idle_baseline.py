@@ -1,4 +1,4 @@
-"""Measure paired idle node lifecycles in a Linux loopback-only namespace."""
+"""Measure paired idle node lifecycles in a Linux loopback-only, GPU-hidden sandbox."""
 
 import http.client
 import json
@@ -14,7 +14,8 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 
 import psutil
-from rust_node_demo import endpoint, released, require
+
+from scripts.rust_node_demo import endpoint, released, require
 
 HOST = "127.0.0.1"
 PIN = "34ee0a2953e49abbdb9aca55608f047bae1db765"
@@ -165,10 +166,9 @@ def trial(root, source, binary, *, rust):
     stop = threading.Event()
 
     def sample():
-        while not stop.is_set():
+        while not stop.wait(0.01):
             with suppress(psutil.NoSuchProcess):
                 rss.append(owner.memory_info().rss)
-            stop.wait(0.01)
 
     start = time.perf_counter_ns()
     with subprocess.Popen(
@@ -182,15 +182,14 @@ def trial(root, source, binary, *, rust):
         sampler = None
         try:
             owner = psutil.Process(child.pid)
-            sampler = threading.Thread(target=sample)
-            sampler.start()
             ports = await_ready(child, owner, ports, instance)
             startup = (time.perf_counter_ns() - start) / 1e6
             idle = owner.memory_info().rss
+            sampler = threading.Thread(target=sample)
+            sampler.start()
             for port in ports:
                 connect_ms(port)
             samples = [[connect_ms(port) for _ in range(20)] for port in ports]
-            peak = max([idle, *rss])
         finally:
             stop.set()
             if sampler is not None:
@@ -227,7 +226,7 @@ def trial(root, source, binary, *, rust):
     return {
         "startup_ms": [startup],
         "idle_rss_bytes": [idle],
-        "sampled_peak_idle_rss_bytes": [peak],
+        "sampled_peak_idle_rss_bytes": [max([idle, *rss])],
         "management_tcp_ms": samples[0],
         "serving_tcp_ms": samples[1],
     }
@@ -253,6 +252,12 @@ def main():
     require(
         [name for _, name in socket.if_nameindex()] == ["lo"],
         "expected loopback-only namespace",
+    )
+    require(
+        not any(Path("/sys").iterdir())
+        and not any(Path("/dev").glob("nvidia*"))
+        and not any(Path("/dev", name).exists() for name in ("dri", "kfd", "dxg")),
+        "expected minimal /dev and empty /sys; use the documented Bubblewrap sandbox",
     )
     source = args.python_source.resolve()
     binary = args.rust_daemon.resolve(strict=True)

@@ -20,7 +20,7 @@ equivalent to completing a 3.x chat request or clicking Stop.
   Dependency installation and building run outside the capture namespace.
 
 From the checkout containing this guide, with `uv`, `npm`, the pinned Rust
-toolchain, `unshare` and `ip` available:
+toolchain, `unshare`, `ip` and Bubblewrap (`bwrap`) available:
 
 ```sh
 set -eu
@@ -39,18 +39,25 @@ git worktree add --detach "$capture/rust" eb307d388297702a8b3e433789aa2dc1ed0134
 )
 release="$capture/rust/target/x86_64-unknown-linux-gnu/release"
 stat -c %s "$capture/3x/dist/menagerie-3.5.0-py3-none-any.whl" "$release/menagerie-daemon"
-unshare --user --map-root-user --net sh -ec '
-  ip link set lo up
-  "$1/.venv/bin/python" "$2/scripts/replay_idle_baseline.py" "$1" "$3/menagerie-daemon"
-  "$1/.venv/bin/python" "$4/scripts/rust_node_demo.py" "$3" --repeat 5
-' sh "$capture/3x" "$guide" "$release" "$capture/rust"
+unshare --user --map-root-user --net sh -ec 'ip link set lo up; exec "$@"' sh \
+  bwrap --ro-bind / / --bind "$capture" "$capture" \
+    --dev /dev --tmpfs /sys --unshare-pid --proc /proc --die-with-parent \
+    --setenv TMPDIR "$capture" --chdir "$guide" -- sh -ec '
+      "$1/.venv/bin/python" -m scripts.replay_idle_baseline "$1" "$2/menagerie-daemon"
+      "$1/.venv/bin/python" "$3/scripts/rust_node_demo.py" "$2" --repeat 5
+    ' sh "$capture/3x" "$release" "$capture/rust"
 git worktree remove "$capture/3x"
 git worktree remove "$capture/rust"
 rmdir "$capture"
 ```
 
 If a command fails, inspect only your own capture directory before removing
-the detached worktrees. Don't run the capture without network isolation.
+the detached worktrees. Don't run without network and device isolation.
+
+Both sides run under the same Bubblewrap setup as the 3.x reference: minimal
+`/dev`, empty `/sys`, and a private PID namespace. The 3.x daemon still runs
+its normal startup telemetry; the sandbox prevents it from collecting host
+GPU readings. The cost of any failed telemetry probe remains in the 3.x timing.
 
 ## Comparison protocol
 
@@ -65,10 +72,12 @@ engine-unloaded `503` from the separate stream listener. These are equivalent
 **idle service boundaries**, not identical endpoint or feature sets.
 
 Sample daemon-only RSS immediately at verified readiness and every 10 ms
-through the idle connection workload. This peak excludes the loaded provider
-and is not an OS high-water mark. After one ignored warm-up per port, measure
-20 fresh TCP connects per port per trial from immediately before `connect`
-until return, excluding socket allocation, HTTP and close. No concurrency,
+through the idle connection workload. No RSS samples are taken before
+readiness; a short workload may finish before a second sample. This peak
+excludes the loaded provider and is not an OS high-water mark. After one
+ignored warm-up per port, measure 20 fresh TCP connects per port per trial
+from immediately before `connect` until return, excluding socket allocation,
+HTTP and close. No concurrency,
 connection reuse or DNS. Require clean exit, closed listeners and (3.x) removed
 instance metadata. Fail the whole replay on an invalid sample or failed
 teardown. No trimming or retrying to remove slow samples; p50 is median and
@@ -83,14 +92,15 @@ Do not apply the threshold to unlike artifacts, HTTP completion or cancellation.
 
 | Idle boundary | n per build | 3.x p50 / p95 | Rust p50 / p95 |
 | --- | ---: | ---: | ---: |
-| Spawn to verified readiness (ms) | 5 | 341.248 / 397.308 | 81.976 / 142.300 |
-| Daemon RSS at readiness (bytes) | 5 | 72,192,000 / 72,572,928 | 6,529,024 / 6,582,272 |
-| Sampled peak idle RSS (bytes) | 5 | 72,192,000 / 72,572,928 | 6,529,024 / 6,582,272 |
-| Fresh management TCP connect (ms) | 100 | 0.005 / 0.007 | 0.006 / 0.008 |
-| Fresh serving TCP connect (ms) | 100 | 0.005 / 0.006 | 0.005 / 0.007 |
+| Spawn to verified readiness (ms) | 5 | 350.959 / 354.807 | 102.343 / 102.801 |
+| Daemon RSS at readiness (bytes) | 5 | 73,203,712 / 73,347,072 | 6,340,608 / 6,352,896 |
+| Sampled peak idle RSS (bytes) | 5 | 73,203,712 / 73,347,072 | 6,340,608 / 6,352,896 |
+| Fresh management TCP connect (ms) | 100 | 0.005 / 0.006 | 0.005 / 0.007 |
+| Fresh serving TCP connect (ms) | 100 | 0.004 / 0.006 | 0.005 / 0.006 |
 
 The narrower Rust demo used less idle memory and reached its readiness boundary
-sooner. The TCP p95 differences were 0.001 ms, below the noise allowance. No
+sooner. The sampled idle peak had the same p50 and p95 as readiness RSS. The TCP p95
+differences were at most 0.001 ms, below the noise allowance. No
 matched p95 crossed the investigation rule. Fresh startup was the largest
 measured Rust delay and the first place to instrument if it regresses. This
 capture doesn't separate process startup, SQLite initialization and probe
@@ -103,7 +113,7 @@ excludes the CLI and dashboard. These sizes aren't a packaging regression or a
 comparison of installed footprints.
 
 Five separate runs of the two-node demo confirmed upstream cancellation after
-client transport shutdown (median **0.175 ms**, range **0.139–0.212 ms**).
+client transport shutdown (median **0.125 ms**, range **0.122–0.212 ms**).
 The harness required the gateway and engine to go idle and the upstream to
 report `client_disconnect`. This uses an active synthetic engine, unlike the
 idle replay. It doesn't measure browser feedback or deployment unload.
