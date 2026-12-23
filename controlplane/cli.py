@@ -223,7 +223,13 @@ def parser():
         if action == "open-link":
             links.add_argument("uri", help="The menagerie:// link to open")
         else:
-            links.add_argument("--keep-existing", action="store_true")
+            mode = links.add_mutually_exclusive_group()
+            mode.add_argument("--keep-existing", action="store_true")
+            mode.add_argument(
+                "--check",
+                action="store_true",
+                help="Inspect the desktop handler without changing it",
+            )
     desktop = commands.add_parser(
         "desktop", parents=[common], help="Install or open the local desktop launcher"
     )
@@ -321,7 +327,7 @@ def main(argv=None):
             asyncio.run(serve(args))
             return 0
         if args.action in ("open-link", "register-links"):
-            from .share_handler import install, open_link
+            from .share_handler import install, link_status, open_link
 
             if args.action == "open-link":
                 if args.dashboard:
@@ -337,9 +343,13 @@ def main(argv=None):
                     dashboard = args.dashboard or (
                         Client(args.port).base if args.port != 8017 else None
                     )
-                    result = install(
-                        dashboard, sys.argv[0], keep_existing=args.keep_existing
-                    )
+                    if args.check:
+                        result = link_status(sys.argv[0])
+                        code = 0 if result["registered"] else 1
+                    else:
+                        result = install(
+                            dashboard, sys.argv[0], keep_existing=args.keep_existing
+                        )
                 except subprocess.CalledProcessError as exc:
                     raise RuntimeError("Desktop link registration failed.") from exc
         elif args.action == "plugin":

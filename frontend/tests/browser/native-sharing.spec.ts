@@ -4,11 +4,7 @@ import { decodeShare } from '../../src/share-links';
 const repo = 'example-labs/Sparrow-GGUF';
 const revision = 'a'.repeat(40);
 const portableModel =
-  'menagerie://open/models/repo/' +
-  repo +
-  '?revision=' +
-  revision +
-  '&view=about';
+  'https://dmyoung9.github.io/menagerie/#m/' + repo + '/' + revision;
 
 test('shares complete model links on a narrow screen and cancel leaves the clipboard alone', async ({
   page,
@@ -40,11 +36,11 @@ test('shares complete model links on a narrow screen and cancel leaves the clipb
   await page.evaluate(() => navigator.clipboard.writeText('unchanged'));
   await expect(
     page.getByRole('button', { name: 'Copy', exact: true }),
-  ).toHaveCount(0);
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Share', exact: true }).click();
   expect(
     await page.evaluate(() => Reflect.get(window, 'recordedShares')),
-  ).toEqual([{ text: portableModel }]);
+  ).toEqual([{ url: portableModel }]);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     'unchanged',
   );
@@ -54,7 +50,7 @@ test('shares complete model links on a narrow screen and cancel leaves the clipb
   await expect(page).toHaveURL(/models\/installed\/model/);
 });
 
-test('offers a single deployment action and copies the same payload if sharing fails', async ({
+test('offers both deployment actions and copies the same payload if sharing fails', async ({
   page,
   fixture,
   context,
@@ -85,7 +81,7 @@ test('offers a single deployment action and copies the same payload if sharing f
   const share = page.getByRole('button', { name: 'Share deployment link' });
   const copy = page.getByRole('button', { name: 'Copy deployment link' });
   await expect(share).toBeVisible();
-  await expect(copy).toHaveCount(0);
+  await expect(copy).toBeVisible();
   await share.click();
   await expect(copy).toBeVisible();
   await expect(share).toHaveCount(0);
@@ -95,8 +91,10 @@ test('offers a single deployment action and copies the same payload if sharing f
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(
     await page.evaluate(() => Reflect.get(window, 'recordedShare')),
-  ).toEqual({ text: copied });
-  expect(decodeShare(copied.split('deployment=')[1])?.sender).toBeUndefined();
+  ).toEqual({ url: copied });
+  const parsed = decodeShare(copied.split('#d/')[1]);
+  expect(parsed?.model.repo).toBe(repo);
+  expect(parsed?.sender).toBeUndefined();
 });
 
 test('offers Copy when native share cannot handle the link and allows manual copying', async ({

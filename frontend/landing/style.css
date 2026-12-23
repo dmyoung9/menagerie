@@ -1,0 +1,79 @@
+:root {
+  font:
+    1rem/1.55 system-ui,
+    sans-serif;
+  color-scheme: light dark;
+  --accent: light-dark(#00674f, #75e2bc);
+  --border: color-mix(in srgb, CanvasText 18%, transparent);
+}
+body {
+  margin: 0;
+  background: color-mix(in srgb, var(--accent) 5%, Canvas);
+}
+main {
+  margin: clamp(1rem, 10vh, 7rem) auto;
+  width: min(34rem, 92%);
+  box-sizing: border-box;
+  background: Canvas;
+  border: 1px solid var(--border);
+  padding: clamp(1rem, 5vw, 2.4rem);
+  border-radius: 1rem;
+  overflow-wrap: anywhere;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-weight: 700;
+  margin-bottom: 2rem;
+}
+h1 {
+  font-size: 1.65rem;
+  line-height: 1.2;
+  margin: 0;
+}
+h2 {
+  font-size: 1.1rem;
+  margin: 1.6rem 0 0;
+}
+p {
+  color: color-mix(in srgb, CanvasText 78%, Canvas);
+  margin: 0.6rem 0 1.2rem;
+}
+#kind,
+a {
+  color: var(--accent);
+}
+#kind {
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+#open,
+button,
+input {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.6rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+}
+#open,
+button {
+  display: inline-block;
+  cursor: pointer;
+}
+#open {
+  background: var(--accent);
+  color: Canvas;
+  text-decoration: none;
+}
+input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0.5rem;
+}
+footer {
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+  margin-top: 1.6rem;
+}

@@ -8,6 +8,7 @@ import {
   matchingBuild,
   modelLinks,
   portableLink,
+  parsePortableLink,
   sharedFileGroups,
 } from '../src/share-links.ts';
 import type {
@@ -155,9 +156,28 @@ test('untrusted share payloads fail closed', () => {
 
 test('portable shares contain no recipient address', () => {
   const model = modelLinks('samples/Example', revision)!;
-  assert.equal(portableLink(model.path), 'menagerie://open/' + model.path);
+  const base = 'https://dmyoung9.github.io/menagerie/#';
+  assert.equal(
+    portableLink(model.path),
+    base + 'm/samples/Example/' + revision,
+  );
   const path = 'share?deployment=' + encodeShare(make());
-  assert.equal(portableLink(path), 'menagerie://open/' + path);
+  for (const route of [model.path, modelLinks('samples/Example')!.path, path]) {
+    const legacy = 'menagerie://open/' + route;
+    assert.equal(parsePortableLink(portableLink(route))?.uri, legacy);
+    assert.equal(parsePortableLink(legacy)?.path, route);
+  }
+  for (const bad of [
+    'https://elsewhere.example/#m/a/b',
+    base + 'm/a/b/bad',
+    base + 'm/a/b?view=about',
+    base + 'd/invalid',
+    base + 'd/' + 'a'.repeat(6001),
+    'menagerie://open/settings',
+    'menagerie://open/' + model.path + '&returnTo=evil',
+  ]) {
+    assert.equal(parsePortableLink(bad), undefined);
+  }
 });
 
 test('registry ids are local and neither a look-alike quant nor a different fork counts as a match', () => {

@@ -1022,7 +1022,7 @@ test('repository header keeps colored stats and both actions on one row', async 
   await copy.click();
   await expect(hero.getByRole('status')).toHaveText('Link copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    `menagerie://open/models/repo/${repo}?revision=${revision}&view=about`,
+    `https://dmyoung9.github.io/menagerie/#m/${repo}/${revision}`,
   );
 });
 
@@ -1035,7 +1035,7 @@ test('repository Share hands the pinned link to the system share API', async ({
       canShare: { value: () => true },
       share: {
         value: async (data: ShareData) =>
-          document.body.setAttribute('data-shared-text', data.text || ''),
+          document.body.setAttribute('data-shared-url', data.url || ''),
       },
     });
   });
@@ -1044,8 +1044,8 @@ test('repository Share hands the pinned link to the system share API', async ({
   await expect(share.locator('svg')).toHaveClass(/lucide-share-2/);
   await share.click();
   await expect(page.locator('body')).toHaveAttribute(
-    'data-shared-text',
-    `menagerie://open/models/repo/${REPO}?revision=${revision}&view=about`,
+    'data-shared-url',
+    `https://dmyoung9.github.io/menagerie/#m/${REPO}/${revision}`,
   );
 });
 

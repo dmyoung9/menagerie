@@ -48,6 +48,21 @@ are in `frontend/src/contracts.ts`; domain types are in `frontend/src/types/`.
 Use the [frontend contributor reference](frontend-design-system.md) when changing
 components, styling, contracts, or accessibility behavior.
 
+### Reviewing the share preview
+
+The `pages/` directory contains the static GitHub Pages site for review.
+Building, testing and merging the application do not deploy it. Publication
+is a separate release decision. Creating a `gh-pages` branch can automatically
+enable the public site.
+
+Run `npm ci`, `npm run build:pages` and `npm run test:ui -- share-landing.spec sharing.spec`
+in `frontend/`. The browser tests use synthetic links and local assets. Compare
+the result from the repository root with `diff -ru pages build/pages`. Include
+the complete reviewed build in `pages/` in the same PR as preview changes,
+including `.nojekyll`, source and licenses. Remove obsolete hashed assets.
+Keep old links readable and verify the hosted reader before releasing a
+dashboard that generates a new link format.
+
 ### Hugging Face Discovery search
 
 Discovery uses the Hub's trending order by default, rather than ranking by

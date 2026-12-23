@@ -281,7 +281,9 @@ if [[ "$links" == no ]]; then
   mv -Tf -- "$work/desktop-links-opt-out" "$links_choice"
 elif [[ "$links" == yes ]] || { [[ ! -e "$links_choice" && ! -L "$links_choice" ]] &&
   [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && -z "${SSH_CONNECTION:-}" ]]; }; then
-  if command -v xdg-mime >/dev/null && "$launcher" register-links --keep-existing; then
+  link_args=(--keep-existing)
+  if [[ "$links" == yes ]]; then link_args=(); fi
+  if command -v xdg-mime >/dev/null && "$launcher" register-links "${link_args[@]}"; then
     if [[ "$links" == yes ]]; then rm -f -- "$links_choice"; fi
   else
     echo 'Desktop link registration did not complete. You can still paste links under Deployments.' >&2
