@@ -120,6 +120,7 @@ pub enum OwnerState {
 /// they are never made on the storage thread. Cancellation is idempotent by job.
 pub trait WorkOwner: Send + Sync {
     fn permits_start(&self, authority: &Authority, target: &str) -> bool;
+    #[allow(clippy::too_many_arguments)]
     fn approve(
         &self,
         authority: &Authority,

@@ -59,6 +59,7 @@ const JOB_FIELDS: &str = "operation,job,kind,accepted_ms,state,deadline_ms,compl
 const MAX_BYTES: u64 = 9_007_199_254_740_991;
 pub const EVENT_AGE_MS: u64 = 600_000;
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Outcome {
     Accepted(Receipt),
