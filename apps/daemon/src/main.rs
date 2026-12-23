@@ -1,9 +1,7 @@
-//! Disposable Rust bootstrap and narrow node checkpoint, separate from 3.x state.
-use std::{error::Error, net::SocketAddr, path::PathBuf, sync::Arc};
+//! Rust daemon and narrow disposable node checkpoint, separate from 3.x state.
+use std::{error::Error, net::SocketAddr, path::PathBuf};
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
-use menagerie_core::Readiness;
-use menagerie_protocol::ReadyResponse;
+use menagerie_daemon::daemon::{self, Listeners, Options};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
@@ -12,68 +10,6 @@ mod demo_node;
 mod demo_store;
 mod review;
 mod synthetic_engine;
-
-// SQLite stays on its own blocking thread; HTTP tasks never hold a connection.
-struct Storage {
-    sender: std::sync::mpsc::SyncSender<tokio::sync::oneshot::Sender<bool>>,
-    thread: std::thread::JoinHandle<()>,
-}
-
-impl Storage {
-    fn open(path: PathBuf) -> Result<Self> {
-        let connection = rusqlite::Connection::open(path)?;
-        connection.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             CREATE TABLE bootstrap (id INTEGER PRIMARY KEY CHECK(id = 1));
-             INSERT INTO bootstrap VALUES (1);",
-        )?;
-        let (sender, receiver) =
-            std::sync::mpsc::sync_channel::<tokio::sync::oneshot::Sender<bool>>(32);
-        let thread = std::thread::spawn(move || {
-            while let Ok(reply) = receiver.recv() {
-                let available = connection
-                    .query_row("SELECT id FROM bootstrap WHERE id = 1", [], |row| {
-                        row.get::<_, i64>(0)
-                    })
-                    .is_ok_and(|id| id == 1);
-                // A disconnected requester does not terminate storage.
-                let _ = reply.send(available);
-            }
-            drop(connection);
-        });
-        Ok(Self { sender, thread })
-    }
-
-    fn close(self) -> Result<()> {
-        drop(self.sender);
-        self.thread.join().map_err(|_| "storage thread panicked")?;
-        Ok(())
-    }
-}
-
-type Probe = std::sync::mpsc::SyncSender<tokio::sync::oneshot::Sender<bool>>;
-
-async fn readiness(State(probe): State<Arc<Probe>>) -> (StatusCode, Json<ReadyResponse>) {
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    let available = if probe.try_send(sender).is_ok() {
-        tokio::time::timeout(std::time::Duration::from_secs(2), receiver)
-            .await
-            .is_ok_and(|result| result.unwrap_or(false))
-    } else {
-        false
-    };
-    let ready = Readiness {
-        storage_available: available,
-    };
-    (
-        if ready.is_ready() {
-            StatusCode::OK
-        } else {
-            StatusCode::SERVICE_UNAVAILABLE
-        },
-        Json(ready.into()),
-    )
-}
 
 async fn shutdown(stdin_shutdown: bool) {
     let stdin = async {
@@ -135,9 +71,15 @@ async fn main() -> Result<()> {
     let mut state = None;
     let mut listen = None;
     let mut stdin_shutdown = false;
+    let mut resume_state = false;
+    let mut lan = None;
+    let mut assets = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--state") => state = args.next().map(PathBuf::from),
+            Some("--state" | "--resume-state") if state.is_none() => {
+                state = Some(PathBuf::from(args.next().ok_or("missing state directory")?));
+                resume_state = arg == "--resume-state";
+            }
             Some("--listen") => {
                 listen = Some(
                     args.next()
@@ -148,51 +90,45 @@ async fn main() -> Result<()> {
                 )
             }
             Some("--shutdown-stdin") => stdin_shutdown = true,
-            _ => return Err("usage: menagerie-daemon --state NEW_DIRECTORY --listen LOOPBACK:0 [--shutdown-stdin]".into()),
+            Some("--assets") if assets.is_none() => {
+                assets = Some(PathBuf::from(args.next().ok_or("missing asset directory")?));
+            }
+            Some("--lan-listen") if lan.is_none() => {
+                let address = args.next().ok_or("missing --lan-listen value")?;
+                let address = address.to_str().ok_or("LAN address must be UTF-8")?.parse()?;
+                if !daemon::is_legacy_lan(address) {return Err("legacy dashboard must bind a private address".into())}
+                lan = Some(address);
+            }
+            _ => return Err("usage: menagerie-daemon (--state NEW_DIRECTORY | --resume-state RUST_DIRECTORY) --listen LOOPBACK:0 [--assets DIRECTORY] [--lan-listen PRIVATE_IP:PORT] [--shutdown-stdin]".into()),
         }
     }
-    let state = state.ok_or("--state is required")?;
+    let state = state.ok_or("--state or --resume-state is required")?;
     let listen = listen.ok_or("--listen is required")?;
     if !listen.ip().is_loopback() {
         return Err("bootstrap listener must be loopback".into());
     }
-    // Never open an existing registry or infer a user's state location.
-    std::fs::create_dir(&state)?;
-    let storage = Storage::open(state.join("bootstrap.sqlite3"))?;
     let listener = tokio::net::TcpListener::bind(listen).await?;
     let address = listener.local_addr()?;
-    let app = Router::new()
-        .route("/ready", get(readiness))
-        .with_state(Arc::new(storage.sender.clone()));
-    println!("{}", serde_json::json!({"listening": address.to_string()}));
-    let result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown(stdin_shutdown))
-        .await;
-    storage.close()?;
-    result?;
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn unavailable_storage_is_not_ready() {
-        let (probe, receiver) = std::sync::mpsc::sync_channel(1);
-        drop(receiver);
-        let (status, Json(response)) = readiness(State(Arc::new(probe))).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(!response.ready);
-    }
-
-    #[tokio::test]
-    async fn saturated_probe_queue_is_not_ready() {
-        let (probe, _receiver) = std::sync::mpsc::sync_channel(1);
-        let (reply, _result) = tokio::sync::oneshot::channel();
-        probe.try_send(reply).expect("first probe fits");
-        let (status, Json(response)) = readiness(State(Arc::new(probe))).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(!response.ready);
-    }
+    let lan = match lan {
+        Some(addr) => Some(tokio::net::TcpListener::bind(addr).await?),
+        None => None,
+    };
+    let lan_address = lan
+        .as_ref()
+        .map(tokio::net::TcpListener::local_addr)
+        .transpose()?;
+    let (stop, _) = tokio::sync::watch::channel(false);
+    let trigger = stop.clone();
+    let signal = tokio::spawn(async move {
+        shutdown(stdin_shutdown).await;
+        trigger.send_replace(true);
+    });
+    let result = daemon::run(
+        Listeners {local:listener,lan,proxy:None},
+        Options {state,resume:resume_state,assets},
+        None,stop,
+        || println!("{}",serde_json::json!({"listening": address.to_string(), "lan":lan_address.map(|a|a.to_string())})),
+    ).await;
+    signal.abort();
+    result
 }
