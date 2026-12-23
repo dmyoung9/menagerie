@@ -446,80 +446,145 @@ fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> 
     })?;
     let mut errors = Vec::new();
 
-    // Validate sample_seconds (default 2.0)
-    let sample_seconds = obj
-        .get("sample_seconds")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(2.0);
-    if !(1.0..=60.0).contains(&sample_seconds) {
-        errors.push(json!({"type":"value_error","loc":["body","sample_seconds"],"msg":"must be between 1 and 60"}));
-    }
+    // Validate sample_seconds (type: number, range 1.0–60.0)
+    let sample_seconds = match obj.get("sample_seconds") {
+        Some(v) => match v.as_f64() {
+            Some(val) if val.is_finite() && !(1.0..=60.0).contains(&val) => {
+                errors.push(json!({"type":"value_error","loc":["body","sample_seconds"],"msg":"must be between 1 and 60"}));
+                2.0 // default; will cause errors to be non-empty
+            }
+            Some(_) => 2.0, // valid
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","sample_seconds"],"msg":"must be a number"}));
+                2.0
+            }
+        },
+        None => 2.0, // omitting is valid; defaults apply
+    };
 
-    // Validate retention_days (default 7)
-    let retention_days = obj
-        .get("retention_days")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(7) as u16;
-    if !(1..=90).contains(&retention_days) {
-        errors.push(json!({"type":"value_error","loc":["body","retention_days"],"msg":"must be between 1 and 90"}));
-    }
+    // Validate retention_days (type: integer, range 1–90)
+    let retention_days = match obj.get("retention_days") {
+        Some(v) => match v.as_i64() {
+            Some(n) if (1..=90).contains(&n) => n as u16,
+            Some(n) => {
+                errors.push(json!({"type":"value_error","loc":["body","retention_days"],"msg":"must be between 1 and 90"}));
+                7
+            }
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","retention_days"],"msg":"must be an integer"}));
+                7
+            }
+        },
+        None => 7,
+    };
 
-    // Validate summary_days (default 90)
-    let summary_days = obj
-        .get("summary_days")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(90) as u16;
-    if !(1..=365).contains(&summary_days) {
-        errors.push(json!({"type":"value_error","loc":["body","summary_days"],"msg":"must be between 1 and 365"}));
-    }
+    // Validate summary_days (type: integer, range 1–365)
+    let summary_days = match obj.get("summary_days") {
+        Some(v) => match v.as_i64() {
+            Some(n) if (1..=365).contains(&n) => n as u16,
+            Some(n) => {
+                errors.push(json!({"type":"value_error","loc":["body","summary_days"],"msg":"must be between 1 and 365"}));
+                90
+            }
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","summary_days"],"msg":"must be an integer"}));
+                90
+            }
+        },
+        None => 90,
+    };
 
-    // Validate history_quota_mib (default 512)
-    let history_quota_mib = obj
-        .get("history_quota_mib")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(512) as u16;
-    if !(16..=16384).contains(&history_quota_mib) {
-        errors.push(json!({"type":"value_error","loc":["body","history_quota_mib"],"msg":"must be between 16 and 16384"}));
-    }
+    // Validate history_quota_mib (type: integer, range 16–16384)
+    let history_quota_mib = match obj.get("history_quota_mib") {
+        Some(v) => match v.as_i64() {
+            Some(n) if (16..=16384).contains(&n) => n as u16,
+            Some(n) => {
+                errors.push(json!({"type":"value_error","loc":["body","history_quota_mib"],"msg":"must be between 16 and 16384"}));
+                512
+            }
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","history_quota_mib"],"msg":"must be an integer"}));
+                512
+            }
+        },
+        None => 512,
+    };
 
-    // Validate gpu_headroom_mib (default 2048)
-    let gpu_headroom_mib = obj
-        .get("gpu_headroom_mib")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(2048);
-    if gpu_headroom_mib < 2048 {
-        errors.push(json!({"type":"value_error","loc":["body","gpu_headroom_mib"],"msg":"must be at least 2048"}));
-    }
+    // Validate gpu_headroom_mib (type: integer, minimum 2048)
+    let gpu_headroom_mib = match obj.get("gpu_headroom_mib") {
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 2048 => n as u64,
+            Some(n) => {
+                errors.push(json!({"type":"value_error","loc":["body","gpu_headroom_mib"],"msg":"must be at least 2048"}));
+                2048
+            }
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","gpu_headroom_mib"],"msg":"must be an integer"}));
+                2048
+            }
+        },
+        None => 2048,
+    };
 
-    // Validate ram_headroom_mib (default 4096)
-    let ram_headroom_mib = obj
-        .get("ram_headroom_mib")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(4096);
-    if ram_headroom_mib < 4096 {
-        errors.push(json!({"type":"value_error","loc":["body","ram_headroom_mib"],"msg":"must be at least 4096"}));
-    }
+    // Validate ram_headroom_mib (type: integer, minimum 4096)
+    let ram_headroom_mib = match obj.get("ram_headroom_mib") {
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 4096 => n as u64,
+            Some(n) => {
+                errors.push(json!({"type":"value_error","loc":["body","ram_headroom_mib"],"msg":"must be at least 4096"}));
+                4096
+            }
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","ram_headroom_mib"],"msg":"must be an integer"}));
+                4096
+            }
+        },
+        None => 4096,
+    };
 
-    // Validate temperature_limit (default 85)
-    let temperature_limit = obj
-        .get("temperature_limit")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(85) as u8;
-    if !(60..=85).contains(&temperature_limit) {
-        errors.push(json!({"type":"value_error","loc":["body","temperature_limit"],"msg":"must be between 60 and 85"}));
-    }
+    // Validate temperature_limit (type: integer, range 60–85)
+    let temperature_limit = match obj.get("temperature_limit") {
+        Some(v) => match v.as_i64() {
+            Some(n) if (60..=85).contains(&n) => n as u8,
+            Some(n) => {
+                errors.push(json!({"type":"value_error","loc":["body","temperature_limit"],"msg":"must be between 60 and 85"}));
+                85
+            }
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","temperature_limit"],"msg":"must be an integer"}));
+                85
+            }
+        },
+        None => 85,
+    };
 
-    // Validate max_queue (default 32)
-    let max_queue = obj.get("max_queue").and_then(|v| v.as_u64()).unwrap_or(32) as u16;
-    if !(1..=256).contains(&max_queue) {
-        errors.push(json!({"type":"value_error","loc":["body","max_queue"],"msg":"must be between 1 and 256"}));
-    }
+    // Validate max_queue (type: integer, range 1–256)
+    let max_queue = match obj.get("max_queue") {
+        Some(v) => match v.as_i64() {
+            Some(n) if (1..=256).contains(&n) => n as u16,
+            Some(n) => {
+                errors.push(json!({"type":"value_error","loc":["body","max_queue"],"msg":"must be between 1 and 256"}));
+                32
+            }
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","max_queue"],"msg":"must be an integer"}));
+                32
+            }
+        },
+        None => 32,
+    };
 
-    // Validate expose_on_demand (optional, defaults to true)
-    let expose_on_demand = obj
-        .get("expose_on_demand")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+    // Validate expose_on_demand (type: boolean)
+    let expose_on_demand = match obj.get("expose_on_demand") {
+        Some(v) => match v.as_bool() {
+            Some(b) => b,
+            None => {
+                errors.push(json!({"type":"type_error","loc":["body","expose_on_demand"],"msg":"must be a boolean"}));
+                true
+            }
+        },
+        None => true,
+    };
 
     if errors.is_empty() {
         Ok(LegacySettings {
