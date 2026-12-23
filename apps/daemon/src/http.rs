@@ -466,7 +466,7 @@ fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> 
     let retention_days = match obj.get("retention_days") {
         Some(v) => match v.as_i64() {
             Some(n) if (1..=90).contains(&n) => n as u16,
-            Some(n) => {
+            Some(_n) => {
                 errors.push(json!({"type":"value_error","loc":["body","retention_days"],"msg":"must be between 1 and 90"}));
                 7
             }
@@ -482,7 +482,7 @@ fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> 
     let summary_days = match obj.get("summary_days") {
         Some(v) => match v.as_i64() {
             Some(n) if (1..=365).contains(&n) => n as u16,
-            Some(n) => {
+            Some(_n) => {
                 errors.push(json!({"type":"value_error","loc":["body","summary_days"],"msg":"must be between 1 and 365"}));
                 90
             }
@@ -498,7 +498,7 @@ fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> 
     let history_quota_mib = match obj.get("history_quota_mib") {
         Some(v) => match v.as_i64() {
             Some(n) if (16..=16384).contains(&n) => n as u16,
-            Some(n) => {
+            Some(_n) => {
                 errors.push(json!({"type":"value_error","loc":["body","history_quota_mib"],"msg":"must be between 16 and 16384"}));
                 512
             }
@@ -514,7 +514,7 @@ fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> 
     let gpu_headroom_mib = match obj.get("gpu_headroom_mib") {
         Some(v) => match v.as_i64() {
             Some(n) if n >= 2048 => n as u64,
-            Some(n) => {
+            Some(_n) => {
                 errors.push(json!({"type":"value_error","loc":["body","gpu_headroom_mib"],"msg":"must be at least 2048"}));
                 2048
             }
@@ -530,7 +530,7 @@ fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> 
     let ram_headroom_mib = match obj.get("ram_headroom_mib") {
         Some(v) => match v.as_i64() {
             Some(n) if n >= 4096 => n as u64,
-            Some(n) => {
+            Some(_n) => {
                 errors.push(json!({"type":"value_error","loc":["body","ram_headroom_mib"],"msg":"must be at least 4096"}));
                 4096
             }
@@ -546,7 +546,7 @@ fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> 
     let temperature_limit = match obj.get("temperature_limit") {
         Some(v) => match v.as_i64() {
             Some(n) if (60..=85).contains(&n) => n as u8,
-            Some(n) => {
+            Some(_n) => {
                 errors.push(json!({"type":"value_error","loc":["body","temperature_limit"],"msg":"must be between 60 and 85"}));
                 85
             }
@@ -562,7 +562,7 @@ fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> 
     let max_queue = match obj.get("max_queue") {
         Some(v) => match v.as_i64() {
             Some(n) if (1..=256).contains(&n) => n as u16,
-            Some(n) => {
+            Some(_n) => {
                 errors.push(json!({"type":"value_error","loc":["body","max_queue"],"msg":"must be between 1 and 256"}));
                 32
             }
