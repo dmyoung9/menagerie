@@ -539,6 +539,7 @@ export type MetricSample = HostSnapshot;
 export type EngineRelease = {
   id: string;
   version: string;
+  stable_version?: string;
   backend: string;
   requirements?: string;
   source?: string;

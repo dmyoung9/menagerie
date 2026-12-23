@@ -1204,10 +1204,14 @@ def create_app(
 
     @app.post("/api/engines/install")
     async def engine_install(request: Request):
-        from .managed_engines import install
+        from .managed_engines import check_dependents, install, matching_install
 
         body = await request.json()
         recipe = store.get("engine_recipe", body["recipe_id"])
+        replace_id = body.get("replace_engine_id")
+        old = matching_install(store, recipe, replace_id)
+        if old and old["managed"]["recipe_id"] != recipe["id"]:
+            check_dependents(manager, old["id"])
         # The receipt identifies the exact build, even after navigation or a
         # lost response. A retry must not start a second active install.
         active = next(
@@ -1222,8 +1226,12 @@ def create_app(
         if active:
             return active
         return jobs.submit(
-            f"Install {recipe.get('source_name') or recipe['engine']} {recipe['version']}",
-            lambda ident: install(jobs, ident, recipe["id"]),
+            f"{'Update' if replace_id else 'Install'} {recipe.get('source_name') or recipe['engine']} {recipe['version']}",
+            lambda ident: (
+                install(jobs, ident, recipe["id"], replace_id=replace_id)
+                if replace_id
+                else install(jobs, ident, recipe["id"])
+            ),
             operation="engine-install",
             engine_recipe_id=recipe["id"],
         )

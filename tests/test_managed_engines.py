@@ -187,6 +187,7 @@ async def test_install_verifies_probes_and_preserves_existing_install(
             await engines.install(jobs, "job", recipe["id"])
         assert (tmp_path / "engines/test-recipe/bin/llama-server").exists()
         engines.remove(store, runtime)
+        store.delete("runtime", runtime["id"])
         assert not (tmp_path / "engines/test-recipe").exists()
         recipe["assets"][0]["sha256"] = "0" * 64
         store.put("engine_recipe", recipe)
@@ -325,3 +326,218 @@ async def test_install_job_keeps_recipe_identity_and_allows_retry_after_failure(
     assert [recipe_id for _, recipe_id in attempts].count("first-cuda") == 2
     assert not store.list("runtime")
     assert not store.list("artifact")
+
+
+def release(tag, files=(), *, prerelease=False):
+    return {
+        "tag_name": tag,
+        "assets": list(files),
+        "draft": False,
+        "prerelease": prerelease,
+    }
+
+
+@pytest.mark.parametrize("same_commit", [True, False])
+async def test_discover_verifies_official_stable_pointer_without_rewriting_recipe_id(
+    tmp_path, monkeypatch, same_commit
+):
+    monkeypatch.setattr(engines.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(engines.platform, "machine", lambda: "x86_64")
+    store = Store(tmp_path)
+    source = engines.engine_catalog.source("llama.cpp")
+    monkeypatch.setattr(engines.engine_catalog, "SOURCES", [source])
+    base = "/repos/ggml-org/llama.cpp"
+    pointer_url = (
+        "https://github.com/ggml-org/llama.cpp/releases/download/v1.2.3/nightly-tag.txt"
+    )
+    pointer = asset("nightly-tag.txt", b"b123\n") | {
+        "browser_download_url": pointer_url
+    }
+    cpu = asset("llama-b123-bin-ubuntu-x64.tar.gz")
+    # A broken CUDA variant must not draw in an older build.
+    archive = release(
+        "b123",
+        [cpu, asset("llama-b123-bin-ubuntu-cuda-12.8-x64.tar.gz")],
+        prerelease=True,
+    )
+    expected = engines.release_recipes(source, [archive], "x86_64")[0]
+    expected_id = engines.identity(expected)
+    requests = []
+
+    def upstream(request):
+        path = request.url.path
+        requests.append(path)
+        if str(request.url) == pointer_url:
+            return httpx.Response(200, content=b"b123\n")
+        replies = {
+            base + "/releases/latest": release("v1.2.3", [pointer]),
+            base + "/commits/v1.2.3": {"sha": "a" * 40},
+            base + "/commits/b123": {"sha": ("a" if same_commit else "b") * 40},
+            base + "/releases/tags/b123": archive,
+        }
+        return httpx.Response(200, json=replies[path])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        builds = (await engines.catalog(client, store))["engines"][0]
+    if same_commit:
+        assert builds["releases"] == [
+            expected | {"id": expected_id, "stable_version": "v1.2.3"}
+        ]
+        persisted = store.get("engine_recipe", expected_id)
+        assert "stable_version" not in persisted
+        assert {k: persisted[k] for k in expected} == expected
+        assert base + "/releases/tags/b123" in requests
+    else:
+        assert builds["releases"] == []
+        assert "does not match" in builds["note"]
+        assert base + "/releases/tags/b123" not in requests
+    assert base + "/releases" not in requests
+
+
+async def test_prism_refresh_offers_new_stable_only_without_switching_installs(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(engines.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(engines.platform, "machine", lambda: "x86_64")
+    source = engines.engine_catalog.source("prism")
+    monkeypatch.setattr(engines.engine_catalog, "SOURCES", [source])
+    store = Store(tmp_path)
+    old_tag = "prism-b1-abc"
+    new_tag = "prism-b2-def"
+    current = old_tag
+    old = {"id": "installed-prism", "version": old_tag}
+    saved = store.put("runtime", old)
+
+    def upstream(request):
+        assert request.url.path == "/repos/PrismML-Eng/llama.cpp/releases/latest"
+        return httpx.Response(
+            200,
+            json=release(
+                current,
+                [
+                    asset(f"llama-{current}-bin-ubuntu-x64.tar.gz"),
+                ],
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        first = (await engines.catalog(client, store))["engines"][0]["releases"]
+        current = new_tag
+        updated = (await engines.catalog(client, store))["engines"][0]["releases"]
+    assert [recipe["version"] for recipe in first] == [old_tag]
+    assert [recipe["version"] for recipe in updated] == [new_tag]
+    assert store.list("runtime") == [saved]
+    assert store.get("engine_recipe", first[0]["id"])["version"] == old_tag
+
+
+async def test_stable_discovery_does_not_fall_back_to_previews(tmp_path, monkeypatch):
+    monkeypatch.setattr(engines.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(engines.platform, "machine", lambda: "x86_64")
+    source = engines.engine_catalog.source("prism")
+    monkeypatch.setattr(engines.engine_catalog, "SOURCES", [source])
+
+    def upstream(request):
+        assert request.url.path.endswith("/releases/latest")
+        return httpx.Response(200, json=release("prism-b123-abc", prerelease=True))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        result = await engines.catalog(client, Store(tmp_path))
+    assert result["engines"][0]["releases"] == []
+    assert "No published stable release" in result["engines"][0]["note"]
+
+
+@pytest.mark.parametrize(
+    "state,compatible",
+    [
+        ("STOPPED", True),
+        ("STOPPED", False),
+        ("READY", True),
+    ],
+)
+async def test_engine_update_replaces_stopped_install_without_changing_references(
+    tmp_path, monkeypatch, state, compatible
+):
+    from test_controlplane import port, seed
+
+    app = create_app(tmp_path)
+    store, manager = app.state.store, app.state.manager
+    await seed(store, tmp_path)
+    old_id, new_id = "1" * 64, "2" * 64
+    original = store.get("runtime", "runtime")
+    original_path = tmp_path / "engines" / old_id
+    original_path.mkdir(parents=True)
+    old = store.put(
+        "runtime",
+        original
+        | {
+            "version": "b123",
+            "managed": {
+                "source": "llama.cpp",
+                "backend": "cpu",
+                "recipe_id": old_id,
+                "root": str(original_path),
+            },
+        },
+    )
+    deployed = store.get("deployment", "a")
+    if not compatible:
+        deployed["profile_snapshot"]["config"] = {"removed-feature": True}
+    deployed = store.put("deployment", deployed | {"state": state, "port": port()})
+    content = archive()
+    store.put(
+        "engine_recipe",
+        {
+            "id": new_id,
+            "engine": "llama.cpp",
+            "source": "llama.cpp",
+            "version": "b124",
+            "backend": "cpu",
+            "kind": "archive",
+            "assets": [
+                {
+                    "url": "https://example.test/archive",
+                    "size": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                }
+            ],
+        },
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=content))
+    ) as assets:
+        monkeypatch.setattr(manager, "client", assets)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as api:
+            api.headers["X-Menagerie-Token"] = (await api.get("/api/status")).json()[
+                "csrf_token"
+            ]
+            implicit = await api.post(
+                "/api/engines/install", json={"recipe_id": new_id}
+            )
+            assert implicit.status_code == 400
+            reply = await api.post(
+                "/api/engines/install",
+                json={"recipe_id": new_id, "replace_engine_id": "runtime"},
+            )
+            if state == "READY":
+                assert reply.status_code == 400 and "Stop deployments" in reply.text
+            else:
+                assert reply.status_code == 200, reply.text
+                job_id = reply.json()["id"]
+                async with asyncio.timeout(5):
+                    while store.get("job", job_id)["state"] in {"QUEUED", "RUNNING"}:
+                        await asyncio.sleep(0.01)
+                assert store.get("job", job_id)["state"] == (
+                    "SUCCEEDED" if compatible else "FAILED"
+                )
+    assert len(store.list("runtime")) == 1
+    assert store.get("deployment", "a") == deployed
+    engine = store.get("runtime", "runtime")
+    if state == "STOPPED" and compatible:
+        assert engine["version"] == "b124"
+        assert engine["managed"]["previous_recipe_id"] == old_id
+        assert original_path.is_dir()
+    else:
+        assert engine == old
+        assert not (tmp_path / "engines" / new_id).exists()

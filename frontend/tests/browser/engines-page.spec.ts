@@ -293,3 +293,75 @@ test('Discover opens managed builds and queues only the selected build', async (
   await expect(sheet).toBeVisible();
   expect(chosen).toHaveLength(1);
 });
+
+test('refreshes stable builds and offers newer installs without switching engines', async ({
+  page,
+  fixture,
+}) => {
+  const [installed] = fixture.registry.runtimes;
+  installed.version = 'b123';
+  installed.managed = { recipe_id: 'old', backend: 'cpu', source: 'llama.cpp' };
+  let stable = 1;
+  await page.route('**/api/engines/releases', (route) =>
+    route.fulfill({
+      json: {
+        engines: [
+          {
+            id: 'llama.cpp',
+            name: 'llama.cpp',
+            releases: [
+              {
+                id: stable === 1 ? 'old' : 'latest-stable-cpu',
+                version: stable === 1 ? 'b123' : 'b124',
+                stable_version: stable === 1 ? 'v1.1.0' : 'v1.2.0',
+                backend: 'cpu',
+                source: 'llama.cpp',
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  const installs: unknown[] = [];
+  await page.route('**/api/engines/install', (route) => {
+    installs.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: {
+        id: 'engine-update-job',
+        revision: 1,
+        created_at: 1,
+        state: 'QUEUED',
+        name: 'Install stable',
+        engine_recipe_id: 'latest-stable-cpu',
+      },
+    });
+  });
+
+  await page.goto('/#/engines/discover');
+  const open = page.getByRole('button', { name: 'View builds for llama.cpp' });
+  await open.click();
+  const sheet = page.getByRole('dialog', { name: 'llama.cpp builds' });
+  await expect(sheet.getByText('v1.1.0 · CPU')).toBeVisible();
+  await expect(
+    sheet.getByRole('button', { name: 'Installed', exact: true }),
+  ).toBeDisabled();
+  await sheet.getByRole('button', { name: 'Close builds' }).click();
+
+  stable = 2;
+  await page.getByRole('button', { name: 'Check for updates' }).click();
+  await open.click();
+  await expect(sheet.getByText('v1.2.0 · CPU')).toBeVisible();
+  await expect(sheet.getByText('Build b124')).toBeVisible();
+  await expect(sheet.getByText('v1.1.0 · CPU')).toHaveCount(0);
+  expect(installs).toEqual([]);
+  await sheet.getByRole('button', { name: 'Install update' }).click();
+  expect(installs).toEqual([
+    { recipe_id: 'latest-stable-cpu', replace_engine_id: installed.id },
+  ]);
+  expect(installed.managed.recipe_id).toBe('old');
+  await sheet.getByRole('button', { name: 'Close builds' }).click();
+
+  await page.goto('/#/engines/discover?recipe=old');
+  await expect(sheet.getByText('v1.2.0 · CPU')).toBeVisible();
+});
