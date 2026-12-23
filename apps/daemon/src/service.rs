@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use crate::{
-    operations::{Authority, Job, Observation, OperationRepository, Receipt, Recorded, State},
+    operations::{
+        ApprovedIntent, Authority, Job, Observation, OperationRepository, Receipt, Recorded, State,
+    },
     registry::Registry,
 };
 
@@ -101,6 +103,7 @@ pub enum ReviewFailure {
     Invalid,
     Expired,
     Denied,
+    Changed,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -123,7 +126,10 @@ pub trait WorkOwner: Send + Sync {
         target: &str,
         revision: u64,
         approval: &Approval,
-    ) -> Result<Option<u64>, ReviewFailure>;
+        operation_id: &str,
+        job_id: &str,
+        kind: crate::operations::Kind,
+    ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure>;
     fn start<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, ()>;
     fn observe<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, OwnerState>;
     fn stop<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, ()>;

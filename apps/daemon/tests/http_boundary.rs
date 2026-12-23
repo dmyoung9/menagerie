@@ -14,7 +14,7 @@ use futures_util::future::BoxFuture;
 use menagerie_daemon::{
     daemon::{self, Listeners, Options},
     http::{self, Node, ProxyClaims, ProxyTrust, Surface, TrustedProxy},
-    operations::{Authority, Job, Receipt},
+    operations::{ApprovedIntent, Authority, Job, Kind, Receipt},
     service::{Approval, OwnerState, ReviewFailure, Store, WorkOwner, now_ms},
 };
 use reqwest::{Client, Method, RequestBuilder, Response};
@@ -58,7 +58,10 @@ impl WorkOwner for Owner {
         _: &str,
         revision: u64,
         input: &Approval,
-    ) -> Result<Option<u64>, ReviewFailure> {
+        _operation_id: &str,
+        _job_id: &str,
+        _kind: Kind,
+    ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure> {
         if revision != 1 {
             return Err(ReviewFailure::Stale(1));
         }
@@ -69,7 +72,18 @@ impl WorkOwner for Owner {
             return Err(ReviewFailure::Invalid);
         }
         let deadline = self.deadline.load(Ordering::SeqCst);
-        Ok((deadline > 0).then_some(deadline))
+        Ok((
+            (deadline > 0).then_some(deadline),
+            ApprovedIntent {
+                node_id: "fixture-node".into(),
+                deployment_id: TARGET.into(),
+                revision,
+                action: "start".into(),
+                principal: "local-owner".into(),
+                generation: 1,
+                review: json!({"scope":input.scope_fingerprint}),
+            },
+        ))
     }
 
     fn dispatch_ready<'a>(&'a self, _: &'a Receipt) -> BoxFuture<'a, ()> {

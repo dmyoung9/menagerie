@@ -1112,17 +1112,23 @@ async fn admit(
     if !matches!(decision, Ledger::Fresh) {
         return settlement((decision, None), &node.store.node, &corr);
     }
-    let deadline = match work
-        .owner
-        .approve(&key.authority, &target, revision, &input)
-    {
-        Ok(deadline) => deadline,
+    let (deadline, approved_intent) = match work.owner.approve(
+        &key.authority,
+        &target,
+        revision,
+        &input,
+        "fixture-op",
+        "fixture-job",
+        Kind::Start,
+    ) {
+        Ok(tuple) => tuple,
         Err(reason) => {
             let result = match reason {
                 ReviewFailure::Stale(rev) => Outcome::Stale(rev),
                 ReviewFailure::Denied => return Err(SCOPE),
                 ReviewFailure::Invalid => Outcome::PlanInvalid,
                 ReviewFailure::Expired => Outcome::PlanExpired,
+                ReviewFailure::Changed => Outcome::PlanInvalid,
             };
             let saved = node
                 .store
@@ -1139,12 +1145,11 @@ async fn admit(
         kind: Kind::Start,
         target,
         plan_binding,
-        plan_token: input.plan_token,
         deadline_ms: deadline,
     };
     let admitted = node
         .store
-        .call(move |db| db.submit(&submission))
+        .call(move |db| db.submit(&submission, Some(&approved_intent)))
         .await
         .map_err(|_| INTERNAL)?;
     drop(gate);

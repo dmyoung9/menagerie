@@ -1,6 +1,7 @@
 //! Application-owned operation types. HTTP credentials and request bodies never cross this port.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -109,13 +110,25 @@ pub struct CommandKey {
     pub correlation: String,
 }
 
+/// Immutable review snapshot for the operation. Non-secret evidence of
+/// which configuration, unload consent, and revision the operator approved.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ApprovedIntent {
+    pub node_id: String,
+    pub deployment_id: String,
+    pub revision: u64,
+    pub action: String,
+    pub principal: String,
+    pub generation: u64,
+    pub review: Value,
+}
+
 #[derive(Clone, Debug)]
 pub struct Submission {
     pub command: CommandKey,
     pub kind: Kind,
     pub target: String,
     pub plan_binding: [u8; 32],
-    pub plan_token: String,
     pub deadline_ms: Option<u64>,
 }
 
@@ -133,11 +146,11 @@ pub struct Receipt {
 pub struct Job {
     pub receipt: Receipt,
     pub state: State,
-    pub plan_token: Option<String>,
     pub deadline_ms: Option<u64>,
     pub completed_bytes: u64,
     pub total_bytes: Option<u64>,
     pub target: String,
+    pub approved_intent: Option<ApprovedIntent>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -161,7 +174,11 @@ pub enum Recorded {
 pub trait OperationRepository {
     type Error;
 
-    fn submit(&mut self, command: &Submission) -> Result<Admission, Self::Error>;
+    fn submit(
+        &mut self,
+        command: &Submission,
+        approved_intent: Option<&ApprovedIntent>,
+    ) -> Result<Admission, Self::Error>;
 
     fn operation(&self, id: &str) -> Result<Option<Job>, Self::Error>;
 

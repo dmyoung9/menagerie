@@ -10,8 +10,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, param
 use serde::{Deserialize, Serialize};
 
 use crate::operations::{
-    Admission, Authority, CommandKey, Job, Kind, Observation, OperationRepository, Receipt,
-    Recorded, State, Submission,
+    Admission, ApprovedIntent, Authority, CommandKey, Job, Kind, Observation, OperationRepository,
+    Receipt, Recorded, State, Submission,
 };
 use crate::settings::{LegacySettings, SafeSettings, Settings, Values};
 
@@ -35,7 +35,7 @@ const SCHEMA: &str = "
         kind TEXT NOT NULL, state TEXT NOT NULL,
         accepted_ms INTEGER NOT NULL, deadline_ms INTEGER,
         completed_bytes INTEGER NOT NULL DEFAULT 0, total_bytes INTEGER, target TEXT NOT NULL,
-        plan_token TEXT
+        approved_intent TEXT DEFAULT NULL
     ) STRICT;
     CREATE TABLE receipts (
         principal TEXT NOT NULL, grant_generation INTEGER NOT NULL, key TEXT NOT NULL,
@@ -55,7 +55,7 @@ const SCHEMA: &str = "
     ) STRICT;
     CREATE INDEX operation_events_time ON operation_events(at_ms);
 ";
-const JOB_FIELDS: &str = "operation,job,kind,accepted_ms,state,deadline_ms,completed_bytes,total_bytes,target,plan_token";
+const JOB_FIELDS: &str = "operation,job,kind,accepted_ms,state,deadline_ms,completed_bytes,total_bytes,target,approved_intent";
 const MAX_BYTES: u64 = 9_007_199_254_740_991;
 pub const EVENT_AGE_MS: u64 = 600_000;
 
@@ -517,21 +517,45 @@ sqlite_labels!(State {
 });
 
 fn decode_job(node_id: &str, row: &Row<'_>) -> rusqlite::Result<Job> {
-    Ok(Job {
-        receipt: Receipt {
-            node_id: node_id.to_owned(),
-            operation_id: row.get(0)?,
-            job_id: row.get(1)?,
-            kind: Kind::decode(row, 2)?,
-            accepted_ms: read_number(row, 3)?.ok_or(rusqlite::Error::InvalidQuery)?,
-        },
-        state: State::decode(row, 4)?,
-        plan_token: row.get::<_, Option<String>>(9)?.filter(|s| !s.is_empty()),
-        deadline_ms: read_number(row, 5)?,
-        completed_bytes: read_number(row, 6)?.ok_or(rusqlite::Error::InvalidQuery)?,
-        total_bytes: read_number(row, 7)?,
-        target: row.get(8)?,
-    })
+    let approved_intent: Option<String> = row.get::<_, Option<String>>(9)?;
+    let approved_intent = approved_intent
+        .filter(|s| !s.is_empty())
+        .map(|s| serde_json::from_str::<crate::operations::ApprovedIntent>(&s).map(Some));
+    match approved_intent {
+        Some(Ok(Some(intent))) => Ok(Job {
+            receipt: Receipt {
+                node_id: node_id.to_owned(),
+                operation_id: row.get(0)?,
+                job_id: row.get(1)?,
+                kind: Kind::decode(row, 2)?,
+                accepted_ms: read_number(row, 3)?.ok_or(rusqlite::Error::InvalidQuery)?,
+            },
+            state: State::decode(row, 4)?,
+            deadline_ms: read_number(row, 5)?,
+            completed_bytes: read_number(row, 6)?.ok_or(rusqlite::Error::InvalidQuery)?,
+            total_bytes: read_number(row, 7)?,
+            target: row.get(8)?,
+            approved_intent: Some(intent),
+        }),
+        Some(Ok(None)) | None => Ok(Job {
+            receipt: Receipt {
+                node_id: node_id.to_owned(),
+                operation_id: row.get(0)?,
+                job_id: row.get(1)?,
+                kind: Kind::decode(row, 2)?,
+                accepted_ms: read_number(row, 3)?.ok_or(rusqlite::Error::InvalidQuery)?,
+            },
+            state: State::decode(row, 4)?,
+            deadline_ms: read_number(row, 5)?,
+            completed_bytes: read_number(row, 6)?.ok_or(rusqlite::Error::InvalidQuery)?,
+            total_bytes: read_number(row, 7)?,
+            target: row.get(8)?,
+            approved_intent: None,
+        }),
+        Some(Err(e)) => Err(rusqlite::Error::InvalidColumnName(format!(
+            "approved intent parse: {e}"
+        ))),
+    }
 }
 
 fn read_number(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<u64>> {
@@ -563,7 +587,11 @@ fn event(tx: &Transaction<'_>, operation: &str, state: State, now_ms: u64) -> Re
 impl OperationRepository for Registry {
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
-    fn submit(&mut self, input: &Submission) -> Result<Admission> {
+    fn submit(
+        &mut self,
+        input: &Submission,
+        approved_intent: Option<&ApprovedIntent>,
+    ) -> Result<Admission> {
         let node_id = self.node_id.clone();
         let command = &input.command;
         let (ledger, outcome) = self.mutate(command, |tx| {
@@ -581,8 +609,12 @@ impl OperationRepository for Registry {
                 kind: input.kind,
                 accepted_ms: command.now_ms,
             };
+            let intent_json = approved_intent
+                .map(|i| serde_json::to_string(i).map(Some))
+                .transpose()
+                .map_err(|e| format!("approved intent serialization: {e}"))?;
             tx.execute(
-                "INSERT INTO operations(operation,job,kind,state,accepted_ms,deadline_ms,target,plan_token)
+                "INSERT INTO operations(operation,job,kind,state,accepted_ms,deadline_ms,target,approved_intent)
                  VALUES (?1,?2,?3,'queued',?4,?5,?6,?7)",
                 params![
                     receipt.operation_id,
@@ -591,7 +623,7 @@ impl OperationRepository for Registry {
                     i64::try_from(receipt.accepted_ms)?,
                     input.deadline_ms.map(i64::try_from).transpose()?,
                     input.target.clone(),
-                    &input.plan_token,
+                    intent_json,
                 ],
             )?;
             event(tx, &receipt.operation_id, State::Queued, command.now_ms)?;
@@ -698,13 +730,12 @@ mod tests {
             kind: Kind::Start,
             target: "fixture-deployment".into(),
             plan_binding: [7; 32],
-            plan_token: "fixture-plan-token".to_owned(),
             deadline_ms: Some(705_000),
         }
     }
 
     fn accept(store: &mut Registry, request: &Submission) -> Receipt {
-        let Admission::Accepted(receipt) = store.submit(request).unwrap() else {
+        let Admission::Accepted(receipt) = store.submit(request, None).unwrap() else {
             panic!("expected new admission");
         };
         receipt
@@ -747,7 +778,7 @@ mod tests {
         assert_eq!(store.node_id(), receipt.node_id);
         request.command.now_ms = 710_000; // Past the deadline: still not a terminal result.
         assert_eq!(
-            store.submit(&request).unwrap(),
+            store.submit(&request, None).unwrap(),
             Admission::Replayed(receipt.clone())
         );
         let pending = store.recovery_batch("").unwrap();
@@ -756,18 +787,18 @@ mod tests {
             vec![Job {
                 receipt: receipt.clone(),
                 state: State::Running,
-                plan_token: Some("fixture-plan-token".to_owned()),
                 deadline_ms: Some(705_000),
                 completed_bytes: 0,
                 total_bytes: None,
                 target: "fixture-deployment".into(),
+                approved_intent: None,
             }]
         );
         assert_eq!(event_states(&store), ["queued", "running"]);
         request.command.binding = [3; 32];
-        assert_eq!(store.submit(&request).unwrap(), Admission::Conflict);
+        assert_eq!(store.submit(&request, None).unwrap(), Admission::Conflict);
         request.command.now_ms = receipt.accepted_ms + REPLAY_MS;
-        assert_eq!(store.submit(&request).unwrap(), Admission::Expired);
+        assert_eq!(store.submit(&request, None).unwrap(), Admission::Expired);
     }
 
     #[test]
@@ -782,13 +813,13 @@ mod tests {
              BEGIN SELECT RAISE(ABORT,'fixture error'); END;",
             )
             .unwrap();
-        assert!(store.submit(&request).is_err());
+        assert!(store.submit(&request, None).is_err());
         assert!(store.recovery_batch("").unwrap().is_empty());
         assert!(event_states(&store).is_empty());
         store.db.execute_batch("DROP TRIGGER reject_event").unwrap();
         let receipt = accept(&mut store, &request);
         assert_eq!(
-            store.submit(&request).unwrap(),
+            store.submit(&request, None).unwrap(),
             Admission::Replayed(receipt)
         );
         assert_eq!(event_states(&store), ["queued"]);
@@ -835,9 +866,9 @@ mod tests {
         let mut store = Registry::create(&temp.node()).unwrap();
         let mut request = command();
         request.command.now_ms -= KEY_WINDOW_MS + 1;
-        assert_eq!(store.submit(&request).unwrap(), Admission::Future);
+        assert_eq!(store.submit(&request, None).unwrap(), Admission::Future);
         request.command.now_ms = 700_000 + KEY_WINDOW_MS + 1;
-        assert_eq!(store.submit(&request).unwrap(), Admission::Expired);
+        assert_eq!(store.submit(&request, None).unwrap(), Admission::Expired);
         assert!(event_states(&store).is_empty());
         request.command.now_ms = 700_000;
         let _ = accept(&mut store, &request);
