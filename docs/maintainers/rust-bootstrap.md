@@ -4,6 +4,8 @@ This contributor reference covers the disposable Rust bootstrap. It is not a
 4.0 installation guide. The Python daemon, CLI, wheel, installers, dashboard and
 plugin keep their existing checks and shipping path.
 
+For the two-node checkpoint, see [Run the disposable Rust node demonstration](rust-node-demo.md).
+
 ## Build
 
 Use Rust 1.95.0, including Cargo, rustfmt and Clippy. `rust-toolchain.toml` pins

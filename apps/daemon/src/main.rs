@@ -1,4 +1,4 @@
-//! Disposable bootstrap daemon. This is not the 3.x registry or management API.
+//! Disposable Rust bootstrap and narrow node checkpoint, separate from 3.x state.
 use std::{error::Error, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -7,6 +7,11 @@ use menagerie_protocol::ReadyResponse;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+mod demo_node;
+mod demo_store;
+mod review;
+mod synthetic_engine;
 
 // SQLite stays on its own blocking thread; HTTP tasks never hold a connection.
 struct Storage {
@@ -103,7 +108,30 @@ async fn shutdown(stdin_shutdown: bool) {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    let arguments = args.len();
+    match args.peek().and_then(|arg| arg.to_str()) {
+        Some("--node-demo") => {
+            args.next();
+            let state = args.next().ok_or("missing disposable node state")?;
+            let node = args
+                .next()
+                .ok_or("missing demo node identity")?
+                .into_string()
+                .map_err(|_| "invalid demo node identity")?;
+            let resume = match args.next() {
+                None => false,
+                Some(option) if option == "--resume-demo-state" && args.next().is_none() => true,
+                _ => return Err("invalid demo arguments".into()),
+            };
+            return demo_node::run(std::path::Path::new(&state), node, resume).await;
+        }
+        Some("--synthetic-engine-root") if arguments == 1 => return synthetic_engine::run_root(),
+        Some("--synthetic-engine-leaf") if arguments == 1 => {
+            return synthetic_engine::run_leaf().await;
+        }
+        _ => {}
+    }
     let mut state = None;
     let mut listen = None;
     let mut stdin_shutdown = false;
