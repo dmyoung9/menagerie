@@ -66,6 +66,7 @@ const EXPIRED_CURSOR: Code = (410, "cursor_expired", "Refresh inventory before r
 const RATE_LIMIT: Code = (429, "rate_limited", "Too many active subscriptions");
 const LEGACY_MAX_BODY: usize = 16 * 1024 * 1024;
 const SNAPSHOTS: usize = 8;
+const SNAP_MAX_ROWS: usize = 1000;
 const MISSING_ASSETS: &str = "Dashboard assets missing. Build frontend with npm ci && npm run build, or install a Menagerie wheel.";
 
 #[derive(Clone)]
@@ -1253,7 +1254,10 @@ async fn list(
         }
         return Ok(page(&entry.rows, jobs, limit, offset, secret));
     }
-    let fetch_limit = limit + 1;
+    // Fetch enough rows to cover multiple pages within a memory-bound cap.
+    // A minimum of limit + 1 guarantees the first page is complete; the rest
+    // fills subsequent pages without a hard cap on total matching records.
+    let fetch_limit = (limit + 1).min(SNAP_MAX_ROWS);
     let rows = node
         .store
         .call(move |db| db.list_work(state, kind, jobs, fetch_limit))
@@ -1603,13 +1607,13 @@ async fn legacy(app: &App, request: Request) -> Response {
         }
         (true, "/" | "/favicon.svg" | "/logo.png" | "/logo-mono.png") => asset(node, &path).await,
         (true, path) if path.starts_with("/assets/") => asset(node, path).await,
-        (true, path)
-            if path == "/docs"
-                || path == "/redoc"
-                || path == "/docs/oauth2-redirect"
-                || path == "/openapi.json" =>
-        {
-            legacy_detail(410, "API documentation is not available on this surface")
+        (true, path) if path == "/docs" || path == "/redoc" => json_response(
+            200,
+            json!({ "message": "Menagerie API documentation not available on this surface." }),
+        ),
+        (true, "/docs/oauth2-redirect") => legacy_error(404, "Not Found"),
+        (true, "/openapi.json") => {
+            legacy_error(404, "OpenAPI schema is not available on this surface")
         }
         (true, path) if path.starts_with("/assets/") => asset(node, path).await,
         _ => legacy_detail(404, "Not Found"),

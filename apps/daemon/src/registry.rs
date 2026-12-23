@@ -18,10 +18,10 @@ use crate::settings::{LegacySettings, SafeSettings, Settings, Values};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const OWNER: &str = "registry.owner";
-const LAYOUT: &str = "menagerie-rust-registry-v1\n";
+const LAYOUT: &str = "menagerie-rust-registry-v2\n";
 const DATABASE: &str = "registry-rust.sqlite3";
 const APPLICATION_ID: i32 = 0x4d47_5234;
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 const KEY_WINDOW_MS: u64 = 5 * 60 * 1000;
 const REPLAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -899,6 +899,68 @@ mod tests {
         fs::write(path.join(OWNER), LAYOUT).unwrap();
         assert!(Registry::resume(&path).is_err());
         assert_eq!(fs::read(db_path).unwrap(), before);
+        assert_eq!(fs::read_dir(path).unwrap().count(), 2);
+    }
+
+    /// Regression test: a prior Rust registry with the v1 layout and
+    /// `plan_token` column must be rejected by resume before any write
+    /// attempt touches the database.
+    #[test]
+    fn resume_rejects_v1_layout() {
+        let temp = TestState::new();
+        let path = temp.node();
+        #[allow(unused_mut)]
+        let mut dir = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+        dir.create(&path).unwrap();
+        // Write the old v1 layout marker
+        fs::write(path.join(OWNER), "menagerie-rust-registry-v1\n").unwrap();
+        // Create a minimal SQLite file with the old schema (plan_token column)
+        let db_path = path.join(DATABASE);
+        let db = Connection::open(&db_path).unwrap();
+        // 32 zero bytes as hex blob literal (64 hex chars)
+        let cursor_blob = format!("x'{}'", "00".repeat(32));
+        db.execute_batch(&format!(
+            "\
+                CREATE TABLE node (singleton INTEGER PRIMARY KEY CHECK(singleton=1), \
+                id TEXT NOT NULL, cursor_key BLOB NOT NULL CHECK(length(cursor_key)=32)); \
+                CREATE TABLE operations (operation TEXT PRIMARY KEY, job TEXT UNIQUE NOT NULL, \
+                kind TEXT NOT NULL, state TEXT NOT NULL, accepted_ms INTEGER NOT NULL, \
+                deadline_ms INTEGER, completed_bytes INTEGER NOT NULL DEFAULT 0, \
+                total_bytes INTEGER, target TEXT NOT NULL, plan_token TEXT); \
+                CREATE TABLE receipts (principal TEXT NOT NULL, grant_generation INTEGER NOT NULL, \
+                key TEXT NOT NULL, binding BLOB NOT NULL CHECK(length(binding)=32), \
+                accepted_ms INTEGER NOT NULL, outcome TEXT NOT NULL, operation TEXT \
+                REFERENCES operations(operation), PRIMARY KEY(principal, grant_generation, key)); \
+                CREATE TABLE settings (revision INTEGER PRIMARY KEY CHECK(revision>0), \
+                values_json TEXT NOT NULL); \
+                CREATE TABLE consumed_plans (binding BLOB PRIMARY KEY \
+                CHECK(length(binding)=32)); \
+                CREATE TABLE operation_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, \
+                operation TEXT NOT NULL REFERENCES operations(operation), state TEXT NOT NULL, \
+                at_ms INTEGER NOT NULL); \
+                CREATE INDEX operation_events_time ON operation_events(at_ms); \
+                INSERT INTO node VALUES(1, 'test-node', {}); \
+                INSERT INTO settings VALUES(1, '{{}}');",
+            cursor_blob
+        ))
+        .unwrap();
+        drop(db);
+        // Ensure pragma values match what resume checks
+        {
+            let db = Connection::open(&db_path).unwrap();
+            db.pragma_update(None, "application_id", APPLICATION_ID)
+                .unwrap();
+            db.pragma_update(None, "user_version", 1).unwrap(); // Old version
+        }
+        let db_before = fs::read(&db_path).unwrap();
+        let owner_before = fs::read(path.join(OWNER)).unwrap();
+        // Resume should reject the v1 layout
+        assert!(Registry::resume(&path).is_err());
+        // State must remain untouched
+        assert_eq!(fs::read(&db_path).unwrap(), db_before);
+        assert_eq!(fs::read(path.join(OWNER)).unwrap(), owner_before);
         assert_eq!(fs::read_dir(path).unwrap().count(), 2);
     }
 }
