@@ -76,7 +76,7 @@ minimum, median and maximum across runs:
   request and sampling overhead; it isn't a scheduler-only latency.
 
 Attach sanitized numbers and limitations to the release evidence issue.
-Compare like-for-like boundaries with the 3.x measurement baseline; don't call
-the synthetic stream an inference benchmark. Distinguish native runs from
-build-only and untested targets, and record any bundled SQLite build or packaging
-friction observed on the tested target.
+Use the [paired idle baseline replay](rust-baseline-replay.md) for comparable
+3.x boundaries; don't call the synthetic stream an inference benchmark.
+Distinguish native runs from build-only and untested targets, and record any
+bundled SQLite build or packaging friction observed on the tested target.
