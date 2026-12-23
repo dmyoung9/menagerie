@@ -115,6 +115,7 @@ pub struct Submission {
     pub kind: Kind,
     pub target: String,
     pub plan_binding: [u8; 32],
+    pub plan_token: String,
     pub deadline_ms: Option<u64>,
 }
 
@@ -132,6 +133,7 @@ pub struct Receipt {
 pub struct Job {
     pub receipt: Receipt,
     pub state: State,
+    pub plan_token: Option<String>,
     pub deadline_ms: Option<u64>,
     pub completed_bytes: u64,
     pub total_bytes: Option<u64>,

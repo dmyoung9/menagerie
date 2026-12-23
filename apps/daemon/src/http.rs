@@ -65,7 +65,6 @@ const INTERNAL: Code = (
 const EXPIRED_CURSOR: Code = (410, "cursor_expired", "Refresh inventory before resuming");
 const RATE_LIMIT: Code = (429, "rate_limited", "Too many active subscriptions");
 const LEGACY_MAX_BODY: usize = 16 * 1024 * 1024;
-const SNAPSHOT_LIMIT: usize = 2_048;
 const SNAPSHOTS: usize = 8;
 const MISSING_ASSETS: &str = "Dashboard assets missing. Build frontend with npm ci && npm run build, or install a Menagerie wheel.";
 
@@ -434,6 +433,111 @@ fn legacy_validation() -> Response {
     )
 }
 
+fn legacy_validation_error(details: Vec<Value>) -> Response {
+    json_response(422, json!({"detail": details}))
+}
+
+fn validate_legacy_settings(bytes: &[u8]) -> Result<LegacySettings, Vec<Value>> {
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| {
+        vec![json!({"type":"type_error","loc":["body"],"msg":"JSON body is not a valid settings object"})]
+    })?;
+    let obj = value.as_object().ok_or_else(|| {
+        vec![json!({"type":"type_error","loc":["body"],"msg":"Settings must be a JSON object"})]
+    })?;
+    let mut errors = Vec::new();
+
+    // Validate sample_seconds (default 2.0)
+    let sample_seconds = obj
+        .get("sample_seconds")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(2.0);
+    if !(1.0..=60.0).contains(&sample_seconds) {
+        errors.push(json!({"type":"value_error","loc":["body","sample_seconds"],"msg":"must be between 1 and 60"}));
+    }
+
+    // Validate retention_days (default 7)
+    let retention_days = obj
+        .get("retention_days")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(7) as u16;
+    if !(1..=90).contains(&retention_days) {
+        errors.push(json!({"type":"value_error","loc":["body","retention_days"],"msg":"must be between 1 and 90"}));
+    }
+
+    // Validate summary_days (default 90)
+    let summary_days = obj
+        .get("summary_days")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(90) as u16;
+    if !(1..=365).contains(&summary_days) {
+        errors.push(json!({"type":"value_error","loc":["body","summary_days"],"msg":"must be between 1 and 365"}));
+    }
+
+    // Validate history_quota_mib (default 512)
+    let history_quota_mib = obj
+        .get("history_quota_mib")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(512) as u16;
+    if !(16..=16384).contains(&history_quota_mib) {
+        errors.push(json!({"type":"value_error","loc":["body","history_quota_mib"],"msg":"must be between 16 and 16384"}));
+    }
+
+    // Validate gpu_headroom_mib (default 2048)
+    let gpu_headroom_mib = obj
+        .get("gpu_headroom_mib")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(2048);
+    if gpu_headroom_mib < 2048 {
+        errors.push(json!({"type":"value_error","loc":["body","gpu_headroom_mib"],"msg":"must be at least 2048"}));
+    }
+
+    // Validate ram_headroom_mib (default 4096)
+    let ram_headroom_mib = obj
+        .get("ram_headroom_mib")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(4096);
+    if ram_headroom_mib < 4096 {
+        errors.push(json!({"type":"value_error","loc":["body","ram_headroom_mib"],"msg":"must be at least 4096"}));
+    }
+
+    // Validate temperature_limit (default 85)
+    let temperature_limit = obj
+        .get("temperature_limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(85) as u8;
+    if !(60..=85).contains(&temperature_limit) {
+        errors.push(json!({"type":"value_error","loc":["body","temperature_limit"],"msg":"must be between 60 and 85"}));
+    }
+
+    // Validate max_queue (default 32)
+    let max_queue = obj.get("max_queue").and_then(|v| v.as_u64()).unwrap_or(32) as u16;
+    if !(1..=256).contains(&max_queue) {
+        errors.push(json!({"type":"value_error","loc":["body","max_queue"],"msg":"must be between 1 and 256"}));
+    }
+
+    // Validate expose_on_demand (optional, defaults to true)
+    let expose_on_demand = obj
+        .get("expose_on_demand")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    if errors.is_empty() {
+        Ok(LegacySettings {
+            sample_seconds,
+            retention_days,
+            summary_days,
+            history_quota_mib,
+            gpu_headroom_mib,
+            ram_headroom_mib,
+            temperature_limit,
+            max_queue,
+            expose_on_demand,
+        })
+    } else {
+        Err(errors)
+    }
+}
+
 fn method_error(correlation: &str, allow: &'static str) -> Response {
     let mut response = error(
         (405, "method_not_allowed", "Use a supported method"),
@@ -713,13 +817,13 @@ async fn v1_entry(
                 return Ok(method_error(corr, "GET, HEAD, PATCH"));
             }
             claims.owner()?;
-            let revision = expected(&headers, node_id, "settings")?;
             let raw = boundary::v1_body(request).await?;
             let values =
                 serde_json::from_value::<SafeSettings>(raw.clone()).map_err(|_| BAD_FIELDS)?;
             if !values.valid() {
                 return Err(BAD_FIELDS);
             }
+            let revision = expected(&headers, node_id, "settings")?;
             let cmd = command(
                 corr,
                 claims.authority(),
@@ -871,7 +975,6 @@ async fn v1_entry(
             if !work.owner.permits_start(&claims.authority(), id) {
                 return Err(SCOPE);
             }
-            let revision = expected(&headers, node_id, id)?;
             let raw = boundary::v1_body(request).await?;
             let input = serde_json::from_value::<Approval>(raw.clone()).map_err(|_| BAD_FIELDS)?;
             if !(16..=2048).contains(&input.plan_token.len())
@@ -888,6 +991,7 @@ async fn v1_entry(
             {
                 return Err(BAD_FIELDS);
             }
+            let revision = expected(&headers, node_id, id)?;
             let key = command(
                 corr,
                 claims.authority(),
@@ -970,6 +1074,7 @@ async fn admit(
         kind: Kind::Start,
         target,
         plan_binding,
+        plan_token: input.plan_token,
         deadline_ms: deadline,
     };
     let admitted = node
@@ -1078,14 +1183,12 @@ async fn list(
         }
         return Ok(page(&entry.rows, jobs, limit, offset, secret));
     }
+    let fetch_limit = limit + 1;
     let rows = node
         .store
-        .call(move |db| db.list_work(state, kind, jobs, SNAPSHOT_LIMIT + 1))
+        .call(move |db| db.list_work(state, kind, jobs, fetch_limit))
         .await
         .map_err(|_| UNAVAILABLE)?;
-    if rows.len() > SNAPSHOT_LIMIT {
-        return Err(UNAVAILABLE);
-    }
     let secret = random_id().map_err(|_| INTERNAL)?;
     let response = page(&rows, jobs, limit, 0, &secret);
     if rows.len() > limit {
@@ -1351,16 +1454,22 @@ async fn legacy(app: &App, request: Request) -> Response {
             }
         }
     }
-    match (read,path.as_str()) {
-        (true,"/ready") => {
+    match (read, path.as_str()) {
+        (true, "/ready") => {
             let ready = node.store.ready().await;
-            json_response(if ready {200} else {503},json!({"ready":ready}))
+            json_response(if ready { 200 } else { 503 }, json!({"ready":ready}))
         }
-        (true,"/health") => json_response(200,json!({"ok":true,"service":"menagerie","active":[],"inflight":{}})),
-        (true,"/metrics") => "# TYPE menagerie_gateway_waiting gauge\nmenagerie_gateway_waiting 0\n".into_response(),
-        (true,"/api/status") => {
-            match node.store.call(|db| db.settings()).await {
-                Ok(settings) => json_response(200,json!({
+        (true, "/health") => json_response(
+            200,
+            json!({"ok":true,"service":"menagerie","active":[],"inflight":{}}),
+        ),
+        (true, "/metrics") => {
+            "# TYPE menagerie_gateway_waiting gauge\nmenagerie_gateway_waiting 0\n".into_response()
+        }
+        (true, "/api/status") => match node.store.call(|db| db.settings()).await {
+            Ok(settings) => json_response(
+                200,
+                json!({
                     "latest_request_throughput":null,"current_request_throughput":null,
                     "model_request_throughput":[],"model_request_queue":{},
                     "version":env!("CARGO_PKG_VERSION"),"app_update":"unsupported","app_update_release":null,
@@ -1370,64 +1479,70 @@ async fn legacy(app: &App, request: Request) -> Response {
                     "deployments":[],"serving_deployments":[],
                     "queue":0,"settings":settings.values.legacy,"gateway":"/v1","gateway_url":"",
                     "state_path":if local {node.state_dir.to_string_lossy()} else {"".into()}
-                })),
-                Err(_) => legacy_error(503,"Menagerie is temporarily unavailable"),
-            }
-        }
-        (false,"/api/settings") if request.method()==Method::POST => {
+                }),
+            ),
+            Err(_) => legacy_error(503, "Menagerie is temporarily unavailable"),
+        },
+        (false, "/api/settings") if request.method() == Method::POST => {
             let expected = match boundary::query(request.uri().query()) {
                 Ok(query) if query.is_empty() => None,
-                Ok(query) if query.len()==1 && query.contains_key("expected") => {
-                    let Some(rev) = query["expected"].parse::<u64>().ok() else {return legacy_validation()};
+                Ok(query) if query.len() == 1 && query.contains_key("expected") => {
+                    let Some(rev) = query["expected"].parse::<u64>().ok() else {
+                        return legacy_validation();
+                    };
                     Some(rev)
                 }
                 _ => return legacy_validation(),
             };
             let bytes = match boundary::bounded(request, LEGACY_MAX_BODY).await {
-                Ok(bytes)=>bytes,
-                Err((413,_,_))=>return legacy_error(413, "Request body exceeds 16 MiB"),
-                Err(_)=>return legacy_validation(),
+                Ok(bytes) => bytes,
+                Err((413, _, _)) => return legacy_error(413, "Request body exceeds 16 MiB"),
+                Err(_) => return legacy_validation(),
             };
-            let Ok(settings) = serde_json::from_slice::<LegacySettings>(&bytes) else {return legacy_validation()};
-            if !settings.valid() {return legacy_validation()}
-            match node.store.call(move |db|db.replace_legacy(expected,settings)).await {
-                Ok(Outcome::Stale(_)) => legacy_error(409,"settings/host changed; refresh and retry"),
+            let settings = match validate_legacy_settings(&bytes) {
+                Ok(s) => s,
+                Err(details) => return legacy_validation_error(details),
+            };
+            match node
+                .store
+                .call(move |db| db.replace_legacy(expected, settings))
+                .await
+            {
+                Ok(Outcome::Stale(_)) => {
+                    legacy_error(409, "settings/host changed; refresh and retry")
+                }
                 Ok(Outcome::Settings(settings)) => {
                     let mut response = json!(settings.values.legacy);
                     response["id"] = json!("host");
                     response["revision"] = json!(settings.revision);
-                    json_response(200,response)
+                    json_response(200, response)
                 }
-                _ => legacy_error(503,"Menagerie is temporarily unavailable"),
+                _ => legacy_error(503, "Menagerie is temporarily unavailable"),
             }
         }
-        (false,"/api/daemon/shutdown") if request.method()==Method::POST => {
-            if !local {return legacy_detail(403,"Daemon shutdown is loopback-only")}
+        (false, "/api/daemon/shutdown") if request.method() == Method::POST => {
+            if !local {
+                return legacy_detail(403, "Daemon shutdown is loopback-only");
+            }
             let trigger = node.shutdown.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 trigger.send_replace(true);
             });
-            json_response(200,json!({"stopping":true}))
+            json_response(200, json!({"stopping":true}))
         }
-        (true,"/docs"|"/redoc") => axum::response::Html(
-            "<!doctype html><title>Menagerie API documentation</title><a href=\"/openapi.json\">OpenAPI document</a>"
-        ).into_response(),
-        (true,"/docs/oauth2-redirect") => axum::response::Html(
-            "<!doctype html><title>Menagerie API documentation</title>"
-        ).into_response(),
-        (true,"/openapi.json") => json_response(200,json!({
-            "openapi":"3.1.0","info":{"title":"Menagerie","version":env!("CARGO_PKG_VERSION")},
-            "paths": {
-                "/health":{"get":{"responses":{"200":{"description":"Health"}}}},
-                "/api/status":{"get":{"responses":{"200":{"description":"Local status"}}}},
-                "/api/settings":{"post":{"responses":{"200":{"description":"Saved settings"}}}},
-                "/api/daemon/shutdown":{"post":{"responses":{"200":{"description":"Stopping"}}}}
-            }
-        })),
-        (true,"/"|"/favicon.svg"|"/logo.png"|"/logo-mono.png") => asset(node,&path).await,
-        (true, path) if path.starts_with("/assets/") => asset(node,path).await,
-        _ => legacy_detail(404,"Not Found"),
+        (true, "/" | "/favicon.svg" | "/logo.png" | "/logo-mono.png") => asset(node, &path).await,
+        (true, path) if path.starts_with("/assets/") => asset(node, path).await,
+        (true, path)
+            if path == "/docs"
+                || path == "/redoc"
+                || path == "/docs/oauth2-redirect"
+                || path == "/openapi.json" =>
+        {
+            legacy_detail(410, "API documentation is not available on this surface")
+        }
+        (true, path) if path.starts_with("/assets/") => asset(node, path).await,
+        _ => legacy_detail(404, "Not Found"),
     }
 }
 

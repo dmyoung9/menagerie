@@ -7,7 +7,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures_util::future::BoxFuture;
@@ -1138,7 +1138,20 @@ async fn losing_http_acknowledgment_does_not_create_a_new_job() {
         body.len()
     );
     socket.write_all(message.as_bytes()).await.unwrap();
-    until(|| fake.starts.load(Ordering::SeqCst) == 1).await;
+    // Wait for the daemon to persist the receipt and call the owner with the
+    // approved intent. A timeout here identifies whether the daemon accepted,
+    // rejected, or stalled—and which part of the admit flow didn't complete.
+    let deadline = Duration::from_secs(6);
+    let start_at = Instant::now();
+    while fake.starts.load(Ordering::SeqCst) == 0 {
+        if start_at.elapsed() > deadline {
+            panic!(
+                "acceptance timeout after {:.1}s — owner.start never called; plan_token + deadline_ms missing",
+                deadline.as_secs_f64(),
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     drop(socket); // No part of the acknowledgment was read.
     let (headers, receipt) = result(run.start(&id).send().await.unwrap(), 202).await;
     assert_eq!(headers["idempotency-replayed"], "true");

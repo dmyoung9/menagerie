@@ -34,7 +34,8 @@ const SCHEMA: &str = "
         operation TEXT PRIMARY KEY, job TEXT UNIQUE NOT NULL,
         kind TEXT NOT NULL, state TEXT NOT NULL,
         accepted_ms INTEGER NOT NULL, deadline_ms INTEGER,
-        completed_bytes INTEGER NOT NULL DEFAULT 0, total_bytes INTEGER, target TEXT NOT NULL
+        completed_bytes INTEGER NOT NULL DEFAULT 0, total_bytes INTEGER, target TEXT NOT NULL,
+        plan_token TEXT
     ) STRICT;
     CREATE TABLE receipts (
         principal TEXT NOT NULL, grant_generation INTEGER NOT NULL, key TEXT NOT NULL,
@@ -54,8 +55,7 @@ const SCHEMA: &str = "
     ) STRICT;
     CREATE INDEX operation_events_time ON operation_events(at_ms);
 ";
-const JOB_FIELDS: &str =
-    "operation,job,kind,accepted_ms,state,deadline_ms,completed_bytes,total_bytes,target";
+const JOB_FIELDS: &str = "operation,job,kind,accepted_ms,state,deadline_ms,completed_bytes,total_bytes,target,plan_token";
 const MAX_BYTES: u64 = 9_007_199_254_740_991;
 pub const EVENT_AGE_MS: u64 = 600_000;
 
@@ -71,6 +71,7 @@ pub enum Outcome {
     PlanExpired,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum Ledger {
     Fresh,
     Replay(Outcome, String),
@@ -270,7 +271,7 @@ impl Registry {
                 )?;
                 event(tx, id, State::Stopping, key.now_ms)?;
             }
-            Ok((Outcome::Cancellation { job, signal }, None))
+            Ok((Outcome::Cancellation { job, signal }, Some(id.to_owned())))
         })
     }
 
@@ -525,6 +526,7 @@ fn decode_job(node_id: &str, row: &Row<'_>) -> rusqlite::Result<Job> {
             accepted_ms: read_number(row, 3)?.ok_or(rusqlite::Error::InvalidQuery)?,
         },
         state: State::decode(row, 4)?,
+        plan_token: row.get::<_, Option<String>>(9)?.filter(|s| !s.is_empty()),
         deadline_ms: read_number(row, 5)?,
         completed_bytes: read_number(row, 6)?.ok_or(rusqlite::Error::InvalidQuery)?,
         total_bytes: read_number(row, 7)?,
@@ -580,15 +582,16 @@ impl OperationRepository for Registry {
                 accepted_ms: command.now_ms,
             };
             tx.execute(
-                "INSERT INTO operations(operation,job,kind,state,accepted_ms,deadline_ms,target)
-                 VALUES (?1,?2,?3,'queued',?4,?5,?6)",
+                "INSERT INTO operations(operation,job,kind,state,accepted_ms,deadline_ms,target,plan_token)
+                 VALUES (?1,?2,?3,'queued',?4,?5,?6,?7)",
                 params![
                     receipt.operation_id,
                     receipt.job_id,
                     receipt.kind.label(),
                     i64::try_from(receipt.accepted_ms)?,
                     input.deadline_ms.map(i64::try_from).transpose()?,
-                    input.target
+                    input.target.clone(),
+                    &input.plan_token,
                 ],
             )?;
             event(tx, &receipt.operation_id, State::Queued, command.now_ms)?;
@@ -695,6 +698,7 @@ mod tests {
             kind: Kind::Start,
             target: "fixture-deployment".into(),
             plan_binding: [7; 32],
+            plan_token: "fixture-plan-token".to_owned(),
             deadline_ms: Some(705_000),
         }
     }
@@ -752,6 +756,7 @@ mod tests {
             vec![Job {
                 receipt: receipt.clone(),
                 state: State::Running,
+                plan_token: Some("fixture-plan-token".to_owned()),
                 deadline_ms: Some(705_000),
                 completed_bytes: 0,
                 total_bytes: None,
