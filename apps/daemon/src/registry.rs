@@ -98,6 +98,7 @@ pub struct Registry {
 impl Registry {
     /// Create new Rust state only; never initialize an existing directory.
     pub fn create(path: &Path) -> Result<Self> {
+        #[allow(unused_mut)]
         let mut dir = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
@@ -841,6 +842,7 @@ mod tests {
     fn incompatible_marker_or_layout_leaves_existing_state_untouched() {
         let temp = TestState::new();
         let path = temp.node();
+        #[allow(unused_mut)]
         let mut dir = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
