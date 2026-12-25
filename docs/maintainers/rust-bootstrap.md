@@ -1,8 +1,9 @@
 # Rust builds and smoke checks
 
-This contributor reference covers the disposable Rust bootstrap. It is not a
-4.0 installation guide. The Python daemon, CLI, wheel, installers, dashboard and
-plugin keep their existing checks and shipping path.
+This contributor reference covers Rust builds and the disposable smoke. It is
+not a 4.0 installation guide. See [Rust management daemon](rust-management.md)
+for the HTTP boundary and conformance checks. The Python daemon, CLI, wheel,
+installers, dashboard and plugin keep their existing shipping path.
 
 For the two-node checkpoint, see [Run the disposable Rust node demonstration](rust-node-demo.md).
 
@@ -12,8 +13,9 @@ Use Rust 1.95.0, including Cargo, rustfmt and Clippy. `rust-toolchain.toml` pins
 the toolchain for rustup users. A distribution toolchain with the same compiler
 version also works. A C compiler and platform linker are required for bundled
 SQLite: a native compiler on Linux, Xcode Command Line Tools on macOS, or MSVC
-Build Tools on Windows. No Python, Node, external database or accelerator is
-required for this bootstrap.
+Build Tools on Windows. Building the daemon does not require Python, Node, an
+external database or an accelerator. The Unix disposable TLS test uses Python 3
+and the `openssl` executable; neither is part of the daemon.
 
 Run from the repository root:
 
@@ -69,13 +71,16 @@ state is removed on success and on ordinary error unwinding. Forced termination
 of the harness can leave a temporary directory; remove only that run's known
 directory after confirming its children have exited.
 
-The daemon requires both `--state NEW_DIRECTORY` and `--listen ADDRESS`.
-It has no default state location or listener. Existing directories are rejected,
-including empty directories. Use a fresh directory for each run, not a 3.x state
-directory. A startup failure can leave the newly created directory for inspection;
-choose another new directory before retrying.
+Use `--state NEW_DIRECTORY` and `--listen ADDRESS` for a fresh run. There is no
+default state location or listener. `--state` rejects existing directories,
+including empty ones. For restart tests only, `--resume-state RUST_DIRECTORY`
+explicitly reopens the versioned Rust registry created by a previous run. It
+refuses an incompatible layout or a directory already owned by another daemon.
+Do not point either option at 3.x state or the disposable demo's state.
+A failed first startup can leave a directory that cannot be resumed; use a new
+directory for a fresh run.
 
-The bootstrap exposes only `GET /ready`. Readiness runs a bounded probe through
+`GET /ready` runs a bounded probe through
 the SQLite owner's thread. Failed or saturated probes return HTTP 503 with
 `{"ready":false}`. Successful probes return HTTP 200 with `{"ready":true}`.
 The startup event reports a bound listener, not successful HTTP readiness.
@@ -86,8 +91,7 @@ The daemon accepts Ctrl+C and, on Unix, SIGTERM. `--shutdown-stdin` also permits
 the supervising smoke to stop it without a network mutation endpoint. Do not
 enable that option when stdin is shared with another application. Shutdown drops
 the HTTP state and joins the SQLite thread before successful process exit.
-Production service recovery, process-tree ownership and bounded drain under
-hostile traffic remain separate work.
+Production service recovery and process-tree ownership remain separate work.
 
 ## Dependency and safety boundaries
 
@@ -95,14 +99,14 @@ hostile traffic remain separate work.
 | ----------------------- | ------------------------------------------------------------------ |
 | `crates/core`           | Standard library only; no serialization, HTTP, OS or SQLite driver |
 | `crates/protocol`       | Core types and Serde; bootstrap wire types only                    |
-| `apps/daemon`           | Core, protocol and concrete HTTP/storage adapters                  |
+| `apps/daemon`           | Core, protocol, application ports and concrete HTTP/storage adapters |
 | `apps/cli`              | Protocol and an HTTP client; no database or daemon imports         |
 | `tools/workspace-check` | Contributor policy and disposable verification                     |
 
 The small adapters stay in the daemon until a reusable boundary requires
 extraction. `apps/desktop` is not created: the thin desktop shell belongs to its
-own implementation. These packages do not define the final management REST API,
-node protocol, registry schema or workload contract.
+own implementation. The wire contracts live in the architecture documents, not
+in the bootstrap smoke. The Rust registry layout is separate from 3.x state.
 
 Every workspace package inherits `unsafe_code = "forbid"` and
 `unused_must_use = "deny"`. Clippy also denies undocumented unsafe blocks and CI
@@ -125,11 +129,11 @@ This check is not a vulnerability audit, legal opinion or build-script sandbox.
 Distributions still need complete notices and corresponding-source review.
 
 SQLite is compiled into the daemon through `rusqlite`'s `bundled` feature.
-There is no system SQLite or OpenSSL requirement. Tokio supplies scheduling and
-signals; Axum supplies HTTP; Serde supplies wire encoding. The CLI's Reqwest
-defaults are disabled. No TLS backend is enabled because the bootstrap allows
-only loopback readiness. It must not be exposed on a LAN or used as a substitute
-for authenticated TLS management. Python ML environments remain separate and
+There is no system SQLite or OpenSSL library requirement. Tokio supplies
+scheduling and signals; Hyper and Axum supply HTTP; Serde supplies wire encoding.
+The CLI's Reqwest defaults are disabled. Production remote management is not
+enabled. The TLS boundary test supplies a disposable trusted proxy and test
+identities to the daemon composition. Python ML environments remain separate and
 optional; neither executable starts or discovers one.
 
 ## Native CI and target gaps

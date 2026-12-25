@@ -1,0 +1,1180 @@
+//! End-to-end checks on ephemeral sockets using the normal daemon composition.
+
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use futures_util::future::BoxFuture;
+use menagerie_daemon::{
+    daemon::{self, Listeners, Options},
+    http::{self, Node, ProxyClaims, ProxyTrust, Surface, TrustedProxy},
+    operations::{ApprovedIntent, Authority, Job, Kind, Receipt},
+    service::{Approval, OwnerState, ReviewFailure, Store, WorkOwner, now_ms},
+};
+use reqwest::{Client, Method, RequestBuilder, Response};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::{oneshot, watch},
+    task::JoinHandle,
+};
+
+const TARGET: &str = "fixture-deployment";
+const PLAN: &str = "fixture-review-token";
+const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const RUNNING: usize = 1;
+const COMPLETED: usize = 2;
+const CLEANED: usize = 3;
+const ABSENT: usize = 4;
+static KEY_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+struct Owner {
+    starts: AtomicUsize,
+    stops: AtomicUsize,
+    outcome: AtomicUsize,
+    block_dispatch: AtomicBool,
+    deny: AtomicBool,
+    deadline: AtomicU64,
+}
+
+impl WorkOwner for Owner {
+    fn permits_start(&self, authority: &Authority, target: &str) -> bool {
+        authority.principal == "local-owner"
+            && target == TARGET
+            && !self.deny.load(Ordering::SeqCst)
+    }
+
+    fn approve(
+        &self,
+        _: &Authority,
+        _: &str,
+        revision: u64,
+        input: &Approval,
+        _operation_id: &str,
+        _job_id: &str,
+        _kind: Kind,
+    ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure> {
+        if revision != 1 {
+            return Err(ReviewFailure::Stale(1));
+        }
+        if input.plan_token != PLAN
+            || input.payload_digest != DIGEST
+            || input.scope_fingerprint != DIGEST
+        {
+            return Err(ReviewFailure::Invalid);
+        }
+        let deadline = self.deadline.load(Ordering::SeqCst);
+        Ok((
+            (deadline > 0).then_some(deadline),
+            ApprovedIntent {
+                node_id: "fixture-node".into(),
+                deployment_id: TARGET.into(),
+                revision,
+                action: "start".into(),
+                principal: "local-owner".into(),
+                generation: 1,
+                review: json!({"scope":input.scope_fingerprint}),
+            },
+        ))
+    }
+
+    fn dispatch_ready<'a>(&'a self, _: &'a Receipt) -> BoxFuture<'a, ()> {
+        Box::pin(async {
+            while self.block_dispatch.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+    }
+
+    fn start<'a>(&'a self, _: &'a Job) -> BoxFuture<'a, ()> {
+        Box::pin(async {
+            self.starts.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+
+    fn observe<'a>(&'a self, _: &'a Job) -> BoxFuture<'a, OwnerState> {
+        Box::pin(async {
+            match self.outcome.load(Ordering::SeqCst) {
+                RUNNING => OwnerState::Running {
+                    completed: 7,
+                    total: Some(11),
+                },
+                COMPLETED => OwnerState::Completed,
+                CLEANED => OwnerState::CleanedUp,
+                ABSENT => OwnerState::NotStarted,
+                _ => OwnerState::Unknown,
+            }
+        })
+    }
+
+    fn stop<'a>(&'a self, _: &'a Job) -> BoxFuture<'a, ()> {
+        Box::pin(async {
+            self.stops.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+}
+
+struct Trust(AtomicBool);
+
+impl ProxyTrust for Trust {
+    fn verify(&self, bearer: &str) -> Option<ProxyClaims> {
+        let settings_read = match bearer {
+            "fixture-viewer" if self.0.load(Ordering::SeqCst) => true,
+            "fixture-inventory" => false,
+            _ => return None,
+        };
+        Some(ProxyClaims {
+            authority: Authority {
+                principal: "fixture-peer".into(),
+                grant_generation: 4,
+            },
+            inventory_read: true,
+            settings_read,
+        })
+    }
+}
+
+struct Running {
+    address: SocketAddr,
+    proxy: Option<SocketAddr>,
+    stop: watch::Sender<bool>,
+    join: JoinHandle<menagerie_daemon::service::StorageResult<()>>,
+    client: Client,
+    credential: String,
+    node: String,
+}
+
+impl Running {
+    async fn open(
+        state: &Path,
+        resume: bool,
+        assets: Option<PathBuf>,
+        owner: Option<Arc<Owner>>,
+        trust: Option<Arc<Trust>>,
+    ) -> Self {
+        let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = local.local_addr().unwrap();
+        let proxy = if let Some(trust) = trust {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            Some((
+                listener,
+                TrustedProxy {
+                    ip: "127.0.0.1".parse().unwrap(),
+                    authority: "fixture.example".into(),
+                    trust,
+                },
+            ))
+        } else {
+            None
+        };
+        let proxy_addr = proxy.as_ref().map(|(p, _)| p.local_addr().unwrap());
+        let listeners = Listeners {
+            local,
+            lan: None,
+            proxy,
+        };
+        let options = Options {
+            state: state.to_owned(),
+            resume,
+            assets,
+        };
+        let provider = owner.map(|owner| owner as Arc<dyn WorkOwner>);
+        let (stop, _) = watch::channel(false);
+        let shutdown = stop.clone();
+        let (tx, rx) = oneshot::channel();
+        let join = tokio::spawn(daemon::run(listeners, options, provider, shutdown, || {
+            let _ = tx.send(());
+        }));
+        tokio::time::timeout(Duration::from_secs(5), rx)
+            .await
+            .unwrap()
+            .unwrap();
+        let credential = std::fs::read_to_string(state.join("management.token"))
+            .unwrap()
+            .trim()
+            .to_owned();
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let mut run = Self {
+            address,
+            proxy: proxy_addr,
+            stop,
+            join,
+            client,
+            credential,
+            node: String::new(),
+        };
+        let (_, doc) = result(
+            run.api(Method::GET, "/api/v1/node").send().await.unwrap(),
+            200,
+        )
+        .await;
+        run.node = doc["node_id"].as_str().unwrap().to_owned();
+        run
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.client
+            .request(method, format!("http://{}{path}", self.address))
+    }
+
+    fn api(&self, method: Method, path: &str) -> RequestBuilder {
+        self.request(method, path)
+            .header("x-menagerie-token", &self.credential)
+    }
+
+    fn scoped(&self, path: &str) -> String {
+        format!("/api/v1/{path}?node_id={}", self.node)
+    }
+
+    fn start(&self, key: &str) -> RequestBuilder {
+        self.api(
+            Method::POST,
+            &self.scoped(&format!("deployments/{TARGET}/start")),
+        )
+        .header("idempotency-key", key)
+        .header("if-match", format!("\"{}/{TARGET}/1\"", self.node))
+        .json(&json!({"plan_token":PLAN,"payload_digest":DIGEST,"scope_fingerprint":DIGEST}))
+    }
+
+    async fn close(self) {
+        self.stop.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(6), self.join)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+}
+
+fn key() -> String {
+    key_at(now_ms())
+}
+fn key_at(ms: u64) -> String {
+    format!(
+        "m1.{ms:013}.00000000-0000-4000-8000-{:012x}",
+        KEY_ID.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+async fn result(response: Response, expected: u16) -> (reqwest::header::HeaderMap, Value) {
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        status,
+        expected,
+        "unexpected wire response code: {}",
+        body.get("error")
+            .and_then(|v| v["code"].as_str())
+            .unwrap_or("none")
+    );
+    (headers, body)
+}
+
+async fn code(response: Response, status: u16, expected: &str) {
+    let (headers, body) = result(response, status).await;
+    assert_eq!(body["error"]["code"], expected);
+    let corr = headers["x-correlation-id"].to_str().unwrap();
+    assert_eq!(body["correlation_id"], corr);
+    assert!(body["error"]["message"].as_str().unwrap().len() <= 256);
+    fixture_fields(&body, "error");
+    assert!(!body.to_string().contains(PLAN));
+}
+
+fn fixture_fields(body: &Value, sample: &str) {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/management_api/exchanges.json"
+    ))
+    .unwrap();
+    let template = &fixture["samples"][sample]["value"];
+    assert_eq!(
+        body.as_object().unwrap().keys().collect::<Vec<_>>(),
+        template.as_object().unwrap().keys().collect::<Vec<_>>()
+    );
+    for (field, value) in template.as_object().unwrap() {
+        if let Some(template) = value.as_object()
+            && !template.contains_key("$sample")
+            && let Some(actual) = body[field].as_object()
+        {
+            assert_eq!(
+                actual.keys().collect::<Vec<_>>(),
+                template.keys().collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+async fn until(check: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !check() {
+            tokio::time::sleep(Duration::from_millis(10)).await
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn state(run: &Running, path: &str, desired: &str) -> Value {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let res = run.api(Method::GET, path).send().await.unwrap();
+            if res.status().as_u16() == 200 {
+                let body: Value = res.json().await.unwrap();
+                if body["state"] == desired {
+                    break body;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn fresh_resume_assets_and_revisioned_settings_use_the_same_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let first = Running::open(&path, false, None, None, None).await;
+    assert_eq!(
+        result(
+            first.request(Method::GET, "/ready").send().await.unwrap(),
+            200
+        )
+        .await
+        .1,
+        json!({"ready":true})
+    );
+    let missing = result(first.request(Method::GET, "/").send().await.unwrap(), 503)
+        .await
+        .1;
+    assert!(
+        missing["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Dashboard assets missing.")
+    );
+    let caps = result(
+        first
+            .api(Method::GET, "/api/v1/capabilities")
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await
+    .1;
+    assert_eq!(caps["management_versions"], json!(["1.0.0"]));
+    fixture_fields(&caps, "capabilities");
+    assert_eq!(caps["max_body_bytes"], 1048576);
+    assert!(!caps["features"].to_string().contains("deployments"));
+    let time = caps["server_time"].as_str().unwrap();
+    assert!(time.contains('T') && time.ends_with('Z'));
+    let legacy = result(
+        first
+            .request(Method::GET, "/api/status")
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await
+    .1;
+    let legacy_token = legacy["csrf_token"].as_str().unwrap();
+    assert_ne!(legacy_token, first.credential);
+    assert_eq!(legacy["serving_deployments"], json!([]));
+    let (headers, setting) = result(
+        first
+            .api(Method::GET, &first.scoped("settings"))
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert_eq!(
+        setting["values"],
+        json!({"theme":"system","history_days":90})
+    );
+    let before = headers["etag"].clone();
+    let saved = result(
+        first
+            .request(Method::POST, "/api/settings")
+            .header("x-menagerie-token", legacy_token)
+            .json(&json!({"max_queue":19,"expose_on_demand":false}))
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await
+    .1;
+    assert_eq!(saved["id"], "host");
+    assert_eq!(saved["revision"], 2);
+    assert_eq!(saved["max_queue"], 19);
+    let stale_legacy = result(
+        first
+            .request(Method::POST, "/api/settings?expected=1")
+            .header("x-menagerie-token", legacy_token)
+            .json(&json!({"max_queue":99}))
+            .send()
+            .await
+            .unwrap(),
+        409,
+    )
+    .await
+    .1;
+    assert!(stale_legacy["error"].is_string());
+    let resource = first.scoped("settings");
+    let patch = |etag: reqwest::header::HeaderValue, request_key: &str, body: Value| {
+        first
+            .api(Method::PATCH, &resource)
+            .header("if-match", etag)
+            .header("idempotency-key", request_key)
+            .json(&body)
+    };
+    let stale = patch(before, &key(), json!({"theme":"light","history_days":91}))
+        .send()
+        .await
+        .unwrap();
+    code(stale, 412, "revision_conflict").await;
+    let (headers, _) = result(first.api(Method::GET, &resource).send().await.unwrap(), 200).await;
+    let update_key = key();
+    let update = json!({"theme":"dark","history_days":109});
+    let (_, saved) = result(
+        patch(headers["etag"].clone(), &update_key, update.clone())
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    let (replay, repeated) = result(
+        patch(headers["etag"].clone(), &update_key, update)
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert_eq!(replay["idempotency-replayed"], "true");
+    assert_eq!(saved, repeated);
+    code(
+        patch(
+            headers["etag"].clone(),
+            &update_key,
+            json!({"theme":"light","history_days":109}),
+        )
+        .send()
+        .await
+        .unwrap(),
+        409,
+        "operation_key_conflict",
+    )
+    .await;
+    let old_token = first.credential.clone();
+    first.close().await;
+
+    let assets = temp.path().join("assets-build");
+    std::fs::create_dir_all(assets.join("assets")).unwrap();
+    std::fs::write(assets.join("index.html"), "<main>fixture shell</main>").unwrap();
+    std::fs::write(assets.join("assets/app.js"), "export {}").unwrap();
+    let run = Running::open(&path, true, Some(assets), None, None).await;
+    assert_eq!(
+        run.request(Method::GET, "/")
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "<main>fixture shell</main>"
+    );
+    assert_eq!(
+        run.request(Method::GET, "/assets/app.js")
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "export {}"
+    );
+    assert_ne!(old_token, run.credential);
+    code(
+        run.request(Method::GET, "/api/v1/node")
+            .header("x-menagerie-token", old_token)
+            .send()
+            .await
+            .unwrap(),
+        401,
+        "unauthenticated",
+    )
+    .await;
+    let saved = result(run.api(Method::GET, &resource).send().await.unwrap(), 200)
+        .await
+        .1;
+    assert_eq!(saved["values"], json!({"theme":"dark","history_days":109}));
+    let settings = result(
+        run.request(Method::GET, "/api/status")
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await
+    .1["settings"]
+        .clone();
+    assert_eq!(settings["max_queue"], 19);
+    assert_eq!(settings["expose_on_demand"], false);
+    assert_eq!(settings["summary_days"], 109);
+    run.close().await;
+}
+
+#[tokio::test]
+async fn framing_and_authentication_refuse_requests_before_dispatch() {
+    let temp = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Owner::default());
+    let run = Running::open(
+        &temp.path().join("state"),
+        false,
+        None,
+        Some(fake.clone()),
+        None,
+    )
+    .await;
+    let route = run.scoped("settings");
+    let location = &run.scoped(&format!("deployments/{TARGET}/start"));
+    code(
+        run.request(Method::GET, &route).send().await.unwrap(),
+        401,
+        "unauthenticated",
+    )
+    .await;
+    code(
+        run.api(Method::GET, &route)
+            .header("origin", "https://fixture.invalid")
+            .send()
+            .await
+            .unwrap(),
+        403,
+        "scope_denied",
+    )
+    .await;
+    code(
+        run.api(Method::GET, &route)
+            .header("host", "fixture.invalid")
+            .send()
+            .await
+            .unwrap(),
+        403,
+        "scope_denied",
+    )
+    .await;
+    code(
+        run.api(Method::GET, &route)
+            .header("forwarded", "proto=https")
+            .send()
+            .await
+            .unwrap(),
+        403,
+        "scope_denied",
+    )
+    .await;
+    code(
+        run.api(Method::GET, &format!("{route}&node_id={}", run.node))
+            .send()
+            .await
+            .unwrap(),
+        400,
+        "invalid_request",
+    )
+    .await;
+    let etag = format!("\"{}/{TARGET}/1\"", run.node);
+    for (body, expected) in [
+        ("{\"plan_token\":\"fixture-review-token\",".to_owned(), 400),
+        (
+            "{\"plan_token\":\"fixture-review-token\",\"plan_token\":\"fixture-secret\"}"
+                .to_owned(),
+            400,
+        ),
+        (format!("{}null{}", "[".repeat(33), "]".repeat(33)), 400),
+        ("{\"does_not_exist\":true}".to_owned(), 422),
+        (" ".repeat(1_048_577), 413),
+    ] {
+        let response = run
+            .api(Method::POST, location)
+            .header("idempotency-key", key())
+            .header("if-match", &etag)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        code(
+            response,
+            expected,
+            match expected {
+                422 => "validation_failed",
+                413 => "body_too_large",
+                _ => "invalid_request",
+            },
+        )
+        .await;
+    }
+    let bodyless = raw(&run, location, &etag, "").await;
+    assert!(bodyless.starts_with("HTTP/1.1 411 ") && bodyless.contains("\"length_required\""));
+    let chunked = raw(
+        &run,
+        location,
+        &etag,
+        "Transfer-Encoding: chunked\r\nContent-Type: application/json\r\n",
+    )
+    .await;
+    assert!(chunked.starts_with("HTTP/1.1 400 ") && chunked.contains("\"invalid_request\""));
+    code(
+        run.start(&key_at(now_ms() - 301_000)).send().await.unwrap(),
+        409,
+        "operation_key_expired",
+    )
+    .await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        result(
+            run.api(Method::GET, &run.scoped("jobs"))
+                .send()
+                .await
+                .unwrap(),
+            200
+        )
+        .await
+        .1["items"],
+        json!([])
+    );
+    run.close().await;
+}
+
+async fn raw(run: &Running, path: &str, etag: &str, framing: &str) -> String {
+    let mut stream = TcpStream::connect(run.address).await.unwrap();
+    let ending = if framing.starts_with("Transfer-Encoding") {
+        "0\r\n\r\n"
+    } else {
+        ""
+    };
+    let message = format!(
+        "POST {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-Menagerie-Token: {}\r\nIf-Match: {etag}\r\nIdempotency-Key: {}\r\n{framing}\r\n{ending}",
+        run.address,
+        run.credential,
+        key()
+    );
+    stream.write_all(message.as_bytes()).await.unwrap();
+    let mut output = String::new();
+    tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut output))
+        .await
+        .unwrap()
+        .unwrap();
+    output
+}
+
+#[tokio::test]
+async fn failed_acceptance_and_recovery_before_dispatch_do_not_start_work() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let fake = Arc::new(Owner::default());
+    fake.block_dispatch.store(true, Ordering::SeqCst);
+    let first = Running::open(&path, false, None, Some(fake.clone()), None).await;
+    let connection = rusqlite::Connection::open(path.join("registry-rust.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fixture_full BEFORE INSERT ON operation_events
+                              BEGIN SELECT RAISE(ABORT,'synthetic disk failure'); END;",
+        )
+        .unwrap();
+    let request_key = key();
+    code(
+        first.start(&request_key).send().await.unwrap(),
+        500,
+        "internal_error",
+    )
+    .await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        result(
+            first
+                .api(Method::GET, &first.scoped("operations"))
+                .send()
+                .await
+                .unwrap(),
+            200
+        )
+        .await
+        .1["items"],
+        json!([])
+    );
+    connection
+        .execute_batch("DROP TRIGGER fixture_full")
+        .unwrap();
+    drop(connection);
+    let (headers, accepted) = result(first.start(&request_key).send().await.unwrap(), 202).await;
+    let location = headers["location"].to_str().unwrap().to_owned();
+    assert_eq!(accepted["self"], location);
+    fixture_fields(&accepted, "operation");
+    assert_eq!(accepted["state"], "queued");
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    first.close().await;
+    fake.block_dispatch.store(false, Ordering::SeqCst);
+    let second = Running::open(&path, true, None, Some(fake.clone()), None).await;
+    let (repeat, replay) = result(second.start(&request_key).send().await.unwrap(), 202).await;
+    assert_eq!(repeat["idempotency-replayed"], "true");
+    assert_eq!(repeat["location"], headers["location"]);
+    assert_eq!(accepted, replay);
+    assert_eq!(
+        result(
+            second.api(Method::GET, &location).send().await.unwrap(),
+            200
+        )
+        .await
+        .1["state"],
+        "queued"
+    );
+    fake.outcome.store(ABSENT, Ordering::SeqCst);
+    state(&second, &location, "rejected").await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    second.close().await;
+}
+
+#[tokio::test]
+async fn concurrent_acknowledgments_and_restart_do_not_repeat_effect() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let fake = Arc::new(Owner::default());
+    let first = Running::open(&path, false, None, Some(fake.clone()), None).await;
+    let request_key = key();
+    let (a, b) = tokio::join!(
+        first.start(&request_key).send(),
+        first.start(&request_key).send()
+    );
+    let (ha, a) = result(a.unwrap(), 202).await;
+    let (hb, b) = result(b.unwrap(), 202).await;
+    assert_eq!(ha["location"], hb["location"]);
+    assert_ne!(
+        ha.get("idempotency-replayed"),
+        hb.get("idempotency-replayed")
+    );
+    assert_eq!(a, b);
+    until(|| fake.starts.load(Ordering::SeqCst) == 1).await;
+    // The owner recorded the effect, but cannot yet confirm its result.
+    first.close().await;
+    let second = Running::open(&path, true, None, Some(fake.clone()), None).await;
+    fake.deny.store(true, Ordering::SeqCst);
+    code(
+        second.start(&request_key).send().await.unwrap(),
+        403,
+        "scope_denied",
+    )
+    .await;
+    fake.deny.store(false, Ordering::SeqCst);
+    let (repeat, replay) = result(second.start(&request_key).send().await.unwrap(), 202).await;
+    assert_eq!(repeat["location"], ha["location"]);
+    assert_eq!(replay, a);
+    assert_eq!(repeat["idempotency-replayed"], "true");
+    let location = a["self"].as_str().unwrap();
+    code(
+        second.api(Method::GET, location).send().await.unwrap(),
+        503,
+        "unavailable",
+    )
+    .await;
+    let lookup = format!(
+        "{}&idempotency_key={request_key}",
+        second.scoped("operations")
+    );
+    let original = result(second.api(Method::GET, &lookup).send().await.unwrap(), 200)
+        .await
+        .1;
+    assert_eq!(original["items"][0]["operation_id"], a["operation_id"]);
+    assert_eq!(original["items"][0]["state"], "running");
+    let changed = second.start(&request_key)
+        .json(&json!({"plan_token":"changed-fixture-token","payload_digest":DIGEST,"scope_fingerprint":DIGEST}));
+    code(changed.send().await.unwrap(), 409, "operation_key_conflict").await;
+    code(
+        second.start(&key()).send().await.unwrap(),
+        409,
+        "plan_invalid",
+    )
+    .await;
+    fake.outcome.store(COMPLETED, Ordering::SeqCst);
+    state(&second, location, "succeeded").await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+    second.close().await;
+}
+
+#[tokio::test]
+async fn bounded_events_do_not_block_cancellation_or_claim_cleanup() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let fake = Arc::new(Owner::default());
+    fake.outcome.store(RUNNING, Ordering::SeqCst);
+    let run = Running::open(&path, false, None, Some(fake.clone()), None).await;
+    let events = run.scoped("events");
+    let mut sse = run.api(Method::GET, &events).send().await.unwrap();
+    assert_eq!(sse.headers()["content-type"], "text/event-stream");
+    // Do not read this stream while accepting or cancelling the operation.
+    let (_, receipt) = result(run.start(&key()).send().await.unwrap(), 202).await;
+    until(|| fake.starts.load(Ordering::SeqCst) == 1).await;
+    let job = state(&run, receipt["job"].as_str().unwrap(), "running").await;
+    fixture_fields(&job, "job");
+    let progress = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let job = state(&run, job["self"].as_str().unwrap(), "running").await;
+            if job["progress"]["completed_bytes"] == 7 {
+                break job["progress"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(progress, json!({"completed_bytes":7,"total_bytes":11}));
+    let operation = receipt["operation_id"].as_str().unwrap();
+    let cancel = run.scoped(&format!("operations/{operation}/cancel"));
+    let cancel_key = key();
+    let cancel_request = || {
+        run.api(Method::POST, &cancel)
+            .header("idempotency-key", &cancel_key)
+            .header("content-length", "0")
+    };
+    let (_, stopping) = result(cancel_request().send().await.unwrap(), 202).await;
+    assert_eq!(stopping["state"], "stopping");
+    until(|| fake.stops.load(Ordering::SeqCst) > 0).await;
+    assert_eq!(
+        result(
+            run.api(Method::GET, receipt["self"].as_str().unwrap())
+                .send()
+                .await
+                .unwrap(),
+            200
+        )
+        .await
+        .1["state"],
+        "stopping"
+    );
+    let bytes = sse.chunk().await.unwrap().unwrap();
+    let frame = std::str::from_utf8(&bytes).unwrap();
+    assert!(frame.contains("event: operation"));
+    let sample: Value = serde_json::from_str(
+        frame
+            .lines()
+            .find_map(|s| s.strip_prefix("data: "))
+            .unwrap(),
+    )
+    .unwrap();
+    fixture_fields(&sample, "event");
+    assert!(!frame.contains(&run.credential) && !frame.contains(PLAN));
+    let cursor = frame
+        .lines()
+        .find_map(|line| line.strip_prefix("id: "))
+        .unwrap()
+        .to_owned();
+    // Fill the durable event window faster than the subscriber can drain. Synthetic
+    // rows use an existing fixture operation and never drive the provider.
+    let mut db = rusqlite::Connection::open(path.join("registry-rust.sqlite3")).unwrap();
+    let tx = db.transaction().unwrap();
+    for _ in 0..300 {
+        tx.execute(
+            "INSERT INTO operation_events(operation,state,at_ms) VALUES (?1,'stopping',?2)",
+            rusqlite::params![operation, i64::try_from(now_ms()).unwrap()],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    drop(db);
+    let response = run
+        .api(Method::GET, &events)
+        .header("last-event-id", &cursor)
+        .send()
+        .await
+        .unwrap();
+    let overflow = response.text().await.unwrap();
+    assert!(overflow.contains("event: resync_required"));
+    drop(sse);
+    fake.outcome.store(COMPLETED, Ordering::SeqCst);
+    state(&run, receipt["self"].as_str().unwrap(), "succeeded").await;
+    let (headers, repeat) = result(cancel_request().send().await.unwrap(), 202).await;
+    assert_eq!(headers["idempotency-replayed"], "true");
+    assert_eq!(repeat, stopping);
+    let (_, terminal) = result(
+        run.api(Method::POST, &cancel)
+            .header("idempotency-key", key())
+            .header("content-length", "0")
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert_eq!(terminal["state"], "succeeded");
+    run.close().await;
+}
+
+#[tokio::test]
+async fn deadline_requests_cleanup_but_only_the_owner_can_confirm_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Owner::default());
+    fake.outcome.store(RUNNING, Ordering::SeqCst);
+    fake.deadline.store(now_ms() + 1_000, Ordering::SeqCst);
+    let run = Running::open(
+        &temp.path().join("state"),
+        false,
+        None,
+        Some(fake.clone()),
+        None,
+    )
+    .await;
+    let (_, receipt) = result(run.start(&key()).send().await.unwrap(), 202).await;
+    let job = receipt["job"].as_str().unwrap();
+    state(&run, job, "stopping").await;
+    until(|| fake.stops.load(Ordering::SeqCst) > 0).await;
+    fake.outcome.store(CLEANED, Ordering::SeqCst);
+    let cancelled = state(&run, job, "cancelled").await;
+    assert_eq!(cancelled["result"]["cleanup_confirmed"], true);
+    run.close().await;
+}
+
+#[tokio::test]
+async fn proxy_and_legacy_lan_cannot_reach_loopback_authority_or_inference() {
+    let temp = tempfile::tempdir().unwrap();
+    let trust = Arc::new(Trust(AtomicBool::new(true)));
+    let run = Running::open(
+        &temp.path().join("state"),
+        false,
+        None,
+        None,
+        Some(trust.clone()),
+    )
+    .await;
+    let proxy_address = run.proxy.unwrap();
+    let proxy = |method: Method, path: &str| {
+        run.client
+            .request(method, format!("http://{proxy_address}{path}"))
+            .header("host", "fixture.example")
+            .header("x-forwarded-proto", "https")
+    };
+    code(
+        proxy(Method::GET, "/api/v1/node")
+            .header("x-menagerie-token", &run.credential)
+            .send()
+            .await
+            .unwrap(),
+        401,
+        "unauthenticated",
+    )
+    .await;
+    let resource = run.scoped("settings");
+    code(
+        proxy(Method::GET, &resource)
+            .bearer_auth("fixture-inventory")
+            .send()
+            .await
+            .unwrap(),
+        403,
+        "scope_denied",
+    )
+    .await;
+    let remote = proxy(Method::GET, &resource)
+        .bearer_auth("fixture-viewer")
+        .header("origin", "https://fixture.example")
+        .send()
+        .await
+        .unwrap();
+    result(remote, 200).await;
+    code(
+        proxy(Method::PATCH, &resource)
+            .bearer_auth("fixture-viewer")
+            .send()
+            .await
+            .unwrap(),
+        403,
+        "scope_denied",
+    )
+    .await;
+    assert_eq!(
+        proxy(Method::POST, "/api/daemon/shutdown")
+            .bearer_auth("fixture-viewer")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        proxy(Method::GET, "/api/status")
+            .bearer_auth("fixture-viewer")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    trust.0.store(false, Ordering::SeqCst);
+    code(
+        proxy(Method::GET, &resource)
+            .bearer_auth("fixture-viewer")
+            .send()
+            .await
+            .unwrap(),
+        401,
+        "unauthenticated",
+    )
+    .await;
+    run.close().await;
+
+    // A synthetic socket assignment tests the LAN router without binding a real LAN device.
+    let node_dir = temp.path().join("lan-state");
+    let (store, worker) = Store::open(&node_dir, false).unwrap();
+    let (stop, _) = watch::channel(false);
+    let node = Arc::new(Node::new(store, None, node_dir, None, stop.clone()).unwrap());
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let app = http::router(node, Surface::LegacyLan(addr));
+    let mut shutdown = stop.subscribe();
+    let task = tokio::spawn(async move {
+        axum::serve(
+            socket,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = shutdown.wait_for(|s| *s).await;
+        })
+        .await
+    });
+    let client = Client::builder().no_proxy().build().unwrap();
+    for path in ["/v1/models", "/models", "/api/v1/capabilities"] {
+        assert_eq!(
+            client
+                .get(format!("http://{addr}{path}"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+    }
+    let state = result(
+        client
+            .get(format!("http://{addr}/api/status"))
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await
+    .1;
+    assert_eq!(state["state_path"], "");
+    let res = client
+        .post(format!("http://{addr}/api/daemon/shutdown"))
+        .header("x-menagerie-token", state["csrf_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    stop.send_replace(true);
+    task.await.unwrap().unwrap();
+    worker.join().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn disposable_tls_proxy_does_not_confer_local_authority() {
+    let temp = tempfile::tempdir().unwrap();
+    let trust = Arc::new(Trust(AtomicBool::new(true)));
+    let run = Running::open(&temp.path().join("state"), false, None, None, Some(trust)).await;
+    let proxy = run.proxy.unwrap();
+    let token = run.credential.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        use std::{
+            io::Write as _,
+            process::{Command, Stdio},
+        };
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tls_proxy.py");
+        let mut child = Command::new("python3")
+            .arg(fixture)
+            .arg(proxy.port().to_string())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{token}").unwrap();
+        child.wait().unwrap()
+    })
+    .await
+    .unwrap();
+    run.close().await;
+    assert!(result.success(), "ephemeral TLS proxy fixture failed");
+}
+
+#[tokio::test]
+async fn losing_http_acknowledgment_does_not_create_a_new_job() {
+    let temp = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Owner::default());
+    let run = Running::open(
+        &temp.path().join("state"),
+        false,
+        None,
+        Some(fake.clone()),
+        None,
+    )
+    .await;
+    let id = key();
+    let body =
+        json!({"plan_token":PLAN,"payload_digest":DIGEST,"scope_fingerprint":DIGEST}).to_string();
+    let route = run.scoped(&format!("deployments/{TARGET}/start"));
+    let mut socket = TcpStream::connect(run.address).await.unwrap();
+    let message = format!(
+        "POST {route} HTTP/1.1\r\nHost: {}\r\nX-Menagerie-Token: {}\r\n\
+        If-Match: \"{}/{TARGET}/1\"\r\nIdempotency-Key: {id}\r\nContent-Type: application/json\r\n\
+        Content-Length: {}\r\n\r\n{body}",
+        run.address,
+        run.credential,
+        run.node,
+        body.len()
+    );
+    socket.write_all(message.as_bytes()).await.unwrap();
+    // Wait for the daemon to persist the receipt and call the owner with the
+    // approved intent. A timeout here identifies whether the daemon accepted,
+    // rejected, or stalled—and which part of the admit flow didn't complete.
+    let deadline = Duration::from_secs(6);
+    let start_at = Instant::now();
+    while fake.starts.load(Ordering::SeqCst) == 0 {
+        if start_at.elapsed() > deadline {
+            panic!(
+                "acceptance timeout after {:.1}s — owner.start never called; plan_token + deadline_ms missing",
+                deadline.as_secs_f64(),
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(socket); // No part of the acknowledgment was read.
+    let (headers, receipt) = result(run.start(&id).send().await.unwrap(), 202).await;
+    assert_eq!(headers["idempotency-replayed"], "true");
+    let lookup = format!("{}&idempotency_key={id}", run.scoped("operations"));
+    let found = result(run.api(Method::GET, &lookup).send().await.unwrap(), 200)
+        .await
+        .1;
+    assert_eq!(found["items"][0]["self"], receipt["self"]);
+    assert_eq!(headers["location"], receipt["self"].as_str().unwrap());
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+    run.close().await;
+}

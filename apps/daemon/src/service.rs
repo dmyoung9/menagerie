@@ -1,0 +1,336 @@
+//! Node service: a bounded SQLite worker and a typed work-owner boundary.
+
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
+
+use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
+use tokio::{sync::oneshot, task::JoinHandle};
+
+use crate::{
+    operations::{
+        ApprovedIntent, Authority, Job, Observation, OperationRepository, Receipt, Recorded, State,
+    },
+    registry::Registry,
+};
+
+pub type StorageResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+type Command = Box<dyn FnOnce(&mut Registry) + Send>;
+
+#[derive(Clone)]
+pub struct Store {
+    send: mpsc::SyncSender<Command>,
+    pub node: Arc<str>,
+    pub(crate) cursor_key: [u8; 32],
+}
+
+impl Store {
+    pub fn open(path: &Path, resume: bool) -> StorageResult<(Self, std::thread::JoinHandle<()>)> {
+        let mut registry = if resume {
+            Registry::resume(path)?
+        } else {
+            Registry::create(path)?
+        };
+        let node = Arc::from(registry.node_id());
+        let cursor_key = registry.cursor_key();
+        let (send, recv) = mpsc::sync_channel::<Command>(32);
+        let thread = std::thread::spawn(move || {
+            while let Ok(command) = recv.recv() {
+                command(&mut registry);
+            }
+        });
+        Ok((
+            Self {
+                send,
+                node,
+                cursor_key,
+            },
+            thread,
+        ))
+    }
+
+    pub async fn call<T: Send + 'static>(
+        &self,
+        task: impl FnOnce(&mut Registry) -> StorageResult<T> + Send + 'static,
+    ) -> StorageResult<T> {
+        let (reply, recv) = oneshot::channel();
+        self.send
+            .try_send(Box::new(move |registry| {
+                // Once queued, a lost HTTP response must not undo the transaction.
+                let _ = reply.send(task(registry));
+            }))
+            .map_err(|_| "storage queue unavailable")?;
+        recv.await?
+    }
+
+    pub async fn ready(&self) -> bool {
+        tokio::time::timeout(Duration::from_secs(2), self.call(|db| Ok(db.ready())))
+            .await
+            .is_ok_and(|answer| answer.unwrap_or(false))
+    }
+}
+
+pub fn now_ms() -> u64 {
+    u64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
+        .unwrap_or_default()
+}
+
+pub fn stamp(ms: u64) -> String {
+    time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+        .ok()
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Approval {
+    pub plan_token: String,
+    pub payload_digest: String,
+    pub scope_fingerprint: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ReviewFailure {
+    Stale(u64),
+    Invalid,
+    Expired,
+    Denied,
+    Changed,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum OwnerState {
+    Unknown,
+    NotStarted,
+    Running { completed: u64, total: Option<u64> },
+    Completed,
+    Failed,
+    CleanedUp,
+}
+
+/// Implementations own reviewed intents and the effect. Calls may do remote I/O;
+/// they are never made on the storage thread. Cancellation is idempotent by job.
+pub trait WorkOwner: Send + Sync {
+    fn permits_start(&self, authority: &Authority, target: &str) -> bool;
+    #[allow(clippy::too_many_arguments)]
+    fn approve(
+        &self,
+        authority: &Authority,
+        target: &str,
+        revision: u64,
+        approval: &Approval,
+        operation_id: &str,
+        job_id: &str,
+        kind: crate::operations::Kind,
+    ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure>;
+    fn start<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, ()>;
+    fn observe<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, OwnerState>;
+    fn stop<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, ()>;
+    /// Optional scheduling delay, before the durable transition to dispatch.
+    fn dispatch_ready<'a>(&'a self, _receipt: &'a Receipt) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+#[derive(Clone)]
+pub struct Work {
+    store: Store,
+    pub owner: Arc<dyn WorkOwner>,
+    active: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Work {
+    pub fn new(store: Store, owner: Arc<dyn WorkOwner>) -> Self {
+        Self {
+            store,
+            owner,
+            active: Arc::default(),
+        }
+    }
+
+    /// Reserve a bounded dispatch slot before admission. Its guard follows the
+    /// service task even if the HTTP request or its acknowledgment disappears.
+    pub fn reserve(&self, target: &str) -> Option<Dispatch> {
+        let mut active = self.active.lock().ok()?;
+        if active.len() >= 16 || !active.insert(target.to_owned()) {
+            return None;
+        }
+        Some(Dispatch {
+            active: self.active.clone(),
+            target: target.to_owned(),
+        })
+    }
+
+    pub async fn dispatch(
+        &self,
+        receipt: Receipt,
+        _reserved: Dispatch,
+        mut shutdown: tokio::sync::watch::Receiver<bool>,
+    ) {
+        tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|stop|*stop) => return,
+            ready = tokio::time::timeout(Duration::from_secs(5),self.owner.dispatch_ready(&receipt)) => {
+                if ready.is_err() {return}
+            }
+        }
+        let id = receipt.operation_id;
+        let result = self
+            .store
+            .call(move |db| db.record(&id, Observation::Dispatched, now_ms()))
+            .await;
+        if let Ok(Recorded::Applied(job)) = result {
+            // A deadline on the observation of admission is not proof of no effect.
+            tokio::select! {
+                biased;
+                _ = shutdown.wait_for(|stop|*stop) => {},
+                _ = tokio::time::timeout(Duration::from_secs(5), self.owner.start(&job)) => {},
+            }
+        }
+    }
+
+    pub fn reconciler(&self) -> JoinHandle<()> {
+        let work = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(250));
+            loop {
+                tick.tick().await;
+                work.reconcile().await;
+            }
+        })
+    }
+
+    async fn reconcile(&self) {
+        let mut after = String::new();
+        loop {
+            let cursor = after;
+            let Ok(rows) = self.store.call(move |db| db.recovery_batch(&cursor)).await else {
+                return;
+            };
+            if rows.is_empty() {
+                return;
+            }
+            after = rows
+                .last()
+                .expect("nonempty batch")
+                .receipt
+                .operation_id
+                .clone();
+            for mut job in rows {
+                if self
+                    .active
+                    .lock()
+                    .map_or(true, |active| active.contains(&job.target))
+                {
+                    continue;
+                }
+                let id = job.receipt.operation_id.clone();
+                if job.deadline_ms.is_some_and(|end| now_ms() >= end)
+                    && job.state != State::Stopping
+                {
+                    let target = id.clone();
+                    if let Ok(Recorded::Applied(stopping)) = self
+                        .store
+                        .call(move |db| db.record(&target, Observation::StopRequested, now_ms()))
+                        .await
+                    {
+                        job = stopping;
+                    }
+                }
+                if job.state == State::Stopping {
+                    let _ = tokio::time::timeout(Duration::from_millis(200), self.owner.stop(&job))
+                        .await;
+                }
+                let Ok(observed) =
+                    tokio::time::timeout(Duration::from_millis(200), self.owner.observe(&job))
+                        .await
+                else {
+                    continue;
+                };
+                let update = match observed {
+                    OwnerState::Unknown => None,
+                    OwnerState::NotStarted if job.state == State::Stopping => {
+                        Some(Observation::CleanupConfirmed)
+                    }
+                    OwnerState::NotStarted => Some(Observation::Rejected),
+                    OwnerState::Completed if job.state != State::Queued => {
+                        Some(Observation::Completed)
+                    }
+                    OwnerState::Failed if job.state != State::Queued => Some(Observation::Failed),
+                    OwnerState::CleanedUp => Some(Observation::CleanupConfirmed),
+                    OwnerState::Running { completed, total } => {
+                        let operation = id.clone();
+                        let _ = self
+                            .store
+                            .call(move |db| db.progress(&operation, completed, total))
+                            .await;
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(update) = update {
+                    let _ = self
+                        .store
+                        .call(move |db| db.record(&id, update, now_ms()))
+                        .await;
+                }
+            }
+        }
+    }
+}
+
+pub struct Dispatch {
+    active: Arc<Mutex<HashSet<String>>>,
+    target: String,
+}
+
+impl Drop for Dispatch {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.active.lock() {
+            set.remove(&self.target);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unavailable_storage_is_not_ready() {
+        let (send, recv) = mpsc::sync_channel(1);
+        drop(recv);
+        assert!(
+            !Store {
+                send,
+                node: Arc::from("fixture-node"),
+                cursor_key: [0; 32]
+            }
+            .ready()
+            .await
+        );
+    }
+
+    #[tokio::test]
+    async fn saturated_probe_queue_is_not_ready() {
+        let (send, _recv) = mpsc::sync_channel::<Command>(1);
+        send.try_send(Box::new(|_| {})).expect("first command fits");
+        assert!(
+            !Store {
+                send,
+                node: Arc::from("fixture-node"),
+                cursor_key: [0; 32]
+            }
+            .ready()
+            .await
+        );
+    }
+}
