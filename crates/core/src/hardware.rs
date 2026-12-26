@@ -292,6 +292,7 @@ pub struct ResourceEvidence {
 /// This provider does not query the actual host. It returns
 /// synthetic values for fixture testing.
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct SyntheticResourceProvider {
     node_id: String,
 }
@@ -348,6 +349,7 @@ impl Provider<ResourceEvidence> for SyntheticResourceProvider {
 /// without requiring a real GPU. Returns unsupported for untested
 /// platforms.
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct SyntheticDriverProvider {
     node_id: String,
     driver_name: &'static str,
@@ -526,7 +528,7 @@ mod tests {
         // Unknown measurements must stay null, never become zero.
         let nvidia = SyntheticNvidiaProvider::new("node-a", 1);
         let observed_at = SystemTime::now();
-        let (id, device) = nvidia.observe(observed_at).pop().unwrap();
+        let (_id, device) = nvidia.observe(observed_at).pop().unwrap();
 
         assert_eq!(device.temperature_celsius.status(), EvidenceStatus::Unknown);
         assert_eq!(device.temperature_celsius.value(), None);
@@ -534,14 +536,14 @@ mod tests {
 
     #[test]
     fn cached_data_before_expiry_is_retrievable() {
-        use crate::cache::{CachedProbe, ProbeCache};
+        use crate::cache::ProbeCache;
 
         let mut cache = ProbeCache::new();
         let nvidia = SyntheticNvidiaProvider::new("node-a", 1);
         let observed_at = UNIX_EPOCH;
         let devices = nvidia.observe(observed_at);
 
-        for (id, device) in devices {
+        for (_id, device) in devices {
             cache.store(device, observed_at);
         }
 
@@ -560,7 +562,7 @@ mod tests {
         let observed_at = UNIX_EPOCH;
         let devices = nvidia.observe(observed_at);
 
-        for (id, device) in devices {
+        for (_id, device) in devices {
             cache.store(device, observed_at);
         }
 

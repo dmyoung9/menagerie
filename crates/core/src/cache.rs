@@ -119,8 +119,8 @@ impl ProbeCache {
     /// The original timestamps are preserved.
     pub fn snapshot(&self, now: SystemTime) -> Vec<Device> {
         self.entries
-            .iter()
-            .filter_map(|(_id, entry)| {
+            .values()
+            .filter_map(|entry| {
                 if entry.is_fresh(now) {
                     Some(entry.value.clone())
                 } else {
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn cache_unknown_measurements_remain_null() {
-        let cache = ProbeCache::new();
+        let _cache = ProbeCache::new();
         let device = make_device("node-a", "test", 0);
         // Temperature is unknown (null value)
         assert_eq!(device.temperature_celsius.status(), EvidenceStatus::Unknown);

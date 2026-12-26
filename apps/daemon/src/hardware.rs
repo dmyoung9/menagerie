@@ -319,10 +319,7 @@ mod tests {
 
         // Wait for the started signal (buffered by oneshot)
         tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                started_rx.try_recv().ok();
-                break;
-            }
+            started_rx.try_recv().ok();
         })
         .await
         .expect("probe should start");
@@ -394,10 +391,7 @@ mod tests {
 
         // Wait for the probe to start (buffered by oneshot)
         tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                started_rx.try_recv().ok();
-                break;
-            }
+            started_rx.try_recv().ok();
         })
         .await
         .expect("probe should start");
