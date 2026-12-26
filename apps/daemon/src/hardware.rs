@@ -8,9 +8,9 @@ use tokio::sync::{Semaphore, oneshot};
 static PROBE_SLOTS: Semaphore = Semaphore::const_new(4);
 
 /// Run one provider off the async executor with bounded outstanding work.
-/// A timed-out or cancelled caller drops a cooperative probe and releases its
-/// slot. A non-yielding probe remains isolated on the blocking pool until it
-/// returns, so it cannot stall the request executor or consume unbounded work.
+/// Skip cancelled jobs that have not started, and drop running probes when they
+/// yield. Synchronous provider work already in progress cannot be interrupted;
+/// it remains isolated on the blocking pool and counts against the slot cap.
 pub async fn probe_bounded<P, T>(provider: Arc<P>) -> Result<T, ProbeFailure>
 where
     P: Provider<T> + 'static,
@@ -27,9 +27,16 @@ where
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
             runtime.block_on(async move {
+                // The method itself can do synchronous work before returning a
+                // future, so check cancellation before calling it.
+                if cancel_rx.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
+                    return Err(ProbeFailure::Cancelled);
+                }
+                let probe = provider.probe();
                 tokio::select! {
-                    result = provider.probe() => Ok(result),
+                    biased;
                     _ = &mut cancel_rx => Err(ProbeFailure::Cancelled),
+                    result = probe => Ok(result),
                 }
             })
         })

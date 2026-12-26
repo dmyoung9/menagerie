@@ -18,6 +18,9 @@ estimate that a model will fit.
   cached values, and mark expired values stale instead of refreshing the claim.
 - Treat failed or timed-out probes as missing evidence. They must not block
   status, cancellation, or request handling.
+- Skip provider invocation when a queued job is already cancelled. Check
+  cancellation before polling the provider future. Cancellation cannot
+  interrupt synchronous provider work already in progress.
 - Label portable CPU readings precisely: process-visible parallelism is not the
   host's logical CPU count, and binary target architecture is not necessarily
   the native host architecture.
@@ -37,6 +40,10 @@ Every provider implementation must include synthetic tests for:
 
 Fixtures use synthetic identifiers, timestamps, and metric values. They do not
 run on detected host devices or publish local system details.
+
+The daemon also tests a probe that times out while queued: once the blocking
+worker is released, the provider must not be invoked and a healthy probe must
+still run.
 
 ## Platform support
 
