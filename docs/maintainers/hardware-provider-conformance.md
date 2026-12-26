@@ -5,7 +5,9 @@ estimate that a model will fit.
 
 ## Provider contract
 
-- Use a stable provider identifier and a bounded probe deadline.
+- Use a stable provider identifier and a bounded caller deadline. Run probes
+  away from async executor threads; keep a fixed bound on probes that continue
+  after their callers time out.
 - Associate every device with the node and provider that discovered it. Device
   ordinals are local labels, not globally unique identities.
 - Do not expose serial numbers, PCI addresses, filesystem paths, or raw
@@ -16,6 +18,9 @@ estimate that a model will fit.
   cached values, and mark expired values stale instead of refreshing the claim.
 - Treat failed or timed-out probes as missing evidence. They must not block
   status, cancellation, or request handling.
+- Label portable CPU readings precisely: process-visible parallelism is not the
+  host's logical CPU count, and binary target architecture is not necessarily
+  the native host architecture.
 - Report advertised engine mechanisms, successful execution, and heuristic fit
   as separate evidence. A provider observation alone proves none of the latter.
 

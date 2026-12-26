@@ -20,10 +20,10 @@ pub enum EvidenceStatus {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Evidence<T> {
-    pub status: EvidenceStatus,
-    pub value: Option<T>,
-    pub provider: &'static str,
-    pub observed_at: Option<SystemTime>,
+    status: EvidenceStatus,
+    value: Option<T>,
+    provider: &'static str,
+    observed_at: Option<SystemTime>,
 }
 
 impl<T> Evidence<T> {
@@ -36,21 +36,57 @@ impl<T> Evidence<T> {
         }
     }
 
-    pub const fn unavailable(status: EvidenceStatus, provider: &'static str) -> Self {
+    pub const fn unknown(provider: &'static str) -> Self {
         Self {
-            status,
+            status: EvidenceStatus::Unknown,
             value: None,
             provider,
             observed_at: None,
         }
     }
 
+    pub const fn unsupported(provider: &'static str) -> Self {
+        Self {
+            status: EvidenceStatus::Unsupported,
+            value: None,
+            provider,
+            observed_at: None,
+        }
+    }
+
+    pub const fn absent(provider: &'static str, observed_at: SystemTime) -> Self {
+        Self {
+            status: EvidenceStatus::Absent,
+            value: None,
+            provider,
+            observed_at: Some(observed_at),
+        }
+    }
+
+    pub const fn status(&self) -> EvidenceStatus {
+        self.status
+    }
+
+    pub fn value(&self) -> Option<&T> {
+        self.value.as_ref()
+    }
+
+    pub const fn provider(&self) -> &'static str {
+        self.provider
+    }
+
+    pub const fn observed_at(&self) -> Option<SystemTime> {
+        self.observed_at
+    }
+
     pub fn stale_after(mut self, now: SystemTime, max_age: Duration) -> Self {
-        if self.status == EvidenceStatus::Available
-            && self
-                .observed_at
-                .and_then(|time| now.duration_since(time).ok())
-                .is_none_or(|age| age > max_age)
+        if matches!(
+            self.status,
+            EvidenceStatus::Available | EvidenceStatus::Absent
+        ) && self
+            .observed_at
+            .and_then(|time| now.duration_since(time).ok())
+            .is_none_or(|age| age > max_age)
         {
             self.status = EvidenceStatus::Stale;
             self.value = None;
@@ -87,8 +123,10 @@ pub struct Device {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CpuEvidence {
-    pub architecture: Evidence<String>,
-    pub logical_processors: Evidence<u32>,
+    /// Architecture targeted by this process binary, not necessarily the host.
+    pub target_architecture: Evidence<String>,
+    /// Parallelism available to this process, not the host's physical CPU count.
+    pub process_visible_parallelism: Evidence<u32>,
 }
 
 /// A provider declaration is metadata only; it does not advertise tested
@@ -110,7 +148,9 @@ pub trait Provider<T>: Send + Sync {
     fn probe(&self) -> ProbeFuture<'_, T>;
 }
 
-pub struct CpuProvider;
+pub struct CpuProvider {
+    node_id: String,
+}
 
 impl CpuProvider {
     pub const DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
@@ -120,27 +160,33 @@ impl CpuProvider {
         cache_for: Duration::from_secs(30),
     };
 
-    /// Return only facts available from Rust's portable standard library.
-    /// A failed processor-count query stays unknown; it is never reported as 0.
-    pub fn probe(node_id: impl Into<String>, observed_at: SystemTime) -> (DeviceId, CpuEvidence) {
+    pub fn new(node_id: impl Into<String>) -> Self {
+        Self {
+            node_id: node_id.into(),
+        }
+    }
+
+    /// Return process-visible parallelism and the binary target architecture,
+    /// not host CPU facts. A failed count query stays unknown, never zero.
+    fn observe(&self, observed_at: SystemTime) -> (DeviceId, CpuEvidence) {
         let processors = std::thread::available_parallelism()
             .ok()
             .and_then(|count| u32::try_from(count.get()).ok())
             .map(|count| Evidence::available(count, Self::DESCRIPTOR.id, observed_at))
-            .unwrap_or_else(|| Evidence::unavailable(EvidenceStatus::Unknown, Self::DESCRIPTOR.id));
+            .unwrap_or_else(|| Evidence::unknown(Self::DESCRIPTOR.id));
         (
             DeviceId {
-                node_id: node_id.into(),
+                node_id: self.node_id.clone(),
                 provider: Self::DESCRIPTOR.id,
                 ordinal: 0,
             },
             CpuEvidence {
-                architecture: Evidence::available(
+                target_architecture: Evidence::available(
                     std::env::consts::ARCH.to_owned(),
                     Self::DESCRIPTOR.id,
                     observed_at,
                 ),
-                logical_processors: processors,
+                process_visible_parallelism: processors,
             },
         )
     }
@@ -152,7 +198,7 @@ impl Provider<(DeviceId, CpuEvidence)> for CpuProvider {
     }
 
     fn probe(&self) -> ProbeFuture<'_, (DeviceId, CpuEvidence)> {
-        Box::pin(async { Self::probe("local", SystemTime::now()) })
+        Box::pin(async { self.observe(SystemTime::now()) })
     }
 }
 
@@ -164,52 +210,52 @@ mod tests {
     #[test]
     fn cpu_provider_reports_portable_architecture_and_count() {
         let observed_at = SystemTime::now();
-        let (id, evidence) = CpuProvider::probe("node-a", observed_at);
+        let provider = CpuProvider::new("node-a");
+        let (id, evidence) = provider.observe(observed_at);
 
         assert_eq!(id.node_id, "node-a");
         assert_eq!(id.provider, "portable-cpu");
         assert_eq!(id.ordinal, 0);
-        assert_eq!(evidence.architecture.status, EvidenceStatus::Available);
         assert_eq!(
-            evidence.architecture.value.as_deref(),
+            evidence.target_architecture.status(),
+            EvidenceStatus::Available
+        );
+        assert_eq!(
+            evidence.target_architecture.value().map(String::as_str),
             Some(std::env::consts::ARCH)
         );
         assert_eq!(
-            evidence.logical_processors.status,
+            evidence.process_visible_parallelism.status(),
             EvidenceStatus::Available
         );
         assert!(
             evidence
-                .logical_processors
-                .value
-                .is_some_and(|count| count > 0)
+                .process_visible_parallelism
+                .value()
+                .is_some_and(|count| *count > 0)
         );
     }
 
     #[test]
-    fn device_ordinals_are_scoped_to_the_node() {
-        let first = DeviceId {
-            node_id: "node-a".into(),
-            provider: "test",
-            ordinal: 0,
-        };
-        let second = DeviceId {
-            node_id: "node-b".into(),
-            provider: "test",
-            ordinal: 0,
-        };
+    fn provider_probe_preserves_node_scoped_device_ids() {
+        let first = CpuProvider::new("node-a").observe(SystemTime::now()).0;
+        let second = CpuProvider::new("node-b").observe(SystemTime::now()).0;
 
+        assert_eq!(first.ordinal, second.ordinal);
         assert_ne!(first, second);
     }
 
     #[test]
     fn absent_and_unsupported_evidence_never_become_zero() {
-        let absent = Evidence::<u64>::unavailable(EvidenceStatus::Absent, "fixture");
-        let unsupported = Evidence::<u64>::unavailable(EvidenceStatus::Unsupported, "fixture");
+        let observed_at = SystemTime::now();
+        let absent = Evidence::<u64>::absent("fixture", observed_at);
+        let unsupported = Evidence::<u64>::unsupported("fixture");
 
-        assert_eq!(absent.value, None);
-        assert_eq!(unsupported.value, None);
-        assert_ne!(absent.status, EvidenceStatus::Available);
+        assert_eq!(absent.value(), None);
+        assert_eq!(absent.status(), EvidenceStatus::Absent);
+        assert_eq!(absent.observed_at(), Some(observed_at));
+        assert_eq!(unsupported.value(), None);
+        assert_eq!(unsupported.status(), EvidenceStatus::Unsupported);
     }
 
     #[test]
@@ -219,7 +265,19 @@ mod tests {
         let evidence = Evidence::available(42_u64, "fixture", observed_at)
             .stale_after(now, Duration::from_secs(5));
 
-        assert_eq!(evidence.status, EvidenceStatus::Stale);
-        assert_eq!(evidence.value, None);
+        assert_eq!(evidence.status(), EvidenceStatus::Stale);
+        assert_eq!(evidence.value(), None);
+    }
+
+    #[test]
+    fn cached_absence_becomes_stale_after_a_missed_refresh() {
+        let observed_at = UNIX_EPOCH + Duration::from_secs(100);
+        let now = observed_at + Duration::from_secs(10);
+        let evidence = Evidence::<u64>::absent("fixture", observed_at)
+            .stale_after(now, Duration::from_secs(5));
+
+        assert_eq!(evidence.status(), EvidenceStatus::Stale);
+        assert_eq!(evidence.value(), None);
+        assert_eq!(evidence.observed_at(), Some(observed_at));
     }
 }
