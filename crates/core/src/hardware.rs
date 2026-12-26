@@ -119,6 +119,9 @@ pub struct Device {
     pub memory_bytes: Evidence<u64>,
     pub utilization_percent: Evidence<f64>,
     pub temperature_celsius: Evidence<f64>,
+    /// When the probe originally observed this device. Used for cache
+    /// expiry calculations so that late insertions don't reset the clock.
+    pub observed_at: SystemTime,
 }
 
 impl Device {
@@ -281,6 +284,7 @@ impl SyntheticNvidiaProvider {
                         observed_at,
                     ),
                     temperature_celsius: Evidence::unknown(Self::DESCRIPTOR.id),
+                    observed_at,
                 };
                 (id, device)
             })

@@ -9,7 +9,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::hardware::{Device, DeviceId, Evidence, EvidenceStatus};
+use crate::hardware::{CpuEvidence, Device, DeviceId, Evidence, EvidenceStatus};
 
 /// A cached probe result with its observation timestamp and staleness gate.
 #[derive(Clone, Debug)]
@@ -127,6 +127,8 @@ impl ProbeCache {
 pub struct ManagementReport {
     /// Devices keyed by their device ID.
     pub devices: HashMap<DeviceId, Device>,
+    /// Cached CPU evidence from the last successful probe.
+    pub cpu_evidence: Option<(DeviceId, CpuEvidence)>,
     /// The time this report was assembled.
     pub assembled_at: Option<SystemTime>,
 }
@@ -136,6 +138,7 @@ impl ManagementReport {
     pub fn new() -> Self {
         Self {
             devices: HashMap::new(),
+            cpu_evidence: None,
             assembled_at: None,
         }
     }
@@ -144,6 +147,11 @@ impl ManagementReport {
     pub fn add_device(&mut self, device: Device, assembled_at: SystemTime) {
         self.devices.insert(device.id.clone(), device);
         self.assembled_at = Some(assembled_at);
+    }
+
+    /// Set the cached CPU evidence for the report.
+    pub fn set_cpu_evidence(&mut self, evidence: (DeviceId, CpuEvidence)) {
+        self.cpu_evidence = Some(evidence);
     }
 
     /// Return the set of devices, applying staleness checks.
@@ -188,6 +196,7 @@ mod tests {
             memory_bytes: Evidence::available(8_589_934_592, provider, UNIX_EPOCH),
             utilization_percent: Evidence::available(0.0, provider, UNIX_EPOCH),
             temperature_celsius: Evidence::unknown(provider),
+            observed_at: UNIX_EPOCH,
         }
     }
 

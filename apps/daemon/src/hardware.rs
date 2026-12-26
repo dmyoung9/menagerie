@@ -6,7 +6,7 @@ use std::{
 };
 
 use menagerie_core::cache::{ManagementReport, ProbeCache};
-use menagerie_core::hardware::{Device, Provider};
+use menagerie_core::hardware::{CpuEvidence, CpuProvider, Device, DeviceId, DeviceKind, Evidence, Provider};
 use tokio::sync::{Semaphore, oneshot};
 
 static PROBE_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -78,6 +78,8 @@ pub enum ProbeFailure {
 /// Stale entries are excluded from the report without blocking.
 pub struct ProbeRunner {
     cache: ProbeCache,
+    /// Cached CPU evidence from the last successful `refresh_cpu` call.
+    cpu_evidence: Option<(DeviceId, CpuEvidence)>,
 }
 
 impl ProbeRunner {
@@ -85,6 +87,7 @@ impl ProbeRunner {
     pub fn new() -> Self {
         Self {
             cache: ProbeCache::new(),
+            cpu_evidence: None,
         }
     }
 
@@ -99,31 +102,76 @@ impl ProbeRunner {
     }
 
     /// Run a provider probe for devices, cache the result, and return it.
-    /// Uses the provider's descriptor for cache duration and the current time
-    /// as the observation timestamp.
+    /// Uses the provider's descriptor for cache duration and the original
+    /// observation timestamp from the probe result for expiry.
     pub async fn refresh<P>(&mut self, provider: P) -> Result<Device, ProbeFailure>
     where
         P: Provider<Device> + 'static,
     {
         let cache_for = provider.descriptor().cache_for;
         let device = probe_bounded(Arc::new(provider)).await?;
-        let observed_at = SystemTime::now();
+        let observed_at = device.observed_at;
         self.cache.store(device.clone(), observed_at, cache_for);
         Ok(device)
     }
 
-    /// Cache a device result with the current timestamp and cache duration.
-    pub fn cache_device(&mut self, device: Device, max_age: Duration) {
-        self.cache.store(device, SystemTime::now(), max_age);
+    /// Run a CPU provider probe, cache the result, and return it.
+    /// Uses the provider's descriptor for cache duration and the original
+    /// observation timestamp from the probe result for expiry.
+    pub async fn refresh_cpu(&mut self, provider: CpuProvider) -> Result<(DeviceId, CpuEvidence), ProbeFailure> {
+        let cache_for = provider.descriptor().cache_for;
+        let (device_id, cpu_evidence) = probe_bounded(Arc::new(provider)).await?;
+        let observed_at = cpu_evidence.process_visible_parallelism
+            .observed_at()
+            .or_else(|| cpu_evidence.target_architecture.observed_at())
+            .unwrap_or(SystemTime::now());
+        // Store the CPU evidence in the cache using the device ID as the key
+        // We create a synthetic device entry with the CPU evidence to preserve
+        // the observation timestamp for expiry calculations
+        self.cache.store(
+            Device {
+                id: device_id.clone(),
+                kind: DeviceKind::Cpu,
+                name: Evidence::available(
+                    cpu_evidence.target_architecture.value().map(|v| v.to_string()).unwrap_or_default(),
+                    "portable-cpu",
+                    observed_at,
+                ),
+                memory_bytes: Evidence::unknown("portable-cpu"),
+                utilization_percent: Evidence::available(
+                    cpu_evidence.process_visible_parallelism.value().map(|v| *v as f64).unwrap_or(0.0),
+                    "portable-cpu",
+                    observed_at,
+                ),
+                temperature_celsius: Evidence::unknown("portable-cpu"),
+                observed_at,
+            },
+            observed_at,
+            cache_for,
+        );
+        // Also store the raw CPU evidence for the report
+        self.cpu_evidence = Some((device_id.clone(), cpu_evidence.clone()));
+        Ok((device_id, cpu_evidence))
     }
 
-    /// Assemble a management report from cached devices.
+    /// Cache a device result with its original observation timestamp and
+    /// the given cache duration. Uses the device's `observed_at` for expiry
+    /// so that late insertions don't reset the clock.
+    pub fn cache_device(&mut self, device: Device, max_age: Duration) {
+        let observed_at = device.observed_at;
+        self.cache.store(device, observed_at, max_age);
+    }
+
+    /// Assemble a management report from cached devices and CPU evidence.
     pub fn report(&self) -> ManagementReport {
         use std::time::SystemTime;
         let mut report = ManagementReport::new();
         let now = SystemTime::now();
         for device in self.cache.snapshot(now) {
             report.add_device(device, now);
+        }
+        if let Some(cpu_evidence) = &self.cpu_evidence {
+            report.set_cpu_evidence(cpu_evidence.clone());
         }
         report
     }
@@ -318,21 +366,17 @@ mod tests {
         );
     }
 
-    /// Verify that a cooperative probe dropped by timeout fires its DropSignal.
-    /// We run through `probe_bounded` with a short timeout so the probe times out.
+    /// Verify that cancelling a caller drops the cooperative probe future,
+    /// firing its DropSignal. We run through `probe_bounded` with a short
+    /// timeout so the probe times out and the future is dropped.
     /// The timeout drops the outer future, which drops the blocking task and
     /// the probe future inside it, firing DropSignal.
     /// Note: spawn_blocking doesn't cancel on outer abort, so we use timeout
     /// to drop the outer future, which drops the blocking task.
-    /// This test is ignored because spawn_blocking doesn't cancel on outer abort,
-    /// so the blocking task continues running until it completes naturally.
-    /// The dropped notify fires when the probe future inside the blocking task
-    /// is dropped by the timeout, but the blocking task's future is still alive.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    #[ignore = "spawn_blocking doesn't cancel on outer abort; see #194"]
     async fn cancelling_caller_drops_cooperative_probe() {
         let dropped = Arc::new(tokio::sync::Notify::new());
-        let (started_tx, mut started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let provider = Arc::new(CooperativeProviderWithOneshot {
             started: std::sync::Mutex::new(Some(started_tx)),
             dropped: Arc::clone(&dropped),
@@ -343,12 +387,10 @@ mod tests {
         // which drops the blocking task, which drops the probe future.
         let probe_task = tokio::spawn(probe_bounded(provider));
 
-        // Wait for the started signal (buffered by oneshot)
-        tokio::time::timeout(Duration::from_secs(1), async {
-            started_rx.try_recv().ok();
-        })
-        .await
-        .expect("probe should start");
+        // Wait for the started signal by actually awaiting the oneshot
+        let _ = tokio::time::timeout(Duration::from_secs(1), started_rx)
+            .await
+            .expect("probe should start");
 
         // Wait for the probe task to complete (timeout fires)
         let result = tokio::time::timeout(Duration::from_secs(1), probe_task)
@@ -356,11 +398,8 @@ mod tests {
             .expect("probe task should complete");
         assert_eq!(result.unwrap().unwrap_err(), ProbeFailure::TimedOut);
 
-        // The blocking task may still be running; wait for the dropped notify.
-        // Note: spawn_blocking doesn't cancel on outer abort, so the blocking
-        // task continues running until it completes naturally. The dropped
-        // notify fires when the probe future inside the blocking task is
-        // dropped by the timeout.
+        // Wait for the dropped notify. The probe future inside the blocking
+        // task is dropped by the timeout, firing DropSignal.
         tokio::time::timeout(Duration::from_secs(1), dropped.notified())
             .await
             .expect("cancelled probe future should be dropped");
@@ -411,7 +450,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn stalled_probe_does_not_block_status_work() {
         let dropped = Arc::new(tokio::sync::Notify::new());
-        let (started_tx, mut started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let provider = Arc::new(CooperativeProviderWithOneshot {
             started: std::sync::Mutex::new(Some(started_tx)),
             dropped: Arc::clone(&dropped),
@@ -421,12 +460,10 @@ mod tests {
         // Start the stalled probe through probe_bounded (which uses spawn_blocking)
         let probe_task = tokio::spawn(probe_bounded(provider));
 
-        // Wait for the probe to start (buffered by oneshot)
-        tokio::time::timeout(Duration::from_secs(1), async {
-            started_rx.try_recv().ok();
-        })
-        .await
-        .expect("probe should start");
+        // Wait for the probe to start by actually awaiting the signal
+        let _ = tokio::time::timeout(Duration::from_secs(1), started_rx)
+            .await
+            .expect("probe should start");
 
         // Status work progresses while probe is stalled
         let status_progress = Arc::new(AtomicBool::new(false));
