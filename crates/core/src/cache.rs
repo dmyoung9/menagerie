@@ -26,7 +26,12 @@ pub struct CachedProbe<T> {
 
 impl<T: Clone> CachedProbe<T> {
     /// Create a new cached probe entry.
-    pub fn new(provider: &'static str, observed_at: SystemTime, value: T, max_age: Duration) -> Self {
+    pub fn new(
+        provider: &'static str,
+        observed_at: SystemTime,
+        value: T,
+        max_age: Duration,
+    ) -> Self {
         Self {
             provider,
             observed_at,
@@ -236,7 +241,10 @@ mod tests {
         cache.store(device.clone(), UNIX_EPOCH);
 
         // Before expiry: fresh
-        assert_eq!(cache.get(&device.id, UNIX_EPOCH + Duration::from_secs(29)), Some(device.clone()));
+        assert_eq!(
+            cache.get(&device.id, UNIX_EPOCH + Duration::from_secs(29)),
+            Some(device.clone())
+        );
 
         // After expiry: stale (None returned, but original timestamp preserved in cache)
         let stale_time = UNIX_EPOCH + Duration::from_secs(31);

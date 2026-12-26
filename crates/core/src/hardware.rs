@@ -313,9 +313,21 @@ impl SyntheticResourceProvider {
     pub fn observe(&self, observed_at: SystemTime) -> ResourceEvidence {
         ResourceEvidence {
             total_bytes: Evidence::available(16_000_000_000u64, Self::DESCRIPTOR.id, observed_at),
-            available_bytes: Evidence::available(12_000_000_000u64, Self::DESCRIPTOR.id, observed_at),
-            total_disk_bytes: Evidence::available(100_000_000_000u64, Self::DESCRIPTOR.id, observed_at),
-            available_disk_bytes: Evidence::available(80_000_000_000u64, Self::DESCRIPTOR.id, observed_at),
+            available_bytes: Evidence::available(
+                12_000_000_000u64,
+                Self::DESCRIPTOR.id,
+                observed_at,
+            ),
+            total_disk_bytes: Evidence::available(
+                100_000_000_000u64,
+                Self::DESCRIPTOR.id,
+                observed_at,
+            ),
+            available_disk_bytes: Evidence::available(
+                80_000_000_000u64,
+                Self::DESCRIPTOR.id,
+                observed_at,
+            ),
         }
     }
 }
@@ -522,7 +534,7 @@ mod tests {
 
     #[test]
     fn cached_data_before_expiry_is_retrievable() {
-        use crate::cache::{ProbeCache, CachedProbe};
+        use crate::cache::{CachedProbe, ProbeCache};
 
         let mut cache = ProbeCache::new();
         let nvidia = SyntheticNvidiaProvider::new("node-a", 1);
@@ -565,9 +577,6 @@ mod tests {
         let evidence = driver.observe(observed_at);
 
         assert_eq!(evidence.status(), EvidenceStatus::Available);
-        assert_eq!(
-            evidence.value().map(String::as_str),
-            Some("cuda-12.0")
-        );
+        assert_eq!(evidence.value().map(String::as_str), Some("cuda-12.0"));
     }
 }
