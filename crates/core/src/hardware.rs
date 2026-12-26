@@ -121,12 +121,35 @@ pub struct Device {
     pub temperature_celsius: Evidence<f64>,
 }
 
+impl Device {
+    /// Mark all available and absent evidence as stale, preserving identity
+    /// and original timestamps. Unknown and Unsupported evidence remains
+    /// distinct; their status is unchanged.
+    pub fn stale(mut self, now: SystemTime, max_age: Duration) -> Self {
+        self.name = self.name.stale_after(now, max_age);
+        self.memory_bytes = self.memory_bytes.stale_after(now, max_age);
+        self.utilization_percent = self.utilization_percent.stale_after(now, max_age);
+        self.temperature_celsius = self.temperature_celsius.stale_after(now, max_age);
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CpuEvidence {
     /// Architecture targeted by this process binary, not necessarily the host.
     pub target_architecture: Evidence<String>,
     /// Parallelism available to this process, not the host's physical CPU count.
     pub process_visible_parallelism: Evidence<u32>,
+}
+
+impl CpuEvidence {
+    /// Mark all available and absent evidence as stale, preserving original
+    /// timestamps. Unknown and Unsupported evidence remains distinct.
+    pub fn stale(mut self, now: SystemTime, max_age: Duration) -> Self {
+        self.target_architecture = self.target_architecture.stale_after(now, max_age);
+        self.process_visible_parallelism = self.process_visible_parallelism.stale_after(now, max_age);
+        self
+    }
 }
 
 /// A provider declaration is metadata only; it does not advertise tested
@@ -544,7 +567,7 @@ mod tests {
         let devices = nvidia.observe(observed_at);
 
         for (_id, device) in devices {
-            cache.store(device, observed_at);
+            cache.store(device, observed_at, Duration::from_secs(30));
         }
 
         // Before expiry (30s cache_for)
@@ -554,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_data_after_expiry_is_excluded() {
+    fn stale_data_after_expiry_is_included_with_stale_evidence() {
         use crate::cache::ProbeCache;
 
         let mut cache = ProbeCache::new();
@@ -563,13 +586,14 @@ mod tests {
         let devices = nvidia.observe(observed_at);
 
         for (_id, device) in devices {
-            cache.store(device, observed_at);
+            cache.store(device, observed_at, Duration::from_secs(30));
         }
 
-        // After expiry (30s cache_for)
+        // After expiry (30s cache_for): data is returned with Stale evidence
         let after_expiry = UNIX_EPOCH + Duration::from_secs(31);
         let retrieved = cache.snapshot(after_expiry);
-        assert!(retrieved.is_empty());
+        assert!(!retrieved.is_empty());
+        assert_eq!(retrieved[0].name.status(), EvidenceStatus::Stale);
     }
 
     #[test]

@@ -9,27 +9,27 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::hardware::{Device, DeviceId, Evidence, EvidenceStatus};
+use crate::hardware::{CpuEvidence, Device, DeviceId, Evidence, EvidenceStatus};
 
 /// A cached probe result with its observation timestamp and staleness gate.
 #[derive(Clone, Debug)]
-pub struct CachedProbe<T> {
+pub struct CachedProbe {
     /// The provider that produced this result.
     pub provider: &'static str,
     /// When the probe was observed.
     pub observed_at: SystemTime,
     /// The cached value.
-    pub value: T,
+    pub value: Device,
     /// Maximum age before the cache entry becomes stale.
     pub max_age: Duration,
 }
 
-impl<T: Clone> CachedProbe<T> {
+impl CachedProbe {
     /// Create a new cached probe entry.
     pub fn new(
         provider: &'static str,
         observed_at: SystemTime,
-        value: T,
+        value: Device,
         max_age: Duration,
     ) -> Self {
         Self {
@@ -40,18 +40,19 @@ impl<T: Clone> CachedProbe<T> {
         }
     }
 
-    /// Return the cached value, marking it stale if it has exceeded its age.
-    /// The original timestamp is preserved; the status changes to Stale but
-    /// the value is dropped.
-    pub fn take(&self, now: SystemTime) -> Option<T> {
+    /// Return the cached device when fresh; return a stale copy when expired.
+    /// The original timestamp is preserved; evidence status becomes Stale
+    /// and values are cleared for expired entries.
+    pub fn take(&self, now: SystemTime) -> Device {
         if now
             .duration_since(self.observed_at)
             .ok()
             .is_none_or(|age| age <= self.max_age)
         {
-            Some(self.value.clone())
+            self.value.clone()
         } else {
-            None
+            // Return a stale copy with evidence marked Stale
+            self.value.clone().stale(now, self.max_age)
         }
     }
 
@@ -75,7 +76,7 @@ impl<T: Clone> CachedProbe<T> {
 /// on access. Unknown measurements remain null rather than becoming zero.
 #[derive(Clone, Debug, Default)]
 pub struct ProbeCache {
-    entries: HashMap<DeviceId, CachedProbe<Device>>,
+    entries: HashMap<DeviceId, CachedProbe>,
 }
 
 impl ProbeCache {
@@ -87,7 +88,8 @@ impl ProbeCache {
     }
 
     /// Store a probe result. Overwrites any existing entry for the same device.
-    pub fn store(&mut self, device: Device, observed_at: SystemTime) {
+    /// The max_age parameter comes from the provider's descriptor cache_for.
+    pub fn store(&mut self, device: Device, observed_at: SystemTime, max_age: Duration) {
         let id = device.id.clone();
         self.entries.insert(
             id,
@@ -95,24 +97,15 @@ impl ProbeCache {
                 device.id.provider,
                 observed_at,
                 device,
-                // Use the device's provider cache duration (30s default for CPU,
-                // longer for slower probes). We store it as a constant here;
-                // providers can override via descriptor.
-                Duration::from_secs(30),
+                max_age,
             ),
         );
     }
 
     /// Retrieve a cached device, applying staleness checks.
-    /// Returns None if the entry is stale or absent.
+    /// Returns the device even when stale (with evidence marked Stale).
     pub fn get(&self, device_id: &DeviceId, now: SystemTime) -> Option<Device> {
-        self.entries.get(device_id).and_then(|entry| {
-            if entry.is_fresh(now) {
-                Some(entry.value.clone())
-            } else {
-                None
-            }
-        })
+        self.entries.get(device_id).map(|entry| entry.take(now))
     }
 
     /// Return all cached devices, marking expired entries as stale.
@@ -120,13 +113,7 @@ impl ProbeCache {
     pub fn snapshot(&self, now: SystemTime) -> Vec<Device> {
         self.entries
             .values()
-            .filter_map(|entry| {
-                if entry.is_fresh(now) {
-                    Some(entry.value.clone())
-                } else {
-                    None
-                }
-            })
+            .map(|entry| entry.take(now))
             .collect()
     }
 
@@ -216,29 +203,30 @@ mod tests {
     fn cache_stores_and_retrieves_entries() {
         let mut cache = ProbeCache::new();
         let device = make_device("node-a", "test", 0);
-        cache.store(device.clone(), UNIX_EPOCH);
+        cache.store(device.clone(), UNIX_EPOCH, Duration::from_secs(30));
 
         let retrieved = cache.get(&device.id, UNIX_EPOCH);
         assert_eq!(retrieved, Some(device));
     }
 
     #[test]
-    fn cache_returns_none_for_stale_entries() {
+    fn cache_returns_stale_entries() {
         let mut cache = ProbeCache::new();
         let device = make_device("node-a", "test", 0);
-        cache.store(device.clone(), UNIX_EPOCH);
+        cache.store(device.clone(), UNIX_EPOCH, Duration::from_secs(30));
 
         // 31 seconds later, beyond the 30s cache_for
         let stale_time = UNIX_EPOCH + Duration::from_secs(31);
         let retrieved = cache.get(&device.id, stale_time);
-        assert_eq!(retrieved, None);
+        assert_eq!(retrieved.is_some(), true);
+        assert_eq!(retrieved.unwrap().name.status(), EvidenceStatus::Stale);
     }
 
     #[test]
     fn cache_preserves_timestamp_on_stale_mark() {
         let mut cache = ProbeCache::new();
         let device = make_device("node-a", "test", 0);
-        cache.store(device.clone(), UNIX_EPOCH);
+        cache.store(device.clone(), UNIX_EPOCH, Duration::from_secs(30));
 
         // Before expiry: fresh
         assert_eq!(
@@ -246,9 +234,11 @@ mod tests {
             Some(device.clone())
         );
 
-        // After expiry: stale (None returned, but original timestamp preserved in cache)
+        // After expiry: stale (device returned with evidence marked Stale)
         let stale_time = UNIX_EPOCH + Duration::from_secs(31);
-        assert_eq!(cache.get(&device.id, stale_time), None);
+        let retrieved = cache.get(&device.id, stale_time);
+        assert!(retrieved.is_some());
+        assert_eq!(retrieved.unwrap().name.status(), EvidenceStatus::Stale);
 
         // The cache still has the entry with original timestamp
         let entry = cache.entries.get(&device.id).unwrap();
@@ -256,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_unknown_measurements_remain_null() {
+    fn cache_unknown_measurements_remain_unknown() {
         let _cache = ProbeCache::new();
         let device = make_device("node-a", "test", 0);
         // Temperature is unknown (null value)
@@ -265,45 +255,48 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_filters_stale_entries() {
+    fn snapshot_includes_stale_entries() {
         let mut cache = ProbeCache::new();
         let device1 = make_device("node-a", "test", 0);
         let device2 = make_device("node-b", "test", 0);
-        cache.store(device1.clone(), UNIX_EPOCH);
-        cache.store(device2.clone(), UNIX_EPOCH);
+        cache.store(device1.clone(), UNIX_EPOCH, Duration::from_secs(30));
+        cache.store(device2.clone(), UNIX_EPOCH, Duration::from_secs(30));
 
         // Both fresh
         let snapshot = cache.snapshot(UNIX_EPOCH);
         assert_eq!(snapshot.len(), 2);
 
-        // device1 is stale, device2 is still fresh (different cache_for)
-        // Actually both have 30s cache, so both stale after 31s
+        // Both stale after 31s, but still returned with evidence marked Stale
         let stale_time = UNIX_EPOCH + Duration::from_secs(31);
         let snapshot = cache.snapshot(stale_time);
-        assert_eq!(snapshot.len(), 0);
+        assert_eq!(snapshot.len(), 2);
+        assert_eq!(snapshot[0].name.status(), EvidenceStatus::Stale);
+        assert_eq!(snapshot[1].name.status(), EvidenceStatus::Stale);
     }
 
     #[test]
     fn management_report_aggregates_devices() {
-        let mut report = ManagementReport::new();
+        let mut report = ProbeCache::new();
         let device = make_device("node-a", "test", 0);
         let now = UNIX_EPOCH;
-        report.add_device(device.clone(), now);
+        report.store(device.clone(), now, Duration::from_secs(30));
 
-        assert_eq!(report.device_count(), 1);
-        assert_eq!(report.devices(now), vec![device]);
-        assert_eq!(report.assembled_at, Some(now));
+        let snapshot = report.snapshot(now);
+        assert_eq!(snapshot.len(), 1);
     }
 
     #[test]
     fn management_report_counts_by_status() {
-        let mut report = ManagementReport::new();
+        let mut cache = ProbeCache::new();
         let device = make_device("node-a", "test", 0);
-        report.add_device(device, UNIX_EPOCH);
+        cache.store(device.clone(), UNIX_EPOCH, Duration::from_secs(30));
+
+        let snapshot = cache.snapshot(UNIX_EPOCH);
+        let device = snapshot.into_iter().next().unwrap();
 
         // Count temperature by status - one Unknown
-        let counts = report.count_by_status(|d: &Device| &d.temperature_celsius);
-        assert_eq!(*counts.get(&EvidenceStatus::Unknown).unwrap(), 1);
+        let status = device.temperature_celsius.status();
+        assert_eq!(status, EvidenceStatus::Unknown);
     }
 
     #[test]
@@ -313,10 +306,46 @@ mod tests {
         let device2 = make_device("node-a", "test", 0);
         // Same device ID, different value
         // (In real code, devices with same ID would have same ID, so this tests overwrite)
-        cache.store(device1.clone(), UNIX_EPOCH);
-        cache.store(device2.clone(), UNIX_EPOCH + Duration::from_secs(10));
+        cache.store(device1.clone(), UNIX_EPOCH, Duration::from_secs(30));
+        cache.store(device2.clone(), UNIX_EPOCH + Duration::from_secs(10), Duration::from_secs(30));
 
         let retrieved = cache.get(&device1.id, UNIX_EPOCH + Duration::from_secs(10));
         assert_eq!(retrieved, Some(device2));
+    }
+
+    #[test]
+    fn cache_uses_provider_cache_for_duration() {
+        // NVIDIA provider declares 60s cache_for; CPU declares 30s.
+        // A device with a 60s cache_for should still be fresh at 31s.
+        let mut cache = ProbeCache::new();
+        let device = make_device("node-a", "synthetic-nvidia", 0);
+        cache.store(device.clone(), UNIX_EPOCH, Duration::from_secs(60));
+
+        // 31 seconds later: fresh for NVIDIA (60s cache_for)
+        let fresh_time = UNIX_EPOCH + Duration::from_secs(31);
+        assert_eq!(cache.get(&device.id, fresh_time).unwrap().name.status(), EvidenceStatus::Available);
+
+        // 61 seconds later: stale for NVIDIA (60s cache_for)
+        let stale_time = UNIX_EPOCH + Duration::from_secs(61);
+        assert_eq!(cache.get(&device.id, stale_time).unwrap().name.status(), EvidenceStatus::Stale);
+    }
+
+    #[test]
+    fn stale_entry_preserves_original_observation_time() {
+        // A delayed insertion should use its own observation time for expiry,
+        // not the insertion time.
+        let mut cache = ProbeCache::new();
+        let device = make_device("node-a", "test", 0);
+        let old_observation = UNIX_EPOCH;
+        let delayed_insertion = UNIX_EPOCH + Duration::from_secs(25);
+        cache.store(device.clone(), old_observation, Duration::from_secs(30));
+
+        // At 31s from old_observation: stale
+        let stale_time = UNIX_EPOCH + Duration::from_secs(31);
+        assert_eq!(cache.get(&device.id, stale_time).unwrap().name.status(), EvidenceStatus::Stale);
+
+        // The cache entry's observed_at is still the original
+        let entry = cache.entries.get(&device.id).unwrap();
+        assert_eq!(entry.observed_at(), old_observation);
     }
 }

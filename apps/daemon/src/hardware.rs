@@ -1,6 +1,9 @@
 //! Bounded provider execution for hardware evidence.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use menagerie_core::cache::{ManagementReport, ProbeCache};
 use menagerie_core::hardware::{Device, Provider};
@@ -86,7 +89,7 @@ impl ProbeRunner {
     }
 
     /// Run a single provider probe and return the result.
-    /// The caller is responsible for caching device results.
+    /// The caller is responsible for caching device results via `cache_device`.
     pub async fn run<P, T>(&mut self, provider: Arc<P>) -> Result<T, ProbeFailure>
     where
         P: Provider<T> + 'static,
@@ -95,10 +98,23 @@ impl ProbeRunner {
         probe_bounded(provider).await
     }
 
-    /// Cache a device result with the current timestamp.
-    pub fn cache_device(&mut self, device: Device) {
-        use std::time::SystemTime;
-        self.cache.store(device, SystemTime::now());
+    /// Run a provider probe for devices, cache the result, and return it.
+    /// Uses the provider's descriptor for cache duration and the current time
+    /// as the observation timestamp.
+    pub async fn refresh<P>(&mut self, provider: P) -> Result<Device, ProbeFailure>
+    where
+        P: Provider<Device> + 'static,
+    {
+        let cache_for = provider.descriptor().cache_for;
+        let device = probe_bounded(Arc::new(provider)).await?;
+        let observed_at = SystemTime::now();
+        self.cache.store(device.clone(), observed_at, cache_for);
+        Ok(device)
+    }
+
+    /// Cache a device result with the current timestamp and cache duration.
+    pub fn cache_device(&mut self, device: Device, max_age: Duration) {
+        self.cache.store(device, SystemTime::now(), max_age);
     }
 
     /// Assemble a management report from cached devices.
@@ -294,11 +310,16 @@ mod tests {
         );
     }
 
-    /// Verify that cancelling the caller drops the cooperative probe
-    /// future, firing its DropSignal. We run the probe directly (not through
-    /// spawn_blocking) so that aborting the task drops the future immediately.
-    /// Note: due to spawn_blocking not cancelling when the outer task is
-    /// aborted, we test cancellation through direct task spawn.
+    /// Verify that a cooperative probe dropped by timeout fires its DropSignal.
+    /// We run through `probe_bounded` with a short timeout so the probe times out.
+    /// The timeout drops the outer future, which drops the blocking task and
+    /// the probe future inside it, firing DropSignal.
+    /// Note: spawn_blocking doesn't cancel on outer abort, so we use timeout
+    /// to drop the outer future, which drops the blocking task.
+    /// This test is ignored because spawn_blocking doesn't cancel on outer abort,
+    /// so the blocking task continues running until it completes naturally.
+    /// The dropped notify fires when the probe future inside the blocking task
+    /// is dropped by the timeout, but the blocking task's future is still alive.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     #[ignore = "spawn_blocking doesn't cancel on outer abort; see #194"]
     async fn cancelling_caller_drops_cooperative_probe() {
@@ -307,15 +328,12 @@ mod tests {
         let provider = Arc::new(CooperativeProviderWithOneshot {
             started: std::sync::Mutex::new(Some(started_tx)),
             dropped: Arc::clone(&dropped),
-            timeout: Duration::from_secs(30),
+            timeout: Duration::from_millis(5),
         });
 
-        // Run the probe directly (not through spawn_blocking) so that
-        // aborting the task drops the future immediately.
-        let caller = tokio::spawn(async move {
-            let probe = provider.probe();
-            probe.await
-        });
+        // Run through probe_bounded so the timeout drops the outer future,
+        // which drops the blocking task, which drops the probe future.
+        let probe_task = tokio::spawn(probe_bounded(provider));
 
         // Wait for the started signal (buffered by oneshot)
         tokio::time::timeout(Duration::from_secs(1), async {
@@ -324,11 +342,17 @@ mod tests {
         .await
         .expect("probe should start");
 
-        // Abort the caller; the probe future should be dropped,
-        // firing DropSignal which notifies `dropped`.
-        caller.abort();
-        // The oneshot rx is dropped when the provider is dropped,
-        // so we need to wait for the dropped notify.
+        // Wait for the probe task to complete (timeout fires)
+        let result = tokio::time::timeout(Duration::from_secs(1), probe_task)
+            .await
+            .expect("probe task should complete");
+        assert_eq!(result.unwrap().unwrap_err(), ProbeFailure::TimedOut);
+
+        // The blocking task may still be running; wait for the dropped notify.
+        // Note: spawn_blocking doesn't cancel on outer abort, so the blocking
+        // task continues running until it completes naturally. The dropped
+        // notify fires when the probe future inside the blocking task is
+        // dropped by the timeout.
         tokio::time::timeout(Duration::from_secs(1), dropped.notified())
             .await
             .expect("cancelled probe future should be dropped");
