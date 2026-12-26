@@ -6,7 +6,9 @@ use std::{
 };
 
 use menagerie_core::cache::{ManagementReport, ProbeCache};
-use menagerie_core::hardware::{CpuEvidence, CpuProvider, Device, DeviceId, DeviceKind, Evidence, Provider};
+use menagerie_core::hardware::{
+    CpuEvidence, CpuProvider, Device, DeviceId, DeviceKind, Evidence, Provider,
+};
 use tokio::sync::{Semaphore, oneshot};
 
 static PROBE_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -118,10 +120,14 @@ impl ProbeRunner {
     /// Run a CPU provider probe, cache the result, and return it.
     /// Uses the provider's descriptor for cache duration and the original
     /// observation timestamp from the probe result for expiry.
-    pub async fn refresh_cpu(&mut self, provider: CpuProvider) -> Result<(DeviceId, CpuEvidence), ProbeFailure> {
+    pub async fn refresh_cpu(
+        &mut self,
+        provider: CpuProvider,
+    ) -> Result<(DeviceId, CpuEvidence), ProbeFailure> {
         let cache_for = provider.descriptor().cache_for;
         let (device_id, cpu_evidence) = probe_bounded(Arc::new(provider)).await?;
-        let observed_at = cpu_evidence.process_visible_parallelism
+        let observed_at = cpu_evidence
+            .process_visible_parallelism
             .observed_at()
             .or_else(|| cpu_evidence.target_architecture.observed_at())
             .unwrap_or(SystemTime::now());
@@ -133,13 +139,21 @@ impl ProbeRunner {
                 id: device_id.clone(),
                 kind: DeviceKind::Cpu,
                 name: Evidence::available(
-                    cpu_evidence.target_architecture.value().map(|v| v.to_string()).unwrap_or_default(),
+                    cpu_evidence
+                        .target_architecture
+                        .value()
+                        .map(|v| v.to_string())
+                        .unwrap_or_default(),
                     "portable-cpu",
                     observed_at,
                 ),
                 memory_bytes: Evidence::unknown("portable-cpu"),
                 utilization_percent: Evidence::available(
-                    cpu_evidence.process_visible_parallelism.value().map(|v| *v as f64).unwrap_or(0.0),
+                    cpu_evidence
+                        .process_visible_parallelism
+                        .value()
+                        .map(|v| *v as f64)
+                        .unwrap_or(0.0),
                     "portable-cpu",
                     observed_at,
                 ),
