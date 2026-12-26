@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use menagerie_core::hardware::Provider;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 
 static PROBE_SLOTS: Semaphore = Semaphore::const_new(4);
 
 /// Run one provider off the async executor with bounded outstanding work.
-/// A timed-out caller does not stop a non-yielding probe; its slot stays held
-/// until that probe exits, preventing unbounded blocked threads.
+/// A timed-out or cancelled caller drops a cooperative probe and releases its
+/// slot. A non-yielding probe remains isolated on the blocking pool until it
+/// returns, so it cannot stall the request executor or consume unbounded work.
 pub async fn probe_bounded<P, T>(provider: Arc<P>) -> Result<T, ProbeFailure>
 where
     P: Provider<T> + 'static,
@@ -21,15 +22,33 @@ where
             .try_acquire()
             .map_err(|_| ProbeFailure::Saturated)?;
         let runtime = tokio::runtime::Handle::current();
+        let (cancel_tx, mut cancel_rx) = oneshot::channel();
+        let _cancel = CancelProbe(Some(cancel_tx));
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            runtime.block_on(provider.probe())
+            runtime.block_on(async move {
+                tokio::select! {
+                    result = provider.probe() => Ok(result),
+                    _ = &mut cancel_rx => Err(ProbeFailure::Cancelled),
+                }
+            })
         })
         .await
         .map_err(|_| ProbeFailure::JoinFailed)
+        .and_then(|result| result)
     })
     .await
     .map_err(|_| ProbeFailure::TimedOut)?
+}
+
+struct CancelProbe(Option<oneshot::Sender<()>>);
+
+impl Drop for CancelProbe {
+    fn drop(&mut self) {
+        if let Some(sender) = self.0.take() {
+            let _ = sender.send(());
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +56,7 @@ pub enum ProbeFailure {
     TimedOut,
     Saturated,
     JoinFailed,
+    Cancelled,
 }
 
 #[cfg(test)]
@@ -73,6 +93,40 @@ mod tests {
         }
     }
 
+    struct CooperativeProvider {
+        started: Arc<tokio::sync::Notify>,
+        dropped: Arc<tokio::sync::Notify>,
+        timeout: Duration,
+    }
+
+    impl Provider<()> for CooperativeProvider {
+        fn descriptor(&self) -> ProviderDescriptor {
+            ProviderDescriptor {
+                id: "cooperative-fixture",
+                platform: "test",
+                timeout: self.timeout,
+                cache_for: Duration::from_secs(1),
+            }
+        }
+
+        fn probe(&self) -> ProbeFuture<'_, ()> {
+            let started = Arc::clone(&self.started);
+            let dropped = Arc::clone(&self.dropped);
+            Box::pin(async move {
+                struct DropSignal(Arc<tokio::sync::Notify>);
+                impl Drop for DropSignal {
+                    fn drop(&mut self) {
+                        self.0.notify_one();
+                    }
+                }
+
+                let _drop_signal = DropSignal(dropped);
+                started.notify_one();
+                std::future::pending().await
+            })
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn blocking_provider_times_out_without_blocking_other_tasks() {
         let provider = Arc::new(BlockingProvider);
@@ -89,6 +143,56 @@ mod tests {
         );
         assert!(other_task_ran.load(Ordering::SeqCst));
         other_task.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn repeated_cooperative_timeouts_release_probe_slots() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let dropped = Arc::new(tokio::sync::Notify::new());
+        let provider = Arc::new(CooperativeProvider {
+            started: Arc::clone(&started),
+            dropped: Arc::clone(&dropped),
+            timeout: Duration::from_millis(5),
+        });
+
+        for _ in 0..4 {
+            assert_eq!(
+                probe_bounded(Arc::clone(&provider)).await,
+                Err(ProbeFailure::TimedOut)
+            );
+            tokio::time::timeout(Duration::from_secs(1), dropped.notified())
+                .await
+                .expect("timed-out probe future should be dropped");
+        }
+
+        assert_eq!(
+            probe_bounded(Arc::new(CpuProvider::new("healthy-node")))
+                .await
+                .unwrap()
+                .0
+                .node_id,
+            "healthy-node"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn cancelling_caller_drops_cooperative_probe() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let dropped = Arc::new(tokio::sync::Notify::new());
+        let provider = Arc::new(CooperativeProvider {
+            started: Arc::clone(&started),
+            dropped: Arc::clone(&dropped),
+            timeout: Duration::from_secs(30),
+        });
+        let caller = tokio::spawn(probe_bounded(provider));
+
+        tokio::time::timeout(Duration::from_secs(1), started.notified())
+            .await
+            .expect("probe should start");
+        caller.abort();
+        tokio::time::timeout(Duration::from_secs(1), dropped.notified())
+            .await
+            .expect("cancelled probe future should be dropped");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
