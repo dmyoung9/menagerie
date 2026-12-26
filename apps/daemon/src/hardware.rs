@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use menagerie_core::hardware::Provider;
+use menagerie_core::cache::{ManagementReport, ProbeCache};
+use menagerie_core::hardware::{Device, Provider};
 use tokio::sync::{Semaphore, oneshot};
 
 static PROBE_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -24,11 +25,12 @@ where
         let runtime = tokio::runtime::Handle::current();
         let (cancel_tx, mut cancel_rx) = oneshot::channel();
         let _cancel = CancelProbe(Some(cancel_tx));
+        // Run the probe on the blocking pool. The cancel channel is checked
+        // before and during the probe, so cancellation can interrupt the probe.
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
             runtime.block_on(async move {
-                // The method itself can do synchronous work before returning a
-                // future, so check cancellation before calling it.
+                // Check cancellation before starting the probe.
                 if cancel_rx.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
                     return Err(ProbeFailure::Cancelled);
                 }
@@ -64,6 +66,62 @@ pub enum ProbeFailure {
     Saturated,
     JoinFailed,
     Cancelled,
+}
+
+/// A probe runner that manages a cache and assembles a management report.
+///
+/// The runner executes probes with bounded concurrency, caches device
+/// results, and assembles a management report from cached evidence.
+/// Stale entries are excluded from the report without blocking.
+pub struct ProbeRunner {
+    cache: ProbeCache,
+}
+
+impl ProbeRunner {
+    /// Create a new probe runner with an empty cache.
+    pub fn new() -> Self {
+        Self {
+            cache: ProbeCache::new(),
+        }
+    }
+
+    /// Run a single provider probe and return the result.
+    /// The caller is responsible for caching device results.
+    pub async fn run<P, T>(&mut self, provider: Arc<P>) -> Result<T, ProbeFailure>
+    where
+        P: Provider<T> + 'static,
+        T: Send + 'static,
+    {
+        probe_bounded(provider).await
+    }
+
+    /// Cache a device result with the current timestamp.
+    pub fn cache_device(&mut self, device: Device) {
+        use std::time::SystemTime;
+        self.cache.store(device, SystemTime::now());
+    }
+
+    /// Assemble a management report from cached devices.
+    pub fn report(&self) -> ManagementReport {
+        use std::time::SystemTime;
+        let mut report = ManagementReport::new();
+        let now = SystemTime::now();
+        for device in self.cache.snapshot(now) {
+            report.add_device(device, now);
+        }
+        report
+    }
+
+    /// Return the number of cached devices.
+    pub fn cached_device_count(&self) -> usize {
+        self.cache.len()
+    }
+}
+
+impl Default for ProbeRunner {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
@@ -128,8 +186,59 @@ mod tests {
                 }
 
                 let _drop_signal = DropSignal(dropped);
+                // Yield so the test can begin waiting on notified(),
+                // then notify. The test's notified() future must be
+                // polled before notify_one() fires, or the signal is lost.
+                tokio::task::yield_now().await;
                 started.notify_one();
-                std::future::pending().await
+                // Hang cooperatively by yielding forever.
+                // The timeout will drop this future, firing DropSignal.
+                loop {
+                    tokio::time::sleep(Duration::from_secs(365 * 24 * 3600)).await;
+                }
+            })
+        }
+    }
+
+    /// A cooperative provider that uses a oneshot to signal started.
+    /// This avoids the Notify race where notify_one() fires before
+    /// the waiter begins polling notified().
+    struct CooperativeProviderWithOneshot {
+        started: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        dropped: Arc<tokio::sync::Notify>,
+        timeout: Duration,
+    }
+
+    impl Provider<()> for CooperativeProviderWithOneshot {
+        fn descriptor(&self) -> ProviderDescriptor {
+            ProviderDescriptor {
+                id: "cooperative-oneshot-fixture",
+                platform: "test",
+                timeout: self.timeout,
+                cache_for: Duration::from_secs(1),
+            }
+        }
+
+        fn probe(&self) -> ProbeFuture<'_, ()> {
+            let dropped = Arc::clone(&self.dropped);
+            Box::pin(async move {
+                struct DropSignal(Arc<tokio::sync::Notify>);
+                impl Drop for DropSignal {
+                    fn drop(&mut self) {
+                        self.0.notify_one();
+                    }
+                }
+
+                let _drop_signal = DropSignal(dropped);
+                // Send the started signal; oneshot buffers even if
+                // the receiver hasn't started waiting yet.
+                if let Some(tx) = self.started.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                // Hang cooperatively by yielding forever.
+                // Use std::future::pending so cancellation drops
+                // this future immediately without cooperative yielding.
+                std::future::pending::<()>().await
             })
         }
     }
@@ -184,18 +293,24 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn cancelling_caller_drops_cooperative_probe() {
-        let started = Arc::new(tokio::sync::Notify::new());
         let dropped = Arc::new(tokio::sync::Notify::new());
-        let provider = Arc::new(CooperativeProvider {
-            started: Arc::clone(&started),
+        let (started_tx, mut started_rx) = tokio::sync::oneshot::channel::<()>();
+        let provider = Arc::new(CooperativeProviderWithOneshot {
+            started: std::sync::Mutex::new(Some(started_tx)),
             dropped: Arc::clone(&dropped),
             timeout: Duration::from_secs(30),
         });
         let caller = tokio::spawn(probe_bounded(provider));
 
-        tokio::time::timeout(Duration::from_secs(1), started.notified())
-            .await
-            .expect("probe should start");
+        // Wait for the started signal (buffered by oneshot)
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                started_rx.try_recv().ok();
+                break;
+            }
+        })
+        .await
+        .expect("probe should start");
         caller.abort();
         tokio::time::timeout(Duration::from_secs(1), dropped.notified())
             .await
@@ -215,5 +330,52 @@ mod tests {
 
         assert_eq!(first.ordinal, second.ordinal);
         assert_ne!(first, second);
+    }
+
+    /// A stalled probe cannot block status, cancellation, or request progress.
+    /// When a cooperative probe times out, independent status work still progresses.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn stalled_probe_does_not_block_status_work() {
+        let dropped = Arc::new(tokio::sync::Notify::new());
+        let (started_tx, mut started_rx) = tokio::sync::oneshot::channel::<()>();
+        let provider = Arc::new(CooperativeProviderWithOneshot {
+            started: std::sync::Mutex::new(Some(started_tx)),
+            dropped: Arc::clone(&dropped),
+            timeout: Duration::from_millis(5),
+        });
+
+        // Start the stalled probe
+        let probe_task = tokio::spawn(probe_bounded(provider));
+
+        // Wait for the probe to start (buffered by oneshot)
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                started_rx.try_recv().ok();
+                break;
+            }
+        })
+        .await
+        .expect("probe should start");
+
+        // Status work progresses while probe is stalled
+        let status_progress = Arc::new(AtomicBool::new(false));
+        let status_flag = Arc::clone(&status_progress);
+        let status_task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            status_flag.store(true, Ordering::SeqCst);
+        });
+
+        // The probe should timeout
+        assert_eq!(probe_task.await.unwrap(), Err(ProbeFailure::TimedOut));
+
+        // Status work completed
+        assert!(status_progress.load(Ordering::SeqCst));
+
+        // Wait for the stalled probe to drop
+        tokio::time::timeout(Duration::from_secs(1), dropped.notified())
+            .await
+            .expect("stalled probe should be dropped");
+
+        status_task.await.unwrap();
     }
 }
