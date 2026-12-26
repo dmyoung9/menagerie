@@ -10,6 +10,7 @@ system design, see the [architecture notes](../architecture/README.md).
 - [Data display rules](data-display-standards.md)
 - [Benchmark API contract](benchmark-core.md)
 - [Model capability and client API reference](capability-contract.md)
+- [Hardware provider conformance](hardware-provider-conformance.md)
 - [State and retention reference](storage-reference.md)
 - [Release process](releasing.md)
 - [Install and check release artifacts](install-artifacts.md)

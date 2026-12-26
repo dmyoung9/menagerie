@@ -117,6 +117,15 @@ Any future FFI boundary requires a separately reviewed policy change, a narrow
 adapter and documented safety invariants; an inline `allow` cannot override
 `forbid`.
 
+The core hardware module defines portable evidence and provider contracts. The
+daemon runs probes off the async executor, bounds callers' waits, and caps
+outstanding work that remains after a timeout. Its CPU provider reports
+process-visible parallelism and binary target architecture, not host-wide CPU
+facts. See the [hardware provider conformance reference](hardware-provider-conformance.md)
+for identity, freshness, privacy, and fixture requirements. These contracts do
+not claim that non-CPU hardware providers or cross-platform metrics are
+implemented.
+
 `workspace-check policy` checks direct dependency direction, shared declarations
 in normal, development, build and target-conditional dependency tables,
 lint inheritance, crates.io-only external sources, reviewed license expressions
