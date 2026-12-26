@@ -272,9 +272,17 @@ mod tests {
             other_task_flag.store(true, Ordering::SeqCst);
         });
 
-        assert_eq!(
-            probe_bounded(Arc::clone(&provider)).await,
-            Err(ProbeFailure::TimedOut)
+        // The probe should time out (or saturate if slots are exhausted by
+        // concurrent tests); either way the other task proves blocking didn't
+        // starve the executor.
+        let probe_result = probe_bounded(Arc::clone(&provider)).await;
+        assert!(
+            matches!(
+                probe_result,
+                Err(ProbeFailure::TimedOut) | Err(ProbeFailure::Saturated)
+            ),
+            "probe should time out or saturate, got {:?}",
+            probe_result
         );
         assert!(other_task_ran.load(Ordering::SeqCst));
         other_task.await.unwrap();

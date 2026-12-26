@@ -9,7 +9,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::hardware::{CpuEvidence, Device, DeviceId, Evidence, EvidenceStatus};
+use crate::hardware::{Device, DeviceId, Evidence, EvidenceStatus};
 
 /// A cached probe result with its observation timestamp and staleness gate.
 #[derive(Clone, Debug)]
@@ -93,12 +93,7 @@ impl ProbeCache {
         let id = device.id.clone();
         self.entries.insert(
             id,
-            CachedProbe::new(
-                device.id.provider,
-                observed_at,
-                device,
-                max_age,
-            ),
+            CachedProbe::new(device.id.provider, observed_at, device, max_age),
         );
     }
 
@@ -111,10 +106,7 @@ impl ProbeCache {
     /// Return all cached devices, marking expired entries as stale.
     /// The original timestamps are preserved.
     pub fn snapshot(&self, now: SystemTime) -> Vec<Device> {
-        self.entries
-            .values()
-            .map(|entry| entry.take(now))
-            .collect()
+        self.entries.values().map(|entry| entry.take(now)).collect()
     }
 
     /// Return the number of cached entries regardless of staleness.
@@ -218,7 +210,7 @@ mod tests {
         // 31 seconds later, beyond the 30s cache_for
         let stale_time = UNIX_EPOCH + Duration::from_secs(31);
         let retrieved = cache.get(&device.id, stale_time);
-        assert_eq!(retrieved.is_some(), true);
+        assert!(retrieved.is_some());
         assert_eq!(retrieved.unwrap().name.status(), EvidenceStatus::Stale);
     }
 
@@ -307,7 +299,11 @@ mod tests {
         // Same device ID, different value
         // (In real code, devices with same ID would have same ID, so this tests overwrite)
         cache.store(device1.clone(), UNIX_EPOCH, Duration::from_secs(30));
-        cache.store(device2.clone(), UNIX_EPOCH + Duration::from_secs(10), Duration::from_secs(30));
+        cache.store(
+            device2.clone(),
+            UNIX_EPOCH + Duration::from_secs(10),
+            Duration::from_secs(30),
+        );
 
         let retrieved = cache.get(&device1.id, UNIX_EPOCH + Duration::from_secs(10));
         assert_eq!(retrieved, Some(device2));
@@ -323,11 +319,17 @@ mod tests {
 
         // 31 seconds later: fresh for NVIDIA (60s cache_for)
         let fresh_time = UNIX_EPOCH + Duration::from_secs(31);
-        assert_eq!(cache.get(&device.id, fresh_time).unwrap().name.status(), EvidenceStatus::Available);
+        assert_eq!(
+            cache.get(&device.id, fresh_time).unwrap().name.status(),
+            EvidenceStatus::Available
+        );
 
         // 61 seconds later: stale for NVIDIA (60s cache_for)
         let stale_time = UNIX_EPOCH + Duration::from_secs(61);
-        assert_eq!(cache.get(&device.id, stale_time).unwrap().name.status(), EvidenceStatus::Stale);
+        assert_eq!(
+            cache.get(&device.id, stale_time).unwrap().name.status(),
+            EvidenceStatus::Stale
+        );
     }
 
     #[test]
@@ -337,12 +339,15 @@ mod tests {
         let mut cache = ProbeCache::new();
         let device = make_device("node-a", "test", 0);
         let old_observation = UNIX_EPOCH;
-        let delayed_insertion = UNIX_EPOCH + Duration::from_secs(25);
+        let _delayed_insertion = UNIX_EPOCH + Duration::from_secs(25);
         cache.store(device.clone(), old_observation, Duration::from_secs(30));
 
         // At 31s from old_observation: stale
         let stale_time = UNIX_EPOCH + Duration::from_secs(31);
-        assert_eq!(cache.get(&device.id, stale_time).unwrap().name.status(), EvidenceStatus::Stale);
+        assert_eq!(
+            cache.get(&device.id, stale_time).unwrap().name.status(),
+            EvidenceStatus::Stale
+        );
 
         // The cache entry's observed_at is still the original
         let entry = cache.entries.get(&device.id).unwrap();

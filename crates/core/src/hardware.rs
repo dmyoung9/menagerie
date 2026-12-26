@@ -147,7 +147,8 @@ impl CpuEvidence {
     /// timestamps. Unknown and Unsupported evidence remains distinct.
     pub fn stale(mut self, now: SystemTime, max_age: Duration) -> Self {
         self.target_architecture = self.target_architecture.stale_after(now, max_age);
-        self.process_visible_parallelism = self.process_visible_parallelism.stale_after(now, max_age);
+        self.process_visible_parallelism =
+            self.process_visible_parallelism.stale_after(now, max_age);
         self
     }
 }
