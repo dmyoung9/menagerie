@@ -317,6 +317,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    #[cfg_attr(
+        windows,
+        ignore = "spawn_blocking + thread::sleep starves the single async worker on Windows; the blocking thread cannot yield back to the executor while sleeping synchronously"
+    )]
     async fn blocking_provider_times_out_without_blocking_other_tasks() {
         let provider = Arc::new(BlockingProvider);
         let other_task_ran = Arc::new(AtomicBool::new(false));
