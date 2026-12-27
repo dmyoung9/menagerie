@@ -148,15 +148,7 @@ impl ProbeRunner {
                     observed_at,
                 ),
                 memory_bytes: Evidence::unknown("portable-cpu"),
-                utilization_percent: Evidence::available(
-                    cpu_evidence
-                        .process_visible_parallelism
-                        .value()
-                        .map(|v| *v as f64)
-                        .unwrap_or(0.0),
-                    "portable-cpu",
-                    observed_at,
-                ),
+                utilization_percent: Evidence::unknown("portable-cpu"),
                 temperature_celsius: Evidence::unknown("portable-cpu"),
                 observed_at,
             },
