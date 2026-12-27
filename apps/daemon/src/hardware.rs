@@ -316,6 +316,7 @@ mod tests {
         }
     }
 
+    #[serial_test::serial]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     #[cfg_attr(
         windows,
@@ -346,6 +347,7 @@ mod tests {
         other_task.await.unwrap();
     }
 
+    #[serial_test::serial]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn repeated_cooperative_timeouts_release_probe_slots() {
         let started = Arc::new(tokio::sync::Notify::new());
@@ -383,6 +385,7 @@ mod tests {
     /// the probe future inside it, firing DropSignal.
     /// Note: spawn_blocking doesn't cancel on outer abort, so we use timeout
     /// to drop the outer future, which drops the blocking task.
+    #[serial_test::serial]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn cancelling_caller_drops_cooperative_probe() {
         let dropped = Arc::new(tokio::sync::Notify::new());
@@ -420,6 +423,7 @@ mod tests {
     /// Note: due to spawn_blocking not cancelling when the outer task is
     /// aborted, we verify via the timeout path (timed_out drops the outer
     /// future, which drops the blocking task).
+    #[serial_test::serial]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn cancelling_unstarted_probe_drops_without_invoking() {
         let (started_tx, mut started_rx) = tokio::sync::oneshot::channel::<()>();
@@ -438,6 +442,7 @@ mod tests {
         let _ = started_rx.try_recv();
     }
 
+    #[serial_test::serial]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn cpu_provider_probe_keeps_node_ids_distinct() {
         let first = probe_bounded(Arc::new(CpuProvider::new("node-a")))
@@ -457,6 +462,7 @@ mod tests {
     /// When a cooperative probe times out, independent status work still progresses.
     /// Note: spawn_blocking doesn't cancel when the outer task is aborted,
     /// so we verify status work completes while the probe is running.
+    #[serial_test::serial]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn stalled_probe_does_not_block_status_work() {
         let dropped = Arc::new(tokio::sync::Notify::new());
