@@ -27,6 +27,14 @@ estimate that a model will fit.
 - Report advertised engine mechanisms, successful execution, and heuristic fit
   as separate evidence. A provider observation alone proves none of the latter.
 
+## Daemon cache
+
+The Rust daemon refreshes portable CPU evidence in the background. Internal
+management code can read the node's last successful snapshot without waiting
+for a probe. Failed refreshes leave the snapshot intact; each field ages from
+its own observation time using the provider's cache lifetime. The cache does
+not add a management API endpoint or start native accelerator probes.
+
 ## Required fixtures
 
 Every provider implementation must include synthetic tests for:

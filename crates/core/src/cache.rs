@@ -44,16 +44,7 @@ impl CachedProbe {
     /// The original timestamp is preserved; evidence status becomes Stale
     /// and values are cleared for expired entries.
     pub fn take(&self, now: SystemTime) -> Device {
-        if now
-            .duration_since(self.observed_at)
-            .ok()
-            .is_none_or(|age| age <= self.max_age)
-        {
-            self.value.clone()
-        } else {
-            // Return a stale copy with evidence marked Stale
-            self.value.clone().stale(now, self.max_age)
-        }
+        self.value.clone().stale(now, self.max_age)
     }
 
     /// Check whether this entry is still fresh.

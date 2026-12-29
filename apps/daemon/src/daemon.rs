@@ -60,6 +60,7 @@ pub async fn run(
     let directory = state.clone();
     let (store, worker) =
         tokio::task::spawn_blocking(move || Store::open(&state, options.resume)).await??;
+    let node_id = store.node.to_string();
     let work = provider.map(|provider| Work::new(store.clone(), provider));
     let node_work = work.clone();
     let node_shutdown = shutdown.clone();
@@ -71,6 +72,19 @@ pub async fn run(
     })
     .await??;
     let reconcile = work.as_ref().map(Work::reconciler);
+    let refresh_node = node.clone();
+    let mut hardware_refresh = JoinSet::new();
+    hardware_refresh.spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(15));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let _ = refresh_node
+                .hardware
+                .refresh_cpu(menagerie_core::hardware::CpuProvider::new(&node_id))
+                .await;
+        }
+    });
     drop(work);
 
     let mut servers = JoinSet::new();
@@ -89,6 +103,7 @@ pub async fn run(
     started();
     let first = servers.join_next().await;
     shutdown.send_replace(true);
+    hardware_refresh.shutdown().await;
     if let Some(reconcile) = reconcile {
         reconcile.abort();
         let _ = reconcile.await;

@@ -91,7 +91,6 @@ test('a telemetry refresh leaves the model workspace in place', async ({
   fixture.host.stale = true;
   fixture.host.ts += 3;
   await expect(live).toContainText('Last hardware readings');
-  await page.waitForTimeout(100);
   const after = await workspace.boundingBox();
   expect(after?.y).toBe(before?.y);
   fixture.host.stale = false;
