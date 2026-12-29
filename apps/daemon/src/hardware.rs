@@ -517,10 +517,9 @@ mod tests {
     fn cpu_only_report_preserves_last_observation() {
         let mut runner = ProbeRunner::new();
         let provider = CpuProvider::new("test-node");
-        let cache_for = provider.descriptor().cache_for;
 
         // Perform a successful CPU refresh
-        let (device_id, cpu_evidence) = tokio::runtime::Runtime::new()
+        let (device_id, _cpu_evidence) = tokio::runtime::Runtime::new()
             .unwrap()
             .block_on(runner.refresh_cpu(provider))
             .unwrap();
@@ -549,7 +548,7 @@ mod tests {
 
         // First, perform a successful CPU refresh to establish baseline
         let baseline_provider = CpuProvider::new("test-node");
-        let (_baseline_id, baseline_cpu) = runner.refresh_cpu(baseline_provider).await.unwrap();
+        let (_baseline_id, _baseline_cpu) = runner.refresh_cpu(baseline_provider).await.unwrap();
 
         // Verify baseline is present in report
         let report = runner.report();
