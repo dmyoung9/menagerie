@@ -137,6 +137,10 @@ impl Device {
     }
 }
 
+/// Maximum age for CPU evidence fields when aging.
+/// Each field's own observed_at determines its staleness.
+const CPU_EVIDENCE_MAX_AGE: Duration = Duration::from_secs(3600);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CpuEvidence {
     /// Architecture targeted by this process binary, not necessarily the host.
@@ -148,10 +152,18 @@ pub struct CpuEvidence {
 impl CpuEvidence {
     /// Mark all available and absent evidence as stale, preserving original
     /// timestamps. Unknown and Unsupported evidence remains distinct.
+    /// Uses the provider's declared cache duration for aging.
     pub fn stale(mut self, now: SystemTime, max_age: Duration) -> Self {
         self.target_architecture = self.target_architecture.stale_after(now, max_age);
         self.process_visible_parallelism =
             self.process_visible_parallelism.stale_after(now, max_age);
+        self
+    }
+
+    /// Age all fields against their own timestamps using the default
+    /// one-hour maximum age. Unknown and Unsupported evidence remains distinct.
+    pub fn aged(mut self, now: SystemTime) -> Self {
+        self = self.stale(now, CPU_EVIDENCE_MAX_AGE);
         self
     }
 }

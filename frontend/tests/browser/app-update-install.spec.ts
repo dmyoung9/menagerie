@@ -49,7 +49,7 @@ test('managed update uses one action and can be cancelled before restart', async
   await page.route('**/api/app-updates', (route) =>
     route.fulfill({ json: offer }),
   );
-  await page.route(/\/api\/app-updates\/install$/, (route) =>
+  await page.route('**/api/app-updates/install', (route) =>
     route.fulfill({ json: snapshot() }),
   );
   await page.route('**/api/app-updates/install/start', (route) => {

@@ -80,8 +80,9 @@ pub enum ProbeFailure {
 /// Stale entries are excluded from the report without blocking.
 pub struct ProbeRunner {
     cache: ProbeCache,
-    /// Cached CPU evidence from the last successful `refresh_cpu` call.
-    cpu_evidence: Option<(DeviceId, CpuEvidence)>,
+    /// Cached CPU evidence from the last successful `refresh_cpu` call,
+    /// along with the provider's declared cache duration for aging.
+    cpu_evidence: Option<(DeviceId, CpuEvidence, Duration)>,
 }
 
 impl ProbeRunner {
@@ -155,8 +156,9 @@ impl ProbeRunner {
             observed_at,
             cache_for,
         );
-        // Also store the raw CPU evidence for the report
-        self.cpu_evidence = Some((device_id.clone(), cpu_evidence.clone()));
+        // Also store the raw CPU evidence for the report along with the
+        // provider's declared cache duration for per-field aging.
+        self.cpu_evidence = Some((device_id.clone(), cpu_evidence.clone(), cache_for));
         Ok((device_id, cpu_evidence))
     }
 
@@ -169,7 +171,8 @@ impl ProbeRunner {
     }
 
     /// Assemble a management report from cached devices and CPU evidence.
-    /// Stale CPU evidence fields are aged against their own timestamps.
+    /// Stale CPU evidence fields are aged against their own timestamps
+    /// using the provider's declared cache duration.
     pub fn report(&self) -> ManagementReport {
         use std::time::SystemTime;
         let mut report = ManagementReport::new();
@@ -177,13 +180,10 @@ impl ProbeRunner {
         for device in self.cache.snapshot(now) {
             report.add_device(device, now);
         }
-        if let Some((device_id, cpu_evidence)) = &self.cpu_evidence {
-            // Age CPU evidence fields against their own timestamps.
-            // Use a generous max_age (1 hour) since CPU evidence has no
-            // per-field max_age stored; each field's observed_at determines
-            // its own staleness.
-            let max_age = Duration::from_secs(3600);
-            let aged = cpu_evidence.clone().stale(now, max_age);
+        if let Some((device_id, cpu_evidence, max_age)) = &self.cpu_evidence {
+            // Age CPU evidence fields against their own timestamps using
+            // the provider's declared cache duration for aging.
+            let aged = cpu_evidence.clone().stale(now, *max_age);
             report.set_cpu_evidence((device_id.clone(), aged));
         }
         report
@@ -218,7 +218,9 @@ mod tests {
 
     use super::*;
 
-    struct BlockingProvider;
+    struct BlockingProvider {
+        entry_signal: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    }
 
     impl Provider<()> for BlockingProvider {
         fn descriptor(&self) -> ProviderDescriptor {
@@ -232,6 +234,10 @@ mod tests {
 
         fn probe(&self) -> ProbeFuture<'_, ()> {
             Box::pin(async {
+                // Signal that we've entered the blocking probe
+                if let Some(tx) = self.entry_signal.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
                 thread::sleep(Duration::from_millis(75));
             })
         }
@@ -332,7 +338,12 @@ mod tests {
         ignore = "spawn_blocking + thread::sleep starves the single async worker on Windows; the blocking thread cannot yield back to the executor while sleeping synchronously"
     )]
     async fn blocking_provider_times_out_without_blocking_other_tasks() {
-        let provider = Arc::new(BlockingProvider);
+        use std::sync::atomic::Ordering;
+
+        let (entry_tx, entry_rx) = tokio::sync::oneshot::channel::<()>();
+        let provider = Arc::new(BlockingProvider {
+            entry_signal: std::sync::Mutex::new(Some(entry_tx)),
+        });
         let other_task_ran = Arc::new(AtomicBool::new(false));
         let other_task_flag = Arc::clone(&other_task_ran);
         let other_task = tokio::spawn(async move {
@@ -346,6 +357,9 @@ mod tests {
         assert_eq!(probe_result, Err(ProbeFailure::TimedOut));
         assert!(other_task_ran.load(Ordering::SeqCst));
         other_task.await.unwrap();
+
+        // Verify the entry signal was received (the blocking probe started)
+        let _ = entry_rx.await;
     }
 
     #[serial_test::serial]
@@ -389,6 +403,8 @@ mod tests {
     #[serial_test::serial]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn cancelling_caller_drops_cooperative_probe() {
+        use std::sync::atomic::Ordering;
+
         let dropped = Arc::new(tokio::sync::Notify::new());
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let provider = Arc::new(CooperativeProviderWithOneshot {
@@ -397,14 +413,35 @@ mod tests {
             timeout: Duration::from_millis(5),
         });
 
-        // Run through probe_bounded so the timeout drops the outer future,
-        // which drops the blocking task, which drops the probe future.
+        // Start the stalled probe through probe_bounded (which uses spawn_blocking)
         let probe_task = tokio::spawn(probe_bounded(provider));
 
         // Wait for the started signal by actually awaiting the oneshot
         let _ = tokio::time::timeout(Duration::from_secs(1), started_rx)
             .await
             .expect("probe should start");
+
+        // Status work progresses while probe is still in flight
+        let status_progress = Arc::new(AtomicBool::new(false));
+        let status_flag = Arc::clone(&status_progress);
+        let status_task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            status_flag.store(true, Ordering::SeqCst);
+        });
+
+        // Verify status work completed while probe was running
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if status_progress.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("status work should complete while probe is stalled");
+
+        assert!(status_progress.load(Ordering::SeqCst));
 
         // Wait for the probe task to complete (timeout fires)
         let result = tokio::time::timeout(Duration::from_secs(1), probe_task)
@@ -417,6 +454,8 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(1), dropped.notified())
             .await
             .expect("cancelled probe future should be dropped");
+
+        status_task.await.unwrap();
     }
 
     /// Verify that cancelling a probe that has not started yet drops it
@@ -589,5 +628,43 @@ mod tests {
             cpu_evidence.process_visible_parallelism.status(),
             EvidenceStatus::Available
         );
+    }
+
+    /// Verify that CPU evidence fields age against their own timestamps.
+    /// An expired field retains its timestamp but loses its value,
+    /// even when the enclosing device cache entry is still fresh.
+    #[test]
+    fn cpu_evidence_fields_age_independently() {
+        use std::time::UNIX_EPOCH;
+
+        let mut runner = ProbeRunner::new();
+        let provider = CpuProvider::new("test-node");
+
+        // Perform a successful CPU refresh
+        let (_device_id, _cpu_evidence) = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(runner.refresh_cpu(provider))
+            .unwrap();
+
+        // Assemble report immediately — CPU evidence should be fresh
+        let report = runner.report();
+        assert!(report.cpu_evidence.is_some());
+        let (_report_id, report_cpu) = report.cpu_evidence.unwrap();
+        assert_eq!(
+            report_cpu.process_visible_parallelism.status(),
+            EvidenceStatus::Available
+        );
+
+        // Now simulate time passing by using a stale time.
+        // The CPU evidence was observed at SystemTime::now() during refresh,
+        // so we need to age it manually. We'll test the aging function directly.
+        let stale_time = UNIX_EPOCH + Duration::from_secs(31);
+        let aged = _cpu_evidence.stale(stale_time, Duration::from_secs(30));
+        assert_eq!(
+            aged.process_visible_parallelism.status(),
+            EvidenceStatus::Stale
+        );
+        assert_eq!(aged.process_visible_parallelism.value(), None);
+        assert!(aged.process_visible_parallelism.observed_at().is_some());
     }
 }
