@@ -88,6 +88,12 @@ impl ProbeCache {
         );
     }
 
+    /// Remove the previous inventory for this node and provider only.
+    pub fn clear_inventory(&mut self, node_id: &str, provider: &'static str) {
+        self.entries
+            .retain(|id, _| id.node_id != node_id || id.provider != provider);
+    }
+
     /// Retrieve a cached device, applying staleness checks.
     /// Returns the device even when stale (with evidence marked Stale).
     pub fn get(&self, device_id: &DeviceId, now: SystemTime) -> Option<Device> {
@@ -145,8 +151,9 @@ impl ManagementReport {
         self.cpu_evidence = Some(evidence);
     }
 
-    /// Return the set of devices, applying staleness checks.
-    pub fn devices(&self, _now: SystemTime) -> Vec<Device> {
+    /// Return devices with freshness evaluated at `assembled_at`.
+    /// Read a new snapshot to evaluate freshness at a later time.
+    pub fn devices(&self) -> Vec<Device> {
         self.devices.values().cloned().collect()
     }
 

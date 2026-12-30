@@ -69,6 +69,7 @@ pub enum ProbeFailure {
     Saturated,
     JoinFailed,
     Cancelled,
+    InvalidInventory,
 }
 
 /// A probe runner that manages a cache and assembles a management report.
@@ -105,20 +106,31 @@ impl ProbeRunner {
         probe_bounded(provider).await
     }
 
-    /// Run a provider probe for devices, cache the result, and return it.
+    /// Replace this node and provider's inventory after a successful full probe.
+    /// An empty inventory clears prior devices; a failed probe leaves them intact.
     /// Uses the provider's descriptor for cache duration and the original
     /// observation timestamp from the probe result for expiry.
-    pub async fn refresh<P>(&self, provider: P) -> Result<Vec<(DeviceId, Device)>, ProbeFailure>
+    pub async fn refresh<P>(
+        &self,
+        node_id: &str,
+        provider: P,
+    ) -> Result<Vec<(DeviceId, Device)>, ProbeFailure>
     where
         P: Provider<Vec<(DeviceId, Device)>> + 'static,
     {
-        let cache_for = provider.descriptor().cache_for;
+        let descriptor = provider.descriptor();
         let devices = probe_bounded(Arc::new(provider)).await?;
+        if devices.iter().any(|(id, device)| {
+            id != &device.id || id.node_id != node_id || id.provider != descriptor.id
+        }) {
+            return Err(ProbeFailure::InvalidInventory);
+        }
         let mut snapshot = self.snapshot.lock().expect("probe snapshot lock");
+        snapshot.cache.clear_inventory(node_id, descriptor.id);
         for (_, device) in &devices {
             snapshot
                 .cache
-                .store(device.clone(), device.observed_at, cache_for);
+                .store(device.clone(), device.observed_at, descriptor.cache_for);
         }
         Ok(devices)
     }
@@ -182,7 +194,10 @@ impl ProbeRunner {
 
     pub(crate) fn report_at(&self, now: SystemTime) -> ManagementReport {
         let snapshot = self.snapshot.lock().expect("probe snapshot lock");
-        let mut report = ManagementReport::new();
+        let mut report = ManagementReport {
+            assembled_at: Some(now),
+            ..ManagementReport::default()
+        };
         for device in snapshot.cache.snapshot(now) {
             report.add_device(device, now);
         }
@@ -755,7 +770,7 @@ mod tests {
 
         let runner = ProbeRunner::new();
         let devices = runner
-            .refresh(SyntheticNvidiaProvider::new("fixture", 2))
+            .refresh("fixture", SyntheticNvidiaProvider::new("fixture", 2))
             .await
             .unwrap();
         let (id, mut device) = devices[0].clone();
@@ -775,5 +790,79 @@ mod tests {
         assert_eq!(name.status(), EvidenceStatus::Stale);
         assert_eq!(name.observed_at(), Some(now));
         assert_eq!(name.value(), None);
+    }
+
+    #[serial_test::serial]
+    #[tokio::test]
+    async fn successful_empty_inventory_clears_only_its_node_and_provider() {
+        use menagerie_core::hardware::SyntheticNvidiaProvider;
+
+        let runner = ProbeRunner::new();
+        for node in ["fixture", "other-node"] {
+            runner
+                .refresh(node, SyntheticNvidiaProvider::new(node, 1))
+                .await
+                .unwrap();
+        }
+        let (cpu_id, _) = runner
+            .refresh_cpu(CpuProvider::new("fixture"))
+            .await
+            .unwrap();
+        let before = runner.report();
+        assert_eq!(before.device_count(), 3);
+
+        runner
+            .refresh("fixture", SyntheticNvidiaProvider::new("fixture", 0))
+            .await
+            .unwrap();
+        let after = runner.report();
+        assert_eq!(after.device_count(), 2);
+        assert!(after.devices.contains_key(&cpu_id));
+        assert!(after.devices.keys().any(|id| id.node_id == "other-node"));
+        assert_eq!(before.devices().len(), 3);
+    }
+
+    #[serial_test::serial]
+    #[tokio::test]
+    async fn timed_out_inventory_retains_previous_observation() {
+        use menagerie_core::hardware::SyntheticNvidiaProvider;
+
+        struct StalledInventory;
+
+        impl Provider<Vec<(DeviceId, Device)>> for StalledInventory {
+            fn descriptor(&self) -> ProviderDescriptor {
+                ProviderDescriptor {
+                    timeout: Duration::from_millis(30),
+                    ..SyntheticNvidiaProvider::DESCRIPTOR
+                }
+            }
+
+            fn probe(&self) -> ProbeFuture<'_, Vec<(DeviceId, Device)>> {
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let runner = ProbeRunner::new();
+        let (id, original) = runner
+            .refresh("fixture", SyntheticNvidiaProvider::new("fixture", 1))
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(
+            runner.refresh("fixture", StalledInventory).await,
+            Err(ProbeFailure::TimedOut)
+        );
+        let fresh = runner.report_at(original.observed_at);
+        assert_eq!(fresh.assembled_at, Some(original.observed_at));
+        assert_eq!(fresh.devices(), vec![original.clone()]);
+
+        let expired = runner.report_at(
+            original.observed_at
+                + SyntheticNvidiaProvider::DESCRIPTOR.cache_for
+                + Duration::from_secs(1),
+        );
+        assert_eq!(expired.devices[&id].name.status(), EvidenceStatus::Stale);
+        assert_eq!(fresh.devices()[0].name.status(), EvidenceStatus::Available);
     }
 }
