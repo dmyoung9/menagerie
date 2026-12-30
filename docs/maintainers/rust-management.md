@@ -63,6 +63,14 @@ a controllable provider in tests on the contract's reviewed start route, not on 
 demo-only API. Live process recovery, dashboard credential integration, native trust,
 and inference streaming are separate work.
 
+The disposable node demo binds its review token to the configuration, revision,
+synthetic engine-byte fingerprint, artifact snapshot, membership, affected scope,
+and unload consent. Its fixture test replaces engine bytes while keeping the
+registry ID and path unchanged; the old review is rejected before the demo starts
+the engine. This validates the binding rule only. It is not a production engine
+provider or a deployed configuration workflow; production evidence must come from
+the node-owned engine evidence contract.
+
 ## Verify
 
 ```sh

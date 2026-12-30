@@ -241,12 +241,22 @@ impl Owner {
     }
 
     fn intent<'a>(&'a self, deployment: &'a Deployment, review: &'a Value) -> Intent<'a> {
+        let engine_fingerprint = deployment.configuration["engine_fingerprint"]
+            .as_str()
+            .unwrap_or("");
+        let artifacts = &deployment.configuration["instances"];
+        let membership = &deployment.configuration["instances"];
         Intent {
             node: &self.node,
             deployment: "pool",
             revision: deployment.revision,
             configuration: &deployment.configuration,
             review,
+            engine_fingerprint,
+            artifacts,
+            membership,
+            affected: &deployment.configuration["instances"],
+            unload: &review["unload_ids"],
             principal: OWNER,
             generation: GRANT,
         }

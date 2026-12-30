@@ -47,6 +47,17 @@ pub(crate) struct Intent<'a> {
     pub revision: u64,
     pub configuration: &'a Value,
     pub review: &'a Value,
+    /// Opaque digest of the node-resolved executable and required companions.
+    /// It must come from the target node's evidence provider, not a path,
+    /// registry label, supplier name, or version string.
+    pub engine_fingerprint: &'a str,
+    /// Exact artifact identities, membership, and reviewed work/unload scope.
+    /// These are kept explicit so a future transport mapping cannot silently
+    /// narrow the payload that the approval covers.
+    pub artifacts: &'a Value,
+    pub membership: &'a Value,
+    pub affected: &'a Value,
+    pub unload: &'a Value,
     pub principal: &'a str,
     pub generation: u64,
 }
@@ -65,6 +76,11 @@ impl Intent<'_> {
             "revision": self.revision.to_string(),
             "review": self.review,
             "configuration": self.configuration,
+            "engine_fingerprint": self.engine_fingerprint,
+            "artifacts": self.artifacts,
+            "membership": self.membership,
+            "affected": self.affected,
+            "unload": self.unload,
         })
     }
 
@@ -73,10 +89,9 @@ impl Intent<'_> {
     }
 
     fn effects(&self) -> Value {
-        let affected = json!([{"node_id": self.node, "id": self.deployment}]);
         json!({
-            "affected": affected,
-            "unload": if self.review["action"] == "stop" { affected } else { json!([]) },
+            "affected": self.affected,
+            "unload": self.unload,
             "required_permissions": ["deployments:operate"],
             "disk_bytes": 0,
             "downloads": [],
@@ -85,12 +100,27 @@ impl Intent<'_> {
     }
 
     fn scope(&self) -> Value {
-        json!({"node_id": self.node, "revisions": self.revisions(), "effects": self.effects()})
+        json!({
+            "node_id": self.node,
+            "revisions": self.revisions(),
+            "engine_fingerprint": self.engine_fingerprint,
+            "artifacts": self.artifacts,
+            "membership": self.membership,
+            "effects": self.effects()
+        })
     }
 }
 
 impl ReviewedEffect {
     pub(crate) fn issue(intent: &Intent<'_>, now: Instant) -> super::Result<Self> {
+        if !valid_fingerprint(intent.engine_fingerprint)
+            || !intent.artifacts.is_array()
+            || !intent.membership.is_array()
+            || !intent.affected.is_array()
+            || !intent.unload.is_array()
+        {
+            return Err("review requires complete execution and scope evidence".into());
+        }
         let token = random_token().map_err(|_| "could not issue a plan token")?;
         Ok(Self {
             approval: json!({
@@ -150,6 +180,15 @@ impl ReviewedEffect {
     }
 }
 
+fn valid_fingerprint(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,12 +213,23 @@ mod tests {
         let config = json!({"name":"fake"});
         let review =
             json!({"action":"start","mode":"apply","unload_ids":[],"confirm_interrupt":false});
+        let artifacts = json!(["artifact-a:sha256:33"]);
+        let membership = json!(["instance-a"]);
+        let affected = json!([{"node_id":"test-a","id":"pool"}]);
+        let unload = json!([]);
+        let engine_fingerprint =
+            "sha256:1111111111111111111111111111111111111111111111111111111111111111";
         let mut intent = Intent {
             node: "test-a",
             deployment: "pool",
             revision: 1,
             configuration: &config,
             review: &review,
+            engine_fingerprint,
+            artifacts: &artifacts,
+            membership: &membership,
+            affected: &affected,
+            unload: &unload,
             principal: "test-owner",
             generation: 1,
         };
@@ -207,5 +257,139 @@ mod tests {
             first.check(&intent, &first.approval, now),
             Err(Rejection::Invalid)
         );
+    }
+
+    #[test]
+    fn same_path_build_replacement_invalidates_review_before_effects() {
+        let config = json!({"engine_build_id":"b1","path":"unchanged"});
+        let review =
+            json!({"action":"start","mode":"apply","unload_ids":["u1"],"confirm_interrupt":false});
+        let artifacts = json!(["weights:sha256:33"]);
+        let membership = json!(["instance-a"]);
+        let affected = json!([{"node_id":"n1","id":"pool"},{"node_id":"n1","id":"u1"}]);
+        let unload = json!([{"node_id":"n1","id":"u1"}]);
+        let engine_fingerprint = format!("sha256:{}", "11".repeat(32));
+        let intent = Intent {
+            node: "n1",
+            deployment: "pool",
+            revision: 7,
+            configuration: &config,
+            review: &review,
+            engine_fingerprint: &engine_fingerprint,
+            artifacts: &artifacts,
+            membership: &membership,
+            affected: &affected,
+            unload: &unload,
+            principal: "owner",
+            generation: 2,
+        };
+        let now = Instant::now();
+        let plan = ReviewedEffect::issue(&intent, now).unwrap();
+        assert_eq!(plan.check(&intent, &plan.approval, now), Ok(()));
+
+        let changed = |engine_fingerprint: &str,
+                       artifacts: &Value,
+                       membership: &Value,
+                       affected: &Value,
+                       unload: &Value| {
+            let current = Intent {
+                node: intent.node,
+                deployment: intent.deployment,
+                revision: intent.revision,
+                configuration: intent.configuration,
+                review: intent.review,
+                engine_fingerprint,
+                artifacts,
+                membership,
+                affected,
+                unload,
+                principal: intent.principal,
+                generation: intent.generation,
+            };
+            plan.check(&current, &plan.approval, now)
+        };
+
+        // The path and registry build ID did not change; the bytes did.
+        assert_eq!(
+            changed(
+                &format!("sha256:{}", "22".repeat(32)),
+                &artifacts,
+                &membership,
+                &affected,
+                &unload
+            ),
+            Err(Rejection::Invalid)
+        );
+        assert_eq!(
+            changed(
+                &engine_fingerprint,
+                &json!(["weights:sha256:44"]),
+                &membership,
+                &affected,
+                &unload
+            ),
+            Err(Rejection::Invalid)
+        );
+        assert_eq!(
+            changed(
+                &engine_fingerprint,
+                &artifacts,
+                &json!(["instance-a", "instance-b"]),
+                &affected,
+                &unload
+            ),
+            Err(Rejection::Invalid)
+        );
+        assert_eq!(
+            changed(
+                &engine_fingerprint,
+                &artifacts,
+                &membership,
+                &json!([{"node_id":"n1","id":"pool"}]),
+                &unload
+            ),
+            Err(Rejection::Invalid)
+        );
+        assert_eq!(
+            changed(
+                &engine_fingerprint,
+                &artifacts,
+                &membership,
+                &affected,
+                &json!([])
+            ),
+            Err(Rejection::Invalid)
+        );
+    }
+
+    #[test]
+    fn missing_or_malformed_execution_evidence_cannot_issue_a_review() {
+        let config = json!({"name":"fake"});
+        let review =
+            json!({"action":"start","mode":"apply","unload_ids":[],"confirm_interrupt":false});
+        let artifacts = json!([]);
+        let membership = json!([]);
+        let affected = json!([]);
+        let unload = json!([]);
+        let mut intent = Intent {
+            node: "n1",
+            deployment: "pool",
+            revision: 1,
+            configuration: &config,
+            review: &review,
+            engine_fingerprint: "",
+            artifacts: &artifacts,
+            membership: &membership,
+            affected: &affected,
+            unload: &unload,
+            principal: "owner",
+            generation: 1,
+        };
+        assert!(ReviewedEffect::issue(&intent, Instant::now()).is_err());
+        intent.engine_fingerprint = "sha256:1111";
+        assert!(ReviewedEffect::issue(&intent, Instant::now()).is_err());
+        let fingerprint = format!("sha256:{}", "11".repeat(32));
+        intent.engine_fingerprint = &fingerprint;
+        assert!(ReviewedEffect::issue(&intent, Instant::now()).is_ok());
     }
 }
