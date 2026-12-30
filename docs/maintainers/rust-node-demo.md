@@ -36,6 +36,13 @@ runtime-import evidence, not an unrestricted debug binary inspection.
   uses the [v1 REST paths](../architecture/management-api/README.md) and verifies
   the original receipt after restarting the node. The owner records the
   operation and job in SQLite before invoking the process adapter.
+- The public payload/scope digests differ from their documented recipes, a
+  same-revision fake engine-evidence replacement is admitted, a proposal cannot
+  round-trip the configuration returned by `GET`, or a reviewed stop omits the
+  pool from its calculated unload effect. The node unit test changes only the
+  node-owned fake provider between validate and execute and requires
+  `409 plan_invalid` with zero launches; the harness asserts start/stop wire
+  effects and the proposal's GET → rename → PATCH path.
 - Closing a client with work in flight doesn't terminate the actual upstream
   request on time, or either side keeps the request active. The fake engine
   reports its own execution count and exit reason. The gateway signals client

@@ -27,7 +27,6 @@ pub(crate) fn initial_configuration() -> Value {
     json!({
         "name":"Synthetic deployment",
         "engine_build_id":"fake-engine",
-        "engine_fingerprint":"sha256:1111111111111111111111111111111111111111111111111111111111111111",
         "instances":[{
             "instance_id":"synthetic","variant_id":"fake-variant",
             "artifact_ids":["fake-artifact"],"alias":"synthetic","options":{}

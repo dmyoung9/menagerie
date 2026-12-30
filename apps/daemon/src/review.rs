@@ -34,6 +34,7 @@ pub(crate) struct ReviewedEffect {
     approval: Value,
     revisions: Value,
     effects: Value,
+    execution_digest: String,
     principal: String,
     generation: u64,
     action: String,
@@ -47,17 +48,11 @@ pub(crate) struct Intent<'a> {
     pub revision: u64,
     pub configuration: &'a Value,
     pub review: &'a Value,
-    /// Opaque digest of the node-resolved executable and required companions.
-    /// It must come from the target node's evidence provider, not a path,
-    /// registry label, supplier name, or version string.
-    pub engine_fingerprint: &'a str,
-    /// Exact artifact identities, membership, and reviewed work/unload scope.
-    /// These are kept explicit so a future transport mapping cannot silently
-    /// narrow the payload that the approval covers.
-    pub artifacts: &'a Value,
-    pub membership: &'a Value,
-    pub affected: &'a Value,
-    pub unload: &'a Value,
+    /// Node-owned evidence re-read at validation and execution. It is included
+    /// in the private token binding, not the public management digest recipes.
+    pub execution_evidence: Value,
+    pub affected: Value,
+    pub unload: Value,
     pub principal: &'a str,
     pub generation: u64,
 }
@@ -76,11 +71,6 @@ impl Intent<'_> {
             "revision": self.revision.to_string(),
             "review": self.review,
             "configuration": self.configuration,
-            "engine_fingerprint": self.engine_fingerprint,
-            "artifacts": self.artifacts,
-            "membership": self.membership,
-            "affected": self.affected,
-            "unload": self.unload,
         })
     }
 
@@ -103,19 +93,21 @@ impl Intent<'_> {
         json!({
             "node_id": self.node,
             "revisions": self.revisions(),
-            "engine_fingerprint": self.engine_fingerprint,
-            "artifacts": self.artifacts,
-            "membership": self.membership,
             "effects": self.effects()
+        })
+    }
+
+    fn execution_binding(&self) -> Value {
+        json!({
+            "payload": self.payload(),
+            "execution_evidence": self.execution_evidence,
         })
     }
 }
 
 impl ReviewedEffect {
     pub(crate) fn issue(intent: &Intent<'_>, now: Instant) -> super::Result<Self> {
-        if !valid_fingerprint(intent.engine_fingerprint)
-            || !intent.artifacts.is_array()
-            || !intent.membership.is_array()
+        if !valid_execution_evidence(&intent.execution_evidence)
             || !intent.affected.is_array()
             || !intent.unload.is_array()
         {
@@ -130,6 +122,7 @@ impl ReviewedEffect {
             }),
             revisions: intent.revisions(),
             effects: intent.effects(),
+            execution_digest: digest(&intent.execution_binding())?,
             principal: intent.principal.to_owned(),
             generation: intent.generation,
             action: intent.review["action"]
@@ -172,7 +165,10 @@ impl ReviewedEffect {
         }
         let payload = digest(&intent.payload()).map_err(|_| Rejection::Invalid)?;
         let scope = digest(&intent.scope()).map_err(|_| Rejection::Invalid)?;
-        if self.approval["payload_digest"] != payload || self.approval["scope_fingerprint"] != scope
+        let execution = digest(&intent.execution_binding()).map_err(|_| Rejection::Invalid)?;
+        if self.approval["payload_digest"] != payload
+            || self.approval["scope_fingerprint"] != scope
+            || self.execution_digest != execution
         {
             return Err(Rejection::Invalid);
         }
@@ -180,13 +176,17 @@ impl ReviewedEffect {
     }
 }
 
-fn valid_fingerprint(value: &str) -> bool {
-    value.strip_prefix("sha256:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
+fn valid_execution_evidence(value: &Value) -> bool {
+    let fingerprint = value["engine_fingerprint"].as_str();
+    fingerprint.is_some_and(|value| {
+        value.strip_prefix("sha256:").is_some_and(|hex| {
+            hex.len() == 64
+                && hex
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+    }) && value["artifacts"].is_array()
+        && value["membership"].is_array()
 }
 
 #[cfg(test)]
@@ -213,23 +213,22 @@ mod tests {
         let config = json!({"name":"fake"});
         let review =
             json!({"action":"start","mode":"apply","unload_ids":[],"confirm_interrupt":false});
-        let artifacts = json!(["artifact-a:sha256:33"]);
-        let membership = json!(["instance-a"]);
+        let execution_evidence = json!({
+            "engine_fingerprint": format!("sha256:{}", "11".repeat(32)),
+            "artifacts":["artifact-a:sha256:33"],
+            "membership":["instance-a"]
+        });
         let affected = json!([{"node_id":"test-a","id":"pool"}]);
         let unload = json!([]);
-        let engine_fingerprint =
-            "sha256:1111111111111111111111111111111111111111111111111111111111111111";
         let mut intent = Intent {
             node: "test-a",
             deployment: "pool",
             revision: 1,
             configuration: &config,
             review: &review,
-            engine_fingerprint,
-            artifacts: &artifacts,
-            membership: &membership,
-            affected: &affected,
-            unload: &unload,
+            execution_evidence,
+            affected: affected.clone(),
+            unload: unload.clone(),
             principal: "test-owner",
             generation: 1,
         };
@@ -264,22 +263,22 @@ mod tests {
         let config = json!({"engine_build_id":"b1","path":"unchanged"});
         let review =
             json!({"action":"start","mode":"apply","unload_ids":["u1"],"confirm_interrupt":false});
-        let artifacts = json!(["weights:sha256:33"]);
-        let membership = json!(["instance-a"]);
+        let execution_evidence = json!({
+            "engine_fingerprint": format!("sha256:{}", "11".repeat(32)),
+            "artifacts":["weights:sha256:33"],
+            "membership":["instance-a"]
+        });
         let affected = json!([{"node_id":"n1","id":"pool"},{"node_id":"n1","id":"u1"}]);
         let unload = json!([{"node_id":"n1","id":"u1"}]);
-        let engine_fingerprint = format!("sha256:{}", "11".repeat(32));
         let intent = Intent {
             node: "n1",
             deployment: "pool",
             revision: 7,
             configuration: &config,
             review: &review,
-            engine_fingerprint: &engine_fingerprint,
-            artifacts: &artifacts,
-            membership: &membership,
-            affected: &affected,
-            unload: &unload,
+            execution_evidence: execution_evidence.clone(),
+            affected: affected.clone(),
+            unload: unload.clone(),
             principal: "owner",
             generation: 2,
         };
@@ -287,22 +286,16 @@ mod tests {
         let plan = ReviewedEffect::issue(&intent, now).unwrap();
         assert_eq!(plan.check(&intent, &plan.approval, now), Ok(()));
 
-        let changed = |engine_fingerprint: &str,
-                       artifacts: &Value,
-                       membership: &Value,
-                       affected: &Value,
-                       unload: &Value| {
+        let changed = |execution_evidence: &Value, affected: &Value, unload: &Value| {
             let current = Intent {
                 node: intent.node,
                 deployment: intent.deployment,
                 revision: intent.revision,
                 configuration: intent.configuration,
                 review: intent.review,
-                engine_fingerprint,
-                artifacts,
-                membership,
-                affected,
-                unload,
+                execution_evidence: execution_evidence.clone(),
+                affected: affected.clone(),
+                unload: unload.clone(),
                 principal: intent.principal,
                 generation: intent.generation,
             };
@@ -312,9 +305,11 @@ mod tests {
         // The path and registry build ID did not change; the bytes did.
         assert_eq!(
             changed(
-                &format!("sha256:{}", "22".repeat(32)),
-                &artifacts,
-                &membership,
+                &json!({
+                    "engine_fingerprint": format!("sha256:{}", "22".repeat(32)),
+                    "artifacts":["weights:sha256:33"],
+                    "membership":["instance-a"]
+                }),
                 &affected,
                 &unload
             ),
@@ -322,9 +317,11 @@ mod tests {
         );
         assert_eq!(
             changed(
-                &engine_fingerprint,
-                &json!(["weights:sha256:44"]),
-                &membership,
+                &json!({
+                    "engine_fingerprint": format!("sha256:{}", "11".repeat(32)),
+                    "artifacts":["weights:sha256:44"],
+                    "membership":["instance-a"]
+                }),
                 &affected,
                 &unload
             ),
@@ -332,9 +329,11 @@ mod tests {
         );
         assert_eq!(
             changed(
-                &engine_fingerprint,
-                &artifacts,
-                &json!(["instance-a", "instance-b"]),
+                &json!({
+                    "engine_fingerprint": format!("sha256:{}", "11".repeat(32)),
+                    "artifacts":["weights:sha256:33"],
+                    "membership":["instance-a","instance-b"]
+                }),
                 &affected,
                 &unload
             ),
@@ -342,22 +341,14 @@ mod tests {
         );
         assert_eq!(
             changed(
-                &engine_fingerprint,
-                &artifacts,
-                &membership,
+                &execution_evidence,
                 &json!([{"node_id":"n1","id":"pool"}]),
                 &unload
             ),
             Err(Rejection::Invalid)
         );
         assert_eq!(
-            changed(
-                &engine_fingerprint,
-                &artifacts,
-                &membership,
-                &affected,
-                &json!([])
-            ),
+            changed(&execution_evidence, &affected, &json!([])),
             Err(Rejection::Invalid)
         );
     }
@@ -367,8 +358,11 @@ mod tests {
         let config = json!({"name":"fake"});
         let review =
             json!({"action":"start","mode":"apply","unload_ids":[],"confirm_interrupt":false});
-        let artifacts = json!([]);
-        let membership = json!([]);
+        let execution_evidence = json!({
+            "engine_fingerprint":"",
+            "artifacts":[],
+            "membership":[]
+        });
         let affected = json!([]);
         let unload = json!([]);
         let mut intent = Intent {
@@ -377,19 +371,19 @@ mod tests {
             revision: 1,
             configuration: &config,
             review: &review,
-            engine_fingerprint: "",
-            artifacts: &artifacts,
-            membership: &membership,
-            affected: &affected,
-            unload: &unload,
+            execution_evidence,
+            affected: affected.clone(),
+            unload: unload.clone(),
             principal: "owner",
             generation: 1,
         };
         assert!(ReviewedEffect::issue(&intent, Instant::now()).is_err());
-        intent.engine_fingerprint = "sha256:1111";
-        assert!(ReviewedEffect::issue(&intent, Instant::now()).is_err());
-        let fingerprint = format!("sha256:{}", "11".repeat(32));
-        intent.engine_fingerprint = &fingerprint;
+        let execution_evidence = json!({
+            "engine_fingerprint":format!("sha256:{}", "11".repeat(32)),
+            "artifacts":[],
+            "membership":[]
+        });
+        intent.execution_evidence = execution_evidence;
         assert!(ReviewedEffect::issue(&intent, Instant::now()).is_ok());
     }
 }
