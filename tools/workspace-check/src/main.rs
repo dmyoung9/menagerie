@@ -43,6 +43,7 @@ fn allowed_dependencies(name: &str) -> Result<&'static [&'static str]> {
                 "serde_json",
                 "serde_json_canonicalizer",
                 "sha2",
+                "serial_test",
                 "tempfile",
                 "time",
                 "tokio",

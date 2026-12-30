@@ -97,6 +97,7 @@ pub enum Surface {
 }
 
 pub struct Node {
+    pub(crate) hardware: crate::hardware::ProbeRunner,
     store: Store,
     work: Option<Work>,
     state_dir: PathBuf,
@@ -129,6 +130,7 @@ impl Node {
         shutdown: watch::Sender<bool>,
     ) -> Result<Self, getrandom::Error> {
         Ok(Self {
+            hardware: crate::hardware::ProbeRunner::new(),
             store,
             work,
             state_dir,
@@ -143,6 +145,11 @@ impl Node {
             snapshots: Mutex::default(),
             admission: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Read cached hardware evidence without requesting a probe.
+    pub fn hardware_report(&self) -> menagerie_core::cache::ManagementReport {
+        self.hardware.report()
     }
 
     fn correlation(&self) -> String {
