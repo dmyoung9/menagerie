@@ -185,9 +185,40 @@ struct Owner {
     store: Store,
     session: Option<Context>,
     plan: Option<(ReviewedEffect, Value, Action)>,
+    evidence: FakeEvidenceProvider,
     engine: Option<Engine>,
     engine_fault: bool,
     stream: Arc<AtomicBool>,
+}
+
+/// Node-owned stand-in for engine/artifact discovery. Tests can change it
+/// without editing the deployment record or advancing its revision.
+struct FakeEvidenceProvider {
+    engine_fingerprint: String,
+    artifacts: Value,
+}
+
+impl FakeEvidenceProvider {
+    fn fixture() -> Self {
+        Self {
+            engine_fingerprint: format!("sha256:{}", "11".repeat(32)),
+            artifacts: json!(["fake-artifact:sha256:33"]),
+        }
+    }
+
+    fn resolve(&self, configuration: &Value) -> Value {
+        let membership: Vec<_> = configuration["instances"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|instance| instance["instance_id"].as_str())
+            .collect();
+        json!({
+            "engine_fingerprint":&self.engine_fingerprint,
+            "artifacts":&self.artifacts,
+            "membership":membership,
+        })
+    }
 }
 
 fn now_ms() -> Result<u64> {
@@ -241,12 +272,21 @@ impl Owner {
     }
 
     fn intent<'a>(&'a self, deployment: &'a Deployment, review: &'a Value) -> Intent<'a> {
+        let affected = json!([{"node_id":self.node,"id":"pool"}]);
+        let unload = if review["action"] == "stop" {
+            affected.clone()
+        } else {
+            json!([])
+        };
         Intent {
             node: &self.node,
             deployment: "pool",
             revision: deployment.revision,
             configuration: &deployment.configuration,
             review,
+            execution_evidence: self.evidence.resolve(&deployment.configuration),
+            affected,
+            unload,
             principal: OWNER,
             generation: GRANT,
         }
@@ -867,6 +907,7 @@ pub(crate) async fn run(directory: &Path, node: String, resume: bool) -> Result<
         store,
         session: None,
         plan: None,
+        evidence: FakeEvidenceProvider::fixture(),
         engine: None,
         engine_fault: false,
         stream: Arc::new(AtomicBool::new(false)),
@@ -930,5 +971,68 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<Approval>(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn node_evidence_change_after_validation_prevents_launch_without_revision_change() {
+        let directory = std::env::temp_dir().join(format!(
+            "menagerie-node-evidence-{}-{}",
+            std::process::id(),
+            now_ms().unwrap()
+        ));
+        let store = Store::open(&directory, "node-a", false).unwrap();
+        let mut owner = Owner {
+            node: "node-a".into(),
+            store,
+            session: None,
+            plan: None,
+            evidence: FakeEvidenceProvider::fixture(),
+            engine: None,
+            engine_fault: false,
+            stream: Arc::new(AtomicBool::new(false)),
+        };
+        let validate = Write {
+            key: format!(
+                "m1.{}.00000000-0000-4000-8000-000000000001",
+                now_ms().unwrap()
+            ),
+            created: now_ms().unwrap(),
+            revision: 1,
+            mutation: Mutation::Validate(ReviewRequest {
+                action: "start".into(),
+                mode: "apply".into(),
+                unload_ids: Vec::new(),
+                confirm_interrupt: false,
+            }),
+        };
+        let plan = owner.write(validate).unwrap();
+        assert_eq!(plan.status, 200);
+        let approval = serde_json::from_value::<Approval>(json!({
+            "plan_token":plan.body["plan_token"],
+            "payload_digest":plan.body["payload_digest"],
+            "scope_fingerprint":plan.body["scope_fingerprint"],
+        }))
+        .unwrap();
+
+        // Same deployment bytes and revision, but the node's current provider
+        // now resolves a replacement build before admission.
+        owner.evidence.engine_fingerprint = format!("sha256:{}", "22".repeat(32));
+        let execute = Write {
+            key: format!(
+                "m1.{}.00000000-0000-4000-8000-000000000002",
+                now_ms().unwrap()
+            ),
+            created: now_ms().unwrap(),
+            revision: 1,
+            mutation: Mutation::Execute(Action::Start, approval),
+        };
+        let rejected = owner.write(execute).unwrap();
+        assert_eq!(rejected.status, 409);
+        assert_eq!(rejected.body["error"]["code"], "plan_invalid");
+        assert_eq!(owner.store.counts().unwrap(), (0, 0));
+        assert!(owner.engine.is_none());
+
+        drop(owner);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

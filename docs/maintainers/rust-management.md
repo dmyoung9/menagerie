@@ -63,6 +63,18 @@ a controllable provider in tests on the contract's reviewed start route, not on 
 demo-only API. Live process recovery, dashboard credential integration, native trust,
 and inference streaming are separate work.
 
+The disposable node demo preserves the management API's public digest recipes:
+the payload covers node, deployment, revision, review and configuration; the scope
+covers node, revisions and calculated effects. The demo's node-owned fake evidence
+provider is re-read at execution and its engine fingerprint, artifact snapshot and
+membership are bound privately to the token. Replacing the fake engine fingerprint
+without editing configuration or revision rejects the reviewed start before launch.
+Calculated affected and unload effects use deployment references; a stop includes
+the pool in its unload effect while caller-supplied unload consent remains separate.
+This validates the binding rule only. It is not a production engine provider or a
+deployed configuration workflow; production evidence must come from the node-owned
+engine evidence contract.
+
 ## Verify
 
 ```sh
