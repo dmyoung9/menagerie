@@ -75,6 +75,19 @@ This validates the binding rule only. It is not a production engine provider or 
 deployed configuration workflow; production evidence must come from the node-owned
 engine evidence contract.
 
+`menagerie-core::engine_evidence::EngineEvidenceV1` is the shared portable
+contract. `menagerie-daemon::engine_evidence::LocalEngineEvidenceProvider`
+re-resolves and hashes the registered executable and companions for each
+snapshot. A same-path replacement clears advertised and verified findings until
+the new bytes are probed. Ordinary execution can record a scoped finding;
+transient failures do not establish incompatibility. The protocol crate maps
+this value to a timestamped wire representation without adding a route.
+
+This provider is not yet composed with a persisted engine catalog or the
+production management API. It does not discover releases or install/rollback
+builds. The current daemon still has no production engine inventory or runtime
+launch workflow; this provider alone is not end-to-end engine support.
+
 ## Verify
 
 ```sh

@@ -2,6 +2,7 @@
 
 mod boundary;
 pub mod daemon;
+pub mod engine_evidence;
 pub mod hardware;
 pub mod http;
 pub mod operations;
