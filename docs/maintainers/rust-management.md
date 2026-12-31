@@ -102,7 +102,10 @@ of the same identity keeps its references; different resulting bytes are a new
 build and don't retarget references. `POST /api/v1/engines/{engine_build_id}/activate`,
 `POST /api/v1/engine-rollback/{engine_family}`, and
 `POST /api/v1/engines/{engine_build_id}/remove` use the store's reference and
-integrity checks.
+integrity checks. Removal requires an empty body, a fresh management key and
+the `If-Match` tag from the installed build detail. After an ambiguous response,
+retry the same key and tag rather than sending a new request. A successful
+removal and retry do not change the selection or remove another installation.
 
 Release catalog data for llama.cpp and Prism is fetched only from the approved
 source repository. Prism is a supplier of the same engine family. Recipes pin

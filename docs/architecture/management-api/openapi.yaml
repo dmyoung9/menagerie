@@ -305,6 +305,11 @@ paths:
       responses:
         '200':
           description: No executable paths or command lines.
+          headers:
+            ETag:
+              description: Strong tag for this installed copy, used by removeEngine.
+              schema:
+                $ref: '#/components/schemas/StrongETag'
           content:
             application/json:
               schema:
@@ -459,12 +464,22 @@ paths:
     post:
       operationId: removeEngine
       summary: Remove an unreferenced build as local owner
-      description: Send an empty body with Content-Length of 0. Active, rollback and referenced builds cannot be removed, even if damaged.
+      description: The current local owner credential is required, including on replay. Send an empty body with Content-Length of 0. Active, rollback and referenced builds cannot be removed, even if damaged.
       tags: [provisioning]
-      security: [{localToken: []}]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: Build removed from the local registry.
+          headers:
+            Idempotency-Replayed:
+              description: Present with value true when returning a previously recorded result.
+              schema:
+                type: string
+                const: 'true'
           content:
             application/json:
               schema:
@@ -474,6 +489,12 @@ paths:
                 properties:
                   removed:
                     const: true
+        '409':
+          $ref: '#/components/responses/Error'
+        '412':
+          $ref: '#/components/responses/Error'
+        '428':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /api/v1/artifacts:

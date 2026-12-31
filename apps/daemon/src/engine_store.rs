@@ -44,12 +44,27 @@ struct State {
     rollback: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     completed_installs: BTreeMap<String, String>,
+    #[serde(default)]
+    completed_removals: BTreeMap<String, String>,
 }
 
 impl InstalledBuild {
     pub(crate) fn directory(&self) -> &str {
         self.directory.as_deref().unwrap_or(&self.build_id)
     }
+
+    pub(crate) fn removal_revision(&self) -> u64 {
+        let digest = Sha256::digest(self.directory().as_bytes());
+        u64::from_be_bytes(digest[..8].try_into().expect("eight bytes")).max(1)
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Removal {
+    Removed,
+    Missing,
+    Stale(u64),
+    InUse,
 }
 
 pub struct EngineStore {
@@ -410,25 +425,53 @@ impl EngineStore {
     }
 
     pub fn remove(&self, build_id: &str) -> io::Result<bool> {
+        match self.remove_checked(build_id, None)? {
+            Removal::Removed => Ok(true),
+            Removal::Missing => Ok(false),
+            _ => Err(io::Error::other(
+                "engine build is active or referenced and cannot be removed",
+            )),
+        }
+    }
+
+    pub(crate) fn remove_checked(
+        &self,
+        build_id: &str,
+        command: Option<(u64, &str)>,
+    ) -> io::Result<Removal> {
         let mut state = self
             .state
             .lock()
             .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
+        if let Some((_, id)) = command
+            && state
+                .completed_removals
+                .get(id)
+                .is_some_and(|target| target == build_id)
+        {
+            return Ok(Removal::Removed);
+        }
         let Some(build) = state.builds.get(build_id).cloned() else {
-            return Ok(false);
+            return Ok(Removal::Missing);
         };
+        if let Some((revision, _)) = command
+            && revision != build.removal_revision()
+        {
+            return Ok(Removal::Stale(build.removal_revision()));
+        }
         let active = state.active.values().any(|id| id == build_id);
         let in_rollback = state
             .rollback
             .values()
             .any(|history| history.iter().any(|id| id == build_id));
         if active || in_rollback || !build.references.is_empty() {
-            return Err(io::Error::other(
-                "engine build is active or referenced and cannot be removed",
-            ));
+            return Ok(Removal::InUse);
         }
         let previous = state.clone();
         state.builds.remove(build_id);
+        if let Some((_, id)) = command {
+            state.completed_removals.insert(id.into(), build_id.into());
+        }
         if let Err(error) = self.persist(&state) {
             *state = previous;
             return Err(error);
@@ -437,7 +480,21 @@ impl EngineStore {
         // Registry removal commits first. A crash or filesystem error here can
         // leave only an unreferenced orphan tree, never a live dangling record.
         let _ = fs::remove_dir_all(self.root.join(build.directory()));
-        Ok(true)
+        Ok(Removal::Removed)
+    }
+
+    pub(crate) fn forget_removal(&self, id: &str) -> io::Result<()> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
+        if state.completed_removals.contains_key(id) {
+            let mut next = state.clone();
+            next.completed_removals.remove(id);
+            self.persist(&next)?;
+            *state = next;
+        }
+        Ok(())
     }
 
     fn verify_files(&self, build: &InstalledBuild) -> io::Result<()> {
@@ -749,6 +806,89 @@ mod tests {
         assert!(store.remove(&first.build_id).is_err());
         fs::remove_file(root.join(second.directory()).join("llama-server")).unwrap();
         assert!(store.remove(&second.build_id).unwrap());
+    }
+
+    #[test]
+    fn interrupted_removal_replays_without_touching_a_reinstalled_copy() {
+        use crate::{
+            operations::{Authority, CommandKey, Key},
+            registry::{Ledger, Outcome, Registry},
+        };
+
+        let temp = tempdir().unwrap();
+        let root = temp.path().join("engines");
+        let db = temp.path().join("registry");
+        let store = EngineStore::open(&root).unwrap();
+        let mut registry = Registry::create(&db).unwrap();
+        let (staging, checked) = stage(&root, "one", b"engine-one");
+        let first = store
+            .commit_verified(&recipe("b1"), [1; 32], &staging, checked, None)
+            .unwrap();
+        let (staging, checked) = stage(&root, "two", b"engine-two");
+        store
+            .commit_verified(&recipe("b2"), [2; 32], &staging, checked, None)
+            .unwrap();
+        assert!(
+            store
+                .discard_rollback("llama.cpp", &first.build_id)
+                .unwrap()
+        );
+        let command = CommandKey {
+            authority: Authority {
+                principal: "fixture-owner".into(),
+                grant_generation: 1,
+            },
+            key: Key::parse("m1.1760000000000.00000000-0000-4000-8000-000000000001").unwrap(),
+            binding: [3; 32],
+            now_ms: 1_760_000_000_000,
+            correlation: "fixture-correlation".into(),
+        };
+        let (Ledger::Fresh, Some(Outcome::EngineRemovalPending(id))) =
+            registry.begin_engine_removal(&command).unwrap()
+        else {
+            panic!("fresh receipt was not persisted");
+        };
+        let old_revision = first.removal_revision();
+        assert_eq!(
+            store
+                .remove_checked(&first.build_id, Some((old_revision, &id)))
+                .unwrap(),
+            Removal::Removed
+        );
+        // Simulate exit after the engine registry commits but before the
+        // management receipt is finalized.
+        drop(store);
+        drop(registry);
+        let store = EngineStore::open(&root).unwrap();
+        let mut registry = Registry::resume(&db).unwrap();
+        let (Ledger::Replay(Outcome::EngineRemovalPending(pending), _), None) =
+            registry.begin_engine_removal(&command).unwrap()
+        else {
+            panic!("pending receipt was lost");
+        };
+        assert_eq!(pending, id);
+        let (staging, checked) = stage(&root, "reinstalled", b"engine-one");
+        let replacement = store
+            .commit_verified(&recipe("b1"), [1; 32], &staging, checked, None)
+            .unwrap();
+        assert_eq!(replacement.build_id, first.build_id);
+        assert_ne!(replacement.removal_revision(), old_revision);
+        assert_eq!(
+            store
+                .remove_checked(&first.build_id, Some((old_revision, &id)))
+                .unwrap(),
+            Removal::Removed
+        );
+        assert!(root.join(replacement.directory()).is_dir());
+        assert_eq!(store.get(&first.build_id).unwrap(), Some(replacement));
+        registry
+            .finish_engine_removal(&command, &id, Outcome::EngineRemoved)
+            .unwrap();
+        store.forget_removal(&id).unwrap();
+        assert!(matches!(
+            registry.begin_engine_removal(&command).unwrap(),
+            (Ledger::Replay(Outcome::EngineRemoved, _), None)
+        ));
     }
 
     #[test]

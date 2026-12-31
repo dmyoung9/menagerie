@@ -796,6 +796,20 @@ impl EngineManager {
         self.store.remove(build_id)
     }
 
+    pub(crate) fn remove_checked(
+        &self,
+        build_id: &str,
+        revision: u64,
+        command: &str,
+    ) -> io::Result<crate::engine_store::Removal> {
+        self.store
+            .remove_checked(build_id, Some((revision, command)))
+    }
+
+    pub(crate) fn forget_removal(&self, command: &str) -> io::Result<()> {
+        self.store.forget_removal(command)
+    }
+
     fn store_root(&self) -> &Path {
         self.store.root()
     }
@@ -1311,16 +1325,81 @@ mod tests {
         }
         // A fixture reference is not needed here: rollback history still
         // protects the first build until the owner releases that slot.
+        let url = |route: &str| format!("http://{address}/api/v1/{route}?node_id={node_id}");
+        let copy = manager.get(&installed[0]).unwrap().unwrap();
+        let directory = manager.store_root().join(copy.directory());
+        let response = client
+            .get(url(&detail))
+            .header("X-Menagerie-Token", token.trim())
+            .send()
+            .await
+            .unwrap();
+        let etag = response.headers()["etag"].to_str().unwrap().to_owned();
+        let revision = copy.removal_revision();
+        let stale = etag.replace(
+            &format!("/{revision}\""),
+            &format!("/{}\"", if revision == 1 { 2 } else { 1 }),
+        );
+        let remove_route = format!("{detail}/remove");
+        let now = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
+        let remove = |tag: Option<&str>, n: u8, credential: &str| {
+            let request = client
+                .post(url(&remove_route))
+                .header("X-Menagerie-Token", credential)
+                .header("Content-Length", "0")
+                .header(
+                    "Idempotency-Key",
+                    format!("m1.{now}.00000000-0000-4000-8000-{n:012x}"),
+                );
+            match tag {
+                Some(tag) => request.header("If-Match", tag),
+                None => request,
+            }
+        };
+        for (tag, n, expected, code) in [
+            (None, 1, 428, "precondition_required"),
+            (Some(stale.as_str()), 2, 412, "revision_conflict"),
+            (Some(etag.as_str()), 3, 409, "resource_in_use"),
+        ] {
+            let response = remove(tag, n, token.trim()).send().await.unwrap();
+            assert_eq!(response.status(), expected);
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["error"]["code"], code);
+            assert!(directory.is_dir());
+            assert!(manager.get(&installed[0]).unwrap().is_some());
+            capture("post", &remove_route, expected, &body);
+        }
         assert!(
             manager
                 .store
                 .discard_rollback("llama.cpp", &installed[0])
                 .unwrap()
         );
-        let route = format!("engines/{}/remove", installed[0]);
-        let (status, removed) = call(Method::POST, route.clone(), None).await;
-        assert_eq!((status, &removed), (200, &json!({"removed":true})));
-        capture("post", &route, status, &removed);
+        let prior = remove(Some(&etag), 3, token.trim()).send().await.unwrap();
+        assert_eq!(prior.status(), 409);
+        assert_eq!(prior.headers()["idempotency-replayed"], "true");
+        assert!(directory.is_dir());
+        let first = remove(Some(&etag), 4, token.trim()).send().await.unwrap();
+        assert_eq!(first.status(), 200);
+        assert!(!first.headers().contains_key("idempotency-replayed"));
+        let removed: Value = first.json().await.unwrap();
+        assert_eq!(removed, json!({"removed":true}));
+        assert!(!directory.exists());
+        assert!(manager.get(&installed[0]).unwrap().is_none());
+        let denied = remove(Some(&etag), 4, "wrong-token").send().await.unwrap();
+        assert_eq!(denied.status(), 401);
+        assert!(!denied.headers().contains_key("idempotency-replayed"));
+        let retry = remove(Some(&etag), 4, token.trim()).send().await.unwrap();
+        assert_eq!(retry.status(), 200);
+        assert_eq!(retry.headers()["idempotency-replayed"], "true");
+        assert_eq!(retry.json::<Value>().await.unwrap(), removed);
+        let conflict = remove(Some(&stale), 4, token.trim()).send().await.unwrap();
+        assert_eq!(conflict.status(), 409);
+        assert_eq!(
+            conflict.json::<Value>().await.unwrap()["error"]["code"],
+            "operation_key_conflict"
+        );
+        capture("post", &remove_route, 200, &removed);
 
         let (status, job) = call(
             Method::POST,

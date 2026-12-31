@@ -177,7 +177,14 @@ Long-running work returns 202 with a durable operation resource, never just a tr
 task ID. GET does not start work. Inventory creation uses reviewed provisioning.
 Engine and artifact content identities are immutable, so they have no edit operation.
 Deletion removes an unreferenced node-owned artifact copy, not an upstream manifest.
-In-use removal returns 409. Engine removal remains a legacy workflow until specified.
+In-use removal returns 409. The local owner can also remove an installed engine
+copy with `POST /api/v1/engines/{engine_build_id}/remove`. This does not retire a
+legacy route or remove an upstream recipe. Use the installed copy's `ETag` from
+`GET /api/v1/engines/{engine_build_id}` as `If-Match`, even though the method is
+POST. The tag identifies the installation, not its changing probe observations.
+A repair or reinstall changes the tag. Active, rollback and referenced copies
+return 409; stale and missing preconditions cannot remove any copy. An identical
+authorized retry returns the saved result, even after the copy has disappeared.
 
 Editable reads return `ETag: "node-id/resource-id/REV"`.
 Updates, proposal discard, lifecycle review, approved lifecycle action and resource
@@ -245,7 +252,11 @@ A duplicate with different bindings returns 409 `operation_key_conflict`, even a
 different route. No credential or correlation header is part of the payload digest.
 Check current authorization before returning any cached response.
 
-Commit the receipt, key binding and durable job before dispatching a side effect.
+For asynchronous work, commit the receipt, key binding and durable job before
+dispatching a side effect. Synchronous engine removal binds the key before
+changing the engine registry. It commits a recovery marker with that change
+until the full result is durable; retry can recover the result without removing
+a later installation of the same content.
 Retain the full accepted response for at least 24 hours from acceptance, across restart.
 An identical authorized retry in that window returns the same status, body and Location,
 with `Idempotency-Replayed: true`. GET on Location returns current progress.

@@ -70,6 +70,9 @@ pub enum Outcome {
     Denied,
     PlanInvalid,
     PlanExpired,
+    EngineRemovalPending(String),
+    EngineRemoved,
+    EngineInUse,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -282,6 +285,42 @@ impl Registry {
 
     pub fn ledger(&self, key: &CommandKey) -> Result<Ledger> {
         ledger(&self.db, key)
+    }
+
+    pub(crate) fn begin_engine_removal(
+        &mut self,
+        key: &CommandKey,
+    ) -> Result<(Ledger, Option<Outcome>)> {
+        self.mutate(key, |_| {
+            Ok((Outcome::EngineRemovalPending(opaque_id("removal")?), None))
+        })
+    }
+
+    pub(crate) fn finish_engine_removal(
+        &mut self,
+        key: &CommandKey,
+        id: &str,
+        result: Outcome,
+    ) -> Result<String> {
+        let tx = self.db.transaction()?;
+        let Ledger::Replay(Outcome::EngineRemovalPending(pending), original) = ledger(&tx, key)?
+        else {
+            return Err("engine removal receipt is not pending".into());
+        };
+        if pending != id {
+            return Err("engine removal receipt changed".into());
+        }
+        tx.execute(
+            "UPDATE receipts SET outcome=?1 WHERE principal=?2 AND grant_generation=?3 AND key=?4",
+            params![
+                serde_json::to_string(&(&result, &original))?,
+                key.authority.principal,
+                i64::try_from(key.authority.grant_generation)?,
+                key.key.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(original)
     }
 
     fn mutate(

@@ -112,6 +112,7 @@ pub struct Node {
     events: Arc<Semaphore>,
     snapshots: Mutex<HashMap<String, Snapshot>>,
     admission: tokio::sync::Mutex<()>,
+    engine_removal: tokio::sync::Mutex<()>,
     shutdown: watch::Sender<bool>,
 }
 
@@ -150,6 +151,7 @@ impl Node {
             events: Arc::new(Semaphore::new(16)),
             snapshots: Mutex::default(),
             admission: tokio::sync::Mutex::new(()),
+            engine_removal: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -806,6 +808,13 @@ fn outcome_response(outcome: Outcome, node: &str, corr: &str) -> Result<Response
             "The reviewed intent is no longer valid",
         )),
         Outcome::PlanExpired => Err((409, "plan_expired", "The reviewed intent expired")),
+        Outcome::EngineRemovalPending(_) => Err(UNAVAILABLE),
+        Outcome::EngineRemoved => Ok(json_response(200, json!({"removed":true}))),
+        Outcome::EngineInUse => Err((
+            409,
+            "resource_in_use",
+            "Active, rollback, or referenced builds cannot be removed",
+        )),
     }
 }
 
@@ -991,26 +1000,31 @@ async fn v1_entry(
         ["engines", build_id, "remove"] if method == Method::POST => {
             claims.owner()?;
             scope(&query, node_id, &[])?;
-            let _ = boundary::v1_body(request).await?;
             if !valid_id(build_id) {
                 return Err(INVALID);
             }
-            let manager = node.engines.clone();
-            let build_id = (*build_id).to_owned();
-            match tokio::task::spawn_blocking(move || manager.remove(&build_id))
-                .await
-                .map_err(|_| INTERNAL)?
-            {
-                Ok(true) => return Ok(json_response(200, json!({"removed":true}))),
-                Ok(false) => return Err(MISSING),
-                Err(_) => {
-                    return Err((
-                        409,
-                        "engine_referenced",
-                        "Active, rollback, or referenced builds cannot be removed",
-                    ));
-                }
+            if boundary::one(&headers, "content-length")?.is_some_and(|n| n != "0") {
+                return Err(INVALID);
             }
+            let body = boundary::v1_body(request).await?;
+            let revision = expected(&headers, node_id, build_id)?;
+            let key = command(
+                corr,
+                claims.authority(),
+                &headers,
+                &method,
+                &route,
+                &query,
+                &body,
+            )?;
+            return tokio::spawn(remove_engine(
+                node.clone(),
+                (*build_id).into(),
+                revision,
+                key,
+            ))
+            .await
+            .map_err(|_| INTERNAL)?;
         }
         ["engine-rollback", family] if method == Method::POST => {
             claims.owner()?;
@@ -1122,10 +1136,15 @@ async fn v1_entry(
                 .await
                 .map_err(engine_scan_error)?;
             let (build, intact, evidence) = rows.first().ok_or(INTERNAL)?;
-            return Ok(json_response(
+            let mut response = json_response(
                 200,
                 engine_document(node_id, build, *intact, evidence.as_ref()),
-            ));
+            );
+            response.headers_mut().insert(
+                header::ETAG,
+                val(&etag(node_id, build_id, build.removal_revision())),
+            );
+            return Ok(response);
         }
         ["capabilities"] | ["node"] | ["nodes", _] => {
             claims.inventory()?;
@@ -1369,6 +1388,61 @@ async fn v1_entry(
         _ => {}
     }
     Err(UNSUPPORTED)
+}
+
+async fn remove_engine(
+    node: Arc<Node>,
+    build_id: String,
+    revision: u64,
+    key: CommandKey,
+) -> Result<Response, Code> {
+    use crate::engine_store::Removal;
+
+    // Serialize recovery with fresh attempts without blocking the registry
+    // worker on engine filesystem operations.
+    let _gate = node.engine_removal.lock().await;
+    let command = key.clone();
+    let (id, replay) = match node
+        .store
+        .call(move |db| db.begin_engine_removal(&command))
+        .await
+        .map_err(|_| UNAVAILABLE)?
+    {
+        (Ledger::Fresh, Some(Outcome::EngineRemovalPending(id))) => (id, false),
+        (Ledger::Replay(Outcome::EngineRemovalPending(id), _), _) => (id, true),
+        decision => return settlement(decision, &node.store.node, &key.correlation),
+    };
+    let (manager, marker) = (node.engines.clone(), id.clone());
+    let result = match tokio::task::spawn_blocking(move || {
+        manager.remove_checked(&build_id, revision, &marker)
+    })
+    .await
+    .map_err(|_| INTERNAL)?
+    .map_err(|_| UNAVAILABLE)?
+    {
+        Removal::Removed => Outcome::EngineRemoved,
+        Removal::Missing => Outcome::Missing,
+        Removal::Stale(revision) => Outcome::Stale(revision),
+        Removal::InUse => Outcome::EngineInUse,
+    };
+    let (command_id, saved) = (id.clone(), result.clone());
+    let correlation = node
+        .store
+        .call(move |db| db.finish_engine_removal(&key, &command_id, saved))
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if matches!(result, Outcome::EngineRemoved) {
+        let manager = node.engines.clone();
+        // The registry now has the complete result; removing the recovery
+        // marker is optional and cannot affect replay.
+        let _ = tokio::task::spawn_blocking(move || manager.forget_removal(&id)).await;
+    }
+    let mut response = outcome_response(result, &node.store.node, &correlation)
+        .unwrap_or_else(|code| error(code, &correlation, None, None));
+    if replay {
+        replayed(&mut response);
+    }
+    Ok(response)
 }
 
 fn engine_scan_error(error: std::io::Error) -> Code {
