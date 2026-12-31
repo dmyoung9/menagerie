@@ -106,7 +106,7 @@ impl LocalEngineEvidenceProvider {
         let executable_sha256 = hash_file(&self.installed.executable)?;
         let mut companions = Vec::with_capacity(self.installed.companions.len());
         for companion in &self.installed.companions {
-            companions.push((companion.id.clone(), hash_file(&companion.path)?));
+            companions.push((companion.id.clone(), hash_companion(&companion.path)?));
         }
         companions.sort_by(|left, right| left.0.cmp(&right.0));
         let companion_sha256 = companions
@@ -207,6 +207,13 @@ impl EngineEvidenceProvider for LocalEngineEvidenceProvider {
 }
 
 fn hash_file(path: &Path) -> io::Result<Sha256Digest> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "engine evidence requires a regular file",
+        ));
+    }
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0; 64 * 1024];
@@ -216,6 +223,62 @@ fn hash_file(path: &Path) -> io::Result<Sha256Digest> {
             break;
         }
         hasher.update(&buffer[..read]);
+    }
+    Ok(Sha256Digest(hasher.finalize().into()))
+}
+
+/// A Python runtime depends on modules and resources, not just its launcher
+/// and native libraries. Bind the complete, relocatable environment as one
+/// companion instead of copying thousands of file digests onto the wire.
+pub(crate) fn hash_companion(path: &Path) -> io::Result<Sha256Digest> {
+    if path.file_name().is_none_or(|name| name != "python-env")
+        || !std::fs::symlink_metadata(path)?.is_dir()
+    {
+        return hash_file(path);
+    }
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid Python environment tree",
+        )
+    };
+    let mut pending = vec![path.to_owned()];
+    let mut files = BTreeMap::new();
+    let mut entries = 0;
+    let mut bytes = 0_u64;
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(directory)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            entries += 1;
+            if entries > 200_000 {
+                return Err(invalid());
+            }
+            let file = entry.path();
+            if kind.is_dir() {
+                pending.push(file);
+            } else if kind.is_file() {
+                bytes = bytes.saturating_add(entry.metadata()?.len());
+                if bytes > 64 * 1024 * 1024 * 1024 {
+                    return Err(invalid());
+                }
+                let relative = file
+                    .strip_prefix(path)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .ok_or_else(invalid)?;
+                files.insert(relative.to_owned(), hash_file(&file)?);
+            } else {
+                return Err(invalid());
+            }
+        }
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"menagerie-python-env-v1");
+    for (relative, digest) in files {
+        hasher.update((relative.len() as u64).to_be_bytes());
+        hasher.update(relative.as_bytes());
+        hasher.update(digest.0);
     }
     Ok(Sha256Digest(hasher.finalize().into()))
 }

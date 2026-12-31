@@ -1283,8 +1283,77 @@ components:
           maxItems: 128
           items:
             $ref: '#/components/schemas/Evidence'
+        engine_evidence:
+          description: Node-owned EngineEvidenceV1 wire snapshot. Null when required installed files cannot be read safely.
+          oneOf:
+            - $ref: '#/components/schemas/EngineEvidenceSnapshot'
+            - type: 'null'
         self:
           $ref: '#/components/schemas/ScopedLink'
+    EngineEvidenceSnapshot:
+      type: object
+      additionalProperties: false
+      required: [node_id, enrollment_generation, engine_build_id, manifest, mechanisms, observed_at_ms]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        enrollment_generation:
+          type: integer
+          minimum: 1
+        engine_build_id:
+          type: string
+          description: Fingerprint of the observed build, distinct from the installation lookup ID.
+        manifest:
+          type: object
+          required: [engine_family, supplier, release, target_platform, package_sha256, executable_sha256, companion_sha256, advertised_mechanisms]
+          properties:
+            engine_family: {type: string}
+            supplier: {type: string}
+            release: {type: string}
+            target_platform: {type: string}
+            package_sha256:
+              $ref: '#/components/schemas/Digest'
+            executable_sha256:
+              $ref: '#/components/schemas/Digest'
+            companion_sha256:
+              type: array
+              items:
+                $ref: '#/components/schemas/Digest'
+            advertised_mechanisms:
+              type: array
+              items: {type: string}
+        mechanisms:
+          type: array
+          items:
+            type: object
+            required: [mechanism, advertised, verified, verification_scope]
+            properties:
+              mechanism: {type: string}
+              advertised:
+                $ref: '#/components/schemas/EngineFinding'
+              verified:
+                $ref: '#/components/schemas/EngineFinding'
+              verification_scope:
+                type: [object, 'null']
+        observed_at_ms:
+          type: [integer, 'null']
+          minimum: 0
+    EngineFinding:
+      type: object
+      required: [status, source, observed_at_ms, freshness, reason]
+      properties:
+        status:
+          type: string
+          enum: [supported, unsupported, unknown]
+        source: {type: string}
+        observed_at_ms:
+          type: [integer, 'null']
+          minimum: 0
+        freshness:
+          type: string
+          enum: [current, expired, obsolete_session, missing]
+        reason:
+          type: [string, 'null']
     Artifact:
       type: object
       additionalProperties: false

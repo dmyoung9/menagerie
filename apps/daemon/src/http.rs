@@ -20,6 +20,7 @@ use axum::{
 };
 use futures_util::stream;
 use hmac::{Hmac, KeyInit, Mac};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
@@ -98,6 +99,7 @@ pub enum Surface {
 
 pub struct Node {
     pub(crate) hardware: crate::hardware::ProbeRunner,
+    pub(crate) engines: Arc<crate::engine_manager::EngineManager>,
     store: Store,
     work: Option<Work>,
     state_dir: PathBuf,
@@ -128,18 +130,22 @@ impl Node {
         state_dir: PathBuf,
         assets: Option<PathBuf>,
         shutdown: watch::Sender<bool>,
-    ) -> Result<Self, getrandom::Error> {
+    ) -> std::io::Result<Self> {
+        let engines = Arc::new(crate::engine_manager::EngineManager::open(
+            state_dir.join("engines"),
+        )?);
         Ok(Self {
             hardware: crate::hardware::ProbeRunner::new(),
+            engines,
             store,
             work,
             state_dir,
             assets,
             shutdown,
-            token: random_id()?,
-            legacy_token: random_id()?,
-            lan_token: random_id()?,
-            session: random_id()?,
+            token: random_id().map_err(std::io::Error::other)?,
+            legacy_token: random_id().map_err(std::io::Error::other)?,
+            lan_token: random_id().map_err(std::io::Error::other)?,
+            session: random_id().map_err(std::io::Error::other)?,
             seq: AtomicU64::new(0),
             events: Arc::new(Semaphore::new(16)),
             snapshots: Mutex::default(),
@@ -846,6 +852,266 @@ async fn v1_entry(
     let read = matches!(method, Method::GET | Method::HEAD);
     let bare: Vec<_> = relative.split('/').collect();
     match bare.as_slice() {
+        ["engine-recipes"] => {
+            claims.owner()?;
+            if !read {
+                return Ok(method_error(corr, "GET, HEAD"));
+            }
+            scope(&query, node_id, &["source"])?;
+            let source = query
+                .get("source")
+                .and_then(|value| menagerie_core::engine_catalog::EngineSourceId::parse(value))
+                .ok_or(INVALID)?;
+            let platform =
+                menagerie_core::engine_catalog::Platform::current().ok_or(UNSUPPORTED)?;
+            let cuda = crate::engine_manager::cuda_support(platform).await;
+            let recipes = node
+                .engines
+                .refresh(source, platform, cuda)
+                .await
+                .map_err(|_| UNAVAILABLE)?;
+            let items = recipes
+                .iter()
+                .map(|(id, recipe)| {
+                    json!({
+                        "id":id,
+                        "source":recipe.source.id(),
+                        "engine_family":recipe.engine_family,
+                        "release":recipe.release,
+                        "platform":recipe.platform.target(),
+                        "backend":recipe.backend.id(),
+                        "archive_format":recipe.archive_format,
+                        "requirements":recipe.requirements,
+                        "package_sha256":crate::engine_catalog::sha256_text(
+                            &crate::engine_catalog::recipe_package_digest(recipe)
+                        ),
+                        "assets":recipe.assets.iter().map(|asset|json!({
+                            "name":asset.name,
+                            "size_bytes":asset.size,
+                            "sha256":crate::engine_catalog::sha256_text(&asset.sha256)
+                        })).collect::<Vec<_>>()
+                    })
+                })
+                .collect::<Vec<_>>();
+            return Ok(json_response(200, json!({"items":items})));
+        }
+        ["engine-installs"] => {
+            claims.owner()?;
+            scope(&query, node_id, &[])?;
+            if method == Method::POST {
+                let raw = boundary::v1_body(request).await?;
+                let input =
+                    serde_json::from_value::<EngineInstallRequest>(raw).map_err(|_| BAD_FIELDS)?;
+                if !input.recipe_id.starts_with("recipe-")
+                    || input.recipe_id.len() != 71
+                    || !input.recipe_id[7..]
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(BAD_FIELDS);
+                }
+                let job = node
+                    .engines
+                    .start_install(&input.recipe_id)
+                    .map_err(|error| {
+                        if error.kind() == std::io::ErrorKind::NotFound {
+                            MISSING
+                        } else {
+                            UNAVAILABLE
+                        }
+                    })?;
+                return Ok(json_response(202, engine_install_job_document(&job)));
+            }
+            if !read {
+                return Ok(method_error(corr, "GET, HEAD, POST"));
+            }
+            return Ok(json_response(
+                200,
+                json!({"items":node.engines.install_jobs().map_err(|_| INTERNAL)?
+                    .iter().map(engine_install_job_document).collect::<Vec<_>>()}),
+            ));
+        }
+        ["engine-installs", id] => {
+            claims.owner()?;
+            if !valid_engine_install_id(id) {
+                return Err(INVALID);
+            }
+            if read {
+                scope(&query, node_id, &[])?;
+                let job = node.engines.job(id).map_err(|_| INTERNAL)?.ok_or(MISSING)?;
+                return Ok(json_response(200, engine_install_job_document(&job)));
+            }
+            if method == Method::DELETE {
+                scope(&query, node_id, &[])?;
+                let _ = boundary::v1_body(request).await?;
+                let job = node
+                    .engines
+                    .cancel_install(id)
+                    .map_err(|_| INTERNAL)?
+                    .ok_or(MISSING)?;
+                return Ok(json_response(200, engine_install_job_document(&job)));
+            }
+            return Ok(method_error(corr, "GET, HEAD, DELETE"));
+        }
+        ["engines", build_id, "activate"] if method == Method::POST => {
+            claims.owner()?;
+            scope(&query, node_id, &[])?;
+            let _ = boundary::v1_body(request).await?;
+            if !valid_id(build_id) {
+                return Err(INVALID);
+            }
+            let build = node.engines.activate(build_id).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    MISSING
+                } else {
+                    (
+                        409,
+                        "engine_changed",
+                        "Engine bytes changed; verify or install a new build",
+                    )
+                }
+            })?;
+            return Ok(json_response(
+                200,
+                engine_document(
+                    node,
+                    node_id,
+                    &build,
+                    node.engines.integrity(build_id).map_err(|_| INTERNAL)?,
+                )?,
+            ));
+        }
+        ["engines", build_id, "remove"] if method == Method::POST => {
+            claims.owner()?;
+            scope(&query, node_id, &[])?;
+            let _ = boundary::v1_body(request).await?;
+            if !valid_id(build_id) {
+                return Err(INVALID);
+            }
+            match node.engines.remove(build_id) {
+                Ok(true) => return Ok(json_response(200, json!({"removed":true}))),
+                Ok(false) => return Err(MISSING),
+                Err(_) => {
+                    return Err((
+                        409,
+                        "engine_referenced",
+                        "Active, rollback, or referenced builds cannot be removed",
+                    ));
+                }
+            }
+        }
+        ["engine-rollback", family] if method == Method::POST => {
+            claims.owner()?;
+            scope(&query, node_id, &[])?;
+            let _ = boundary::v1_body(request).await?;
+            if !matches!(*family, "llama.cpp" | "vllm" | "sglang" | "custom") {
+                return Err(INVALID);
+            }
+            let build = node
+                .engines
+                .rollback(family)
+                .map_err(|_| INTERNAL)?
+                .ok_or(MISSING)?;
+            return Ok(json_response(
+                200,
+                engine_document(
+                    node,
+                    node_id,
+                    &build,
+                    node.engines
+                        .integrity(&build.build_id)
+                        .map_err(|_| INTERNAL)?,
+                )?,
+            ));
+        }
+        ["engines"] => {
+            claims.inventory()?;
+            if !read {
+                return Ok(method_error(corr, "GET, HEAD"));
+            }
+            scope(
+                &query,
+                node_id,
+                &["provider", "installed", "limit", "cursor"],
+            )?;
+            if query.get("provider").is_some_and(|value| {
+                value.is_empty()
+                    || value.len() > 128
+                    || !value.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
+                    })
+            }) || query
+                .get("installed")
+                .is_some_and(|value| !matches!(value.as_str(), "true" | "false"))
+                || query.get("cursor").is_some_and(|value| !valid_id(value))
+            {
+                return Err(INVALID);
+            }
+            let limit = query
+                .get("limit")
+                .map_or(Ok(50), |value| value.parse::<usize>())
+                .map_err(|_| INVALID)?;
+            if !(1..=100).contains(&limit) {
+                return Err(INVALID);
+            }
+            let cursor = query.get("cursor").map(String::as_str);
+            let provider = query.get("provider").map(String::as_str);
+            let include_installed = query
+                .get("installed")
+                .is_none_or(|value| value.as_str() != "false");
+            let rows = node.engines.installed().map_err(|_| INTERNAL)?;
+            let mut rows = rows
+                .into_iter()
+                .filter(|_| include_installed)
+                .filter(|build| provider.is_none_or(|value| build.source == value))
+                .filter(|build| cursor.is_none_or(|value| build.build_id.as_str() > value))
+                .collect::<Vec<_>>();
+            rows.sort_by(|left, right| left.build_id.cmp(&right.build_id));
+            let has_more = rows.len() > limit;
+            rows.truncate(limit);
+            let items = rows
+                .iter()
+                .map(|build| {
+                    engine_document(
+                        node,
+                        node_id,
+                        build,
+                        node.engines
+                            .integrity(&build.build_id)
+                            .map_err(|_| INTERNAL)?,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let next_cursor = has_more
+                .then(|| rows.last().map(|build| build.build_id.clone()))
+                .flatten();
+            return Ok(json_response(
+                200,
+                json!({"items":items,"next_cursor":next_cursor}),
+            ));
+        }
+        ["engines", build_id] => {
+            claims.inventory()?;
+            if !read {
+                return Ok(method_error(corr, "GET, HEAD"));
+            }
+            scope(&query, node_id, &[])?;
+            if !valid_id(build_id) {
+                return Err(INVALID);
+            }
+            let Some(build) = node.engines.get(build_id).map_err(|_| INTERNAL)? else {
+                return Err(MISSING);
+            };
+            return Ok(json_response(
+                200,
+                engine_document(
+                    node,
+                    node_id,
+                    &build,
+                    node.engines.integrity(build_id).map_err(|_| INTERNAL)?,
+                )?,
+            ));
+        }
         ["capabilities"] | ["node"] | ["nodes", _] => {
             claims.inventory()?;
             if !read {
@@ -1088,6 +1354,78 @@ async fn v1_entry(
         _ => {}
     }
     Err(UNSUPPORTED)
+}
+
+fn engine_document(
+    state: &Node,
+    node: &str,
+    build: &crate::engine_store::InstalledBuild,
+    integrity: Option<bool>,
+) -> Result<Value, Code> {
+    let intact = integrity == Some(true);
+    let engine_evidence = state
+        .engines
+        .evidence(node, 1, &build.build_id)
+        .map_err(|_| INTERNAL)?;
+    let engine_evidence = engine_evidence
+        .as_ref()
+        .map(menagerie_protocol::EngineEvidenceResponse::from);
+    let evidence = build
+        .advertised_mechanisms
+        .iter()
+        .take(128)
+        .map(|feature| {
+            json!({
+                "feature":feature,
+                "status":if intact {"supported"} else {"unknown"},
+                "source":if intact {"executable_help"} else {"unavailable"},
+                "sampled_at":intact.then_some(&build.verified_at),
+                "age_ms":Value::Null
+            })
+        })
+        .collect::<Vec<_>>();
+    let version = build
+        .version
+        .as_deref()
+        .unwrap_or(&build.release)
+        .chars()
+        .take(128)
+        .collect::<String>();
+    Ok(json!({
+        "node_id":node,
+        "engine_build_id":build.build_id,
+        "provider":build.source,
+        "version":version,
+        "digest":format!("sha256:{}",build.package_sha256),
+        "platform":build.platform,
+        "runtime_id":Value::Null,
+        "integrity":if intact {"verified"} else if integrity == Some(false) {"changed"} else {"unknown"},
+        "evidence":evidence,
+        "engine_evidence":engine_evidence,
+        "self":scoped(node,&format!("engines/{}",build.build_id))
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EngineInstallRequest {
+    recipe_id: String,
+}
+
+fn valid_engine_install_id(id: &str) -> bool {
+    id.len() == 47
+        && id.starts_with("engine-install-")
+        && id[15..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn engine_install_job_document(job: &crate::engine_manager::InstallJob) -> Value {
+    json!({
+        "job_id":job.id,
+        "recipe_id":job.recipe_id,
+        "state":job.state,
+        "engine_build_id":job.build_id,
+        "error":job.error
+    })
 }
 
 fn local_node(node: &str) -> Response {

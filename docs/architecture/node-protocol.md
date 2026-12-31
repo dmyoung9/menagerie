@@ -103,8 +103,11 @@ digests, and advertised mechanisms. Each mechanism has separate advertised
 and verified findings. Verified findings include the exact executable and
 companion digests plus any relevant device, driver, runtime, and workload
 scope. The wire representation uses SHA-256 strings and Unix-millisecond
-timestamps; missing timestamps remain absent. This value contract does not
-advertise a management operation by itself.
+timestamps; missing timestamps remain absent. The local management API includes
+this snapshot in engine inventory responses. Owner-only catalog, install,
+activation, rollback, and reference-safe removal operations remain on the
+executing node; a remote coordinator cannot provide an executable or arbitrary
+command line.
 
 The node resolves and hashes installed files for each snapshot. Replacing an
 executable or required companion invalidates the old help and execution

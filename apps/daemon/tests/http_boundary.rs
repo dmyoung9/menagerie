@@ -545,6 +545,46 @@ async fn fresh_resume_assets_and_revisioned_settings_use_the_same_state() {
 }
 
 #[tokio::test]
+async fn engine_inventory_is_node_scoped_and_does_not_expose_local_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let run = Running::open(&temp.path().join("state"), false, None, None, None).await;
+    let (_, inventory) = result(
+        run.api(Method::GET, &run.scoped("engines"))
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert_eq!(inventory["items"], json!([]));
+    assert_eq!(inventory["next_cursor"], Value::Null);
+    let installs = run.scoped("engine-installs");
+    let result = run
+        .api(Method::POST, &installs)
+        .json(&json!({"recipe_id":format!("recipe-{}", "1".repeat(64)), "argv":["not accepted"]}))
+        .send()
+        .await
+        .unwrap();
+    assert!(result.status().is_client_error());
+    let result = run
+        .api(Method::POST, &installs)
+        .json(&json!({"recipe_id":format!("recipe-{}", "1".repeat(64))}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(result.status(), 404);
+    assert_eq!(
+        run.request(Method::GET, &run.scoped("engines"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    run.close().await;
+}
+
+#[tokio::test]
 async fn framing_and_authentication_refuse_requests_before_dispatch() {
     let temp = tempfile::tempdir().unwrap();
     let fake = Arc::new(Owner::default());
@@ -973,6 +1013,16 @@ async fn proxy_and_legacy_lan_cannot_reach_loopback_authority_or_inference() {
             .header("host", "fixture.example")
             .header("x-forwarded-proto", "https")
     };
+    code(
+        proxy(Method::GET, &run.scoped("engine-installs"))
+            .bearer_auth("fixture-inventory")
+            .send()
+            .await
+            .unwrap(),
+        403,
+        "scope_denied",
+    )
+    .await;
     code(
         proxy(Method::GET, "/api/v1/node")
             .header("x-menagerie-token", &run.credential)
