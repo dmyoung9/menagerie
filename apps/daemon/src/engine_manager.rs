@@ -703,9 +703,9 @@ fn load_jobs(path: &Path) -> io::Result<BTreeMap<String, InstallJob>> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::test_asset_server::{serve_asset, write_response};
     use menagerie_core::engine_catalog::{AssetRecipe, Backend};
     use sha2::{Digest, Sha256};
-    use std::net::SocketAddr;
     use tempfile::tempdir;
 
     #[test]
@@ -714,25 +714,6 @@ mod tests {
         assert_eq!(parse_driver_version("570.26"), Some((570, 26, 0)));
         assert_eq!(parse_driver_version("570.2x"), None);
         assert_eq!(parse_driver_version("  "), None);
-    }
-
-    async fn mock_asset(bytes: Vec<u8>) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address: SocketAddr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                bytes.len()
-            );
-            tokio::io::AsyncWriteExt::write_all(&mut socket, response.as_bytes())
-                .await
-                .unwrap();
-            tokio::io::AsyncWriteExt::write_all(&mut socket, &bytes)
-                .await
-                .unwrap();
-        });
-        format!("http://{address}/asset")
     }
 
     fn tar_with_script() -> Vec<u8> {
@@ -779,7 +760,7 @@ mod tests {
         let manager = EngineManager::open(temp.path().join("engines")).unwrap();
         let bytes = tar_with_script();
         let id = "fixture-recipe";
-        let recipe = recipe(mock_asset(bytes.clone()).await, &bytes, "b1");
+        let recipe = recipe(serve_asset(bytes.clone()).await, &bytes, "b1");
         manager.recipes.lock().unwrap().insert(id.into(), recipe);
         let installed = manager.install_with_test_policy(id, true).await.unwrap();
         assert_eq!(installed.release, "b1");
@@ -819,7 +800,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let manager = EngineManager::open(temp.path().join("engines")).unwrap();
         let valid = tar_with_script();
-        let first_recipe = recipe(mock_asset(valid.clone()).await, &valid, "b1");
+        let first_recipe = recipe(serve_asset(valid.clone()).await, &valid, "b1");
         manager
             .recipes
             .lock()
@@ -831,14 +812,14 @@ mod tests {
             .unwrap();
 
         let invalid = b"not a tar archive";
-        let bad_recipe = recipe(mock_asset(invalid.to_vec()).await, invalid, "b2");
+        let bad_recipe = recipe(serve_asset(invalid.to_vec()).await, invalid, "b2");
         manager
             .recipes
             .lock()
             .unwrap()
             .insert("bad".into(), bad_recipe);
         assert!(manager.install_with_test_policy("bad", true).await.is_err());
-        let mut wrong_digest = recipe(mock_asset(valid.clone()).await, &valid, "b3");
+        let mut wrong_digest = recipe(serve_asset(valid.clone()).await, &valid, "b3");
         wrong_digest.assets[0].sha256 = [0; 32];
         manager
             .recipes
@@ -902,12 +883,10 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_active_download_preserves_working_build_and_cleans_staging() {
-        use tokio::io::AsyncWriteExt;
-
         let temp = tempdir().unwrap();
         let manager = Arc::new(EngineManager::open(temp.path().join("engines")).unwrap());
         let valid = tar_with_script();
-        let first_recipe = recipe(mock_asset(valid.clone()).await, &valid, "b1");
+        let first_recipe = recipe(serve_asset(valid.clone()).await, &valid, "b1");
         manager
             .recipes
             .lock()
@@ -920,15 +899,12 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\nx",
-            valid.len()
-        );
+        let length = valid.len();
         let (opened, ready) = tokio::sync::oneshot::channel();
         let (release, hold) = tokio::sync::oneshot::channel();
         let mock = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            socket.write_all(response.as_bytes()).await.unwrap();
+            write_response(&mut socket, length, b"x").await;
             opened.send(()).unwrap();
             hold.await.unwrap();
         });

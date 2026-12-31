@@ -19,6 +19,9 @@ changes. Its tests run in the ordinary backend suite.
 - `frontend/tests/browser/`: a fresh browser context and dedicated Vite server;
   mocked API responses and a network allowlist. Unexpected API requests fail.
 - `plugins/opencode/discovery.test.ts`: in-memory SDK/transport behavior.
+- Rust engine download tests serve synthetic bytes on ephemeral loopback ports.
+  Fixtures read the HTTP request before replying and keep incomplete responses
+  open for cancellation checks; they never fetch a runtime or model.
 - Native Windows CI runs host locking, Unicode argv, Job Object tree ownership,
   probe timeout/crash cleanup, launcher identity/recovery, and Windows engine ZIP
   tests. These use synthetic telemetry/fixtures and no inference.

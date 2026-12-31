@@ -15,3 +15,5 @@ pub mod registry;
 pub mod runtime_probe;
 pub mod service;
 pub mod settings;
+#[cfg(test)]
+mod test_asset_server;

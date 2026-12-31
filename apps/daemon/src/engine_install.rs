@@ -543,10 +543,11 @@ fn zip_error(error: zip::result::ZipError) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_asset_server::{serve_asset, write_response};
     use flate2::{Compression, write::GzEncoder};
     use menagerie_core::engine_catalog::AssetRecipe;
     use sha2::{Digest, Sha256};
-    use std::{io::Cursor, net::SocketAddr};
+    use std::{io::Cursor, time::Duration};
     use tar::{Builder, Header};
     use tempfile::tempdir;
     use zip::{ZipWriter, write::SimpleFileOptions};
@@ -592,32 +593,6 @@ mod tests {
         archive.finish().unwrap().into_inner()
     }
 
-    async fn local_response(body: &'static [u8], hold_open: bool) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address: SocketAddr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let header = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                if hold_open {
-                    body.len() + 100
-                } else {
-                    body.len()
-                }
-            );
-            tokio::io::AsyncWriteExt::write_all(&mut socket, header.as_bytes())
-                .await
-                .unwrap();
-            tokio::io::AsyncWriteExt::write_all(&mut socket, body)
-                .await
-                .unwrap();
-            if hold_open {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-        });
-        format!("http://{address}/asset")
-    }
-
     fn recipe(url: String, bytes: &[u8]) -> AssetRecipe {
         AssetRecipe {
             name: "fixture.tar.gz".into(),
@@ -630,10 +605,11 @@ mod tests {
     #[tokio::test]
     async fn pinned_download_requires_exact_digest_and_size() {
         let temp = tempdir().unwrap();
-        let url = local_response(b"fixture archive", false).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = serve_asset(b"fixture archive".to_vec()).await;
         let destination = temp.path().join("asset");
         download_verified_with_policy(
-            &reqwest::Client::builder().no_proxy().build().unwrap(),
+            &client,
             &recipe(url, b"fixture archive"),
             &destination,
             true,
@@ -642,35 +618,58 @@ mod tests {
         .unwrap();
         assert_eq!(fs::read(destination).unwrap(), b"fixture archive");
 
-        let url = local_response(b"tampered", false).await;
-        let destination = temp.path().join("bad-asset");
-        assert!(
-            download_verified_with_policy(
-                &reqwest::Client::builder().no_proxy().build().unwrap(),
+        for (bytes, error) in [
+            (
+                &b"tampered"[..],
+                "engine download failed SHA-256 or size verification",
+            ),
+            (&b"short"[..], "engine asset size differs from catalog"),
+        ] {
+            let url = serve_asset(bytes.to_vec()).await;
+            let destination = temp.path().join("bad-asset");
+            let rejected = download_verified_with_policy(
+                &client,
                 &recipe(url, b"expected"),
                 &destination,
                 true,
             )
             .await
-            .is_err()
-        );
-        assert!(!destination.exists());
+            .unwrap_err();
+            assert_eq!(rejected.to_string(), error);
+            assert!(!destination.exists());
+        }
     }
 
     #[tokio::test]
     async fn cancelled_download_removes_partial_file() {
         let temp = tempdir().unwrap();
-        let url = local_response(b"partial", true).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/asset", listener.local_addr().unwrap());
+        let (release, hold) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            write_response(&mut socket, b"partial".len(), b"par").await;
+            hold.await.unwrap();
+        });
         let destination = temp.path().join("cancelled");
+        let output = destination.clone();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let pinned = recipe(url, b"partial");
         let task = tokio::spawn(async move {
             download_verified_with_policy(&client, &pinned, &destination, true).await
         });
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !output.exists() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("download did not create partial output");
         task.abort();
-        let _ = task.await;
-        assert!(!temp.path().join("cancelled").exists());
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(!output.exists());
+        release.send(()).unwrap();
+        server.await.unwrap();
     }
 
     #[cfg(unix)]
