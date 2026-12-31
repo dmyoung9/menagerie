@@ -56,6 +56,9 @@ test('a native pool remains a pool even with one model and round-trips its polic
   // page-level "New deployment" action. Members are added from the deployments
   // list, so return to it before joining the new pool.
   await navigate(page, 'Deployments');
+  await expect(
+    page.locator('[data-sonner-toast]').filter({ hasText: 'Pool created' }),
+  ).toBeHidden();
   await page
     .locator('.page-head')
     .getByRole('button', { name: 'Deploy model', exact: true })
