@@ -633,7 +633,7 @@ mod tests {
         let url = local_response(b"fixture archive", false).await;
         let destination = temp.path().join("asset");
         download_verified_with_policy(
-            &reqwest::Client::new(),
+            &reqwest::Client::builder().no_proxy().build().unwrap(),
             &recipe(url, b"fixture archive"),
             &destination,
             true,
@@ -646,7 +646,7 @@ mod tests {
         let destination = temp.path().join("bad-asset");
         assert!(
             download_verified_with_policy(
-                &reqwest::Client::new(),
+                &reqwest::Client::builder().no_proxy().build().unwrap(),
                 &recipe(url, b"expected"),
                 &destination,
                 true,
@@ -662,7 +662,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let url = local_response(b"partial", true).await;
         let destination = temp.path().join("cancelled");
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let pinned = recipe(url, b"partial");
         let task = tokio::spawn(async move {
             download_verified_with_policy(&client, &pinned, &destination, true).await

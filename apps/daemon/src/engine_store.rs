@@ -163,13 +163,14 @@ impl EngineStore {
                 "engine staging directory is outside engine root",
             ));
         }
-        let executable = verified
-            .path
+        let canonical_executable = fs::canonicalize(&verified.path)?;
+        let executable = canonical_executable
             .strip_prefix(&canonical_stage)
             .map_err(|_| io::Error::other("verified executable escaped staging tree"))?;
         let mut companions = BTreeMap::new();
         for (path, digest) in &verified.companions {
-            let relative = path
+            let canonical_companion = fs::canonicalize(path)?;
+            let relative = canonical_companion
                 .strip_prefix(&canonical_stage)
                 .map_err(|_| io::Error::other("verified companion escaped staging tree"))?;
             companions.insert(path_string(relative)?, hex(digest));
