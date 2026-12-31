@@ -79,20 +79,27 @@ engine evidence contract.
 contract. `menagerie-daemon::engine_evidence::LocalEngineEvidenceProvider`
 re-resolves and hashes the registered executable and companions for each
 snapshot. A same-path replacement clears advertised and verified findings until
-the new bytes are probed. Ordinary execution can record a scoped finding;
-transient failures do not establish incompatibility. The protocol crate maps
+the installed bytes are verified again. The execution-evidence handoff is
+described in [the node protocol](../architecture/node-protocol.md). The protocol crate maps
 this value to a timestamped wire representation. The node exposes engine
 inventory at `GET /api/v1/engines` and a single build at
 `GET /api/v1/engines/{engine_build_id}`. Inventory is node-scoped, bounded, and
-does not disclose local executable paths.
+does not disclose local executable paths. Only one blocking scan runs at once;
+if it is busy, retry the inventory request after a `503`. Job reads and
+cancellation do not wait for an inventory scan.
 
 The owner-only engine endpoints discover approved release recipes at
 `GET /api/v1/engine-recipes?source=...`, start durable installation jobs with
 `POST /api/v1/engine-installs`, and expose job state under
-`/api/v1/engine-installs/{job_id}`. `DELETE` requests cancellation; interruption
-does not activate a partial build. A successful install is digest-checked,
-safely extracted and probed before activation. Existing builds remain available
-for rollback. `POST /api/v1/engines/{engine_build_id}/activate`,
+`/api/v1/engine-installs/{job_id}`. `DELETE` returns `cancelling` if it won
+the race with activation. If the job is already `committing` or terminal, it
+returns that state without changing it. A successful install is digest-checked,
+safely extracted and probed before activation. Restart recovers the outcome from
+the committed selection; it does not replay a job or activate an orphaned tree.
+Existing builds remain available for rollback. If installed bytes are missing
+or damaged, rediscover and submit the same pinned recipe. A verified replacement
+of the same identity keeps its references; different resulting bytes are a new
+build and don't retarget references. `POST /api/v1/engines/{engine_build_id}/activate`,
 `POST /api/v1/engine-rollback/{engine_family}`, and
 `POST /api/v1/engines/{engine_build_id}/remove` use the store's reference and
 integrity checks.
@@ -100,7 +107,17 @@ integrity checks.
 Release catalog data for llama.cpp and Prism is fetched only from the approved
 source repository. Prism is a supplier of the same engine family. Recipes pin
 asset URLs, sizes and SHA-256 digests; platform and CUDA driver checks filter
-candidates before installation. SGLang has a probe adapter but no managed catalog.
+candidates before installation. SGLang has a help-only probe adapter but no
+managed catalog.
+
+To verify the [OpenAPI contract](../architecture/management-api/openapi.yaml)
+against observed responses, capture the synthetic lifecycle test output in an
+ignored or temporary file and pass it to the existing offline validator:
+
+```sh
+cargo test --locked -p menagerie-daemon local_engine_http_contract_covers_a_populated_install_lifecycle -- --nocapture > /tmp/menagerie-engine-contract.log
+uv run --no-sync python tests/management_api_contract.py --engine-trace /tmp/menagerie-engine-contract.log
+```
 
 ### Offline vLLM recipes
 

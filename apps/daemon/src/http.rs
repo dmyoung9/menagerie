@@ -862,14 +862,13 @@ async fn v1_entry(
                 .get("source")
                 .and_then(|value| menagerie_core::engine_catalog::EngineSourceId::parse(value))
                 .ok_or(INVALID)?;
-            let platform =
-                menagerie_core::engine_catalog::Platform::current().ok_or(UNSUPPORTED)?;
-            let cuda = crate::engine_manager::cuda_support(platform).await;
-            let recipes = node
-                .engines
-                .refresh(source, platform, cuda)
-                .await
-                .map_err(|_| UNAVAILABLE)?;
+            let recipes = node.engines.local_recipes(source).await.map_err(|error| {
+                if error.kind() == std::io::ErrorKind::Unsupported {
+                    UNSUPPORTED
+                } else {
+                    UNAVAILABLE
+                }
+            })?;
             let items = recipes
                 .iter()
                 .map(|(id, recipe)| {
@@ -960,25 +959,33 @@ async fn v1_entry(
             if !valid_id(build_id) {
                 return Err(INVALID);
             }
-            let build = node.engines.activate(build_id).map_err(|error| {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    MISSING
-                } else {
-                    (
-                        409,
-                        "engine_changed",
-                        "Engine bytes changed; verify or install a new build",
-                    )
-                }
-            })?;
+            let manager = node.engines.clone();
+            let build_id = (*build_id).to_owned();
+            let owner = node_id.to_owned();
+            let (build, intact, evidence) = node
+                .engines
+                .inventory_worker(move || {
+                    let build = manager.activate(&build_id)?;
+                    let (intact, evidence) = manager.scan_build(&owner, 1, &build)?;
+                    Ok((build, intact, evidence))
+                })
+                .await
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        MISSING
+                    } else if error.kind() == std::io::ErrorKind::WouldBlock {
+                        UNAVAILABLE
+                    } else {
+                        (
+                            409,
+                            "engine_changed",
+                            "Engine bytes changed; verify or install a new build",
+                        )
+                    }
+                })?;
             return Ok(json_response(
                 200,
-                engine_document(
-                    node,
-                    node_id,
-                    &build,
-                    node.engines.integrity(build_id).map_err(|_| INTERNAL)?,
-                )?,
+                engine_document(node_id, &build, intact, evidence.as_ref()),
             ));
         }
         ["engines", build_id, "remove"] if method == Method::POST => {
@@ -988,7 +995,12 @@ async fn v1_entry(
             if !valid_id(build_id) {
                 return Err(INVALID);
             }
-            match node.engines.remove(build_id) {
+            let manager = node.engines.clone();
+            let build_id = (*build_id).to_owned();
+            match tokio::task::spawn_blocking(move || manager.remove(&build_id))
+                .await
+                .map_err(|_| INTERNAL)?
+            {
                 Ok(true) => return Ok(json_response(200, json!({"removed":true}))),
                 Ok(false) => return Err(MISSING),
                 Err(_) => {
@@ -1007,21 +1019,26 @@ async fn v1_entry(
             if !matches!(*family, "llama.cpp" | "vllm" | "sglang" | "custom") {
                 return Err(INVALID);
             }
-            let build = node
+            let manager = node.engines.clone();
+            let family = (*family).to_owned();
+            let owner = node_id.to_owned();
+            let (build, intact, evidence) = node
                 .engines
-                .rollback(family)
-                .map_err(|_| INTERNAL)?
-                .ok_or(MISSING)?;
+                .inventory_worker(move || {
+                    let build = manager.rollback(&family)?.ok_or_else(|| {
+                        std::io::Error::new(std::io::ErrorKind::NotFound, "no rollback build")
+                    })?;
+                    let (intact, evidence) = manager.scan_build(&owner, 1, &build)?;
+                    Ok((build, intact, evidence))
+                })
+                .await
+                .map_err(|error| match error.kind() {
+                    std::io::ErrorKind::NotFound => MISSING,
+                    _ => engine_scan_error(error),
+                })?;
             return Ok(json_response(
                 200,
-                engine_document(
-                    node,
-                    node_id,
-                    &build,
-                    node.engines
-                        .integrity(&build.build_id)
-                        .map_err(|_| INTERNAL)?,
-                )?,
+                engine_document(node_id, &build, intact, evidence.as_ref()),
             ));
         }
         ["engines"] => {
@@ -1069,22 +1086,19 @@ async fn v1_entry(
             rows.sort_by(|left, right| left.build_id.cmp(&right.build_id));
             let has_more = rows.len() > limit;
             rows.truncate(limit);
-            let items = rows
-                .iter()
-                .map(|build| {
-                    engine_document(
-                        node,
-                        node_id,
-                        build,
-                        node.engines
-                            .integrity(&build.build_id)
-                            .map_err(|_| INTERNAL)?,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
             let next_cursor = has_more
                 .then(|| rows.last().map(|build| build.build_id.clone()))
                 .flatten();
+            let items = node
+                .engines
+                .scan_inventory(node_id, 1, rows)
+                .await
+                .map_err(engine_scan_error)?
+                .iter()
+                .map(|(build, intact, evidence)| {
+                    engine_document(node_id, build, *intact, evidence.as_ref())
+                })
+                .collect::<Vec<_>>();
             return Ok(json_response(
                 200,
                 json!({"items":items,"next_cursor":next_cursor}),
@@ -1102,14 +1116,15 @@ async fn v1_entry(
             let Some(build) = node.engines.get(build_id).map_err(|_| INTERNAL)? else {
                 return Err(MISSING);
             };
+            let rows = node
+                .engines
+                .scan_inventory(node_id, 1, vec![build])
+                .await
+                .map_err(engine_scan_error)?;
+            let (build, intact, evidence) = rows.first().ok_or(INTERNAL)?;
             return Ok(json_response(
                 200,
-                engine_document(
-                    node,
-                    node_id,
-                    &build,
-                    node.engines.integrity(build_id).map_err(|_| INTERNAL)?,
-                )?,
+                engine_document(node_id, build, *intact, evidence.as_ref()),
             ));
         }
         ["capabilities"] | ["node"] | ["nodes", _] => {
@@ -1356,20 +1371,21 @@ async fn v1_entry(
     Err(UNSUPPORTED)
 }
 
+fn engine_scan_error(error: std::io::Error) -> Code {
+    if error.kind() == std::io::ErrorKind::WouldBlock {
+        UNAVAILABLE
+    } else {
+        INTERNAL
+    }
+}
+
 fn engine_document(
-    state: &Node,
     node: &str,
     build: &crate::engine_store::InstalledBuild,
-    integrity: Option<bool>,
-) -> Result<Value, Code> {
-    let intact = integrity == Some(true);
-    let engine_evidence = state
-        .engines
-        .evidence(node, 1, &build.build_id)
-        .map_err(|_| INTERNAL)?;
-    let engine_evidence = engine_evidence
-        .as_ref()
-        .map(menagerie_protocol::EngineEvidenceResponse::from);
+    intact: bool,
+    engine_evidence: Option<&menagerie_core::engine_evidence::EngineEvidenceV1>,
+) -> Value {
+    let engine_evidence = engine_evidence.map(menagerie_protocol::EngineEvidenceResponse::from);
     let evidence = build
         .advertised_mechanisms
         .iter()
@@ -1391,7 +1407,7 @@ fn engine_document(
         .chars()
         .take(128)
         .collect::<String>();
-    Ok(json!({
+    json!({
         "node_id":node,
         "engine_build_id":build.build_id,
         "provider":build.source,
@@ -1399,11 +1415,11 @@ fn engine_document(
         "digest":format!("sha256:{}",build.package_sha256),
         "platform":build.platform,
         "runtime_id":Value::Null,
-        "integrity":if intact {"verified"} else if integrity == Some(false) {"changed"} else {"unknown"},
+        "integrity":if intact {"verified"} else {"changed"},
         "evidence":evidence,
         "engine_evidence":engine_evidence,
         "self":scoped(node,&format!("engines/{}",build.build_id))
-    }))
+    })
 }
 
 #[derive(Deserialize)]

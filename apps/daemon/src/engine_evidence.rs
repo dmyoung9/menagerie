@@ -63,6 +63,11 @@ impl LocalEngineEvidenceProvider {
         }
     }
 
+    pub(crate) fn matches_manifest(&self, manifest: &EngineBuildManifest) -> bool {
+        manifest.executable_sha256 == self.installed.advertised_executable_sha256
+            && manifest.companion_sha256 == self.installed.advertised_companion_sha256
+    }
+
     /// Record only outcomes that establish support or incompatibility.
     /// Resource pressure and other transient failures do not become negatives.
     pub fn record_execution(
@@ -103,6 +108,21 @@ impl LocalEngineEvidenceProvider {
     }
 
     fn snapshot_inner(&self) -> io::Result<EngineEvidenceV1> {
+        // The store supplies canonical paths; substituted directory links
+        // cannot turn an inventory scan into a read outside the managed tree.
+        for path in std::iter::once(&self.installed.executable).chain(
+            self.installed
+                .companions
+                .iter()
+                .map(|companion| &companion.path),
+        ) {
+            if std::fs::canonicalize(path)? != *path {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "engine evidence path changed",
+                ));
+            }
+        }
         let executable_sha256 = hash_file(&self.installed.executable)?;
         let mut companions = Vec::with_capacity(self.installed.companions.len());
         for companion in &self.installed.companions {
@@ -131,10 +151,13 @@ impl LocalEngineEvidenceProvider {
             },
         };
         let build_id = manifest.build_id();
-        let execution = self
+        let mut execution = self
             .execution
             .lock()
             .map_err(|_| io::Error::other("engine evidence lock poisoned"))?;
+        if !intact {
+            execution.clear();
+        }
         let mechanisms = self
             .installed
             .advertised_mechanisms
@@ -202,7 +225,14 @@ impl EngineEvidenceProvider for LocalEngineEvidenceProvider {
     type Error = io::Error;
 
     fn snapshot(&self) -> Result<EngineEvidenceV1, Self::Error> {
-        self.snapshot_inner()
+        let result = self.snapshot_inner();
+        if result.is_err() {
+            self.execution
+                .lock()
+                .map_err(|_| io::Error::other("engine evidence lock poisoned"))?
+                .clear();
+        }
+        result
     }
 }
 
@@ -302,7 +332,7 @@ mod tests {
             release: "b1".into(),
             target_platform: "linux-x86_64".into(),
             package_sha256: digest(b"package"),
-            executable: path.to_owned(),
+            executable: std::fs::canonicalize(path).unwrap(),
             companions: Vec::new(),
             advertised_executable_sha256: digest(b"build one"),
             advertised_companion_sha256: Vec::new(),

@@ -618,12 +618,66 @@ def check_all(spec, fixtures, full=False):
             ]
 
 
+def check_engine_trace(spec, trace, full=False):
+    """Check response bodies from the populated Rust loopback fixture."""
+    expected = {
+        "listEngineRecipes",
+        "installEngine",
+        "getEngineInstall",
+        "listEngineInstalls",
+        "cancelEngineInstall",
+        "listEngines",
+        "getEngine",
+        "activateEngine",
+        "rollbackEngine",
+        "removeEngine",
+    }
+    routes = {
+        name: operation
+        for name, operation in operations(spec).items()
+        if name in expected
+    }
+    seen = set()
+    states = set()
+    for line in trace.splitlines():
+        if not line.startswith("engine-contract: "):
+            continue
+        entry = json.loads(line.removeprefix("engine-contract: "))
+        path = urlsplit(entry["path"]).path
+        matches = [
+            (name, operation)
+            for name, (template, method, _, operation) in routes.items()
+            if entry["method"] == method
+            and re.fullmatch(
+                re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(template)), path
+            )
+        ]
+        assert len(matches) == 1, entry
+        name, operation = matches[0]
+        if name not in {"listEngines", "getEngine"}:
+            assert operation["security"] == [{"localToken": []}]
+        response = deref(spec, operation["responses"][str(entry["status"])])
+        body = entry["body"]
+        validate(spec, body, response["content"]["application/json"]["schema"], full)
+        check_links(body)
+        seen.add(name)
+        if "job_id" in body:
+            states.add(body["state"])
+    assert seen == expected, expected - seen
+    assert {"queued", "succeeded", "cancelling", "cancelled"} <= states
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--full",
         action="store_true",
         help="Use the isolated OpenAPI and JSON Schema validators.",
+    )
+    parser.add_argument(
+        "--engine-trace",
+        type=Path,
+        help="Also validate responses captured by the Rust engine lifecycle fixture.",
     )
     args = parser.parse_args()
     spec, fixtures = load()
@@ -633,6 +687,11 @@ def main():
         validate_openapi(copy.deepcopy(spec))
     check_all(spec, fixtures, full=args.full)
     print("Management schema, examples, CLI exchanges and cross-step bindings passed.")
+    if args.engine_trace is not None:
+        check_engine_trace(
+            spec, args.engine_trace.read_text(encoding="utf-8"), full=args.full
+        )
+        print("Populated engine lifecycle responses match the OpenAPI contract.")
 
 
 if __name__ == "__main__":

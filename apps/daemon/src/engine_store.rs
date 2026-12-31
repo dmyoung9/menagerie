@@ -20,6 +20,8 @@ const MAX_STATE_BYTES: u64 = 4 * 1024 * 1024;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct InstalledBuild {
     pub build_id: String,
+    #[serde(default)]
+    directory: Option<String>,
     pub engine_family: String,
     pub source: String,
     pub release: String,
@@ -40,6 +42,14 @@ struct State {
     builds: BTreeMap<String, InstalledBuild>,
     active: BTreeMap<String, String>,
     rollback: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    completed_installs: BTreeMap<String, String>,
+}
+
+impl InstalledBuild {
+    pub(crate) fn directory(&self) -> &str {
+        self.directory.as_deref().unwrap_or(&self.build_id)
+    }
 }
 
 pub struct EngineStore {
@@ -78,6 +88,29 @@ impl EngineStore {
             _ => return Err(io::Error::other("invalid engine registry file")),
         };
         validate_state(&state)?;
+        // Startup has exclusive ownership of the managed root. A tree not
+        // named by the durable registry never became an installed build (or
+        // was superseded by a repair). Never follow an unregistered link.
+        let live: BTreeSet<_> = state
+            .builds
+            .values()
+            .map(InstalledBuild::directory)
+            .collect();
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if let Some(name) = name.to_str()
+                && (is_hex_name(name, "engine-", 64)
+                    || is_hex_name(name, ".build-", 32)
+                    || is_hex_name(name, ".stage-", 32)
+                    || is_hex_name(name, ".stage-", 64))
+                && !live.contains(name)
+                && entry.file_type()?.is_dir()
+            {
+                // A blocked cleanup must not prevent access to working builds.
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
         Ok(Self {
             root: fs::canonicalize(root)?,
             state: Mutex::new(state),
@@ -116,36 +149,53 @@ impl EngineStore {
         Ok(state.builds.get(build_id).cloned())
     }
 
-    pub fn reuse(
+    pub fn reusable(
         &self,
         recipe: &EngineRecipe,
         package: &[u8; 32],
     ) -> io::Result<Option<InstalledBuild>> {
         let digest = hex(package);
-        let candidate = self.list()?.into_iter().find(|build| {
+        Ok(self.list()?.into_iter().find(|build| {
             build.package_sha256 == digest
                 && build.source == recipe.source.id()
                 && build.release == recipe.release
                 && build.platform == recipe.platform.target()
                 && build.backend == recipe.backend.id()
-        });
-        candidate
-            .map(|build| self.activate(&build.build_id))
-            .transpose()
+                && self.verify_files(build).is_ok()
+        }))
     }
 
+    #[cfg(test)]
     pub fn integrity(&self, build_id: &str) -> io::Result<Option<bool>> {
+        Ok(self
+            .get(build_id)?
+            .map(|build| self.verify_files(&build).is_ok()))
+    }
+
+    pub fn completed_install(&self, id: &str) -> io::Result<Option<String>> {
         let state = self
             .state
             .lock()
             .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
-        let Some(build) = state.builds.get(build_id) else {
-            return Ok(None);
-        };
-        match self.verify_files(build) {
-            Ok(()) => Ok(Some(true)),
-            Err(_) => Ok(Some(false)),
+        Ok(state.completed_installs.get(id).cloned())
+    }
+
+    pub fn forget_completed_installs(&self, id: Option<&str>) -> io::Result<()> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
+        let mut next = state.clone();
+        if let Some(id) = id {
+            next.completed_installs.remove(id);
+        } else {
+            next.completed_installs.clear();
         }
+        if next != *state {
+            self.persist(&next)?;
+            *state = next;
+        }
+        Ok(())
     }
 
     /// Commit a fully verified staging tree and make it active. The old build
@@ -156,6 +206,7 @@ impl EngineStore {
         package_sha256: [u8; 32],
         staging_root: &Path,
         verified: VerifiedExecutable,
+        job: Option<&str>,
     ) -> io::Result<InstalledBuild> {
         let canonical_stage = fs::canonicalize(staging_root)?;
         if canonical_stage.parent() != Some(self.root.as_path()) {
@@ -178,8 +229,11 @@ impl EngineStore {
         let package_sha256 = hex(&package_sha256);
         let executable_sha256 = hex(&verified.executable_sha256);
         let build_id = build_id(recipe, &package_sha256, &executable_sha256, &companions);
-        let build = InstalledBuild {
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).map_err(|_| io::Error::other("random source unavailable"))?;
+        let mut build = InstalledBuild {
             build_id: build_id.clone(),
+            directory: Some(format!(".build-{}", hex(&random))),
             engine_family: recipe.engine_family.into(),
             source: recipe.source.id().into(),
             release: recipe.release.clone(),
@@ -196,71 +250,64 @@ impl EngineStore {
             advertised_mechanisms: verified.advertised_mechanisms,
             references: BTreeSet::new(),
         };
-        let final_root = self.root.join(&build_id);
+        let final_root = self.root.join(build.directory());
         let mut state = self
             .state
             .lock()
             .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
-        if state.builds.contains_key(&build_id) || final_root.exists() {
+        if fs::symlink_metadata(&final_root).is_ok() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "this engine build is already installed",
             ));
         }
-        fs::rename(&canonical_stage, &final_root)?;
-        let previous = state.clone();
-        if let Some(old) = state.active.get(&build.engine_family).cloned() {
-            state
-                .rollback
-                .entry(build.engine_family.clone())
-                .or_default()
-                .push(old);
+        if let Some(existing) = state.builds.get(&build_id) {
+            build.references.clone_from(&existing.references);
         }
-        state
-            .active
-            .insert(build.engine_family.clone(), build_id.clone());
-        state.builds.insert(build_id, build.clone());
-        if let Err(error) = self.persist(&state) {
-            *state = previous;
+        fs::rename(&canonical_stage, &final_root)?;
+        let mut next = state.clone();
+        next.builds.insert(build_id, build.clone());
+        select_build(&mut next, &build, job);
+        if let Err(error) = self.persist(&next) {
             let _ = fs::rename(&final_root, canonical_stage);
             return Err(error);
         }
+        *state = next;
         Ok(build)
     }
 
     pub fn activate(&self, build_id: &str) -> io::Result<InstalledBuild> {
+        let build = self
+            .get(build_id)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "engine build not found"))?;
+        self.verify_files(&build)?;
+        self.activate_verified(&build, None)
+    }
+
+    pub fn activate_verified(
+        &self,
+        verified: &InstalledBuild,
+        job: Option<&str>,
+    ) -> io::Result<InstalledBuild> {
         let mut state = self
             .state
             .lock()
             .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
         let build = state
             .builds
-            .get(build_id)
+            .get(&verified.build_id)
+            .filter(|build| build.directory() == verified.directory())
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "engine build not found"))?;
-        self.verify_files(&build)?;
-        let previous = state.clone();
-        if let Some(old) = state.active.get(&build.engine_family).cloned()
-            && old != build_id
-        {
-            state
-                .rollback
-                .entry(build.engine_family.clone())
-                .or_default()
-                .push(old);
-        }
-        state
-            .active
-            .insert(build.engine_family.clone(), build_id.into());
-        if let Err(error) = self.persist(&state) {
-            *state = previous;
-            return Err(error);
-        }
+        let mut next = state.clone();
+        select_build(&mut next, &build, job);
+        self.persist(&next)?;
+        *state = next;
         Ok(build)
     }
 
     pub fn rollback(&self, engine_family: &str) -> io::Result<Option<InstalledBuild>> {
-        let mut state = self
+        let state = self
             .state
             .lock()
             .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
@@ -277,8 +324,18 @@ impl EngineStore {
             .get(&previous_id)
             .cloned()
             .ok_or_else(|| io::Error::other("rollback build is missing"))?;
-        self.verify_files(&build)?;
         let snapshot = state.clone();
+        drop(state);
+        self.verify_files(&build)?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
+        if *state != snapshot {
+            return Err(io::Error::other(
+                "engine selection changed during rollback verification",
+            ));
+        }
         state.rollback.get_mut(engine_family).unwrap().pop();
         state.active.insert(engine_family.into(), previous_id);
         if let Err(error) = self.persist(&state) {
@@ -370,21 +427,21 @@ impl EngineStore {
                 "engine build is active or referenced and cannot be removed",
             ));
         }
-        self.verify_files(&build)?;
         let previous = state.clone();
         state.builds.remove(build_id);
         if let Err(error) = self.persist(&state) {
             *state = previous;
             return Err(error);
         }
+        drop(state);
         // Registry removal commits first. A crash or filesystem error here can
         // leave only an unreferenced orphan tree, never a live dangling record.
-        fs::remove_dir_all(self.root.join(build_id))?;
+        let _ = fs::remove_dir_all(self.root.join(build.directory()));
         Ok(true)
     }
 
     fn verify_files(&self, build: &InstalledBuild) -> io::Result<()> {
-        let root_path = self.root.join(&build.build_id);
+        let root_path = self.root.join(build.directory());
         let root_meta = fs::symlink_metadata(&root_path)?;
         if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
             return Err(io::Error::other("engine build directory is unsafe"));
@@ -439,7 +496,10 @@ impl EngineStore {
             file.sync_all()?;
             drop(file);
             fs::rename(&temp, self.root.join(STATE_FILE))?;
-            sync_directory(&self.root)
+            // Rename is the publication point. Never undo the tree after
+            // this point, even if the directory flush is unavailable.
+            let _ = sync_directory(&self.root);
+            Ok(())
         })();
         if result.is_err() {
             let _ = fs::remove_file(temp);
@@ -448,7 +508,33 @@ impl EngineStore {
     }
 }
 
+fn select_build(state: &mut State, build: &InstalledBuild, job: Option<&str>) {
+    if let Some(old) = state
+        .active
+        .insert(build.engine_family.clone(), build.build_id.clone())
+        && old != build.build_id
+    {
+        state
+            .rollback
+            .entry(build.engine_family.clone())
+            .or_default()
+            .push(old);
+    }
+    if let Some(job) = job {
+        state
+            .completed_installs
+            .insert(job.into(), build.build_id.clone());
+    }
+}
+
+fn is_hex_name(value: &str, prefix: &str, digits: usize) -> bool {
+    value.strip_prefix(prefix).is_some_and(|suffix| {
+        suffix.len() == digits && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
 fn validate_state(state: &State) -> io::Result<()> {
+    let mut directories = BTreeSet::new();
     for (id, build) in &state.builds {
         if id != &build.build_id
             || !id.starts_with("engine-")
@@ -456,6 +542,16 @@ fn validate_state(state: &State) -> io::Result<()> {
             || !id[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(io::Error::other("invalid engine build identifier"));
+        }
+        if build
+            .directory
+            .as_deref()
+            .is_some_and(|dir| !is_hex_name(dir, ".build-", 32))
+        {
+            return Err(io::Error::other("invalid engine storage directory"));
+        }
+        if !directories.insert(build.directory()) {
+            return Err(io::Error::other("engine builds share a storage directory"));
         }
         validate_relative_path(&build.executable)?;
         for path in build.companions.keys() {
@@ -623,7 +719,7 @@ mod tests {
         let store = EngineStore::open(&root).unwrap();
         let (stage_one, verified_one) = stage(&root, "one", b"engine-one");
         let first = store
-            .commit_verified(&recipe("b1"), [1; 32], &stage_one, verified_one)
+            .commit_verified(&recipe("b1"), [1; 32], &stage_one, verified_one, None)
             .unwrap();
         assert_eq!(
             store.active("llama.cpp").unwrap().unwrap().build_id,
@@ -632,7 +728,7 @@ mod tests {
 
         let (stage_two, verified_two) = stage(&root, "two", b"engine-two");
         let second = store
-            .commit_verified(&recipe("b2"), [2; 32], &stage_two, verified_two)
+            .commit_verified(&recipe("b2"), [2; 32], &stage_two, verified_two, None)
             .unwrap();
         assert_ne!(first.build_id, second.build_id);
         assert_eq!(
@@ -651,6 +747,7 @@ mod tests {
             .remove_reference(&first.build_id, "runtime:test")
             .unwrap();
         assert!(store.remove(&first.build_id).is_err());
+        fs::remove_file(root.join(second.directory()).join("llama-server")).unwrap();
         assert!(store.remove(&second.build_id).unwrap());
     }
 
@@ -662,9 +759,13 @@ mod tests {
         let store = EngineStore::open(&root).unwrap();
         let (staging, verified) = stage(&root, "one", b"engine-one");
         let build = store
-            .commit_verified(&recipe("b1"), [1; 32], &staging, verified)
+            .commit_verified(&recipe("b1"), [1; 32], &staging, verified, None)
             .unwrap();
-        fs::write(root.join(&build.build_id).join("llama-server"), b"replaced").unwrap();
+        fs::write(
+            root.join(build.directory()).join("llama-server"),
+            b"replaced",
+        )
+        .unwrap();
         assert!(store.activate(&build.build_id).is_err());
         assert_eq!(
             store.active("llama.cpp").unwrap().unwrap().build_id,

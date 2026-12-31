@@ -377,7 +377,7 @@ def main():
         let (recipe_id, _) = &recipes[0];
         let build = manager.install(recipe_id).await.unwrap();
         assert_eq!(build.version.as_deref(), Some("fixture vLLM 1.0\n"));
-        let dir = root.join(&build.build_id);
+        let dir = root.join(build.directory());
         let result = crate::runtime_probe::probe(
             dir.join(&build.executable),
             menagerie_core::runtime_protocol::RuntimeProtocol::for_family(
@@ -403,6 +403,10 @@ def main():
             .unwrap();
         assert_ne!(snapshot.engine_build_id, changed.engine_build_id);
         assert!(!changed.is_advertised("reasoning_parser"));
+        let repaired = manager.install(recipe_id).await.unwrap();
+        assert_eq!(repaired.build_id, build.build_id);
+        assert_ne!(repaired.directory(), build.directory());
+        assert_eq!(manager.integrity(&build.build_id).unwrap(), Some(true));
     }
 
     #[test]

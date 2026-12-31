@@ -16,8 +16,11 @@ async fn native_probes_preserve_3x_advertisements_without_claiming_execution() {
         &source,
         r#"
 fn main() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut argv = std::env::args();
+    let executable = argv.next().unwrap();
+    let args: Vec<_> = argv.collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["--version"] if executable.contains("help-only") => std::process::exit(2),
         ["--version"] => eprintln!("fixture-1"),
         ["--help"] => println!("--fit --device --mmproj --models-preset --models-autoload --models-max"),
         ["serve", "--help=all"] => println!("--reasoning-parser --default-chat-template-kwargs"),
@@ -37,6 +40,10 @@ fn main() {
             .unwrap()
             .success()
     );
+    let help_only = directory
+        .path()
+        .join(format!("help-only{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(&binary, &help_only).unwrap();
     // These keys and CLI prerequisites match controlplane/runtime_protocol.py.
     for (family, expected) in [
         (
@@ -55,9 +62,18 @@ fn main() {
         (RuntimeFamily::Sglang, &[][..]),
     ] {
         let adapter = RuntimeProtocol::for_family(family);
-        let result = probe(&binary, adapter, Duration::from_secs(5))
+        let executable = if family == RuntimeFamily::Sglang {
+            &help_only
+        } else {
+            &binary
+        };
+        let result = probe(executable, adapter, Duration::from_secs(5))
             .await
             .unwrap();
+        if family == RuntimeFamily::Sglang {
+            assert!(result.version.is_none());
+            assert!(result.flags.contains("device"));
+        }
         assert_eq!(
             adapter
                 .advertised_features(&result.help)

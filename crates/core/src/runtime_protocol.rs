@@ -38,7 +38,7 @@ impl RuntimeProtocol {
                 family,
                 formats: &["safetensors"],
                 help_args: &["--help"],
-                version_args: &["--version"],
+                version_args: &[],
                 properties_path: None,
             },
             RuntimeFamily::Custom => Self {

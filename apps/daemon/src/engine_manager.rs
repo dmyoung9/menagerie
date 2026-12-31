@@ -20,7 +20,7 @@ use crate::{
 };
 use menagerie_core::{
     engine_catalog::{CudaSupport, EngineRecipe, EngineSourceId, Platform},
-    engine_evidence::{EngineEvidenceProvider, Sha256Digest},
+    engine_evidence::{EngineEvidenceProvider, EngineEvidenceV1, Sha256Digest},
     runtime_protocol::{RuntimeFamily, RuntimeProtocol},
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,7 @@ pub enum InstallJobState {
     Queued,
     Running,
     Cancelling,
+    Committing,
     Succeeded,
     Failed,
     Cancelled,
@@ -43,7 +44,10 @@ pub enum InstallJobState {
 
 impl InstallJobState {
     fn active(&self) -> bool {
-        matches!(self, Self::Queued | Self::Running | Self::Cancelling)
+        matches!(
+            self,
+            Self::Queued | Self::Running | Self::Cancelling | Self::Committing
+        )
     }
 }
 
@@ -58,14 +62,20 @@ pub struct InstallJob {
 }
 
 pub struct EngineManager {
-    store: EngineStore,
+    store: Arc<EngineStore>,
     client: reqwest::Client,
     recipes: Mutex<BTreeMap<String, EngineRecipe>>,
     install_lock: tokio::sync::Mutex<()>,
     jobs_path: PathBuf,
     jobs: Mutex<BTreeMap<String, InstallJob>>,
     cancellations: Mutex<BTreeMap<String, tokio::sync::watch::Sender<bool>>>,
+    scans: Arc<tokio::sync::Semaphore>,
+    observations: Mutex<BTreeMap<ObservationKey, Arc<LocalEngineEvidenceProvider>>>,
+    #[cfg(test)]
+    fixture_catalog: AtomicBool,
 }
+
+type ObservationKey = (String, u64, String, String);
 
 pub async fn cuda_support(platform: Platform) -> CudaSupport {
     let output = crate::runtime_probe::run(
@@ -133,22 +143,36 @@ impl EngineManager {
         let mut jobs = load_jobs(&jobs_path)?;
         let mut changed = false;
         for job in jobs.values_mut().filter(|job| job.state.active()) {
-            job.state = InstallJobState::Failed;
-            job.error = Some("installation interrupted by daemon restart".into());
+            if let Some(build_id) = store.completed_install(&job.id)? {
+                job.state = InstallJobState::Succeeded;
+                job.build_id = Some(build_id);
+                job.error = None;
+            } else if job.state == InstallJobState::Cancelling {
+                job.state = InstallJobState::Cancelled;
+                job.error = Some("installation cancelled".into());
+            } else {
+                job.state = InstallJobState::Failed;
+                job.error = Some("installation interrupted by daemon restart".into());
+            }
             changed = true;
         }
         let manager = Self {
-            store,
+            store: Arc::new(store),
             client,
             recipes: Mutex::default(),
             install_lock: tokio::sync::Mutex::new(()),
             jobs_path,
             jobs: Mutex::new(jobs),
             cancellations: Mutex::default(),
+            scans: Arc::new(tokio::sync::Semaphore::new(1)),
+            observations: Mutex::default(),
+            #[cfg(test)]
+            fixture_catalog: AtomicBool::new(false),
         };
         if changed {
             manager.persist_current_jobs()?;
         }
+        manager.store.forget_completed_installs(None)?;
         Ok(manager)
     }
 
@@ -184,7 +208,7 @@ impl EngineManager {
     /// catalog refresh. Caller-provided URLs or digests are never accepted.
     pub async fn install(&self, recipe_id: &str) -> io::Result<InstalledBuild> {
         let (_cancel, receiver) = tokio::sync::watch::channel(false);
-        self.install_recipe(self.recipe(recipe_id)?, false, receiver)
+        self.install_recipe(self.recipe(recipe_id)?, false, receiver, None)
             .await
     }
 
@@ -198,7 +222,32 @@ impl EngineManager {
     }
 
     pub fn start_install(self: &Arc<Self>, recipe_id: &str) -> io::Result<InstallJob> {
+        #[cfg(test)]
+        if self.fixture_catalog.load(Ordering::Relaxed) {
+            return self.start_install_with_policy(recipe_id, true);
+        }
         self.start_install_with_policy(recipe_id, false)
+    }
+
+    pub(crate) async fn local_recipes(
+        &self,
+        source: EngineSourceId,
+    ) -> io::Result<Vec<(String, EngineRecipe)>> {
+        #[cfg(test)]
+        if self.fixture_catalog.load(Ordering::Relaxed) {
+            return Ok(self
+                .recipes
+                .lock()
+                .map_err(|_| io::Error::other("engine catalog lock poisoned"))?
+                .iter()
+                .filter(|(_, recipe)| recipe.source == source)
+                .map(|(id, recipe)| (id.clone(), recipe.clone()))
+                .collect());
+        }
+        let platform =
+            Platform::current().ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+        self.refresh(source, platform, cuda_support(platform).await)
+            .await
     }
 
     fn start_install_with_policy(
@@ -258,16 +307,16 @@ impl EngineManager {
         tokio::spawn(async move {
             let _ = manager.set_job_state(&id, InstallJobState::Running, None, None);
             let result = manager
-                .install_recipe(recipe, allow_loopback_http, cancelled)
+                .install_recipe(recipe, allow_loopback_http, cancelled, Some(&id))
                 .await;
             match result {
                 Ok(build) => {
-                    let _ = manager.set_job_state(
-                        &id,
-                        InstallJobState::Succeeded,
-                        Some(build.build_id),
-                        None,
-                    );
+                    if manager
+                        .set_job_state(&id, InstallJobState::Succeeded, Some(build.build_id), None)
+                        .is_ok()
+                    {
+                        let _ = manager.store.forget_completed_installs(Some(&id));
+                    }
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {
                     let _ = manager.set_job_state(
@@ -320,7 +369,7 @@ impl EngineManager {
         let Some(job) = jobs.get_mut(id) else {
             return Ok(None);
         };
-        if !job.state.active() {
+        if !job.state.active() || job.state == InstallJobState::Committing {
             return Ok(Some(job.clone()));
         }
         let cancellations = self
@@ -330,11 +379,41 @@ impl EngineManager {
         let Some(cancel) = cancellations.get(id) else {
             return Ok(Some(job.clone()));
         };
+        if job.state == InstallJobState::Cancelling {
+            return Ok(Some(job.clone()));
+        }
+        let before = job.state.clone();
         job.state = InstallJobState::Cancelling;
         let result = job.clone();
+        if let Err(error) = self.persist_jobs(&jobs) {
+            jobs.get_mut(id).expect("job still present").state = before;
+            return Err(error);
+        }
         cancel.send_replace(true);
-        self.persist_jobs(&jobs)?;
         Ok(Some(result))
+    }
+
+    fn begin_commit(
+        &self,
+        id: Option<&str>,
+        cancelled: &tokio::sync::watch::Receiver<bool>,
+    ) -> io::Result<()> {
+        let mut jobs = self
+            .jobs
+            .lock()
+            .map_err(|_| io::Error::other("engine job lock poisoned"))?;
+        if *cancelled.borrow() {
+            return Err(cancelled_install());
+        }
+        if let Some(id) = id {
+            let job = jobs
+                .get_mut(id)
+                .ok_or_else(|| io::Error::other("install job missing"))?;
+            // The registry commit records the outcome atomically with selection.
+            // If we exit before that write, the disk job is still interrupted.
+            job.state = InstallJobState::Committing;
+        }
+        Ok(())
     }
 
     fn set_job_state(
@@ -353,6 +432,11 @@ impl EngineManager {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "engine install job missing"))?;
         if job.state == InstallJobState::Cancelling && state == InstallJobState::Running {
             return Ok(());
+        }
+        if job.state == InstallJobState::Cancelling {
+            job.state = InstallJobState::Cancelled;
+            job.error = Some("installation cancelled".into());
+            return self.persist_jobs(&jobs);
         }
         job.state = state;
         job.build_id = build_id;
@@ -392,7 +476,8 @@ impl EngineManager {
             file.sync_all()?;
             drop(file);
             fs::rename(&temp, &self.jobs_path)?;
-            crate::engine_store::sync_directory(self.store_root())
+            let _ = crate::engine_store::sync_directory(self.store_root());
+            Ok(())
         })();
         if result.is_err() {
             let _ = fs::remove_file(temp);
@@ -407,7 +492,7 @@ impl EngineManager {
         allow_loopback_http: bool,
     ) -> io::Result<InstalledBuild> {
         let (_cancel, receiver) = tokio::sync::watch::channel(false);
-        self.install_recipe(self.recipe(recipe_id)?, allow_loopback_http, receiver)
+        self.install_recipe(self.recipe(recipe_id)?, allow_loopback_http, receiver, None)
             .await
     }
 
@@ -416,6 +501,7 @@ impl EngineManager {
         recipe: EngineRecipe,
         allow_loopback_http: bool,
         mut cancelled: tokio::sync::watch::Receiver<bool>,
+        job: Option<&str>,
     ) -> io::Result<InstalledBuild> {
         let _install = tokio::select! {
             biased;
@@ -423,12 +509,37 @@ impl EngineManager {
             lock = self.install_lock.lock() => lock,
         };
         let package_sha256 = recipe_package_digest(&recipe);
-        if let Some(build) = self.store.reuse(&recipe, &package_sha256)? {
-            return Ok(build);
+        let store = self.store.clone();
+        let reuse_recipe = recipe.clone();
+        let reusable =
+            tokio::task::spawn_blocking(move || store.reusable(&reuse_recipe, &package_sha256))
+                .await
+                .map_err(io::Error::other)??;
+        if let Some(build) = reusable {
+            self.begin_commit(job, &cancelled)?;
+            let store = self.store.clone();
+            let job = job.map(str::to_owned);
+            return tokio::task::spawn_blocking(move || {
+                store.activate_verified(&build, job.as_deref())
+            })
+            .await
+            .map_err(io::Error::other)?;
         }
-        let mut random = [0; 16];
-        getrandom::fill(&mut random).map_err(|_| io::Error::other("random source unavailable"))?;
-        let staging_root = self.store_root().join(format!(".stage-{}", hex(&random)));
+        if *cancelled.borrow() {
+            return Err(cancelled_install());
+        }
+        let suffix = if recipe.source == EngineSourceId::Vllm {
+            // Python-generated metadata includes its staging path. The
+            // node-serialized install uses the same path for the same recipe,
+            // so a fresh install can reproduce the environment fingerprint.
+            hex(&package_sha256)
+        } else {
+            let mut random = [0; 16];
+            getrandom::fill(&mut random)
+                .map_err(|_| io::Error::other("random source unavailable"))?;
+            hex(&random)
+        };
+        let staging_root = self.store_root().join(format!(".stage-{suffix}"));
         fs::create_dir(&staging_root)?;
         #[cfg(unix)]
         {
@@ -509,11 +620,22 @@ impl EngineManager {
             return Err(cancelled_install());
         }
         let verified = verification?;
-        let build = self
-            .store
-            .commit_verified(&recipe, package_sha256, &staging_root, verified)?;
-        staging.committed.store(true, Ordering::Release);
-        Ok(build)
+        self.begin_commit(job, &cancelled)?;
+        let store = self.store.clone();
+        let job = job.map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            let build = store.commit_verified(
+                &recipe,
+                package_sha256,
+                &staging_root,
+                verified,
+                job.as_deref(),
+            )?;
+            staging.committed.store(true, Ordering::Release);
+            Ok(build)
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 
     pub fn installed(&self) -> io::Result<Vec<InstalledBuild>> {
@@ -528,28 +650,49 @@ impl EngineManager {
         self.store.get(build_id)
     }
 
+    #[cfg(test)]
     pub fn integrity(&self, build_id: &str) -> io::Result<Option<bool>> {
         self.store.integrity(build_id)
     }
 
+    #[cfg(test)]
     pub fn evidence(
         &self,
         node_id: &str,
         enrollment_generation: u64,
         build_id: &str,
-    ) -> io::Result<Option<menagerie_core::engine_evidence::EngineEvidenceV1>> {
+    ) -> io::Result<Option<EngineEvidenceV1>> {
         let Some(build) = self.store.get(build_id)? else {
             return Ok(None);
         };
-        let root = self.store_root().join(&build.build_id);
-        // Do not follow substituted directory links outside the managed tree.
-        for path in std::iter::once(root.join(&build.executable))
-            .chain(build.companions.keys().map(|relative| root.join(relative)))
-        {
-            if fs::canonicalize(&path).ok().as_ref() != Some(&path) {
-                return Ok(None);
-            }
+        Ok(self.scan_build(node_id, enrollment_generation, &build)?.1)
+    }
+
+    /// The node lifecycle retains this handle for the selected installation
+    /// across launch and submits only the mechanisms actually exercised.
+    pub fn execution_provider(
+        &self,
+        node_id: &str,
+        enrollment_generation: u64,
+        build: &InstalledBuild,
+    ) -> io::Result<Arc<LocalEngineEvidenceProvider>> {
+        let key = (
+            node_id.into(),
+            enrollment_generation,
+            build.build_id.clone(),
+            build.directory().into(),
+        );
+        let mut observations = self
+            .observations
+            .lock()
+            .map_err(|_| io::Error::other("engine evidence cache poisoned"))?;
+        if let Some(provider) = observations.get(&key) {
+            return Ok(provider.clone());
         }
+        if observations.len() >= 256 {
+            observations.pop_first();
+        }
+        let root = self.store_root().join(build.directory());
         let package_sha256 = parse_digest(&build.package_sha256)?;
         let advertised_executable_sha256 = parse_digest(&build.executable_sha256)?;
         let mut companions = Vec::with_capacity(build.companions.len());
@@ -561,32 +704,76 @@ impl EngineManager {
             });
             advertised_companion_sha256.push(parse_digest(digest)?);
         }
-        let provider = LocalEngineEvidenceProvider::new(InstalledEngine {
+        let provider = Arc::new(LocalEngineEvidenceProvider::new(InstalledEngine {
             node_id: node_id.into(),
             enrollment_generation,
-            engine_family: build.engine_family,
-            supplier: build.source,
-            release: build.release,
-            target_platform: build.platform,
+            engine_family: build.engine_family.clone(),
+            supplier: build.source.clone(),
+            release: build.release.clone(),
+            target_platform: build.platform.clone(),
             package_sha256,
-            executable: root.join(build.executable),
+            executable: root.join(&build.executable),
             companions,
             advertised_executable_sha256,
             advertised_companion_sha256,
-            advertised_mechanisms: build.advertised_mechanisms,
-        });
-        match provider.snapshot() {
-            Ok(snapshot) => Ok(Some(snapshot)),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::InvalidData | io::ErrorKind::NotFound
-                ) =>
-            {
-                Ok(None)
-            }
-            Err(error) => Err(error),
+            advertised_mechanisms: build.advertised_mechanisms.clone(),
+        }));
+        observations.insert(key, provider.clone());
+        Ok(provider)
+    }
+
+    pub(crate) fn scan_build(
+        &self,
+        node_id: &str,
+        generation: u64,
+        build: &InstalledBuild,
+    ) -> io::Result<(bool, Option<EngineEvidenceV1>)> {
+        let provider = self.execution_provider(node_id, generation, build)?;
+        Ok(match provider.snapshot() {
+            Ok(snapshot) => (
+                provider.matches_manifest(&snapshot.manifest),
+                Some(snapshot),
+            ),
+            Err(_) => (false, None),
+        })
+    }
+
+    pub(crate) async fn scan_inventory(
+        self: &Arc<Self>,
+        node: &str,
+        generation: u64,
+        rows: Vec<InstalledBuild>,
+    ) -> io::Result<Vec<ScannedBuild>> {
+        if rows.is_empty() {
+            return Ok(Vec::new());
         }
+        let manager = self.clone();
+        let node = node.to_owned();
+        self.inventory_worker(move || {
+            rows.into_iter()
+                .map(|build| {
+                    let (intact, evidence) = manager.scan_build(&node, generation, &build)?;
+                    Ok((build, intact, evidence))
+                })
+                .collect()
+        })
+        .await
+    }
+
+    pub(crate) async fn inventory_worker<T: Send + 'static>(
+        &self,
+        scan: impl FnOnce() -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let permit =
+            self.scans.clone().try_acquire_owned().map_err(|_| {
+                io::Error::new(io::ErrorKind::WouldBlock, "engine inventory scan busy")
+            })?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            scan()
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 
     pub fn activate(&self, build_id: &str) -> io::Result<InstalledBuild> {
@@ -613,6 +800,8 @@ impl EngineManager {
         self.store.root()
     }
 }
+
+pub(crate) type ScannedBuild = (InstalledBuild, bool, Option<EngineEvidenceV1>);
 
 fn cancelled_install() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "installation cancelled")
@@ -837,6 +1026,509 @@ mod tests {
             first.build_id
         );
         assert_eq!(manager.installed().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn exact_recipe_repairs_a_referenced_active_build() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().join("engines");
+        let manager = EngineManager::open(&root).unwrap();
+        let bytes = tar_with_script();
+        let mut pinned = recipe(serve_asset(bytes.clone()).await, &bytes, "b1");
+        let id = recipe_id(&pinned);
+        manager
+            .recipes
+            .lock()
+            .unwrap()
+            .insert(id.clone(), pinned.clone());
+        let first = manager.install_with_test_policy(&id, true).await.unwrap();
+        manager
+            .add_reference(&first.build_id, "deployment:fixture")
+            .unwrap();
+        fs::remove_file(root.join(first.directory()).join(&first.executable)).unwrap();
+        assert_eq!(manager.integrity(&first.build_id).unwrap(), Some(false));
+        assert!(manager.install_with_test_policy(&id, true).await.is_err());
+        assert_eq!(
+            manager.active("llama.cpp").unwrap().unwrap().directory(),
+            first.directory()
+        );
+
+        pinned.assets[0].url = serve_asset(bytes).await;
+        assert_eq!(recipe_id(&pinned), id);
+        manager.recipes.lock().unwrap().insert(id.clone(), pinned);
+        let repaired = manager.install_with_test_policy(&id, true).await.unwrap();
+        assert_eq!(repaired.build_id, first.build_id);
+        assert_ne!(repaired.directory(), first.directory());
+        assert!(repaired.references.contains("deployment:fixture"));
+        assert_eq!(manager.integrity(&first.build_id).unwrap(), Some(true));
+        assert!(manager.rollback("llama.cpp").unwrap().is_none());
+        assert!(manager.remove(&first.build_id).is_err());
+        drop(manager);
+        let reopened = EngineManager::open(&root).unwrap();
+        assert!(!root.join(first.directory()).exists());
+        assert_eq!(reopened.active("llama.cpp").unwrap(), Some(repaired));
+    }
+
+    #[tokio::test]
+    async fn inventory_retains_scoped_fake_execution_until_bytes_change() {
+        use menagerie_core::engine_evidence::{ExecutionOutcome, VerificationScope};
+
+        let temp = tempdir().unwrap();
+        let manager = Arc::new(EngineManager::open(temp.path().join("engines")).unwrap());
+        let bytes = tar_with_script();
+        let pinned = recipe(serve_asset(bytes.clone()).await, &bytes, "b1");
+        let id = recipe_id(&pinned);
+        manager.recipes.lock().unwrap().insert(id.clone(), pinned);
+        let build = manager.install_with_test_policy(&id, true).await.unwrap();
+        let provider = manager
+            .execution_provider("fixture-node", 2, &build)
+            .unwrap();
+        let launch = provider.snapshot().unwrap();
+        let scope = VerificationScope {
+            executable_sha256: launch.manifest.executable_sha256,
+            companion_sha256: launch.manifest.companion_sha256,
+            device_id: Some("fixture-gpu".into()),
+            driver_id: Some("fixture-driver".into()),
+            runtime_id: Some("fixture-runtime".into()),
+            workload: Some("fixture-workload".into()),
+        };
+        assert!(
+            provider
+                .record_execution(
+                    "native_fit",
+                    ExecutionOutcome::Succeeded,
+                    scope.clone(),
+                    None
+                )
+                .unwrap()
+        );
+        let snapshot =
+            |generation| manager.scan_inventory("fixture-node", generation, vec![build.clone()]);
+        let mut seen = snapshot(2).await.unwrap();
+        let evidence = seen.pop().unwrap().2.unwrap();
+        assert!(evidence.is_verified_for("native_fit", &scope));
+        assert_eq!(
+            evidence
+                .mechanisms
+                .iter()
+                .find(|(name, _)| name == "native_fit")
+                .unwrap()
+                .1
+                .verification_scope
+                .as_ref(),
+            Some(&scope)
+        );
+        assert!(
+            !snapshot(3)
+                .await
+                .unwrap()
+                .pop()
+                .unwrap()
+                .2
+                .unwrap()
+                .is_verified_for("native_fit", &scope)
+        );
+
+        let installed = manager
+            .store_root()
+            .join(build.directory())
+            .join(&build.executable);
+        let original = fs::read(&installed).unwrap();
+        fs::write(&installed, b"different bytes").unwrap();
+        let (_, intact, changed) = snapshot(2).await.unwrap().pop().unwrap();
+        let changed = changed.unwrap();
+        assert!(!intact);
+        assert_ne!(changed.engine_build_id, launch.engine_build_id);
+        assert!(!changed.is_verified_for("native_fit", &scope));
+        fs::write(installed, original).unwrap();
+        assert!(
+            !snapshot(2)
+                .await
+                .unwrap()
+                .pop()
+                .unwrap()
+                .2
+                .unwrap()
+                .is_verified_for("native_fit", &scope)
+        );
+    }
+
+    #[tokio::test]
+    async fn local_engine_http_contract_covers_a_populated_install_lifecycle() {
+        use reqwest::Method;
+        use serde_json::{Value, json};
+
+        let temp = tempdir().unwrap();
+        let (store, registry) =
+            crate::service::Store::open(&temp.path().join("db"), false).unwrap();
+        let node_id = store.node.to_string();
+        let (stop, _) = tokio::sync::watch::channel(false);
+        let node = Arc::new(
+            crate::http::Node::new(store, None, temp.path().to_owned(), None, stop).unwrap(),
+        );
+        node.write_token().unwrap();
+        let token = fs::read_to_string(temp.path().join("management.token")).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = crate::http::router(node.clone(), crate::http::Surface::Local(address));
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let manager = node.engines.clone();
+        manager.fixture_catalog.store(true, Ordering::Relaxed);
+        let bytes = tar_with_script();
+        let first = recipe(serve_asset(bytes.clone()).await, &bytes, "b1");
+        let second = recipe(serve_asset(bytes.clone()).await, &bytes, "b2");
+        let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stalled_url = format!("http://{}/asset", stalled.local_addr().unwrap());
+        let (opened, ready) = tokio::sync::oneshot::channel();
+        let (release, hold) = tokio::sync::oneshot::channel();
+        let length = bytes.len();
+        let download = tokio::spawn(async move {
+            let (mut stream, _) = stalled.accept().await.unwrap();
+            write_response(&mut stream, length, b"x").await;
+            opened.send(()).unwrap();
+            hold.await.unwrap();
+        });
+        let third = recipe(stalled_url, &bytes, "b3");
+        let ids = [recipe_id(&first), recipe_id(&second), recipe_id(&third)];
+        manager
+            .recipes
+            .lock()
+            .unwrap()
+            .extend(ids.iter().cloned().zip([first, second, third]));
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let call = |method: Method, route: String, body: Option<Value>| {
+            let separator = if route.contains('?') { '&' } else { '?' };
+            let builder = client
+                .request(
+                    method.clone(),
+                    format!("http://{address}/api/v1/{route}{separator}node_id={node_id}"),
+                )
+                .header("X-Menagerie-Token", token.trim());
+            async move {
+                let response = match body {
+                    Some(body) => builder.json(&body),
+                    None if method != Method::GET => builder.header("Content-Length", "0"),
+                    None => builder,
+                }
+                .send()
+                .await
+                .unwrap();
+                (
+                    response.status().as_u16(),
+                    response.json::<Value>().await.unwrap(),
+                )
+            }
+        };
+        let capture = |method: &str, route: &str, status: u16, body: &Value| {
+            // Allow the offline OpenAPI validator to check actual fixture
+            // exchanges. No credentials or filesystem paths are captured.
+            println!(
+                "engine-contract: {}",
+                json!({"method":method,"path":format!("/api/v1/{route}"),"status":status,"body":body})
+            );
+        };
+        let discover = "engine-recipes?source=llama.cpp";
+        let (status, recipes) = call(Method::GET, discover.into(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(recipes["items"].as_array().unwrap().len(), 3);
+        capture("get", discover, status, &recipes);
+
+        let mut installed = Vec::new();
+        for id in ids.iter().take(2) {
+            let (status, job) = call(
+                Method::POST,
+                "engine-installs".into(),
+                Some(json!({"recipe_id":id})),
+            )
+            .await;
+            assert_eq!(status, 202);
+            assert_eq!(job["state"], "queued");
+            capture("post", "engine-installs", status, &job);
+            let route = format!("engine-installs/{}", job["job_id"].as_str().unwrap());
+            let build = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let (status, job) = call(Method::GET, route.clone(), None).await;
+                    assert_eq!(status, 200);
+                    match job["state"].as_str().unwrap() {
+                        "succeeded" => {
+                            capture("get", &route, status, &job);
+                            break job["engine_build_id"].as_str().unwrap().to_owned();
+                        }
+                        "queued" | "running" | "committing" => tokio::task::yield_now().await,
+                        other => panic!("unexpected install state: {other}"),
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            installed.push(build);
+        }
+
+        let (status, inventory) = call(Method::GET, "engines".into(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(inventory["items"].as_array().unwrap().len(), 2);
+        assert!(
+            inventory["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["integrity"] == "verified" && row["engine_evidence"].is_object())
+        );
+        capture("get", "engines", status, &inventory);
+        let detail = format!("engines/{}", installed[0]);
+        let (status, build) = call(Method::GET, detail.clone(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(build["engine_build_id"], installed[0]);
+        capture("get", &detail, status, &build);
+        for (route, key, expected) in [
+            (
+                format!("engines/{}/activate", installed[0]),
+                "engine_build_id",
+                json!(installed[0]),
+            ),
+            (
+                "engine-rollback/llama.cpp".into(),
+                "engine_build_id",
+                json!(installed[1]),
+            ),
+        ] {
+            let (status, result) = call(Method::POST, route.clone(), None).await;
+            assert_eq!(status, 200);
+            assert_eq!(result[key], expected);
+            capture("post", &route, status, &result);
+        }
+        // A fixture reference is not needed here: rollback history still
+        // protects the first build until the owner releases that slot.
+        assert!(
+            manager
+                .store
+                .discard_rollback("llama.cpp", &installed[0])
+                .unwrap()
+        );
+        let route = format!("engines/{}/remove", installed[0]);
+        let (status, removed) = call(Method::POST, route.clone(), None).await;
+        assert_eq!((status, &removed), (200, &json!({"removed":true})));
+        capture("post", &route, status, &removed);
+
+        let (status, job) = call(
+            Method::POST,
+            "engine-installs".into(),
+            Some(json!({"recipe_id":ids[2]})),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let route = format!("engine-installs/{}", job["job_id"].as_str().unwrap());
+        tokio::time::timeout(Duration::from_secs(5), ready)
+            .await
+            .unwrap()
+            .unwrap();
+        let (scan_entered, entered) = tokio::sync::oneshot::channel();
+        let (resume_scan, stalled_scan) = std::sync::mpsc::channel();
+        let scanner = manager.clone();
+        let scanning = tokio::spawn(async move {
+            scanner
+                .inventory_worker(move || {
+                    scan_entered.send(()).unwrap();
+                    stalled_scan.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        });
+        tokio::time::timeout(Duration::from_secs(5), entered)
+            .await
+            .unwrap()
+            .unwrap();
+        let (status, _) = call(Method::GET, "engines".into(), None).await;
+        assert_eq!(status, 503, "a second scan is bounded rather than queued");
+        let (status, jobs) = call(Method::GET, "engine-installs".into(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(jobs["items"].as_array().unwrap().len(), 3);
+        capture("get", "engine-installs", status, &jobs);
+        let (status, cancelling) = call(Method::DELETE, route.clone(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(cancelling["state"], "cancelling");
+        capture("delete", &route, status, &cancelling);
+        resume_scan.send(()).unwrap();
+        scanning.await.unwrap();
+        release.send(()).unwrap();
+        download.await.unwrap();
+        let final_job = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let (status, job) = call(Method::GET, route.clone(), None).await;
+                assert_eq!(status, 200);
+                if job["state"] == "cancelled" {
+                    break job;
+                }
+                assert_eq!(job["state"], "cancelling");
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(final_job["engine_build_id"].is_null());
+        capture("get", &route, 200, &final_job);
+        assert_eq!(
+            manager.active("llama.cpp").unwrap().unwrap().build_id,
+            installed[1]
+        );
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+        drop(node);
+        registry.join().unwrap();
+    }
+
+    fn pending_job(
+        manager: &EngineManager,
+        digit: &str,
+    ) -> (InstallJob, tokio::sync::watch::Receiver<bool>) {
+        let job = InstallJob {
+            id: format!("engine-install-{}", digit.repeat(32)),
+            recipe_id: format!("recipe-{}", digit.repeat(64)),
+            created_ms: 1,
+            state: InstallJobState::Running,
+            build_id: None,
+            error: None,
+        };
+        let (cancel, receiver) = tokio::sync::watch::channel(false);
+        manager
+            .jobs
+            .lock()
+            .unwrap()
+            .insert(job.id.clone(), job.clone());
+        manager
+            .cancellations
+            .lock()
+            .unwrap()
+            .insert(job.id.clone(), cancel);
+        manager.persist_current_jobs().unwrap();
+        (job, receiver)
+    }
+
+    #[tokio::test]
+    async fn cancellation_and_activation_have_one_winner_for_reuse() {
+        let temp = tempdir().unwrap();
+        let manager = EngineManager::open(temp.path().join("engines")).unwrap();
+        let bytes = tar_with_script();
+        let pinned = recipe(serve_asset(bytes.clone()).await, &bytes, "b1");
+        let newer = recipe(serve_asset(bytes.clone()).await, &bytes, "b2");
+        for (label, recipe) in [("old", &pinned), ("new", &newer)] {
+            manager
+                .recipes
+                .lock()
+                .unwrap()
+                .insert(label.into(), recipe.clone());
+        }
+        let first = manager.install_with_test_policy("old", true).await.unwrap();
+        let second = manager.install_with_test_policy("new", true).await.unwrap();
+
+        // Pause after the file scan, exactly where both installation paths
+        // must acquire the commit gate before changing selection.
+        let ready = manager
+            .store
+            .reusable(&pinned, &recipe_package_digest(&pinned))
+            .unwrap()
+            .unwrap();
+        let (cancelled, receiver) = pending_job(&manager, "a");
+        assert_eq!(
+            manager
+                .cancel_install(&cancelled.id)
+                .unwrap()
+                .unwrap()
+                .state,
+            InstallJobState::Cancelling
+        );
+        assert_eq!(
+            manager
+                .begin_commit(Some(&cancelled.id), &receiver)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert_eq!(manager.active("llama.cpp").unwrap(), Some(second));
+
+        let (committing, receiver) = pending_job(&manager, "b");
+        manager
+            .begin_commit(Some(&committing.id), &receiver)
+            .unwrap();
+        assert_eq!(
+            manager
+                .cancel_install(&committing.id)
+                .unwrap()
+                .unwrap()
+                .state,
+            InstallJobState::Committing
+        );
+        assert!(!*receiver.borrow());
+        manager
+            .store
+            .activate_verified(&ready, Some(&committing.id))
+            .unwrap();
+        assert_eq!(manager.active("llama.cpp").unwrap(), Some(first));
+    }
+
+    #[tokio::test]
+    async fn restart_reconciles_both_sides_of_registry_publication() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().join("engines");
+        let manager = EngineManager::open(&root).unwrap();
+        let bytes = tar_with_script();
+        let pinned = recipe(serve_asset(bytes.clone()).await, &bytes, "b1");
+        let id = recipe_id(&pinned);
+        manager
+            .recipes
+            .lock()
+            .unwrap()
+            .insert(id.clone(), pinned.clone());
+        let first = manager.install_with_test_policy(&id, true).await.unwrap();
+
+        let (before, receiver) = pending_job(&manager, "c");
+        manager.begin_commit(Some(&before.id), &receiver).unwrap();
+        let orphan = root.join(format!(".build-{}", "1".repeat(32)));
+        fs::create_dir(&orphan).unwrap();
+        fs::write(orphan.join("fixture"), b"renamed staging tree").unwrap();
+        let mut replacement = recipe(serve_asset(bytes.clone()).await, &bytes, "b2");
+        let (after, receiver) = pending_job(&manager, "d");
+        let committed = manager
+            .install_recipe(replacement.clone(), true, receiver, Some(&after.id))
+            .await
+            .unwrap();
+        // The registry commit landed, but the job-file write didn't happen.
+        drop(manager);
+        let reopened = EngineManager::open(&root).unwrap();
+        assert!(!orphan.exists());
+        assert_eq!(
+            reopened.job(&before.id).unwrap().unwrap().state,
+            InstallJobState::Failed
+        );
+        let job = reopened.job(&after.id).unwrap().unwrap();
+        assert_eq!(job.state, InstallJobState::Succeeded);
+        assert_eq!(job.build_id.as_deref(), Some(committed.build_id.as_str()));
+        assert_eq!(
+            reopened.active("llama.cpp").unwrap(),
+            Some(committed.clone())
+        );
+        assert_eq!(reopened.rollback("llama.cpp").unwrap(), Some(first));
+        replacement.assets[0].url = "http://127.0.0.1:1/asset".into();
+        assert_eq!(
+            reopened
+                .store
+                .reusable(&replacement, &recipe_package_digest(&replacement))
+                .unwrap(),
+            Some(committed)
+        );
     }
 
     #[tokio::test]

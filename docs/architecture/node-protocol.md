@@ -112,9 +112,21 @@ command line.
 The node resolves and hashes installed files for each snapshot. Replacing an
 executable or required companion invalidates the old help and execution
 findings, even if its path, release label, or registry ID stays the same.
-Ordinary execution can add scoped verification. Transient resource failures
-such as out-of-memory do not establish incompatibility. This evidence does not
-gate normal launch when a current advertisement is available.
+Execution observations are held on the executing node for the current daemon
+process, keyed by node, enrollment generation, build and physical installation.
+Eviction or restart makes an observation unknown. A snapshot with unreadable
+or changed bytes clears the old execution observations; repair starts with a
+new physical installation. Scope includes the observed device, driver, runtime
+and workload, so an observation isn't proof for another context.
+
+The runtime lifecycle obtains the registered installation's provider from
+`EngineManager::execution_provider` when it pins the selected build. It keeps
+that handle and the launch fingerprint until it can call `record_execution`
+off the async worker with the exact exercised mechanism, scope and outcome.
+The Rust managed runtime lifecycle (#201) must wire this handoff to ordinary
+engine execution; installation and help probes do not call it. Transient
+failures such as out-of-memory do not establish incompatibility. This evidence
+does not gate normal launch when a current advertisement is available.
 
 ## Revisions, inventory and reconciliation
 
