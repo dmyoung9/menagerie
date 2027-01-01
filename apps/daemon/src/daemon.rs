@@ -58,25 +58,46 @@ pub async fn run(
     }
     let state = options.state;
     let directory = state.clone();
+    #[cfg(target_os = "linux")]
+    let runtime_directory = state.clone();
     let (store, worker) =
         tokio::task::spawn_blocking(move || Store::open(&state, options.resume)).await??;
     let node_id = store.node.to_string();
     let work = provider.map(|provider| Work::new(store.clone(), provider));
     let node_work = work.clone();
     let node_shutdown = shutdown.clone();
+    #[cfg(target_os = "linux")]
+    let runtime_binding = work.as_ref().map(|work| work.owner.clone());
+    #[cfg(target_os = "linux")]
+    let runtime_node = node_id.clone();
     let node = tokio::task::spawn_blocking(move || -> StorageResult<_> {
-        let node = Node::new(store, node_work, directory, options.assets, node_shutdown)?;
+        let node = Node::new(store, node_work, directory, options.assets, node_shutdown)
+            .map_err(|_| "could not initialize node state")?;
         node.write_token()?;
+        #[cfg(target_os = "linux")]
+        let node = {
+            let mut node = node;
+            let supervisor = Arc::new(crate::runtime_supervisor::Supervisor::open(
+                &runtime_directory,
+                runtime_node,
+                node.engines.clone(),
+                std::env::current_exe()?,
+            )?);
+            if let Some(adapter) = runtime_binding {
+                adapter.bind_runtimes(supervisor.clone())?;
+            }
+            node.runtimes = Some(supervisor);
+            node
+        };
         Ok(Arc::new(node))
     })
     .await??;
     node.recover_engine_installs().await?;
+    let reconcile = work.as_ref().map(Work::reconciler);
+    let refresh_node = node.clone();
     #[cfg(target_os = "linux")]
     let (runtimes, runtime_refresh) = {
-        let runtimes = node.runtimes.clone();
-        if let Some(work) = &work {
-            work.owner.bind_runtimes(runtimes.clone())?;
-        }
+        let runtimes = node.runtimes.clone().ok_or("runtime supervisor missing")?;
         let owner = runtimes.clone();
         let mut stop = shutdown.subscribe();
         let runtime_shutdown = shutdown.clone();
@@ -107,8 +128,6 @@ pub async fn run(
         });
         (runtimes, refresh)
     };
-    let reconcile = work.as_ref().map(Work::reconciler);
-    let refresh_node = node.clone();
     let mut hardware_refresh = JoinSet::new();
     hardware_refresh.spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(15));

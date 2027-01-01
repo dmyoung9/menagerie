@@ -28,12 +28,12 @@ tokio.workspace = true
 tower-service.workspace = true
 zip.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix.workspace = true
-
 [dev-dependencies]
 serial_test.workspace = true
 tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true

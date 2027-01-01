@@ -80,8 +80,16 @@ impl ProcessGroup {
         }
     }
 
-    fn has_live_members(&self) -> io::Result<bool> {
-        let expected = self.group.as_raw_nonzero().get();
+    pub(crate) fn group_id(&self) -> i32 {
+        self.group.as_raw_nonzero().get()
+    }
+
+    /// Observe absence only. This deliberately cannot create or signal a
+    /// group handle; a reused group number is treated as still occupied.
+    pub(crate) fn has_live_members(expected: i32) -> io::Result<bool> {
+        if expected <= 1 {
+            return Err(io::Error::other("invalid process group observation"));
+        }
         for entry in std::fs::read_dir("/proc")? {
             let entry = entry?;
             if !entry
@@ -138,7 +146,7 @@ impl ProcessGroup {
         }
         self.signal(Signal::KILL)?;
         loop {
-            if self.root_exited()? && !self.has_live_members()? {
+            if self.root_exited()? && !Self::has_live_members(self.group_id())? {
                 let result = self.child.as_mut().expect("exclusive child").wait()?;
                 self.child = None;
                 return Ok(Some(result));

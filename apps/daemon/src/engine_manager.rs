@@ -846,13 +846,6 @@ impl EngineManager {
         Ok(provider)
     }
 
-    #[cfg(target_os = "linux")]
-    pub(crate) fn runtime_executable(&self, build: &InstalledBuild) -> PathBuf {
-        self.store_root()
-            .join(build.directory())
-            .join(&build.executable)
-    }
-
     pub(crate) fn scan_build(
         &self,
         node_id: &str,

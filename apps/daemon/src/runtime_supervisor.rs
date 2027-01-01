@@ -38,6 +38,8 @@ const MARKER_LIMIT: u64 = 4096;
 struct Journal {
     boot: String,
     build: String,
+    #[serde(default)]
+    pid_namespace: Option<PathBuf>,
 }
 
 struct Running {
@@ -78,7 +80,9 @@ impl From<io::Error> for LaunchFailure {
 
 pub struct Supervisor {
     root: PathBuf,
+    engine_root: PathBuf,
     boot: String,
+    pid_namespace: PathBuf,
     node: String,
     watchdog: PathBuf,
     engines: Arc<EngineManager>,
@@ -94,17 +98,7 @@ impl Supervisor {
         engines: Arc<EngineManager>,
         watchdog: PathBuf,
     ) -> io::Result<Self> {
-        let root = directory.join("runtime-ownership");
-        match fs::DirBuilder::new().mode(0o700).create(&root) {
-            Ok(()) => File::open(directory)?.sync_all()?,
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
-        if !fs::symlink_metadata(&root)?.is_dir() {
-            return Err(io::Error::other(
-                "runtime ownership directory is not a directory",
-            ));
-        }
+        let root = directory.canonicalize()?.join("runtime-ownership");
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
             .trim()
             .to_owned();
@@ -112,8 +106,10 @@ impl Supervisor {
             return Err(io::Error::other("kernel boot identity unavailable"));
         }
         let supervisor = Self {
-            root: root.canonicalize()?,
+            root,
+            engine_root: directory.join("engines").canonicalize()?,
             boot,
+            pid_namespace: fs::read_link("/proc/self/ns/pid")?,
             node,
             watchdog,
             engines,
@@ -125,6 +121,9 @@ impl Supervisor {
     }
 
     fn recover(&self) -> io::Result<()> {
+        if !self.journal_exists()? {
+            return Ok(());
+        }
         let deadline = Instant::now() + TIMEOUT;
         loop {
             let mut pending = false;
@@ -156,7 +155,21 @@ impl Supervisor {
                             // watchdog cannot create its witness after removal.
                             self.release_record(&record, &journal)?;
                         }
-                        Ok(()) | Err(std::fs::TryLockError::WouldBlock) => pending = true,
+                        Ok(()) => {
+                            // A service manager can kill the daemon and
+                            // watchdog together. With the watchdog lock free,
+                            // an acknowledged group that no longer exists
+                            // proves absence without targeting a reused PID.
+                            if journal.pid_namespace.as_ref() == Some(&self.pid_namespace)
+                                && let Some(group) = read_spawned_group(&record)?
+                                && !ProcessGroup::has_live_members(group)?
+                            {
+                                self.release_record(&record, &journal)?;
+                            } else {
+                                pending = true;
+                            }
+                        }
+                        Err(std::fs::TryLockError::WouldBlock) => pending = true,
                         Err(std::fs::TryLockError::Error(error)) => return Err(error),
                     }
                 }
@@ -170,6 +183,17 @@ impl Supervisor {
                 ));
             }
             thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn journal_exists(&self) -> io::Result<bool> {
+        match fs::symlink_metadata(&self.root) {
+            Ok(meta) if meta.is_dir() => Ok(true),
+            Ok(_) => Err(io::Error::other(
+                "runtime ownership directory is not a directory",
+            )),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
         }
     }
 
@@ -247,6 +271,7 @@ impl Supervisor {
         let journal = Journal {
             boot: self.boot.clone(),
             build: build_id.into(),
+            pid_namespace: Some(self.pid_namespace.clone()),
         };
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|_| io::Error::other("random source unavailable"))?;
@@ -254,6 +279,11 @@ impl Supervisor {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
+        if !self.journal_exists()? {
+            fs::DirBuilder::new().mode(0o700).create(&self.root)?;
+        }
+        // No launch can occur until the journal directory itself is durable.
+        File::open(self.root.parent().expect("journal has a state directory"))?.sync_all()?;
         let record = self.root.join(&name);
         let staging = self.root.join(format!("pending-{name}"));
         fs::DirBuilder::new().mode(0o700).create(&staging)?;
@@ -277,7 +307,10 @@ impl Supervisor {
             if &snapshot.manifest != reviewed || !provider.matches_manifest(&snapshot.manifest) {
                 return Err(LaunchFailure::BuildChanged);
             }
-            let executable = self.engines.runtime_executable(&build);
+            let executable = self
+                .engine_root
+                .join(build.directory())
+                .join(&build.executable);
             let child = Command::new(&self.watchdog)
                 .arg("--runtime-watchdog")
                 .arg(&record)
@@ -489,10 +522,29 @@ fn marker_exists(path: &Path, label: &str) -> io::Result<bool> {
 }
 
 fn mark(path: &Path, label: &str) -> io::Result<()> {
+    write_witness(path, label, b"1\n")
+}
+
+fn write_witness(path: &Path, label: &str, value: &[u8]) -> io::Result<()> {
     let mut witness = private_file(&path.join(label))?;
-    witness.write_all(b"1\n")?;
+    witness.write_all(value)?;
     witness.sync_all()?;
     File::open(path)?.sync_all()
+}
+
+fn read_spawned_group(path: &Path) -> io::Result<Option<i32>> {
+    match File::open(path.join("spawned")) {
+        Ok(file) => {
+            let mut witness = String::new();
+            file.take(32).read_to_string(&mut witness)?;
+            Ok(witness
+                .strip_suffix('\n')
+                .and_then(|value| value.parse::<i32>().ok())
+                .filter(|group| *group > 1))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Internal watchdog entry point. The pipe reader owns no engine handles and
@@ -526,7 +578,11 @@ pub fn run_watchdog(mut args: impl Iterator<Item = OsString>) -> io::Result<()> 
             return Err(error);
         }
     };
-    let spawned = mark(&record, "spawned");
+    let spawned = write_witness(
+        &record,
+        "spawned",
+        format!("{}\n", process.group_id()).as_bytes(),
+    );
     if spawned.is_ok() {
         loop {
             if !matches!(

@@ -362,3 +362,62 @@ fn ordinary_daemon_refuses_readiness_when_armed_cleanup_is_unconfirmed() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("runtime cleanup unconfirmed"));
     assert!(record.join("armed").is_file());
 }
+
+#[test]
+fn same_boot_recovery_observes_absence_without_signaling_a_live_group() {
+    use std::os::unix::process::CommandExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("state");
+    drop(Registry::create(&state).unwrap());
+    let id = fixture_install(&state);
+    let record = state
+        .join("runtime-ownership")
+        .join("20000000000000000000000000000000");
+    fs::create_dir_all(&record).unwrap();
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let pid_namespace = fs::read_link("/proc/self/ns/pid").unwrap();
+    fs::write(
+        record.join("launch.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "boot": boot.trim(), "build": id, "pid_namespace": pid_namespace,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // This group belongs to the test, not the replacement daemon. Treat it
+    // as an ambiguous occupied number, then explicitly reap it ourselves.
+    let mut group = TestChild(
+        Command::new("/bin/sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    );
+    fs::write(record.join("armed"), b"1\n").unwrap();
+    fs::write(record.join("spawned"), format!("{}\n", group.0.id())).unwrap();
+    let daemon = || {
+        let mut command = Command::new(DAEMON);
+        command
+            .arg("--resume-state")
+            .arg(&state)
+            .args(["--listen", "127.0.0.1:0"]);
+        command
+    };
+    let refused = daemon().output().unwrap();
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("runtime cleanup unconfirmed"));
+    assert!(group.0.try_wait().unwrap().is_none());
+    group.0.kill().unwrap();
+    group.0.wait().unwrap();
+
+    let output = daemon()
+        .arg("--shutdown-stdin")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(!record.exists());
+}
