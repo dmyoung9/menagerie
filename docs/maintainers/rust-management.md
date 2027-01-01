@@ -70,6 +70,16 @@ still has no deployment inventory or lifecycle implementation. Live process
 recovery, dashboard credential integration, native trust, and inference streaming
 are separate work.
 
+The Rust registry can store applied and proposed deployment snapshots separately.
+It keeps revision history and reserves instance IDs and aliases from both
+snapshots. Installed artifact IDs are references, not ownership claims, so
+independent deployments can reference the same weights. Proposal edits do not
+change the applied snapshot; discarding a proposal releases only its claims.
+Before changing membership, the lifecycle caller must confirm that the unit is
+unloaded under its lock. Registry validation checks structure, not installed
+content or engine compatibility. These registry operations are not yet exposed
+as deployment configuration routes.
+
 The disposable node demo preserves the management API's public digest recipes:
 the payload covers node, deployment, revision, review and configuration; the scope
 covers node, revisions and calculated effects. The demo's node-owned fake evidence

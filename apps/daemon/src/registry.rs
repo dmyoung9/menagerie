@@ -1,6 +1,7 @@
 //! Node-local SQLite adapter. This layout is separate from both the 3.x registry and the demo.
 
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     path::Path,
     time::Duration,
@@ -9,6 +10,7 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+use crate::deployment::{Change, Configuration, Deployment, Rejection};
 use crate::operations::{
     Admission, ApprovedIntent, Authority, CommandKey, Job, Kind, Observation, OperationRepository,
     Receipt, Recorded, State, Submission,
@@ -56,6 +58,23 @@ const SCHEMA: &str = "
     CREATE INDEX operation_events_time ON operation_events(at_ms);
 ";
 const JOB_FIELDS: &str = "operation,job,kind,accepted_ms,state,deadline_ms,completed_bytes,total_bytes,target,approved_intent";
+// Additive tables in the Rust layout. Older registries have no deployment
+// records to migrate; install these tables only after validating their layout.
+const DEPLOYMENT_SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS deployment_heads (
+        id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS deployment_history (
+        id TEXT NOT NULL REFERENCES deployment_heads(id),
+        revision INTEGER NOT NULL CHECK(revision>0), snapshot TEXT NOT NULL,
+        PRIMARY KEY(id, revision)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS deployment_claims (
+        kind TEXT NOT NULL CHECK(kind IN ('instance','alias')), value TEXT NOT NULL,
+        id TEXT NOT NULL REFERENCES deployment_heads(id), PRIMARY KEY(kind,value)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS deployment_claims_owner ON deployment_claims(id);
+";
 const MAX_BYTES: u64 = 9_007_199_254_740_991;
 pub const EVENT_AGE_MS: u64 = 600_000;
 
@@ -123,6 +142,7 @@ impl Registry {
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", VERSION)?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(DEPLOYMENT_SCHEMA)?;
         tx.execute(
             "INSERT INTO node VALUES(1, ?1, ?2)",
             params![node_id, &cursor_key[..]],
@@ -198,8 +218,11 @@ impl Registry {
                 row.get(0)
             })?;
         db.close().map_err(|(_, error)| error)?;
-        let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure(&db)?;
+        let tx = db.transaction()?;
+        tx.execute_batch(DEPLOYMENT_SCHEMA)?;
+        tx.commit()?;
         Ok(Self {
             db,
             _owner: owner,
@@ -222,6 +245,103 @@ impl Registry {
 
     pub fn settings(&self) -> Result<Settings> {
         settings(&self.db)
+    }
+
+    pub fn deployment(&self, id: &str) -> Result<Option<Deployment>> {
+        deployment_head(&self.db, id)
+    }
+
+    pub fn deployment_revision(&self, id: &str, revision: u64) -> Result<Option<Deployment>> {
+        let snapshot: Option<String> = self
+            .db
+            .query_row(
+                "SELECT snapshot FROM deployment_history WHERE id=?1 AND revision=?2",
+                params![id, i64::try_from(revision)?],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(snapshot.as_deref().map(serde_json::from_str).transpose()?)
+    }
+
+    /// Only the deployment service may call this after it validates installed content.
+    pub fn create_deployment(&mut self, configuration: Configuration) -> Result<Change> {
+        if !configuration.valid() {
+            return Ok(Err(Rejection::Invalid));
+        }
+        let tx = self.db.transaction()?;
+        let snapshot = Deployment {
+            id: opaque_id("deployment")?,
+            revision: 1,
+            applied_revision: 1,
+            configuration,
+            desired: None,
+        };
+        if !deployment_claims_available(&tx, &snapshot)? {
+            return Ok(Err(Rejection::OwnershipConflict));
+        }
+        save_deployment(&tx, &snapshot)?;
+        tx.commit()?;
+        Ok(Ok(snapshot))
+    }
+
+    /// Stage a complete proposal without changing the applied snapshot. The
+    /// caller confirms the unit is unloaded while holding the lifecycle lock.
+    pub fn propose_deployment(
+        &mut self,
+        id: &str,
+        expected: u64,
+        desired: Configuration,
+        unloaded: bool,
+    ) -> Result<Change> {
+        self.change_deployment(id, expected, |snapshot| {
+            if !desired.valid() {
+                return Err(Rejection::Invalid);
+            }
+            if !unloaded && snapshot.configuration.member_ids() != desired.member_ids() {
+                return Err(Rejection::UnloadRequired);
+            }
+            snapshot.desired = Some(desired);
+            Ok(())
+        })
+    }
+
+    pub fn discard_deployment(&mut self, id: &str, expected: u64) -> Result<Change> {
+        self.change_deployment(id, expected, |snapshot| {
+            if snapshot.desired.take().is_none() {
+                return Err(Rejection::NoProposal);
+            }
+            Ok(())
+        })
+    }
+
+    fn change_deployment(
+        &mut self,
+        id: &str,
+        expected: u64,
+        edit: impl FnOnce(&mut Deployment) -> std::result::Result<(), Rejection>,
+    ) -> Result<Change> {
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let Some(mut snapshot) = deployment_head(&tx, id)? else {
+            return Ok(Err(Rejection::Missing));
+        };
+        if snapshot.revision != expected {
+            return Ok(Err(Rejection::Stale(snapshot.revision)));
+        }
+        if let Err(outcome) = edit(&mut snapshot) {
+            return Ok(Err(outcome));
+        }
+        if !deployment_claims_available(&tx, &snapshot)? {
+            return Ok(Err(Rejection::OwnershipConflict));
+        }
+        snapshot.revision = snapshot
+            .revision
+            .checked_add(1)
+            .ok_or("revision exhausted")?;
+        save_deployment(&tx, &snapshot)?;
+        tx.commit()?;
+        Ok(Ok(snapshot))
     }
 
     pub fn replace_legacy(
@@ -401,6 +521,65 @@ impl Registry {
             })?
             .collect::<rusqlite::Result<_>>()?)
     }
+}
+
+fn deployment_head(db: &Connection, id: &str) -> Result<Option<Deployment>> {
+    let snapshot: Option<String> = db
+        .query_row(
+            "SELECT snapshot FROM deployment_heads h JOIN deployment_history s
+               ON h.id=s.id AND h.revision=s.revision WHERE h.id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(snapshot.as_deref().map(serde_json::from_str).transpose()?)
+}
+
+fn deployment_claims(snapshot: &Deployment) -> BTreeSet<(&'static str, &str)> {
+    let configurations = std::iter::once(&snapshot.configuration).chain(snapshot.desired.iter());
+    configurations
+        .flat_map(|configuration| {
+            configuration.instances.iter().flat_map(|member| {
+                [
+                    ("instance", member.instance_id.as_str()),
+                    ("alias", member.alias.as_str()),
+                ]
+            })
+        })
+        .collect()
+}
+
+fn deployment_claims_available(tx: &Transaction<'_>, snapshot: &Deployment) -> Result<bool> {
+    let mut conflict = tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM deployment_claims WHERE kind=?1 AND value=?2 AND id<>?3)",
+    )?;
+    for (kind, value) in deployment_claims(snapshot) {
+        if conflict.query_row(params![kind, value, snapshot.id], |row| {
+            row.get::<_, bool>(0)
+        })? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn save_deployment(tx: &Transaction<'_>, snapshot: &Deployment) -> Result<()> {
+    let revision = i64::try_from(snapshot.revision)?;
+    tx.execute(
+        "INSERT INTO deployment_heads VALUES(?1,?2)
+         ON CONFLICT(id) DO UPDATE SET revision=excluded.revision",
+        params![snapshot.id, revision],
+    )?;
+    tx.execute(
+        "INSERT INTO deployment_history VALUES(?1,?2,?3)",
+        params![snapshot.id, revision, serde_json::to_string(snapshot)?],
+    )?;
+    tx.execute("DELETE FROM deployment_claims WHERE id=?1", [&snapshot.id])?;
+    let mut insert = tx.prepare_cached("INSERT INTO deployment_claims VALUES(?1,?2,?3)")?;
+    for (kind, value) in deployment_claims(snapshot) {
+        insert.execute(params![kind, value, snapshot.id])?;
+    }
+    Ok(())
 }
 
 fn settings(db: &Connection) -> Result<Settings> {

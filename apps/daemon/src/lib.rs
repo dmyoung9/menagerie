@@ -2,6 +2,7 @@
 
 mod boundary;
 pub mod daemon;
+pub mod deployment;
 pub mod hardware;
 pub mod http;
 pub mod operations;
