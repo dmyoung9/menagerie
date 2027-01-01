@@ -103,6 +103,13 @@ success. A cancelled, rejected, or failed apply leaves the proposal available
 for inspection and a new review. These transitions do not claim that a failed
 runtime replacement restored an earlier process.
 
+`POST /api/v1/deployments/{id}/proposal/restore` takes an earlier applied
+`revision` and the current `If-Match`. It stages that configuration as a new
+proposal, without changing the current process or applied revision. The
+restored content and membership must pass the same checks as an ordinary
+proposal. Proposals may also set an individual member's `enabled` flag;
+omission means enabled. Saving a proposal does not change live routing.
+
 The disposable node demo preserves the management API's public digest recipes:
 the payload covers node, deployment, revision, review and configuration; the scope
 covers node, revisions and calculated effects. The demo's node-owned fake evidence

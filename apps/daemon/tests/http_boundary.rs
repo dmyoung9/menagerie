@@ -1193,6 +1193,7 @@ async fn make_proposal(run: &Running) -> (String, Value, Value) {
     .await;
     let mut desired = configuration;
     desired["instances"][0]["options"]["context"] = json!(8192);
+    desired["instances"][0]["enabled"] = json!(false);
     let (_, proposed) = result(
         run.api(Method::PATCH, created["self"].as_str().unwrap())
             .header("idempotency-key", key())
@@ -1302,10 +1303,24 @@ async fn production_apply_revalidates_build_and_ignores_expired_execution_eviden
     assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
     fake.outcome.store(COMPLETED, Ordering::SeqCst);
     state(&run, accepted["self"].as_str().unwrap(), "succeeded").await;
-    let (_, applied) = result(deployment().send().await.unwrap(), 200).await;
+    let (headers, applied) = result(deployment().send().await.unwrap(), 200).await;
     assert_eq!(applied["configuration"], desired);
     assert!(applied["desired"].is_null());
     assert_eq!(applied["applied_revision"], "3");
+    let restore_path = run.scoped(&format!("deployments/{target}/proposal/restore"));
+    let restore = |revision: &str| {
+        run.api(Method::POST, &restore_path)
+            .header("if-match", headers["etag"].clone())
+            .header("idempotency-key", key())
+            .json(&json!({"revision":revision}))
+    };
+    code(restore("2").send().await.unwrap(), 404, "not_found").await;
+    let (_, restored) = result(restore("1").send().await.unwrap(), 200).await;
+    assert_eq!(restored["desired"], proposed["configuration"]);
+    assert_eq!(restored["configuration"], desired);
+    assert_eq!(restored["applied_revision"], "3");
+    assert_eq!(restored["revision"], "4");
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
     run.close().await;
 }
 

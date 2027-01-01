@@ -21,6 +21,16 @@ pub struct Instance {
     pub artifact_ids: Vec<String>,
     pub alias: String,
     pub options: BTreeMap<String, Setting>,
+    #[serde(default = "enabled_by_default", skip_serializing_if = "is_enabled")]
+    pub enabled: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+fn is_enabled(enabled: &bool) -> bool {
+    *enabled
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

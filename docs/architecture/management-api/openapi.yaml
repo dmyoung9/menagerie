@@ -769,6 +769,35 @@ paths:
           $ref: '#/components/responses/Deployment'
         default:
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{deployment_id}/proposal/restore:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+      - $ref: '#/components/parameters/TargetNode'
+    post:
+      operationId: restoreDeploymentProposal
+      summary: Stage a previously applied revision as a proposal
+      description: Does not launch or restore a process. Review and apply the proposal separately.
+      tags: [deployments]
+      x-required-permissions: [deployments:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision:
+                  $ref: '#/components/schemas/Revision'
+      responses:
+        '200':
+          $ref: '#/components/responses/Deployment'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{deployment_id}/validate:
     parameters:
       - $ref: '#/components/parameters/DeploymentId'
@@ -1718,6 +1747,10 @@ components:
           maxProperties: 128
           additionalProperties:
             $ref: '#/components/schemas/ConfigurationValue'
+        enabled:
+          description: Whether the applied member is available to clients.
+          type: boolean
+          default: true
     DeploymentConfiguration:
       type: object
       additionalProperties: false

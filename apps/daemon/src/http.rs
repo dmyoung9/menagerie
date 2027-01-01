@@ -1301,6 +1301,50 @@ async fn v1_entry(
             )?;
             return deployment_list(node, &query).await;
         }
+        ["deployments", id, "proposal", "restore"] => {
+            claims.owner()?;
+            if method != Method::POST {
+                return Ok(method_error(corr, "POST"));
+            }
+            if !valid_id(id) {
+                return Err(INVALID);
+            }
+            scope(&query, node_id, &[])?;
+            let revision = expected(&headers, node_id, id)?;
+            let raw = boundary::v1_body(request).await?;
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Restore {
+                revision: String,
+            }
+            let historical = serde_json::from_value::<Restore>(raw.clone())
+                .map_err(|_| BAD_FIELDS)?
+                .revision;
+            let source = historical
+                .parse::<u64>()
+                .ok()
+                .filter(|value| *value > 0 && value.to_string() == historical)
+                .ok_or(BAD_FIELDS)?;
+            let key = command(
+                corr,
+                claims.authority(),
+                &headers,
+                &method,
+                &route,
+                &query,
+                &raw,
+            )?;
+            return deployment_write(
+                node,
+                key,
+                DeploymentEdit::Restore {
+                    id: (*id).to_owned(),
+                    revision,
+                    source,
+                },
+            )
+            .await;
+        }
         ["deployments", id] | ["deployments", id, "proposal"] => {
             claims.owner()?;
             if !valid_id(id) {
@@ -2041,6 +2085,11 @@ enum DeploymentEdit {
         revision: u64,
         desired: Option<Configuration>,
     },
+    Restore {
+        id: String,
+        revision: u64,
+        source: u64,
+    },
 }
 
 async fn deployment_write(
@@ -2062,11 +2111,13 @@ async fn deployment_write(
         }
         let work = node.work.as_ref().ok_or(UNSUPPORTED)?;
         let _reserved = match &edit {
-            DeploymentEdit::Existing { id, .. } => Some(work.reserve(id).ok_or((
-                409,
-                "lifecycle_conflict",
-                "A deployment operation is in progress",
-            ))?),
+            DeploymentEdit::Existing { id, .. } | DeploymentEdit::Restore { id, .. } => {
+                Some(work.reserve(id).ok_or((
+                    409,
+                    "lifecycle_conflict",
+                    "A deployment operation is in progress",
+                ))?)
+            }
             DeploymentEdit::Create(_) => None,
         };
         let check = async |target, configuration: &Configuration| {
@@ -2111,6 +2162,28 @@ async fn deployment_write(
                 revision,
                 desired: None,
             } => DeploymentWrite::Discard { id, revision },
+            DeploymentEdit::Restore {
+                id,
+                revision,
+                source,
+            } => {
+                let lookup = id.clone();
+                let historical = node
+                    .store
+                    .call(move |db| db.deployment_revision(&lookup, source))
+                    .await
+                    .map_err(|_| UNAVAILABLE)?
+                    .filter(|record| record.applied_revision == source)
+                    .ok_or(MISSING)?;
+                let desired = historical.configuration;
+                let unloaded = check(Some(&id), &desired).await?;
+                DeploymentWrite::Propose {
+                    id,
+                    revision,
+                    desired,
+                    unloaded,
+                }
+            }
         };
         let saved = node
             .store
