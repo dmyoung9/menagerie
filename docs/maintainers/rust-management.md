@@ -71,6 +71,17 @@ effect. A review rejection records a rejected operation; after an effect is
 attempted, the owner must report its outcome through lifecycle observation.
 The default hook refuses apply. The HTTP fixture exercises this boundary using
 the shared `EngineEvidenceV1` provider type.
+
+For apply, the management service computes the plan rather than accepting a
+plan from the lifecycle adapter. The adapter supplies node-resolved facts:
+installed engine evidence, artifact digests and revisions, selected device,
+affected allocations, and the unloads chosen by measured safeguards and
+policy. `EngineManager::deployment_evidence` reads the selected installation
+and refuses changed executable or companion bytes. The private binding covers
+these facts without incorporating timestamps or advisory estimates. A currently
+advertised feature does not require execution evidence unless the plan relies
+on a verified result. The service checks the binding at approval and again
+before dispatch; the adapter must repeat that check under its effect lock.
 The review and configuration writes are unavailable when no work owner is
 attached. The normal binary does not supply a deployment lifecycle owner. Live process
 recovery, dashboard credential integration, native trust, and inference streaming

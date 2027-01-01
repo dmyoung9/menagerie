@@ -1546,21 +1546,24 @@ async fn v1_entry(
                     return Err((409, "lifecycle_conflict", "There is no saved proposal"));
                 }
             }
-            let plan = work
-                .owner
-                .review(&claims.authority(), node_id, id, revision, &input)
-                .map_err(|reason| match reason {
-                    ReviewFailure::Stale(_) => {
-                        (412, "revision_conflict", "Deployment revision changed")
-                    }
-                    ReviewFailure::Denied => SCOPE,
-                    ReviewFailure::Expired => (409, "plan_expired", "Review evidence expired"),
-                    ReviewFailure::Invalid | ReviewFailure::Changed => (
-                        409,
-                        "plan_invalid",
-                        "Review could not be issued for the current deployment",
-                    ),
-                })?;
+            let authority = claims.authority();
+            let plan = if input.action == "apply" {
+                work.review_apply(&authority, id, revision, &input).await
+            } else {
+                work.owner.review(&authority, node_id, id, revision, &input)
+            }
+            .map_err(|reason| match reason {
+                ReviewFailure::Stale(_) => {
+                    (412, "revision_conflict", "Deployment revision changed")
+                }
+                ReviewFailure::Denied => SCOPE,
+                ReviewFailure::Expired => (409, "plan_expired", "Review evidence expired"),
+                ReviewFailure::Invalid | ReviewFailure::Changed => (
+                    409,
+                    "plan_invalid",
+                    "Review could not be issued for the current deployment",
+                ),
+            })?;
             let wire_revision = revision.to_string();
             if plan.action != input.action
                 || plan.node_id != node_id
@@ -2252,15 +2255,21 @@ async fn admit(
     if !matches!(decision, Ledger::Fresh) {
         return settlement((decision, None), &node.store.node, &key.correlation);
     }
-    let (deadline, approved_intent) = match work.owner.approve(
-        &key.authority,
-        &target,
-        revision,
-        &input,
-        "fixture-op",
-        "fixture-job",
-        kind,
-    ) {
+    let approval = if kind == Kind::Apply {
+        work.approve_apply(&key.authority, &target, revision, &input)
+            .await
+    } else {
+        work.owner.approve(
+            &key.authority,
+            &target,
+            revision,
+            &input,
+            "fixture-op",
+            "fixture-job",
+            kind,
+        )
+    };
+    let (deadline, approved_intent) = match approval {
         Ok(tuple) => tuple,
         Err(reason) => {
             let result = match reason {

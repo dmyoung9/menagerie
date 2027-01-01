@@ -1,10 +1,10 @@
 //! Node service: a bounded SQLite worker and a typed work-owner boundary.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures_util::future::BoxFuture;
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use crate::{
+    deployment_review::{Facts, ReviewedDeployment, revalidate},
     operations::{
         ApprovedIntent, Authority, Job, Observation, OperationRepository, Receipt, Recorded, State,
     },
@@ -89,7 +90,7 @@ pub fn stamp(ms: u64) -> String {
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
     pub plan_token: String,
@@ -97,14 +98,14 @@ pub struct Approval {
     pub scope_fingerprint: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectReference {
     pub node_id: String,
     pub id: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewRequest {
     pub action: String,
@@ -152,6 +153,16 @@ pub enum OwnerState {
 /// they are never made on the storage thread. Cancellation is idempotent by job.
 pub trait WorkOwner: Send + Sync {
     fn permits_start(&self, authority: &Authority, target: &str) -> bool;
+    /// Resolve the current installed content and lifecycle scope. Never accept
+    /// client-supplied digests, allocation IDs, or candidate unloads.
+    fn deployment_facts<'a>(
+        &'a self,
+        _node: &'a str,
+        _deployment: &'a crate::deployment::Deployment,
+        _request: &'a ReviewRequest,
+    ) -> BoxFuture<'a, Result<Facts, ReviewFailure>> {
+        Box::pin(async { Err(ReviewFailure::Denied) })
+    }
     /// Check that the node owns the selected engine/artifacts and supports this
     /// configuration. Return true only when the target is confirmed unloaded.
     /// The service holds the target's admission slot until the proposal is
@@ -215,6 +226,7 @@ pub struct Work {
     store: Store,
     pub owner: Arc<dyn WorkOwner>,
     active: Arc<Mutex<HashSet<String>>>,
+    plans: Arc<Mutex<HashMap<String, (Instant, ReviewedDeployment)>>>,
 }
 
 impl Work {
@@ -223,7 +235,102 @@ impl Work {
             store,
             owner,
             active: Arc::default(),
+            plans: Arc::default(),
         }
+    }
+
+    async fn saved(&self, id: &str) -> Result<crate::deployment::Deployment, ReviewFailure> {
+        let id = id.to_owned();
+        self.store
+            .call(move |db| db.deployment(&id))
+            .await
+            .map_err(|_| ReviewFailure::Invalid)?
+            .ok_or(ReviewFailure::Invalid)
+    }
+
+    async fn facts(
+        &self,
+        saved: &crate::deployment::Deployment,
+        request: &ReviewRequest,
+    ) -> Result<Facts, ReviewFailure> {
+        let facts = tokio::time::timeout(
+            Duration::from_secs(5),
+            self.owner
+                .deployment_facts(&self.store.node, saved, request),
+        )
+        .await
+        .map_err(|_| ReviewFailure::Invalid)??;
+        if facts.engine.node_id != *self.store.node {
+            return Err(ReviewFailure::Invalid);
+        }
+        Ok(facts)
+    }
+
+    pub async fn review_apply(
+        &self,
+        authority: &Authority,
+        id: &str,
+        revision: u64,
+        request: &ReviewRequest,
+    ) -> Result<ReviewPlan, ReviewFailure> {
+        let saved = self.saved(id).await?;
+        if saved.revision != revision {
+            return Err(ReviewFailure::Stale(saved.revision));
+        }
+        let facts = self.facts(&saved, request).await?;
+        let now = Instant::now();
+        let plan = ReviewedDeployment::issue(&saved, authority, request, &facts, now)?;
+        let response = plan.response().clone();
+        let mut plans = self.plans.lock().map_err(|_| ReviewFailure::Invalid)?;
+        plans.retain(|_, (created, _)| now.duration_since(*created) < Duration::from_secs(120));
+        if plans.len() >= 256 {
+            return Err(ReviewFailure::Invalid);
+        }
+        plans.insert(response.approval.plan_token.clone(), (now, plan));
+        Ok(response)
+    }
+
+    pub async fn approve_apply(
+        &self,
+        authority: &Authority,
+        id: &str,
+        revision: u64,
+        approval: &Approval,
+    ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure> {
+        let saved = self.saved(id).await?;
+        if saved.revision != revision {
+            return Err(ReviewFailure::Stale(saved.revision));
+        }
+        let plan = {
+            let plans = self.plans.lock().map_err(|_| ReviewFailure::Invalid)?;
+            plans
+                .get(&approval.plan_token)
+                .cloned()
+                .ok_or(ReviewFailure::Invalid)?
+                .1
+        };
+        let facts = self.facts(&saved, plan.request()).await?;
+        let intent = plan.approve(
+            &saved,
+            authority,
+            crate::operations::Kind::Apply,
+            approval,
+            &facts,
+            Instant::now(),
+        )?;
+        Ok((Some(plan.expires_at_ms()), intent))
+    }
+
+    async fn check_apply(&self, job: &Job) -> Result<(), ReviewFailure> {
+        let intent = job.approved_intent.as_ref().ok_or(ReviewFailure::Invalid)?;
+        let request = serde_json::from_value(intent.review["request"].clone())
+            .map_err(|_| ReviewFailure::Invalid)?;
+        let saved = self.saved(&job.target).await?;
+        let facts = self.facts(&saved, &request).await?;
+        if job.deadline_ms.is_none_or(|deadline| now_ms() >= deadline) {
+            return Err(ReviewFailure::Expired);
+        }
+        revalidate(intent, &saved, &facts)
     }
 
     /// Reserve a bounded dispatch slot before admission. Its guard follows the
@@ -260,11 +367,17 @@ impl Work {
         if let Ok(Recorded::Applied(job)) = result
             && job.state == State::Running
         {
+            let execute = async {
+                if job.receipt.kind == crate::operations::Kind::Apply {
+                    self.check_apply(&job).await?;
+                }
+                self.owner.execute(&job).await
+            };
             // A deadline on the observation of admission is not proof of no effect.
             let rejected = tokio::select! {
                 biased;
                 _ = shutdown.wait_for(|stop|*stop) => false,
-                result = tokio::time::timeout(Duration::from_secs(5), self.owner.execute(&job)) => {
+                result = tokio::time::timeout(Duration::from_secs(5), execute) => {
                     matches!(result, Ok(Err(_)))
                 }
             };

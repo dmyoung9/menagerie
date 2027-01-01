@@ -4,7 +4,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -13,17 +13,15 @@ use std::{
 use futures_util::future::BoxFuture;
 use menagerie_core::engine_evidence::{
     EngineBuildManifest, EngineEvidenceProvider, EngineEvidenceV1, EvidenceFreshness, Finding,
-    FindingStatus, MechanismEvidence, Sha256Digest,
+    FindingStatus, MechanismEvidence, Sha256Digest, VerificationScope,
 };
 use menagerie_daemon::{
     daemon::{self, Listeners, Options},
-    deployment::Configuration,
+    deployment::{Configuration, Deployment},
+    deployment_review::{ArtifactFact, Facts, MechanismRequirement, WorkloadFact},
     http::{self, Node, ProxyClaims, ProxyTrust, Surface, TrustedProxy},
     operations::{ApprovedIntent, Authority, Job, Kind, Receipt},
-    service::{
-        Approval, OwnerState, ReviewFailure, ReviewPlan, ReviewRequest, Store, WorkOwner, now_ms,
-        stamp,
-    },
+    service::{Approval, OwnerState, ReviewFailure, ReviewRequest, Store, WorkOwner, now_ms},
 };
 use reqwest::{Client, Method, RequestBuilder, Response};
 use serde_json::{Value, json};
@@ -53,11 +51,12 @@ struct Owner {
     deny: AtomicBool,
     deadline: AtomicU64,
     evidence: FakeEvidenceProvider,
-    reviewed_build: AtomicU64,
-    review_expires_ms: AtomicU64,
-    has_reviewed: AtomicBool,
     deployment_loaded: AtomicBool,
-    reviewed_target: Mutex<Option<(String, String, u64)>>,
+    device_changed: AtomicBool,
+    artifact_changed: AtomicBool,
+    other_workload: AtomicBool,
+    unload_other: AtomicBool,
+    other_protected: AtomicBool,
 }
 
 #[derive(Default)]
@@ -138,58 +137,67 @@ impl WorkOwner for Owner {
         })
     }
 
-    fn review(
-        &self,
-        authority: &Authority,
-        node_id: &str,
-        target: &str,
-        revision: u64,
-        request: &ReviewRequest,
-    ) -> Result<ReviewPlan, ReviewFailure> {
-        if !self.permits_start(authority, target)
-            || !matches!(request.action.as_str(), "start" | "apply" | "stop")
-        {
-            return Err(ReviewFailure::Invalid);
-        }
-        *self.reviewed_target.lock().unwrap() = Some((node_id.into(), target.into(), revision));
-        let evidence = self.evidence.snapshot().unwrap();
-        if !evidence.is_advertised("draft") {
-            return Err(ReviewFailure::Invalid);
-        }
-        let build = build_generation(&evidence).ok_or(ReviewFailure::Invalid)?;
-        let expires_at_ms = now_ms() + 120_000;
-        self.reviewed_build.store(build, Ordering::SeqCst);
-        self.review_expires_ms
-            .store(expires_at_ms, Ordering::SeqCst);
-        self.has_reviewed.store(true, Ordering::SeqCst);
-        Ok(ReviewPlan {
-            approval: Approval {
-                plan_token: token_for_build(build),
-                payload_digest: DIGEST.into(),
-                scope_fingerprint: digest_for_build(build),
-            },
-            node_id: node_id.into(),
-            action: request.action.clone(),
-            revisions: json!([{"node_id":node_id,"id":target,"revision":revision.to_string()}]),
-            expires_at: stamp(expires_at_ms),
-            ttl_ms: 120_000,
-            effects: json!({
-                "affected":[{"node_id":node_id,"id":target}],
-                "unload":[],
-                "engine_fingerprint":evidence.manifest.executable_sha256.to_hex(),
-                "artifacts":["fixture-artifact:sha256:33"],
-                "membership":["instance-a"],
-                "mechanisms":{
-                    "draft":{
-                        "advertised":"supported",
-                        "verified":"unknown",
-                        "freshness":if evidence.mechanisms[0].1.verified.freshness
-                            == EvidenceFreshness::Expired {"expired"} else {"missing"}
+    fn deployment_facts<'a>(
+        &'a self,
+        node: &'a str,
+        _: &'a Deployment,
+        _: &'a ReviewRequest,
+    ) -> BoxFuture<'a, Result<Facts, ReviewFailure>> {
+        Box::pin(async move {
+            let mut engine = self.evidence.snapshot().unwrap();
+            engine.node_id = node.into();
+            let device = VerificationScope {
+                executable_sha256: engine.manifest.executable_sha256,
+                companion_sha256: engine.manifest.companion_sha256.clone(),
+                device_id: Some(
+                    if self.device_changed.load(Ordering::SeqCst) {
+                        "gpu-b"
+                    } else {
+                        "gpu-a"
                     }
-                }
-            }),
-            warnings: vec![],
-            reviewed_revision: revision,
+                    .into(),
+                ),
+                driver_id: None,
+                runtime_id: None,
+                workload: None,
+            };
+            let bytes = if self.artifact_changed.load(Ordering::SeqCst) {
+                0x66
+            } else {
+                0x55
+            };
+            let mut affected = std::collections::BTreeMap::new();
+            if self.other_workload.load(Ordering::SeqCst) {
+                affected.insert(
+                    "other-workload".into(),
+                    WorkloadFact {
+                        revision: 1,
+                        allocation: "allocation-b".into(),
+                        busy: false,
+                        protected: self.other_protected.load(Ordering::SeqCst),
+                    },
+                );
+            }
+            Ok(Facts {
+                installed_build: "fixture-build".into(),
+                engine,
+                artifacts: [(
+                    "fixture-artifact".into(),
+                    ArtifactFact {
+                        revision: 1,
+                        bytes: Sha256Digest([bytes; 32]),
+                    },
+                )]
+                .into(),
+                device,
+                affected,
+                unload: if self.unload_other.load(Ordering::SeqCst) {
+                    ["other-workload".into()].into()
+                } else {
+                    Default::default()
+                },
+                requirements: vec![MechanismRequirement::Advertised("draft".into())],
+            })
         })
     }
 
@@ -201,33 +209,14 @@ impl WorkOwner for Owner {
         input: &Approval,
         _operation_id: &str,
         _job_id: &str,
-        kind: Kind,
+        _: Kind,
     ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure> {
-        let node_id = if kind == Kind::Apply {
-            let reviewed = self.reviewed_target.lock().unwrap();
-            let (node, id, reviewed_revision) = reviewed.as_ref().ok_or(ReviewFailure::Invalid)?;
-            if id != target || *reviewed_revision != revision {
-                return Err(ReviewFailure::Invalid);
-            }
-            node.clone()
-        } else if revision != 1 {
+        if revision != 1 {
             return Err(ReviewFailure::Stale(1));
-        } else {
-            "fixture-node".into()
-        };
-        let evidence = self.evidence.snapshot().unwrap();
-        let build = build_generation(&evidence).ok_or(ReviewFailure::Invalid)?;
-        if self.reviewed_build.load(Ordering::SeqCst) != build {
-            return Err(ReviewFailure::Changed);
         }
-        if self.has_reviewed.load(Ordering::SeqCst)
-            && self.review_expires_ms.load(Ordering::SeqCst) <= now_ms()
-        {
-            return Err(ReviewFailure::Expired);
-        }
-        if input.plan_token != token_for_build(build)
+        if input.plan_token != PLAN
             || input.payload_digest != DIGEST
-            || input.scope_fingerprint != digest_for_build(build)
+            || input.scope_fingerprint != DIGEST
         {
             return Err(ReviewFailure::Invalid);
         }
@@ -235,19 +224,14 @@ impl WorkOwner for Owner {
         Ok((
             (deadline > 0).then_some(deadline),
             ApprovedIntent {
-                node_id,
+                node_id: "fixture-node".into(),
                 deployment_id: target.into(),
                 revision,
-                action: if kind == Kind::Apply {
-                    "apply".into()
-                } else {
-                    "start".into()
-                },
+                action: "start".into(),
                 principal: authority.principal.clone(),
                 generation: authority.grant_generation,
                 review: json!({
                     "scope":input.scope_fingerprint,
-                    "engine_build":evidence.engine_build_id,
                 }),
             },
         ))
@@ -269,15 +253,6 @@ impl WorkOwner for Owner {
 
     fn execute<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, Result<(), ReviewFailure>> {
         Box::pin(async move {
-            if job.receipt.kind == Kind::Apply {
-                let approved = job.approved_intent.as_ref().ok_or(ReviewFailure::Invalid)?;
-                let current = self.evidence.snapshot().unwrap();
-                if approved.review["engine_build"] != current.engine_build_id
-                    || !current.is_advertised("draft")
-                {
-                    return Err(ReviewFailure::Changed);
-                }
-            }
             self.start(job).await;
             Ok(())
         })
@@ -303,30 +278,6 @@ impl WorkOwner for Owner {
         Box::pin(async {
             self.stops.fetch_add(1, Ordering::SeqCst);
         })
-    }
-}
-
-fn build_generation(evidence: &EngineEvidenceV1) -> Option<u64> {
-    match evidence.manifest.executable_sha256 {
-        value if value == Sha256Digest([0x11; 32]) => Some(0),
-        value if value == Sha256Digest([0x22; 32]) => Some(1),
-        _ => None,
-    }
-}
-
-fn token_for_build(build: u64) -> String {
-    if build == 0 {
-        PLAN.into()
-    } else {
-        format!("fixture-review-token-{build}")
-    }
-}
-
-fn digest_for_build(build: u64) -> String {
-    if build == 0 {
-        DIGEST.into()
-    } else {
-        format!("sha256:{}", "b".repeat(64))
     }
 }
 
@@ -1287,21 +1238,21 @@ async fn production_apply_revalidates_build_and_ignores_expired_execution_eviden
     assert_eq!(reviewed["node_id"], run.node);
     assert_eq!(
         reviewed["revisions"],
-        json!([{"node_id":run.node,"id":target,"revision":"2"}])
-    );
-    assert_eq!(
-        reviewed["effects"]["mechanisms"]["draft"]["advertised"],
-        "supported"
-    );
-    assert_eq!(
-        reviewed["effects"]["mechanisms"]["draft"]["verified"],
-        "unknown"
-    );
-    assert_eq!(
-        reviewed["effects"]["mechanisms"]["draft"]["freshness"],
-        "expired"
+        json!([
+            {"node_id":run.node,"id":target,"revision":"2"},
+            {"node_id":run.node,"id":"fixture-artifact","revision":"1"}
+        ])
     );
     assert_eq!(reviewed["warnings"], json!([]));
+    for changed in [
+        &fake.device_changed,
+        &fake.artifact_changed,
+        &fake.other_workload,
+    ] {
+        changed.store(true, Ordering::SeqCst);
+        code(apply(&reviewed).send().await.unwrap(), 409, "plan_invalid").await;
+        changed.store(false, Ordering::SeqCst);
+    }
     // The provider changes build bytes while the deployment revision is unchanged.
     // Revalidation must reject before admitting work, unloading or starting.
     fake.evidence.build.store(1, Ordering::SeqCst);
@@ -1328,7 +1279,10 @@ async fn production_apply_revalidates_build_and_ignores_expired_execution_eviden
         proposed
     );
     let (_, fresh) = result(preview().send().await.unwrap(), 200).await;
-    assert_ne!(fresh["scope_fingerprint"], reviewed["scope_fingerprint"]);
+    // Identical public effects have identical public digests; executable
+    // evidence belongs to the private, server-issued binding.
+    assert_eq!(fresh["scope_fingerprint"], reviewed["scope_fingerprint"]);
+    assert_ne!(fresh["plan_token"], reviewed["plan_token"]);
     fake.block_dispatch.store(true, Ordering::SeqCst);
     let (_, queued) = result(apply(&fresh).send().await.unwrap(), 202).await;
     fake.evidence.build.store(0, Ordering::SeqCst);
@@ -1352,6 +1306,51 @@ async fn production_apply_revalidates_build_and_ignores_expired_execution_eviden
     assert_eq!(applied["configuration"], desired);
     assert!(applied["desired"].is_null());
     assert_eq!(applied["applied_revision"], "3");
+    run.close().await;
+}
+
+#[tokio::test]
+async fn review_requires_exact_unload_consent_and_refuses_protected_work() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let owner = Arc::new(Owner::default());
+    let run = Running::open(&path, false, None, Some(owner.clone()), None).await;
+    let (id, proposed, _) = make_proposal(&run).await;
+    owner.other_workload.store(true, Ordering::SeqCst);
+    owner.unload_other.store(true, Ordering::SeqCst);
+    let revision = proposed["revision"].as_str().unwrap();
+    let preview = |unload: Value| {
+        run.api(
+            Method::POST,
+            &run.scoped(&format!("deployments/{id}/validate")),
+        )
+        .header("idempotency-key", key())
+        .header("if-match", format!("\"{}/{id}/{revision}\"", run.node))
+        .json(&json!({
+            "action":"apply","mode":"reload","confirm_interrupt":false,"unload_ids":unload
+        }))
+    };
+    code(
+        preview(json!([])).send().await.unwrap(),
+        409,
+        "plan_invalid",
+    )
+    .await;
+    let unload = json!([{"node_id":run.node,"id":"other-workload"}]);
+    let (_, plan) = result(preview(unload.clone()).send().await.unwrap(), 200).await;
+    assert_eq!(plan["effects"]["unload"], unload);
+    owner.other_protected.store(true, Ordering::SeqCst);
+    code(
+        run.apply_with(&id, revision, &key(), &approval(&plan))
+            .send()
+            .await
+            .unwrap(),
+        409,
+        "plan_invalid",
+    )
+    .await;
+    assert_eq!(owner.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(owner.stops.load(Ordering::SeqCst), 0);
     run.close().await;
 }
 

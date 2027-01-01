@@ -3,6 +3,7 @@
 mod boundary;
 pub mod daemon;
 pub mod deployment;
+pub mod deployment_review;
 pub mod engine_catalog;
 pub mod engine_evidence;
 pub mod engine_install;
