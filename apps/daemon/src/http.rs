@@ -27,6 +27,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::{
     boundary::{self, BAD_FIELDS, Code, INVALID, MAX_BODY, SCOPE},
+    deployment::{
+        Configuration, Deployment, Rejection as DeploymentRejection, Write as DeploymentWrite,
+    },
     operations::{
         Admission, Authority, CommandKey, Job, Key, Kind, OperationRepository, Receipt, State,
         Submission,
@@ -839,6 +842,31 @@ fn outcome_response(outcome: Outcome, node: &str, corr: &str) -> Result<Response
             "The reviewed intent is no longer valid",
         )),
         Outcome::PlanExpired => Err((409, "plan_expired", "The reviewed intent expired")),
+        Outcome::DeploymentSaved { snapshot, created } => {
+            Ok(deployment_response(node, &snapshot, created))
+        }
+        Outcome::DeploymentRejected(reason) => Err(match reason {
+            DeploymentRejection::Invalid => BAD_FIELDS,
+            DeploymentRejection::OwnershipConflict => (
+                409,
+                "resource_in_use",
+                "An instance or alias belongs to another deployment",
+            ),
+            DeploymentRejection::UnloadRequired => (
+                409,
+                "lifecycle_conflict",
+                "Unload this deployment before changing membership",
+            ),
+            DeploymentRejection::NoProposal => {
+                (409, "lifecycle_conflict", "There is no saved proposal")
+            }
+            DeploymentRejection::ActiveOperation => (
+                409,
+                "lifecycle_conflict",
+                "A deployment operation is in progress",
+            ),
+            DeploymentRejection::Missing | DeploymentRejection::Stale(_) => INTERNAL,
+        }),
         Outcome::EngineRemovalPending(_) => Err(UNAVAILABLE),
         Outcome::EngineRemoved => Ok(json_response(200, json!({"removed":true}))),
         Outcome::EngineInUse => Err((
@@ -1248,29 +1276,92 @@ async fn v1_entry(
         ["deployments"] => {
             claims.owner()?;
             if !read {
-                return Err(UNSUPPORTED);
+                if method != Method::POST {
+                    return Ok(method_error(corr, "GET, HEAD, POST"));
+                }
+                scope(&query, node_id, &[])?;
+                let raw = boundary::v1_body(request).await?;
+                let configuration =
+                    serde_json::from_value::<Configuration>(raw.clone()).map_err(|_| BAD_FIELDS)?;
+                let key = command(
+                    corr,
+                    claims.authority(),
+                    &headers,
+                    &method,
+                    &route,
+                    &query,
+                    &raw,
+                )?;
+                return deployment_write(node, key, DeploymentEdit::Create(configuration)).await;
             }
             scope(
                 &query,
                 node_id,
                 &["state", "artifact_id", "limit", "cursor"],
             )?;
-            if query.get("artifact_id").is_some_and(|v| !valid_id(v))
-                || query.get("state").is_some_and(|v| {
-                    !matches!(
-                        v.as_str(),
-                        "unloaded" | "starting" | "ready" | "stopping" | "failed" | "unknown"
-                    )
-                })
-                || query
-                    .get("limit")
-                    .is_some_and(|v| !v.parse::<u8>().is_ok_and(|n| (1..=100).contains(&n)))
-                || query.contains_key("cursor")
-            {
+            return deployment_list(node, &query).await;
+        }
+        ["deployments", id] | ["deployments", id, "proposal"] => {
+            claims.owner()?;
+            if !valid_id(id) {
                 return Err(INVALID);
             }
-            // No serving inventory is wired until the deployment service lands.
-            return Ok(json_response(200, json!({"items":[],"next_cursor":null})));
+            scope(&query, node_id, &[])?;
+            let proposal = bare.len() == 3;
+            if read && !proposal {
+                let id = (*id).to_owned();
+                let snapshot = node
+                    .store
+                    .call(move |db| db.deployment(&id))
+                    .await
+                    .map_err(|_| UNAVAILABLE)?
+                    .ok_or(MISSING)?;
+                return Ok(deployment_response(node_id, &snapshot, false));
+            }
+            if proposal && method != Method::DELETE {
+                return Ok(method_error(corr, "DELETE"));
+            }
+            if !proposal && method != Method::PATCH {
+                return Err(UNSUPPORTED);
+            }
+            let revision = expected(&headers, node_id, id)?;
+            if proposal && boundary::one(&headers, "content-length")? != Some("0") {
+                return Err(INVALID);
+            }
+            let raw = boundary::v1_body(request).await?;
+            let key = command(
+                corr,
+                claims.authority(),
+                &headers,
+                &method,
+                &route,
+                &query,
+                &raw,
+            )?;
+            let desired = if proposal {
+                None
+            } else {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Proposal {
+                    desired: Configuration,
+                }
+                Some(
+                    serde_json::from_value::<Proposal>(raw)
+                        .map_err(|_| BAD_FIELDS)?
+                        .desired,
+                )
+            };
+            return deployment_write(
+                node,
+                key,
+                DeploymentEdit::Existing {
+                    id: (*id).to_owned(),
+                    revision,
+                    desired,
+                },
+            )
+            .await;
         }
         ["operations", id, "cancel"] => {
             claims.owner()?;
@@ -1440,6 +1531,21 @@ async fn v1_entry(
                 &query,
                 &body,
             )?;
+            if input.action == "apply" {
+                let target = (*id).to_owned();
+                let snapshot = node
+                    .store
+                    .call(move |db| db.deployment(&target))
+                    .await
+                    .map_err(|_| UNAVAILABLE)?
+                    .ok_or(MISSING)?;
+                if snapshot.revision != revision {
+                    return outcome_response(Outcome::Stale(snapshot.revision), node_id, corr);
+                }
+                if snapshot.desired.is_none() {
+                    return Err((409, "lifecycle_conflict", "There is no saved proposal"));
+                }
+            }
             let plan = work
                 .owner
                 .review(&claims.authority(), node_id, id, revision, &input)
@@ -1455,6 +1561,7 @@ async fn v1_entry(
                         "Review could not be issued for the current deployment",
                     ),
                 })?;
+            let wire_revision = revision.to_string();
             if plan.action != input.action
                 || plan.node_id != node_id
                 || plan.reviewed_revision != revision
@@ -1462,7 +1569,7 @@ async fn v1_entry(
                     revisions.iter().any(|item| {
                         item["node_id"] == node_id
                             && item["id"] == *id
-                            && item["revision"] == revision
+                            && item["revision"] == wire_revision.as_str()
                     })
                 })
                 || plan.ttl_ms == 0
@@ -1922,6 +2029,197 @@ fn engine_install_response(
             .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
     }
     response
+}
+
+enum DeploymentEdit {
+    Create(Configuration),
+    Existing {
+        id: String,
+        revision: u64,
+        desired: Option<Configuration>,
+    },
+}
+
+async fn deployment_write(
+    node: &Arc<Node>,
+    key: CommandKey,
+    edit: DeploymentEdit,
+) -> Result<Response, Code> {
+    let node = node.clone();
+    tokio::spawn(async move {
+        let corr = key.correlation.clone();
+        let lookup = key.clone();
+        let decision = node
+            .store
+            .call(move |db| db.ledger(&lookup))
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        if !matches!(decision, Ledger::Fresh) {
+            return settlement((decision, None), &node.store.node, &corr);
+        }
+        let work = node.work.as_ref().ok_or(UNSUPPORTED)?;
+        let _reserved = match &edit {
+            DeploymentEdit::Existing { id, .. } => Some(work.reserve(id).ok_or((
+                409,
+                "lifecycle_conflict",
+                "A deployment operation is in progress",
+            ))?),
+            DeploymentEdit::Create(_) => None,
+        };
+        let check = async |target, configuration: &Configuration| {
+            if !configuration.valid() {
+                return Err(BAD_FIELDS);
+            }
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                work.owner.check_configuration(target, configuration),
+            )
+            .await
+            .map_err(|_| UNAVAILABLE)?
+            .map_err(|reason| match reason {
+                ReviewFailure::Denied => UNSUPPORTED,
+                _ => (
+                    409,
+                    "lifecycle_conflict",
+                    "Installed content or configuration is not available",
+                ),
+            })
+        };
+        let write = match edit {
+            DeploymentEdit::Create(configuration) => {
+                check(None, &configuration).await?;
+                DeploymentWrite::Create(configuration)
+            }
+            DeploymentEdit::Existing {
+                id,
+                revision,
+                desired: Some(desired),
+            } => {
+                let unloaded = check(Some(&id), &desired).await?;
+                DeploymentWrite::Propose {
+                    id,
+                    revision,
+                    desired,
+                    unloaded,
+                }
+            }
+            DeploymentEdit::Existing {
+                id,
+                revision,
+                desired: None,
+            } => DeploymentWrite::Discard { id, revision },
+        };
+        let saved = node
+            .store
+            .call(move |db| db.write_deployment(&key, write))
+            .await
+            .map_err(|_| INTERNAL)?;
+        settlement(saved, &node.store.node, &corr)
+    })
+    .await
+    .map_err(|_| INTERNAL)?
+}
+
+fn deployment_document(node: &str, snapshot: &Deployment, state: &str) -> Value {
+    json!({
+        "node_id": node, "deployment_id": snapshot.id,
+        "self": scoped(node, &format!("deployments/{}", snapshot.id)),
+        "revision": snapshot.revision.to_string(), "applied_revision": snapshot.applied_revision.to_string(),
+        "configuration": snapshot.configuration, "desired": snapshot.desired,
+        "state": state, "allocation_id": null
+    })
+}
+
+fn deployment_response(node: &str, snapshot: &Deployment, created: bool) -> Response {
+    let status = if created { 201 } else { 200 };
+    let state = if created { "unloaded" } else { "unknown" };
+    let mut response = json_response(status, deployment_document(node, snapshot, state));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::ETAG,
+        val(&etag(node, &snapshot.id, snapshot.revision)),
+    );
+    if created {
+        headers.insert(
+            header::LOCATION,
+            val(&scoped(node, &format!("deployments/{}", snapshot.id))),
+        );
+    }
+    response
+}
+
+async fn deployment_list(node: &Node, query: &BTreeMap<String, String>) -> Result<Response, Code> {
+    let artifact = query.get("artifact_id");
+    let state = query.get("state").map(String::as_str);
+    if artifact.is_some_and(|v| !valid_id(v))
+        || state.is_some_and(|v| {
+            !matches!(
+                v,
+                "unloaded" | "starting" | "ready" | "stopping" | "failed" | "unknown"
+            )
+        })
+    {
+        return Err(INVALID);
+    }
+    let limit = query
+        .get("limit")
+        .map(|v| {
+            v.parse::<usize>()
+                .ok()
+                .filter(|n| (1..=100).contains(n))
+                .ok_or(INVALID)
+        })
+        .transpose()?
+        .unwrap_or(30);
+    let tag = |id: &str| {
+        let key = format!(
+            "{}/{id}/{limit}/{}/{}",
+            node.session,
+            artifact.map_or("", String::as_str),
+            state.unwrap_or("")
+        );
+        tagged(&node.store.cursor_key, b"deployment-page\0", key.as_bytes())
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let after = match query.get("cursor") {
+        Some(cursor) => {
+            let (id, mac) = cursor.split_once('.').ok_or(INVALID)?;
+            if !valid_id(id)
+                || mac.len() != 64
+                || !protected_eq(mac, &tag(id), &node.store.cursor_key)
+            {
+                return Err(INVALID);
+            }
+            id.to_owned()
+        }
+        None => String::new(),
+    };
+    // Without a lifecycle observation a saved record is unknown, not unloaded.
+    let rows = if state.is_none_or(|v| v == "unknown") {
+        let artifact = artifact.cloned();
+        node.store
+            .call(move |db| db.list_deployments(&after, artifact.as_deref(), limit + 1))
+            .await
+            .map_err(|_| UNAVAILABLE)?
+    } else {
+        Vec::new()
+    };
+    let next = rows
+        .get(limit)
+        .map(|_| format!("{}.{}", rows[limit - 1].id, tag(&rows[limit - 1].id)));
+    let items: Vec<_> = rows
+        .iter()
+        .take(limit)
+        .map(|row| deployment_document(&node.store.node, row, "unknown"))
+        .collect();
+    Ok(json_response(
+        200,
+        json!({"items":items,"next_cursor":next}),
+    ))
 }
 
 fn local_node(node: &str) -> Response {

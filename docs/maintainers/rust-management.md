@@ -27,7 +27,7 @@ Local v1 authentication uses the current process credential in
 `management.token` inside Rust state; only local owner processes should read it.
 Legacy `/api/status` carries a separate compatibility CSRF token, not the v1
 credential. Restart invalidates the old process credential. The implementation
-supports v1 negotiation, local node and empty inventory reads, settings, operation
+supports v1 negotiation, local node and deployment inventory reads, settings, operation
 receipts, job reads, cancellation, and operation events. Settings writes share the
 same revision history: v1 `history_days` maps to legacy `summary_days`, while
 legacy-only keys survive a v1 edit.
@@ -71,20 +71,26 @@ effect. A review rejection records a rejected operation; after an effect is
 attempted, the owner must report its outcome through lifecycle observation.
 The default hook refuses apply. The HTTP fixture exercises this boundary using
 the shared `EngineEvidenceV1` provider type.
-The route is unavailable when no work owner is attached, and the normal binary
-still has no deployment inventory or lifecycle implementation. Live process
+The review and configuration writes are unavailable when no work owner is
+attached. The normal binary does not supply a deployment lifecycle owner. Live process
 recovery, dashboard credential integration, native trust, and inference streaming
 are separate work.
 
-The Rust registry can store applied and proposed deployment snapshots separately.
-It keeps revision history and reserves instance IDs and aliases from both
-snapshots. Installed artifact IDs are references, not ownership claims, so
-independent deployments can reference the same weights. Proposal edits do not
-change the applied snapshot; discarding a proposal releases only its claims.
-Before changing membership, the lifecycle caller must confirm that the unit is
-unloaded under its lock. Registry validation checks structure, not installed
-content or engine compatibility. These registry operations are not yet exposed
-as deployment configuration routes.
+Deployment inventory reads return applied and proposed snapshots separately. A
+saved snapshot does not prove a process is running or unloaded; inventory
+reports `unknown` until a lifecycle observation is available. Create, proposal
+replacement, and discard share the durable management command ledger. The
+registry reserves instance IDs and aliases from both snapshots but does not
+claim artifact IDs, so independent deployments can reference the same weights.
+
+The work owner checks installed content and engine compatibility before a
+configuration is saved. A proposal does not change applied configuration. To
+change membership, the owner must confirm the unit is unloaded. A queued,
+running, or stopping operation prevents further proposal edits. A successful
+apply promotes the proposal in the same transaction that records operation
+success. A cancelled, rejected, or failed apply leaves the proposal available
+for inspection and a new review. These transitions do not claim that a failed
+runtime replacement restored an earlier process.
 
 The disposable node demo preserves the management API's public digest recipes:
 the payload covers node, deployment, revision, review and configuration; the scope

@@ -99,7 +99,7 @@ pub struct Deployment {
     pub desired: Option<Configuration>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Rejection {
     Missing,
     Stale(u64),
@@ -107,6 +107,21 @@ pub enum Rejection {
     UnloadRequired,
     OwnershipConflict,
     NoProposal,
+    ActiveOperation,
 }
 
 pub type Change = Result<Deployment, Rejection>;
+
+pub enum Write {
+    Create(Configuration),
+    Propose {
+        id: String,
+        revision: u64,
+        desired: Configuration,
+        unloaded: bool,
+    },
+    Discard {
+        id: String,
+        revision: u64,
+    },
+}

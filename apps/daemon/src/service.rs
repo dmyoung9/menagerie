@@ -152,6 +152,17 @@ pub enum OwnerState {
 /// they are never made on the storage thread. Cancellation is idempotent by job.
 pub trait WorkOwner: Send + Sync {
     fn permits_start(&self, authority: &Authority, target: &str) -> bool;
+    /// Check that the node owns the selected engine/artifacts and supports this
+    /// configuration. Return true only when the target is confirmed unloaded.
+    /// The service holds the target's admission slot until the proposal is
+    /// committed. Apply must still check membership and dependencies afresh.
+    fn check_configuration<'a>(
+        &'a self,
+        _target: Option<&'a str>,
+        _configuration: &'a crate::deployment::Configuration,
+    ) -> BoxFuture<'a, Result<bool, ReviewFailure>> {
+        Box::pin(async { Err(ReviewFailure::Denied) })
+    }
     /// Build a read-only plan from the current node-owned deployment and engine
     /// evidence. Implementations must retain the private binding for `approve`
     /// to revalidate immediately before the durable operation is admitted.
@@ -246,7 +257,9 @@ impl Work {
             .store
             .call(move |db| db.record(&id, Observation::Dispatched, now_ms()))
             .await;
-        if let Ok(Recorded::Applied(job)) = result {
+        if let Ok(Recorded::Applied(job)) = result
+            && job.state == State::Running
+        {
             // A deadline on the observation of admission is not proof of no effect.
             let rejected = tokio::select! {
                 biased;
