@@ -99,10 +99,28 @@ pub struct OperationEvent {
 }
 
 pub struct Registry {
+    // Struct fields drop in order. Close SQLite before releasing ownership.
     db: Connection,
-    _owner: File,
+    _owner: OwnerLock,
     node_id: String,
     cursor_key: [u8; 32],
+}
+
+struct OwnerLock(File);
+
+impl OwnerLock {
+    fn acquire(file: File) -> Result<Self> {
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for OwnerLock {
+    fn drop(&mut self) {
+        // Closing just our descriptor can leave the Unix lock alive in a
+        // concurrently forked process until it execs. Release it explicitly.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Registry {
@@ -113,15 +131,16 @@ impl Registry {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
         dir.create(path)?;
-        let mut owner = File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(path.join(OWNER))?;
-        owner.try_lock()?;
+        let mut owner = OwnerLock::acquire(
+            File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(path.join(OWNER))?,
+        )?;
         use std::io::Write as _;
-        owner.write_all(LAYOUT.as_bytes())?;
-        owner.sync_all()?;
+        owner.0.write_all(LAYOUT.as_bytes())?;
+        owner.0.sync_all()?;
         let mut db = Connection::open(path.join(DATABASE))?;
         db.pragma_update(None, "synchronous", "FULL")?;
         let node_id = opaque_id("node")?;
@@ -174,11 +193,10 @@ impl Registry {
                 _ => return Err("invalid Rust registry sidecar".into()),
             }
         }
-        let mut owner = File::options().read(true).write(true).open(marker)?;
-        owner.try_lock()?;
+        let mut owner = OwnerLock::acquire(File::options().read(true).write(true).open(marker)?)?;
         use std::io::Read as _;
         let mut layout = Vec::new();
-        (&mut owner)
+        (&mut owner.0)
             .take((LAYOUT.len() + 1) as u64)
             .read_to_end(&mut layout)?;
         if layout != LAYOUT.as_bytes() {
@@ -1141,5 +1159,21 @@ mod tests {
         assert_eq!(fs::read(&db_path).unwrap(), db_before);
         assert_eq!(fs::read(path.join(OWNER)).unwrap(), owner_before);
         assert_eq!(fs::read_dir(path).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_registry_releases_lock_even_with_an_inherited_owner_descriptor() {
+        let temp = TestState::new();
+        let store = Registry::create(&temp.node()).unwrap();
+        // A concurrently forked child can retain the open file description
+        // until exec. A duplicate keeps it alive deterministically here.
+        let inherited = store._owner.0.try_clone().unwrap();
+        assert!(Registry::resume(&temp.node()).is_err());
+        drop(store);
+        let reopened = Registry::resume(&temp.node()).unwrap();
+        drop(inherited);
+        assert!(reopened.ready());
+        assert!(Registry::resume(&temp.node()).is_err());
     }
 }
