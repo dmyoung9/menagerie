@@ -1,7 +1,10 @@
 //! Transport-independent bootstrap state. No host or persistence dependencies.
 
 pub mod cache;
+pub mod engine_catalog;
+pub mod engine_evidence;
 pub mod hardware;
+pub mod runtime_protocol;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Readiness {

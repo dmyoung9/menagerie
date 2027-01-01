@@ -75,6 +75,87 @@ This validates the binding rule only. It is not a production engine provider or 
 deployed configuration workflow; production evidence must come from the node-owned
 engine evidence contract.
 
+`menagerie-core::engine_evidence::EngineEvidenceV1` is the shared portable
+contract. `menagerie-daemon::engine_evidence::LocalEngineEvidenceProvider`
+re-resolves and hashes the registered executable and companions for each
+snapshot. A same-path replacement clears advertised and verified findings until
+the installed bytes are verified again. The execution-evidence handoff is
+described in [the node protocol](../architecture/node-protocol.md). The protocol crate maps
+this value to a timestamped wire representation. The node exposes engine
+inventory at `GET /api/v1/engines` and a single build at
+`GET /api/v1/engines/{engine_build_id}`. Inventory is node-scoped, bounded, and
+does not disclose local executable paths. Only one blocking scan runs at once;
+if it is busy, retry the inventory request after a `503`. Job reads and
+cancellation do not wait for an inventory scan.
+
+The owner-only engine endpoints discover approved release recipes at
+`GET /api/v1/engine-recipes?source=...`, start durable installation jobs with
+`POST /api/v1/engine-installs`, and expose job state under
+`/api/v1/engine-installs/{job_id}`. Install acceptance returns a durable
+operation `Location`; an identical retry returns the original acceptance
+without starting another job. All engine writes use a management key.
+The engine manager keeps 256 recent jobs. Before eviction, the management
+registry stores the terminal job with its operation, so old job links,
+selected build references and cancellation preconditions remain usable.
+Send the job's current ETag in `If-Match` to cancel it. `DELETE` returns 202
+with `cancelling` if it won
+the race with activation. If the job is already `committing` or terminal, it
+returns that state without changing it. A successful install is digest-checked,
+safely extracted and probed before activation. Restart recovers the outcome from
+the committed selection; it does not replay a job or activate an orphaned tree.
+Existing builds remain available for rollback. If installed bytes are missing
+or damaged, rediscover and submit the same pinned recipe. A verified replacement
+of the same identity keeps its references; different resulting bytes are a new
+build and don't retarget references. `POST /api/v1/engines/{engine_build_id}/activate`,
+`POST /api/v1/engine-rollback/{engine_family}`, and
+`POST /api/v1/engines/{engine_build_id}/remove` use the store's reference and
+integrity checks. Removal requires an empty body, a fresh management key and
+the `If-Match` tag from the installed build detail. After an ambiguous response,
+retry the same key and tag rather than sending a new request. A successful
+removal and retry do not change the selection or remove another installation.
+
+Release catalog data for llama.cpp and Prism is fetched only from the approved
+source repository. Prism is a supplier of the same engine family. Recipes pin
+asset URLs, sizes and SHA-256 digests; platform and CUDA driver checks filter
+candidates before installation. SGLang has a help-only probe adapter but no
+managed catalog.
+
+To verify the [OpenAPI contract](../architecture/management-api/openapi.yaml)
+against observed responses, capture the synthetic lifecycle test output in an
+ignored or temporary file and pass it to the existing offline validator:
+
+```sh
+cargo test --locked -p menagerie-daemon local_engine_http_contract_covers_a_populated_install_lifecycle -- --nocapture > /tmp/menagerie-engine-contract.log
+uv run --no-sync python tests/management_api_contract.py --engine-trace /tmp/menagerie-engine-contract.log
+```
+
+### Offline vLLM recipes
+
+On Linux, a node operator can supply an approved wheel set under
+`engines/wheelhouse/` in the Rust daemon's state directory. Include exactly one
+vLLM wheel, its complete runtime dependency set, and one universal `pip` wheel
+(`pip-…-py3-none-any.whl`) used only for installation. Use wheels compatible
+with the target Python, architecture, CUDA line and GPU. The daemon does not
+download Python or resolve dependencies over the network.
+
+Place `manifest.json` next to the wheels. Its fields are `version` (the exact
+vLLM wheel version), `platform` (`linux-x86_64` or `linux-aarch64`), `cuda`
+(`"12"` or `"13"`), and `wheels`. Each wheel row contains the exact filename
+as `name`, byte count as `size`, and lowercase hexadecimal digest as `sha256`
+(without a prefix). Review the provenance and digests before placing the
+manifest on the node. No wheel paths, URLs, or Python arguments are taken from
+the management request.
+
+Refresh `source=vllm` to list the compatible pinned recipe. Installation uses
+`/usr/bin/python3` with the standard `venv` module to create a private
+environment; the daemon need not run under Python. It checks wheel hashes and
+archive layout, installs only the matching wheels without indexing or dependency
+downloads, checks the installed dependency set and version, and probes the
+relocatable launcher. The installed environment tree is fingerprinted as a
+companion, so changing a Python module invalidates prior advertisements.
+If a prerequisite fails, keep the existing selection, correct the wheel set
+locally, and refresh before retrying.
+
 ## Verify
 
 ```sh
@@ -89,7 +170,11 @@ restart before dispatch and after an effect, cancellation and stream backpressur
 settings compatibility, and listener isolation. On Unix the suite also exercises
 the proxy boundary through a disposable, certificate-verified TLS connection
 using Python 3 and `openssl`. The upstream policy checks run on all targets.
-These are not real LAN, deployment, GPU, migration, or installed-client checks.
+Engine tests additionally cover pinned recipe selection, archive and executable
+verification, interrupted installation recovery, side-by-side retention and
+rollback. The Linux vLLM fixture uses a synthetic wheel installer and package,
+not real pip, vLLM, or a GPU. These are not real LAN, deployment, GPU, migration,
+or installed-client checks; native engine/accelerator acceptance remains separate.
 
 ## Node-local lifecycle components
 

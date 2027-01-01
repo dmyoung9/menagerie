@@ -32,6 +32,7 @@ fn allowed_dependencies(name: &str) -> Result<&'static [&'static str]> {
                 "menagerie-core",
                 "menagerie-protocol",
                 "axum",
+                "flate2",
                 "futures-util",
                 "getrandom",
                 "hmac",
@@ -45,10 +46,12 @@ fn allowed_dependencies(name: &str) -> Result<&'static [&'static str]> {
                 "serde_json_canonicalizer",
                 "sha2",
                 "serial_test",
+                "tar",
                 "tempfile",
                 "time",
                 "tokio",
                 "tower-service",
+                "zip",
             ],
         ),
         (
@@ -143,8 +146,11 @@ fn check_external_package(package: &serde_json::Value) -> Result<()> {
     // OR expressions below permit selecting a compatible permissive license.
     const LICENSES: &[&str] = &[
         "MIT",
+        "0BSD OR MIT OR Apache-2.0",
         "Apache-2.0",
+        "CC0-1.0 OR MIT-0 OR Apache-2.0",
         "MIT OR Apache-2.0",
+        "MIT OR Zlib OR Apache-2.0",
         "MIT/Apache-2.0",
         "Apache-2.0 OR MIT",
         "Apache-2.0 OR BSL-1.0",
