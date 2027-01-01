@@ -47,6 +47,11 @@ async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
     let arguments = args.len();
     match args.peek().and_then(|arg| arg.to_str()) {
+        #[cfg(target_os = "linux")]
+        Some("--runtime-watchdog") => {
+            args.next();
+            return menagerie_daemon::runtime_supervisor::run_watchdog(args).map_err(Into::into);
+        }
         Some("--node-demo") => {
             args.next();
             let state = args.next().ok_or("missing disposable node state")?;

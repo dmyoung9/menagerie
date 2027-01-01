@@ -58,22 +58,76 @@ pub async fn run(
     }
     let state = options.state;
     let directory = state.clone();
+    #[cfg(target_os = "linux")]
+    let runtime_directory = state.clone();
     let (store, worker) =
         tokio::task::spawn_blocking(move || Store::open(&state, options.resume)).await??;
     let node_id = store.node.to_string();
     let work = provider.map(|provider| Work::new(store.clone(), provider));
     let node_work = work.clone();
     let node_shutdown = shutdown.clone();
+    #[cfg(target_os = "linux")]
+    let runtime_binding = work.as_ref().map(|work| work.owner.clone());
+    #[cfg(target_os = "linux")]
+    let runtime_node = node_id.clone();
     let node = tokio::task::spawn_blocking(move || -> StorageResult<_> {
         let node = Node::new(store, node_work, directory, options.assets, node_shutdown)
             .map_err(|_| "could not initialize node state")?;
         node.write_token()?;
+        #[cfg(target_os = "linux")]
+        let node = {
+            let mut node = node;
+            let supervisor = Arc::new(crate::runtime_supervisor::Supervisor::open(
+                &runtime_directory,
+                runtime_node,
+                node.engines.clone(),
+                std::env::current_exe()?,
+            )?);
+            if let Some(adapter) = runtime_binding {
+                adapter.bind_runtimes(supervisor.clone())?;
+            }
+            node.runtimes = Some(supervisor);
+            node
+        };
         Ok(Arc::new(node))
     })
     .await??;
     node.recover_engine_installs().await?;
     let reconcile = work.as_ref().map(Work::reconciler);
     let refresh_node = node.clone();
+    #[cfg(target_os = "linux")]
+    let (runtimes, runtime_refresh) = {
+        let runtimes = node.runtimes.clone().ok_or("runtime supervisor missing")?;
+        let owner = runtimes.clone();
+        let mut stop = shutdown.subscribe();
+        let runtime_shutdown = shutdown.clone();
+        let refresh = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(200));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = async { let _ = stop.wait_for(|stopped| *stopped).await; } => break,
+                    _ = interval.tick() => {
+                        let owner = owner.clone();
+                        match tokio::task::spawn_blocking(move || owner.tick()).await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => {
+                                runtime_shutdown.send_replace(true);
+                                return Err(error.into());
+                            }
+                            Err(error) => {
+                                runtime_shutdown.send_replace(true);
+                                return Err(error.into());
+                            }
+                        }
+                    }
+                }
+            }
+            StorageResult::Ok(())
+        });
+        (runtimes, refresh)
+    };
     let mut hardware_refresh = JoinSet::new();
     hardware_refresh.spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(15));
@@ -109,15 +163,29 @@ pub async fn run(
         reconcile.abort();
         let _ = reconcile.await;
     }
+    let mut result = Ok(());
     while let Some(next) = servers.join_next().await {
-        next??;
+        if let Err(err) = next
+            .map_err(Into::into)
+            .and_then(|result| result.map_err(Into::into))
+        {
+            result = Err(err);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let refresh = runtime_refresh.await;
+        // Attempt shutdown even if periodic observation already failed.
+        let stopped = tokio::task::spawn_blocking(move || runtimes.shutdown()).await;
+        refresh??;
+        stopped??;
     }
     tokio::task::spawn_blocking(move || worker.join().map_err(|_| "storage thread panicked"))
         .await??;
     if let Some(first) = first {
         first??;
     }
-    Ok(())
+    result
 }
 
 async fn serve(

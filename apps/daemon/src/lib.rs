@@ -1,5 +1,11 @@
 //! Application ports and concrete adapters for the Rust daemon.
 
+pub mod lifecycle;
+#[cfg(target_os = "linux")]
+pub mod process_group;
+#[cfg(target_os = "linux")]
+pub mod runtime_supervisor;
+
 mod boundary;
 pub mod daemon;
 pub mod engine_catalog;

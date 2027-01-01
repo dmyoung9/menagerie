@@ -3,6 +3,9 @@
 This contributor reference describes the Rust daemon on the `4.0` development
 line. It is not an installation, migration, or runtime launch guide.
 
+For process ownership and restart behavior, see
+[Rust node runtime lifecycle](rust-runtime-lifecycle.md).
+
 ## Local state and listeners
 
 The normal entry point requires an explicit loopback `--listen` address. Use

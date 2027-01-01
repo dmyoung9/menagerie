@@ -98,6 +98,8 @@ pub enum Surface {
 }
 
 pub struct Node {
+    #[cfg(target_os = "linux")]
+    pub(crate) runtimes: Option<Arc<crate::runtime_supervisor::Supervisor>>,
     pub(crate) hardware: crate::hardware::ProbeRunner,
     pub(crate) engines: Arc<crate::engine_manager::EngineManager>,
     store: Store,
@@ -141,6 +143,8 @@ impl Node {
             engines,
             store,
             work,
+            #[cfg(target_os = "linux")]
+            runtimes: None,
             state_dir,
             assets,
             shutdown,
@@ -1881,7 +1885,7 @@ async fn admit(
         Admission::Accepted(receipt) => {
             let response = accepted(&receipt, State::Queued);
             let shutdown = node.shutdown.subscribe();
-            tokio::spawn(async move { work.dispatch(receipt, reserved, shutdown).await });
+            tokio::spawn(async move { work.dispatch(receipt, deadline, reserved, shutdown).await });
             Ok(response)
         }
         Admission::Replayed(receipt) => {

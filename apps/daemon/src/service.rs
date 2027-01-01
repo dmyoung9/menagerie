@@ -119,6 +119,16 @@ pub enum OwnerState {
 /// Implementations own reviewed intents and the effect. Calls may do remote I/O;
 /// they are never made on the storage thread. Cancellation is idempotent by job.
 pub trait WorkOwner: Send + Sync {
+    /// Receive the same node runtime owner used for recovery and shutdown.
+    /// A deployment adapter can use it only after target-side review.
+    #[cfg(target_os = "linux")]
+    fn bind_runtimes(
+        &self,
+        _runtimes: Arc<crate::runtime_supervisor::Supervisor>,
+    ) -> StorageResult<()> {
+        Ok(())
+    }
+
     fn permits_start(&self, authority: &Authority, target: &str) -> bool;
     #[allow(clippy::too_many_arguments)]
     fn approve(
@@ -172,13 +182,23 @@ impl Work {
     pub async fn dispatch(
         &self,
         receipt: Receipt,
+        deadline_ms: Option<u64>,
         _reserved: Dispatch,
         mut shutdown: tokio::sync::watch::Receiver<bool>,
     ) {
+        let wait = deadline_ms
+            .map(|deadline| Duration::from_millis(deadline.saturating_sub(now_ms())))
+            .unwrap_or(Duration::from_secs(5))
+            .min(Duration::from_secs(5));
+        if wait.is_zero() {
+            // Release the reservation so the reconciler can ask the owner to
+            // confirm no effect. An expired approval is not cleanup evidence.
+            return;
+        }
         tokio::select! {
             biased;
             _ = shutdown.wait_for(|stop|*stop) => return,
-            ready = tokio::time::timeout(Duration::from_secs(5),self.owner.dispatch_ready(&receipt)) => {
+            ready = tokio::time::timeout(wait,self.owner.dispatch_ready(&receipt)) => {
                 if ready.is_err() {return}
             }
         }
