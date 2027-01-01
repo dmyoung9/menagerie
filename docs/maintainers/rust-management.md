@@ -27,7 +27,7 @@ Local v1 authentication uses the current process credential in
 `management.token` inside Rust state; only local owner processes should read it.
 Legacy `/api/status` carries a separate compatibility CSRF token, not the v1
 credential. Restart invalidates the old process credential. The implementation
-supports v1 negotiation, local node and empty inventory reads, settings, operation
+supports v1 negotiation, local node and deployment inventory reads, settings, operation
 receipts, job reads, cancellation, and operation events. Settings writes share the
 same revision history: v1 `history_days` maps to legacy `summary_days`, while
 legacy-only keys survive a v1 edit.
@@ -59,9 +59,56 @@ lifecycle worker.
 
 The production binary does not attach a deployment work owner or advertise
 deployment or consumer execution. The normal daemon composition is exercised with
-a controllable provider in tests on the contract's reviewed start route, not on a
-demo-only API. Live process recovery, dashboard credential integration, native trust,
-and inference streaming are separate work.
+a controllable provider in tests on the normal reviewed routes, not on a
+demo-only API. `POST /api/v1/deployments/{id}/validate` asks an attached work owner
+for a read-only, revision-checked plan. `start` and `apply` submit approval through
+the same durable admission path with distinct operation kinds. The owner retains
+its private binding and revalidates it immediately before admission; the plan
+includes its effect summary and mutable revisions.
+An apply is not dispatched as a start. The lifecycle owner's `execute` hook
+must revalidate the persisted intent under its lifecycle lock before any apply
+effect. A review rejection records a rejected operation; after an effect is
+attempted, the owner must report its outcome through lifecycle observation.
+The default hook refuses apply. The HTTP fixture exercises this boundary using
+the shared `EngineEvidenceV1` provider type.
+
+For apply, the management service computes the plan rather than accepting a
+plan from the lifecycle adapter. The adapter supplies node-resolved facts:
+installed engine evidence, artifact digests and revisions, selected device,
+affected allocations, and the unloads chosen by measured safeguards and
+policy. `EngineManager::deployment_evidence` reads the selected installation
+and refuses changed executable or companion bytes. The private binding covers
+these facts without incorporating timestamps or advisory estimates. A currently
+advertised feature does not require execution evidence unless the plan relies
+on a verified result. The service checks the binding at approval and again
+before dispatch; the adapter must repeat that check under its effect lock.
+The review and configuration writes are unavailable when no work owner is
+attached. The normal binary does not supply a deployment lifecycle owner. Live process
+recovery, dashboard credential integration, native trust, and inference streaming
+are separate work.
+
+Deployment inventory reads return applied and proposed snapshots separately. A
+saved snapshot does not prove a process is running or unloaded; inventory
+reports `unknown` until a lifecycle observation is available. Create, proposal
+replacement, and discard share the durable management command ledger. The
+registry reserves instance IDs and aliases from both snapshots but does not
+claim artifact IDs, so independent deployments can reference the same weights.
+
+The work owner checks installed content and engine compatibility before a
+configuration is saved. A proposal does not change applied configuration. To
+change membership, the owner must confirm the unit is unloaded. A queued,
+running, or stopping operation prevents further proposal edits. A successful
+apply promotes the proposal in the same transaction that records operation
+success. A cancelled, rejected, or failed apply leaves the proposal available
+for inspection and a new review. These transitions do not claim that a failed
+runtime replacement restored an earlier process.
+
+`POST /api/v1/deployments/{id}/proposal/restore` takes an earlier applied
+`revision` and the current `If-Match`. It stages that configuration as a new
+proposal, without changing the current process or applied revision. The
+restored content and membership must pass the same checks as an ordinary
+proposal. Proposals may also set an individual member's `enabled` flag;
+omission means enabled. Saving a proposal does not change live routing.
 
 The disposable node demo preserves the management API's public digest recipes:
 the payload covers node, deployment, revision, review and configuration; the scope

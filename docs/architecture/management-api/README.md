@@ -202,6 +202,9 @@ GET returns both. Creation starts unloaded. Apply commits the proposal as a new
 revision and clears `desired`. Membership and shared-policy edits require an unloaded
 unit or an explicitly reviewed reload. Aliases remain instance-specific; a native pool
 has one lifecycle owner. Model-level legacy stop expands to the complete serving unit.
+An instance can be disabled in a proposal without removing its membership or installed
+artifacts. A proposal restore selects an earlier applied revision and stages its
+configuration for a separate review and apply. It does not restore a running process.
 Settings PATCH replaces only the documented safe settings values, not hidden legacy
 settings. Unmodeled settings retain their legacy adapter; no values are dropped.
 

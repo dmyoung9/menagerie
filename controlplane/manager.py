@@ -752,6 +752,14 @@ class Manager:
             )
             if over > 0:
                 warnings.append(f"System RAM: {over / 1024:.1f} GiB over budget")
+        engine_builds = {}
+        for d in selected:
+            runtime_id = d["profile_snapshot"]["runtime_id"]
+            runtime = self.store.get("runtime", runtime_id)
+            engine_builds[runtime_id] = {
+                "runtime_id": runtime_id,
+                "executable_sha256": self._executable_sha256(runtime),
+            }
         plan = {
             "deployments": [
                 {
@@ -761,6 +769,7 @@ class Manager:
                 }
                 for d in selected
             ],
+            "engine_builds": list(engine_builds.values()),
             "authorized_stops": [
                 {"id": i, "revision": self.store.get("deployment", i)["revision"]}
                 for i in authorized_stops
@@ -791,6 +800,22 @@ class Manager:
             "plan_token": identity(plan),
             "impact": "Stops lose KV caches. Failed replacement launches attempt to restore stopped deployments.",
         }
+
+    @staticmethod
+    def _executable_sha256(runtime):
+        """Bind review to installed bytes when the executable is locally readable.
+
+        Registered capability evidence can outlive a same-path binary replacement.
+        Hash the bytes at preview and again during launch-plan revalidation so an
+        old approval cannot authorize a different executable.
+        """
+        executable = Path(runtime.get("executable") or "").expanduser()
+        try:
+            if executable.is_file():
+                return adapters.file_hash(executable)
+        except OSError:
+            pass
+        return runtime.get("capabilities", {}).get("sha256")
 
     async def activate(self, ids, override=False, authorized_stops=None, token=None):
         if not ids or len(set(ids)) != len(ids):

@@ -1,6 +1,7 @@
 //! Node-local SQLite adapter. This layout is separate from both the 3.x registry and the demo.
 
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     path::Path,
     time::Duration,
@@ -9,6 +10,7 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+use crate::deployment::{Change, Configuration, Deployment, Rejection};
 use crate::engine_manager::InstallJob;
 use crate::operations::{
     Admission, ApprovedIntent, Authority, CommandKey, Job, Kind, Observation, OperationRepository,
@@ -57,6 +59,23 @@ const SCHEMA: &str = "
     CREATE INDEX operation_events_time ON operation_events(at_ms);
 ";
 const JOB_FIELDS: &str = "operation,job,kind,accepted_ms,state,deadline_ms,completed_bytes,total_bytes,target,approved_intent";
+// Additive tables in the Rust layout. Older registries have no deployment
+// records to migrate; install these tables only after validating their layout.
+const DEPLOYMENT_SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS deployment_heads (
+        id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS deployment_history (
+        id TEXT NOT NULL REFERENCES deployment_heads(id),
+        revision INTEGER NOT NULL CHECK(revision>0), snapshot TEXT NOT NULL,
+        PRIMARY KEY(id, revision)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS deployment_claims (
+        kind TEXT NOT NULL CHECK(kind IN ('instance','alias')), value TEXT NOT NULL,
+        id TEXT NOT NULL REFERENCES deployment_heads(id), PRIMARY KEY(kind,value)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS deployment_claims_owner ON deployment_claims(id);
+";
 const MAX_BYTES: u64 = 9_007_199_254_740_991;
 pub const EVENT_AGE_MS: u64 = 600_000;
 
@@ -71,6 +90,8 @@ pub enum Outcome {
     Denied,
     PlanInvalid,
     PlanExpired,
+    DeploymentSaved { snapshot: Deployment, created: bool },
+    DeploymentRejected(Rejection),
     EngineRemovalPending(String),
     EngineRemoved,
     EngineInUse,
@@ -150,6 +171,7 @@ impl Registry {
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", VERSION)?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(DEPLOYMENT_SCHEMA)?;
         tx.execute(
             "INSERT INTO node VALUES(1, ?1, ?2)",
             params![node_id, &cursor_key[..]],
@@ -224,8 +246,11 @@ impl Registry {
                 row.get(0)
             })?;
         db.close().map_err(|(_, error)| error)?;
-        let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure(&db)?;
+        let tx = db.transaction()?;
+        tx.execute_batch(DEPLOYMENT_SCHEMA)?;
+        tx.commit()?;
         Ok(Self {
             db,
             _owner: owner,
@@ -248,6 +273,107 @@ impl Registry {
 
     pub fn settings(&self) -> Result<Settings> {
         settings(&self.db)
+    }
+
+    pub fn deployment(&self, id: &str) -> Result<Option<Deployment>> {
+        deployment_head(&self.db, id)
+    }
+
+    pub fn list_deployments(
+        &self,
+        after: &str,
+        artifact: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<Deployment>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT s.snapshot FROM deployment_heads h JOIN deployment_history s
+               ON h.id=s.id AND h.revision=s.revision
+             WHERE h.id>?1 AND (?2 IS NULL OR EXISTS (
+               SELECT 1 FROM json_each(s.snapshot,'$.configuration.instances') member,
+                             json_each(member.value,'$.artifact_ids') artifact
+               WHERE artifact.value=?2
+             )) ORDER BY h.id LIMIT ?3",
+        )?;
+        let rows = query.query_map(params![after, artifact, i64::try_from(limit)?], |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    pub fn write_deployment(
+        &mut self,
+        key: &CommandKey,
+        write: crate::deployment::Write,
+    ) -> Result<(Ledger, Option<Outcome>)> {
+        use crate::deployment::Write;
+        self.mutate(key, |tx| {
+            let created = matches!(write, Write::Create(_));
+            let result = match write {
+                Write::Create(config) => create_deployment(tx, config)?,
+                Write::Propose {
+                    id,
+                    revision,
+                    desired,
+                    unloaded,
+                } => edit_deployment(tx, &id, revision, |record| {
+                    propose(record, desired, unloaded)
+                })?,
+                Write::Discard { id, revision } => edit_deployment(tx, &id, revision, discard)?,
+            };
+            Ok((
+                match result {
+                    Ok(snapshot) => Outcome::DeploymentSaved { snapshot, created },
+                    Err(Rejection::Stale(revision)) => Outcome::Stale(revision),
+                    Err(Rejection::Missing) => Outcome::Missing,
+                    Err(reason) => Outcome::DeploymentRejected(reason),
+                },
+                None,
+            ))
+        })
+    }
+
+    pub fn deployment_revision(&self, id: &str, revision: u64) -> Result<Option<Deployment>> {
+        let snapshot: Option<String> = self
+            .db
+            .query_row(
+                "SELECT snapshot FROM deployment_history WHERE id=?1 AND revision=?2",
+                params![id, i64::try_from(revision)?],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(snapshot.as_deref().map(serde_json::from_str).transpose()?)
+    }
+
+    /// Only the deployment service may call this after it validates installed content.
+    pub fn create_deployment(&mut self, configuration: Configuration) -> Result<Change> {
+        let tx = self.db.transaction()?;
+        let result = create_deployment(&tx, configuration)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Stage a complete proposal without changing the applied snapshot. The
+    /// caller confirms the unit is unloaded while holding the lifecycle lock.
+    pub fn propose_deployment(
+        &mut self,
+        id: &str,
+        expected: u64,
+        desired: Configuration,
+        unloaded: bool,
+    ) -> Result<Change> {
+        let tx = self.db.transaction()?;
+        let result = change_deployment(&tx, id, expected, |record| {
+            propose(record, desired, unloaded)
+        })?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub fn discard_deployment(&mut self, id: &str, expected: u64) -> Result<Change> {
+        let tx = self.db.transaction()?;
+        let result = change_deployment(&tx, id, expected, discard)?;
+        tx.commit()?;
+        Ok(result)
     }
 
     pub fn replace_legacy(
@@ -568,6 +694,161 @@ impl Registry {
     }
 }
 
+fn create_deployment(tx: &Transaction<'_>, configuration: Configuration) -> Result<Change> {
+    if !configuration.valid() {
+        return Ok(Err(Rejection::Invalid));
+    }
+    let snapshot = Deployment {
+        id: opaque_id("deployment")?,
+        revision: 1,
+        applied_revision: 1,
+        configuration,
+        desired: None,
+    };
+    if !deployment_claims_available(tx, &snapshot)? {
+        return Ok(Err(Rejection::OwnershipConflict));
+    }
+    save_deployment(tx, &snapshot)?;
+    Ok(Ok(snapshot))
+}
+
+fn propose(
+    snapshot: &mut Deployment,
+    desired: Configuration,
+    unloaded: bool,
+) -> std::result::Result<(), Rejection> {
+    if !desired.valid() {
+        return Err(Rejection::Invalid);
+    }
+    if !unloaded && snapshot.configuration.member_ids() != desired.member_ids() {
+        return Err(Rejection::UnloadRequired);
+    }
+    snapshot.desired = Some(desired);
+    Ok(())
+}
+
+fn discard(snapshot: &mut Deployment) -> std::result::Result<(), Rejection> {
+    snapshot
+        .desired
+        .take()
+        .map(|_| ())
+        .ok_or(Rejection::NoProposal)
+}
+
+fn change_deployment(
+    tx: &Transaction<'_>,
+    id: &str,
+    expected: u64,
+    edit: impl FnOnce(&mut Deployment) -> std::result::Result<(), Rejection>,
+) -> Result<Change> {
+    let Some(mut snapshot) = deployment_head(tx, id)? else {
+        return Ok(Err(Rejection::Missing));
+    };
+    if snapshot.revision != expected {
+        return Ok(Err(Rejection::Stale(snapshot.revision)));
+    }
+    if let Err(outcome) = edit(&mut snapshot) {
+        return Ok(Err(outcome));
+    }
+    if !deployment_claims_available(tx, &snapshot)? {
+        return Ok(Err(Rejection::OwnershipConflict));
+    }
+    snapshot.revision = snapshot
+        .revision
+        .checked_add(1)
+        .ok_or("revision exhausted")?;
+    save_deployment(tx, &snapshot)?;
+    Ok(Ok(snapshot))
+}
+
+fn edit_deployment(
+    tx: &Transaction<'_>,
+    id: &str,
+    revision: u64,
+    edit: impl FnOnce(&mut Deployment) -> std::result::Result<(), Rejection>,
+) -> Result<Change> {
+    if deployment_active(tx, id)? {
+        return Ok(Err(Rejection::ActiveOperation));
+    }
+    change_deployment(tx, id, revision, edit)
+}
+
+fn deployment_active(tx: &Transaction<'_>, id: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM operations
+         WHERE target=?1 AND state IN ('queued','running','stopping'))",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+fn matches_apply(snapshot: &Deployment, intent: &ApprovedIntent, node: &str, target: &str) -> bool {
+    intent.node_id == node
+        && intent.deployment_id == target
+        && intent.action == "apply"
+        && snapshot.revision == intent.revision
+        && snapshot.desired.is_some()
+}
+
+fn deployment_head(db: &Connection, id: &str) -> Result<Option<Deployment>> {
+    let snapshot: Option<String> = db
+        .query_row(
+            "SELECT snapshot FROM deployment_heads h JOIN deployment_history s
+               ON h.id=s.id AND h.revision=s.revision WHERE h.id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(snapshot.as_deref().map(serde_json::from_str).transpose()?)
+}
+
+fn deployment_claims(snapshot: &Deployment) -> BTreeSet<(&'static str, &str)> {
+    let configurations = std::iter::once(&snapshot.configuration).chain(snapshot.desired.iter());
+    configurations
+        .flat_map(|configuration| {
+            configuration.instances.iter().flat_map(|member| {
+                [
+                    ("instance", member.instance_id.as_str()),
+                    ("alias", member.alias.as_str()),
+                ]
+            })
+        })
+        .collect()
+}
+
+fn deployment_claims_available(tx: &Transaction<'_>, snapshot: &Deployment) -> Result<bool> {
+    let mut conflict = tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM deployment_claims WHERE kind=?1 AND value=?2 AND id<>?3)",
+    )?;
+    for (kind, value) in deployment_claims(snapshot) {
+        if conflict.query_row(params![kind, value, snapshot.id], |row| {
+            row.get::<_, bool>(0)
+        })? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn save_deployment(tx: &Transaction<'_>, snapshot: &Deployment) -> Result<()> {
+    let revision = i64::try_from(snapshot.revision)?;
+    tx.execute(
+        "INSERT INTO deployment_heads VALUES(?1,?2)
+         ON CONFLICT(id) DO UPDATE SET revision=excluded.revision",
+        params![snapshot.id, revision],
+    )?;
+    tx.execute(
+        "INSERT INTO deployment_history VALUES(?1,?2,?3)",
+        params![snapshot.id, revision, serde_json::to_string(snapshot)?],
+    )?;
+    tx.execute("DELETE FROM deployment_claims WHERE id=?1", [&snapshot.id])?;
+    let mut insert = tx.prepare_cached("INSERT INTO deployment_claims VALUES(?1,?2,?3)")?;
+    for (kind, value) in deployment_claims(snapshot) {
+        insert.execute(params![kind, value, snapshot.id])?;
+    }
+    Ok(())
+}
+
 fn archive_engine_install(tx: &Transaction<'_>, job: &InstallJob, now: u64) -> Result<()> {
     if job.state.active() {
         return Err("cannot archive an active engine installation".into());
@@ -793,6 +1074,18 @@ impl OperationRepository for Registry {
         let node_id = self.node_id.clone();
         let command = &input.command;
         let (ledger, outcome) = self.mutate(command, |tx| {
+            if input.kind == Kind::Apply
+                && (!approved_intent
+                    .zip(deployment_head(tx, &input.target)?.as_ref())
+                    .is_some_and(|(intent, snapshot)| {
+                        matches_apply(snapshot, intent, &node_id, &input.target)
+                            && intent.principal == command.authority.principal
+                            && intent.generation == command.authority.grant_generation
+                    })
+                    || deployment_active(tx, &input.target)?)
+            {
+                return Ok((Outcome::PlanInvalid, None));
+            }
             let consumed = tx.execute(
                 "INSERT INTO consumed_plans VALUES(?1) ON CONFLICT DO NOTHING",
                 [&input.plan_binding[..]],
@@ -865,9 +1158,35 @@ impl OperationRepository for Registry {
         {
             return Ok(Recorded::Unchanged(job));
         }
-        let Some(next) = job.state.observe(observation) else {
+        let Some(mut next) = job.state.observe(observation) else {
             return Ok(Recorded::Unchanged(job));
         };
+        if job.receipt.kind == Kind::Apply
+            && matches!(
+                observation,
+                Observation::Dispatched | Observation::Completed
+            )
+        {
+            let snapshot = deployment_head(&tx, &job.target)?;
+            let reviewed = job
+                .approved_intent
+                .as_ref()
+                .zip(snapshot)
+                .filter(|(intent, record)| {
+                    matches_apply(record, intent, &self.node_id, &job.target)
+                });
+            match (observation, reviewed) {
+                (Observation::Completed, Some((_, mut record))) => {
+                    record.configuration = record.desired.take().expect("reviewed proposal");
+                    record.revision = record.revision.checked_add(1).ok_or("revision exhausted")?;
+                    record.applied_revision = record.revision;
+                    save_deployment(&tx, &record)?;
+                }
+                (Observation::Completed, None) => next = State::Failed,
+                (Observation::Dispatched, None) => next = State::Rejected,
+                _ => {}
+            }
+        }
         tx.execute(
             "UPDATE operations SET state=?1 WHERE operation=?2",
             params![next.label(), id],

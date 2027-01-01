@@ -11,11 +11,17 @@ use std::{
 };
 
 use futures_util::future::BoxFuture;
+use menagerie_core::engine_evidence::{
+    EngineBuildManifest, EngineEvidenceProvider, EngineEvidenceV1, EvidenceFreshness, Finding,
+    FindingStatus, MechanismEvidence, Sha256Digest, VerificationScope,
+};
 use menagerie_daemon::{
     daemon::{self, Listeners, Options},
+    deployment::{Configuration, Deployment},
+    deployment_review::{ArtifactFact, Facts, MechanismRequirement, WorkloadFact},
     http::{self, Node, ProxyClaims, ProxyTrust, Surface, TrustedProxy},
     operations::{ApprovedIntent, Authority, Job, Kind, Receipt},
-    service::{Approval, OwnerState, ReviewFailure, Store, WorkOwner, now_ms},
+    service::{Approval, OwnerState, ReviewFailure, ReviewRequest, Store, WorkOwner, now_ms},
 };
 use reqwest::{Client, Method, RequestBuilder, Response};
 use serde_json::{Value, json};
@@ -33,6 +39,7 @@ const RUNNING: usize = 1;
 const COMPLETED: usize = 2;
 const CLEANED: usize = 3;
 const ABSENT: usize = 4;
+const FAILED: usize = 5;
 static KEY_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
@@ -43,24 +50,166 @@ struct Owner {
     block_dispatch: AtomicBool,
     deny: AtomicBool,
     deadline: AtomicU64,
+    evidence: FakeEvidenceProvider,
+    deployment_loaded: AtomicBool,
+    device_changed: AtomicBool,
+    artifact_changed: AtomicBool,
+    other_workload: AtomicBool,
+    unload_other: AtomicBool,
+    other_protected: AtomicBool,
+}
+
+#[derive(Default)]
+struct FakeEvidenceProvider {
+    build: AtomicU64,
+    verified_expired: AtomicBool,
+}
+
+impl EngineEvidenceProvider for FakeEvidenceProvider {
+    type Error = std::convert::Infallible;
+
+    fn snapshot(&self) -> Result<EngineEvidenceV1, Self::Error> {
+        let build = self.build.load(Ordering::SeqCst);
+        let expired = self.verified_expired.load(Ordering::SeqCst);
+        let now = std::time::SystemTime::now();
+        let manifest = EngineBuildManifest {
+            engine_family: "llama.cpp".into(),
+            supplier: "fixture".into(),
+            release: "fixture-release".into(),
+            target_platform: "linux-x86_64".into(),
+            package_sha256: Sha256Digest([0x33; 32]),
+            executable_sha256: Sha256Digest([if build == 0 { 0x11 } else { 0x22 }; 32]),
+            companion_sha256: vec![Sha256Digest([0x44; 32])],
+            advertised_mechanisms: vec!["draft".into()],
+        };
+        let mut verified = Finding::unknown("execution", "no current result");
+        if expired {
+            verified.freshness = EvidenceFreshness::Expired;
+        }
+        Ok(EngineEvidenceV1 {
+            node_id: "n1".into(),
+            enrollment_generation: 2,
+            engine_build_id: manifest.build_id(),
+            manifest,
+            mechanisms: vec![(
+                "draft".into(),
+                MechanismEvidence {
+                    advertised: Finding {
+                        status: FindingStatus::Supported,
+                        source: "fixture-help".into(),
+                        observed_at: Some(now),
+                        freshness: EvidenceFreshness::Current,
+                        reason: None,
+                    },
+                    verified,
+                    verification_scope: None,
+                },
+            )],
+            observed_at: now,
+        })
+    }
 }
 
 impl WorkOwner for Owner {
     fn permits_start(&self, authority: &Authority, target: &str) -> bool {
         authority.principal == "local-owner"
-            && target == TARGET
+            && (target == TARGET || target.starts_with("deployment-"))
             && !self.deny.load(Ordering::SeqCst)
+    }
+
+    fn check_configuration<'a>(
+        &'a self,
+        _: Option<&'a str>,
+        configuration: &'a Configuration,
+    ) -> BoxFuture<'a, Result<bool, ReviewFailure>> {
+        Box::pin(async move {
+            if configuration.engine_build_id != "fixture-build"
+                || configuration.instances.iter().any(|member| {
+                    member
+                        .artifact_ids
+                        .iter()
+                        .any(|id| id != "fixture-artifact")
+                })
+            {
+                return Err(ReviewFailure::Invalid);
+            }
+            Ok(!self.deployment_loaded.load(Ordering::SeqCst))
+        })
+    }
+
+    fn deployment_facts<'a>(
+        &'a self,
+        node: &'a str,
+        _: &'a Deployment,
+        _: &'a ReviewRequest,
+    ) -> BoxFuture<'a, Result<Facts, ReviewFailure>> {
+        Box::pin(async move {
+            let mut engine = self.evidence.snapshot().unwrap();
+            engine.node_id = node.into();
+            let device = VerificationScope {
+                executable_sha256: engine.manifest.executable_sha256,
+                companion_sha256: engine.manifest.companion_sha256.clone(),
+                device_id: Some(
+                    if self.device_changed.load(Ordering::SeqCst) {
+                        "gpu-b"
+                    } else {
+                        "gpu-a"
+                    }
+                    .into(),
+                ),
+                driver_id: None,
+                runtime_id: None,
+                workload: None,
+            };
+            let bytes = if self.artifact_changed.load(Ordering::SeqCst) {
+                0x66
+            } else {
+                0x55
+            };
+            let mut affected = std::collections::BTreeMap::new();
+            if self.other_workload.load(Ordering::SeqCst) {
+                affected.insert(
+                    "other-workload".into(),
+                    WorkloadFact {
+                        revision: 1,
+                        allocation: "allocation-b".into(),
+                        busy: false,
+                        protected: self.other_protected.load(Ordering::SeqCst),
+                    },
+                );
+            }
+            Ok(Facts {
+                installed_build: "fixture-build".into(),
+                engine,
+                artifacts: [(
+                    "fixture-artifact".into(),
+                    ArtifactFact {
+                        revision: 1,
+                        bytes: Sha256Digest([bytes; 32]),
+                    },
+                )]
+                .into(),
+                device,
+                affected,
+                unload: if self.unload_other.load(Ordering::SeqCst) {
+                    ["other-workload".into()].into()
+                } else {
+                    Default::default()
+                },
+                requirements: vec![MechanismRequirement::Advertised("draft".into())],
+            })
+        })
     }
 
     fn approve(
         &self,
-        _: &Authority,
-        _: &str,
+        authority: &Authority,
+        target: &str,
         revision: u64,
         input: &Approval,
         _operation_id: &str,
         _job_id: &str,
-        _kind: Kind,
+        _: Kind,
     ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure> {
         if revision != 1 {
             return Err(ReviewFailure::Stale(1));
@@ -76,12 +225,14 @@ impl WorkOwner for Owner {
             (deadline > 0).then_some(deadline),
             ApprovedIntent {
                 node_id: "fixture-node".into(),
-                deployment_id: TARGET.into(),
+                deployment_id: target.into(),
                 revision,
                 action: "start".into(),
-                principal: "local-owner".into(),
-                generation: 1,
-                review: json!({"scope":input.scope_fingerprint}),
+                principal: authority.principal.clone(),
+                generation: authority.grant_generation,
+                review: json!({
+                    "scope":input.scope_fingerprint,
+                }),
             },
         ))
     }
@@ -100,6 +251,13 @@ impl WorkOwner for Owner {
         })
     }
 
+    fn execute<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, Result<(), ReviewFailure>> {
+        Box::pin(async move {
+            self.start(job).await;
+            Ok(())
+        })
+    }
+
     fn observe<'a>(&'a self, _: &'a Job) -> BoxFuture<'a, OwnerState> {
         Box::pin(async {
             match self.outcome.load(Ordering::SeqCst) {
@@ -110,6 +268,7 @@ impl WorkOwner for Owner {
                 COMPLETED => OwnerState::Completed,
                 CLEANED => OwnerState::CleanedUp,
                 ABSENT => OwnerState::NotStarted,
+                FAILED => OwnerState::Failed,
                 _ => OwnerState::Unknown,
             }
         })
@@ -240,13 +399,51 @@ impl Running {
     }
 
     fn start(&self, key: &str) -> RequestBuilder {
+        self.start_with(
+            key,
+            &json!({"plan_token":PLAN,"payload_digest":DIGEST,"scope_fingerprint":DIGEST}),
+        )
+    }
+
+    fn start_with(&self, key: &str, approval: &Value) -> RequestBuilder {
         self.api(
             Method::POST,
             &self.scoped(&format!("deployments/{TARGET}/start")),
         )
         .header("idempotency-key", key)
         .header("if-match", format!("\"{}/{TARGET}/1\"", self.node))
-        .json(&json!({"plan_token":PLAN,"payload_digest":DIGEST,"scope_fingerprint":DIGEST}))
+        .json(approval)
+    }
+
+    fn validate_apply(&self, target: &str, revision: &str) -> RequestBuilder {
+        self.api(
+            Method::POST,
+            &self.scoped(&format!("deployments/{target}/validate")),
+        )
+        .header("if-match", format!("\"{}/{target}/{revision}\"", self.node))
+        .header("idempotency-key", key())
+        .json(&json!({
+            "action":"apply",
+            "mode":"apply",
+            "unload_ids":[],
+            "confirm_interrupt":false
+        }))
+    }
+
+    fn apply_with(
+        &self,
+        target: &str,
+        revision: &str,
+        key: &str,
+        approval: &Value,
+    ) -> RequestBuilder {
+        self.api(
+            Method::POST,
+            &self.scoped(&format!("deployments/{target}/apply")),
+        )
+        .header("idempotency-key", key)
+        .header("if-match", format!("\"{}/{target}/{revision}\"", self.node))
+        .json(approval)
     }
 
     async fn close(self) {
@@ -862,6 +1059,378 @@ async fn concurrent_acknowledgments_and_restart_do_not_repeat_effect() {
     state(&second, location, "succeeded").await;
     assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
     second.close().await;
+}
+
+#[tokio::test]
+async fn deployment_http_keeps_running_configuration_and_saves_proposals() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let owner = Arc::new(Owner::default());
+    let run = Running::open(&path, false, None, Some(owner.clone()), None).await;
+    let make = |instance: &str, alias: &str| {
+        json!({
+            "name":"Test pool","engine_build_id":"fixture-build",
+            "instances":[{
+                "instance_id":instance,"variant_id":"fixture-variant",
+                "artifact_ids":["fixture-artifact"],"alias":alias,"options":{"context":0}
+            }],
+            "policy":{"enabled":true,"max_loaded":1,"allow_idle_unload":false}
+        })
+    };
+    let collection = run.scoped("deployments");
+    let create_key = key();
+    let create = |k: &str, config: &Value| {
+        run.api(Method::POST, &collection)
+            .header("idempotency-key", k)
+            .json(config)
+    };
+    let current = make("instance-a", "alias-a");
+    let (headers, created) = result(create(&create_key, &current).send().await.unwrap(), 201).await;
+    assert_eq!(created["configuration"], current);
+    assert_eq!(created["applied_revision"], "1");
+    let location = headers["location"].to_str().unwrap();
+    assert_eq!(created["self"], location);
+    let (replay_headers, replay) =
+        result(create(&create_key, &current).send().await.unwrap(), 201).await;
+    assert_eq!(replay_headers["idempotency-replayed"], "true");
+    assert_eq!(created, replay);
+    result(
+        create(&key(), &make("instance-b", "alias-b"))
+            .send()
+            .await
+            .unwrap(),
+        201,
+    )
+    .await;
+    let list = format!("{collection}&limit=1&artifact_id=fixture-artifact");
+    let (_, first) = result(run.api(Method::GET, &list).send().await.unwrap(), 200).await;
+    let next = format!("{list}&cursor={}", first["next_cursor"].as_str().unwrap());
+    let (_, second) = result(run.api(Method::GET, &next).send().await.unwrap(), 200).await;
+    assert_ne!(
+        first["items"][0]["deployment_id"],
+        second["items"][0]["deployment_id"]
+    );
+    assert!(second["next_cursor"].is_null());
+
+    owner.deployment_loaded.store(true, Ordering::SeqCst);
+    let patch = |etag: &reqwest::header::HeaderValue, desired: &Value| {
+        run.api(Method::PATCH, location)
+            .header("if-match", etag.clone())
+            .header("idempotency-key", key())
+            .json(&json!({"desired":desired}))
+    };
+    let mut changed = current.clone();
+    changed["instances"][0]["options"] = json!({});
+    let (updated_headers, staged) =
+        result(patch(&headers["etag"], &changed).send().await.unwrap(), 200).await;
+    assert_eq!(staged["desired"], changed);
+    assert_eq!(staged["configuration"], current);
+    assert_eq!(staged["applied_revision"], "1");
+    code(
+        patch(&headers["etag"], &changed).send().await.unwrap(),
+        412,
+        "revision_conflict",
+    )
+    .await;
+    let mut membership = changed.clone();
+    membership["instances"][0]["instance_id"] = json!("instance-c");
+    code(
+        patch(&updated_headers["etag"], &membership)
+            .send()
+            .await
+            .unwrap(),
+        409,
+        "lifecycle_conflict",
+    )
+    .await;
+    let id = created["deployment_id"].as_str().unwrap();
+    let discard = run.scoped(&format!("deployments/{id}/proposal"));
+    let (_, discarded) = result(
+        run.api(Method::DELETE, &discard)
+            .header("content-length", "0")
+            .header("if-match", updated_headers["etag"].clone())
+            .header("idempotency-key", key())
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert!(discarded["desired"].is_null());
+    assert_eq!(discarded["configuration"], current);
+    assert_eq!(discarded["revision"], "3");
+    assert_eq!(owner.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(owner.stops.load(Ordering::SeqCst), 0);
+    run.close().await;
+    let restarted = Running::open(&path, true, None, None, None).await;
+    let (_, persisted) = result(
+        restarted.api(Method::GET, location).send().await.unwrap(),
+        200,
+    )
+    .await;
+    assert_eq!(persisted, discarded);
+    restarted.close().await;
+}
+
+async fn make_proposal(run: &Running) -> (String, Value, Value) {
+    let configuration = json!({
+        "name":"Test pool","engine_build_id":"fixture-build",
+        "instances":[{
+            "instance_id":"instance-a","variant_id":"fixture-variant",
+            "artifact_ids":["fixture-artifact"],"alias":"alias-a","options":{"context":0}
+        }],
+        "policy":{"enabled":true,"max_loaded":1,"allow_idle_unload":false}
+    });
+    let (headers, created) = result(
+        run.api(Method::POST, &run.scoped("deployments"))
+            .header("idempotency-key", key())
+            .json(&configuration)
+            .send()
+            .await
+            .unwrap(),
+        201,
+    )
+    .await;
+    let mut desired = configuration;
+    desired["instances"][0]["options"]["context"] = json!(8192);
+    desired["instances"][0]["enabled"] = json!(false);
+    let (_, proposed) = result(
+        run.api(Method::PATCH, created["self"].as_str().unwrap())
+            .header("idempotency-key", key())
+            .header("if-match", headers["etag"].clone())
+            .json(&json!({"desired":desired}))
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    (
+        created["deployment_id"].as_str().unwrap().into(),
+        proposed,
+        desired,
+    )
+}
+
+fn approval(plan: &Value) -> Value {
+    json!({
+        "plan_token":plan["plan_token"],
+        "payload_digest":plan["payload_digest"],
+        "scope_fingerprint":plan["scope_fingerprint"]
+    })
+}
+
+#[tokio::test]
+async fn production_apply_revalidates_build_and_ignores_expired_execution_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let fake = Arc::new(Owner::default());
+    fake.evidence.verified_expired.store(true, Ordering::SeqCst);
+    let run = Running::open(&path, false, None, Some(fake.clone()), None).await;
+    let (target, proposed, desired) = make_proposal(&run).await;
+    let location = proposed["self"].as_str().unwrap();
+    let revision = proposed["revision"].as_str().unwrap();
+    let deployment = || run.api(Method::GET, location);
+    let preview = || run.validate_apply(&target, revision);
+    let apply = |plan: &Value| run.apply_with(&target, revision, &key(), &approval(plan));
+
+    let (_, reviewed) = result(preview().send().await.unwrap(), 200).await;
+    assert_eq!(reviewed["action"], "apply");
+    assert_eq!(reviewed["node_id"], run.node);
+    assert_eq!(
+        reviewed["revisions"],
+        json!([
+            {"node_id":run.node,"id":target,"revision":"2"},
+            {"node_id":run.node,"id":"fixture-artifact","revision":"1"}
+        ])
+    );
+    assert_eq!(reviewed["warnings"], json!([]));
+    for changed in [
+        &fake.device_changed,
+        &fake.artifact_changed,
+        &fake.other_workload,
+    ] {
+        changed.store(true, Ordering::SeqCst);
+        code(apply(&reviewed).send().await.unwrap(), 409, "plan_invalid").await;
+        changed.store(false, Ordering::SeqCst);
+    }
+    // The provider changes build bytes while the deployment revision is unchanged.
+    // Revalidation must reject before admitting work, unloading or starting.
+    fake.evidence.build.store(1, Ordering::SeqCst);
+    code(apply(&reviewed).send().await.unwrap(), 409, "plan_invalid").await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+    assert!(
+        result(
+            run.api(Method::GET, &run.scoped("operations"))
+                .send()
+                .await
+                .unwrap(),
+            200
+        )
+        .await
+        .1["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    assert_eq!(
+        result(deployment().send().await.unwrap(), 200).await.1,
+        proposed
+    );
+    let (_, fresh) = result(preview().send().await.unwrap(), 200).await;
+    // Identical public effects have identical public digests; executable
+    // evidence belongs to the private, server-issued binding.
+    assert_eq!(fresh["scope_fingerprint"], reviewed["scope_fingerprint"]);
+    assert_ne!(fresh["plan_token"], reviewed["plan_token"]);
+    fake.block_dispatch.store(true, Ordering::SeqCst);
+    let (_, queued) = result(apply(&fresh).send().await.unwrap(), 202).await;
+    fake.evidence.build.store(0, Ordering::SeqCst);
+    fake.block_dispatch.store(false, Ordering::SeqCst);
+    state(&run, queued["self"].as_str().unwrap(), "rejected").await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        result(deployment().send().await.unwrap(), 200).await.1,
+        proposed
+    );
+
+    let (_, fresh) = result(preview().send().await.unwrap(), 200).await;
+    let (_, accepted) = result(apply(&fresh).send().await.unwrap(), 202).await;
+    until(|| fake.starts.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(accepted["state"], "queued");
+    assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+    fake.outcome.store(COMPLETED, Ordering::SeqCst);
+    state(&run, accepted["self"].as_str().unwrap(), "succeeded").await;
+    let (headers, applied) = result(deployment().send().await.unwrap(), 200).await;
+    assert_eq!(applied["configuration"], desired);
+    assert!(applied["desired"].is_null());
+    assert_eq!(applied["applied_revision"], "3");
+    let restore_path = run.scoped(&format!("deployments/{target}/proposal/restore"));
+    let restore = |revision: &str| {
+        run.api(Method::POST, &restore_path)
+            .header("if-match", headers["etag"].clone())
+            .header("idempotency-key", key())
+            .json(&json!({"revision":revision}))
+    };
+    code(restore("2").send().await.unwrap(), 404, "not_found").await;
+    let (_, restored) = result(restore("1").send().await.unwrap(), 200).await;
+    assert_eq!(restored["desired"], proposed["configuration"]);
+    assert_eq!(restored["configuration"], desired);
+    assert_eq!(restored["applied_revision"], "3");
+    assert_eq!(restored["revision"], "4");
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+    run.close().await;
+}
+
+#[tokio::test]
+async fn review_requires_exact_unload_consent_and_refuses_protected_work() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let owner = Arc::new(Owner::default());
+    let run = Running::open(&path, false, None, Some(owner.clone()), None).await;
+    let (id, proposed, _) = make_proposal(&run).await;
+    owner.other_workload.store(true, Ordering::SeqCst);
+    owner.unload_other.store(true, Ordering::SeqCst);
+    let revision = proposed["revision"].as_str().unwrap();
+    let preview = |unload: Value| {
+        run.api(
+            Method::POST,
+            &run.scoped(&format!("deployments/{id}/validate")),
+        )
+        .header("idempotency-key", key())
+        .header("if-match", format!("\"{}/{id}/{revision}\"", run.node))
+        .json(&json!({
+            "action":"apply","mode":"reload","confirm_interrupt":false,"unload_ids":unload
+        }))
+    };
+    code(
+        preview(json!([])).send().await.unwrap(),
+        409,
+        "plan_invalid",
+    )
+    .await;
+    let unload = json!([{"node_id":run.node,"id":"other-workload"}]);
+    let (_, plan) = result(preview(unload.clone()).send().await.unwrap(), 200).await;
+    assert_eq!(plan["effects"]["unload"], unload);
+    owner.other_protected.store(true, Ordering::SeqCst);
+    code(
+        run.apply_with(&id, revision, &key(), &approval(&plan))
+            .send()
+            .await
+            .unwrap(),
+        409,
+        "plan_invalid",
+    )
+    .await;
+    assert_eq!(owner.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(owner.stops.load(Ordering::SeqCst), 0);
+    run.close().await;
+}
+
+#[tokio::test]
+async fn cancelled_or_failed_apply_keeps_the_saved_proposal_for_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let fake = Arc::new(Owner::default());
+    let run = Running::open(&path, false, None, Some(fake.clone()), None).await;
+    let (target, proposed, _) = make_proposal(&run).await;
+    let revision = proposed["revision"].as_str().unwrap();
+    let location = proposed["self"].as_str().unwrap();
+    let preview = || run.validate_apply(&target, revision);
+    let apply = |plan: &Value| run.apply_with(&target, revision, &key(), &approval(plan));
+    let (_, plan) = result(preview().send().await.unwrap(), 200).await;
+    fake.block_dispatch.store(true, Ordering::SeqCst);
+    let (_, queued) = result(apply(&plan).send().await.unwrap(), 202).await;
+    let operation = queued["self"].as_str().unwrap();
+    let cancel_path = run.scoped(&format!(
+        "operations/{}/cancel",
+        queued["operation_id"].as_str().unwrap()
+    ));
+    result(
+        run.api(Method::POST, &cancel_path)
+            .header("idempotency-key", key())
+            .header("content-length", "0")
+            .send()
+            .await
+            .unwrap(),
+        202,
+    )
+    .await;
+    fake.block_dispatch.store(false, Ordering::SeqCst);
+    fake.outcome.store(ABSENT, Ordering::SeqCst);
+    state(&run, operation, "cancelled").await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        result(run.api(Method::GET, location).send().await.unwrap(), 200)
+            .await
+            .1,
+        proposed
+    );
+
+    fake.outcome.store(RUNNING, Ordering::SeqCst);
+    fake.evidence.build.store(1, Ordering::SeqCst);
+    let (_, plan) = result(preview().send().await.unwrap(), 200).await;
+    let (_, queued) = result(apply(&plan).send().await.unwrap(), 202).await;
+    until(|| fake.starts.load(Ordering::SeqCst) == 1).await;
+    fake.outcome.store(FAILED, Ordering::SeqCst);
+    let operation = queued["self"].as_str().unwrap().to_owned();
+    state(&run, &operation, "failed").await;
+    run.close().await;
+    let restarted = Running::open(&path, true, None, Some(fake.clone()), None).await;
+    state(&restarted, &operation, "failed").await;
+    assert_eq!(
+        result(
+            restarted.api(Method::GET, location).send().await.unwrap(),
+            200
+        )
+        .await
+        .1,
+        proposed
+    );
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+    restarted.close().await;
 }
 
 #[tokio::test]

@@ -201,7 +201,10 @@ inference acceptance. Missing CLI evidence remains unknown. Schema-help caches
 include the executable filesystem fingerprint as well as installation revision;
 on refresh, the saved executable hash is checked before executing help. Replacing
 the binary invalidates cached help and requires registering the updated
-installation. This does not fingerprint dynamically loaded libraries or drivers.
+installation. Reviewed launch plans also bind to the executable's current bytes
+when they are readable, so replacing a binary at the same path invalidates old
+consent before a start or unload. This does not fingerprint dynamically loaded
+libraries or drivers.
 
 Keep the following values separate:
 

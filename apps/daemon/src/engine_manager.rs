@@ -900,6 +900,29 @@ impl EngineManager {
         .map_err(io::Error::other)?
     }
 
+    /// Resolve the selected installed build, never whichever build is active.
+    /// Review and execution must refuse an installation whose bytes no longer
+    /// match its registered manifest. The evidence ID is a byte/provenance
+    /// fingerprint, distinct from the installed build's inventory ID.
+    pub async fn deployment_evidence(
+        self: &Arc<Self>,
+        node: &str,
+        generation: u64,
+        build_id: &str,
+    ) -> io::Result<Option<EngineEvidenceV1>> {
+        let node = node.to_owned();
+        let build_id = build_id.to_owned();
+        let manager = self.clone();
+        self.inventory_worker(move || {
+            let Some(build) = manager.get(&build_id)? else {
+                return Ok(None);
+            };
+            let (intact, evidence) = manager.scan_build(&node, generation, &build)?;
+            Ok(evidence.filter(|_| intact))
+        })
+        .await
+    }
+
     pub fn activate(&self, build_id: &str) -> io::Result<InstalledBuild> {
         self.store.activate(build_id)
     }
@@ -1244,6 +1267,15 @@ mod tests {
             .execution_provider("fixture-node", 2, &build)
             .unwrap();
         let launch = provider.snapshot().unwrap();
+        assert_eq!(
+            manager
+                .deployment_evidence("fixture-node", 2, &build.build_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .engine_build_id,
+            launch.engine_build_id
+        );
         let scope = VerificationScope {
             executable_sha256: launch.manifest.executable_sha256,
             companion_sha256: launch.manifest.companion_sha256,
@@ -1295,6 +1327,13 @@ mod tests {
             .join(&build.executable);
         let original = fs::read(&installed).unwrap();
         fs::write(&installed, b"different bytes").unwrap();
+        assert!(
+            manager
+                .deployment_evidence("fixture-node", 2, &build.build_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let (_, intact, changed) = snapshot(2).await.unwrap().pop().unwrap();
         let changed = changed.unwrap();
         assert!(!intact);

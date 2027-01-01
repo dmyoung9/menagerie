@@ -304,6 +304,35 @@ async def test_busy_addition_to_live_pool_preserves_live_members(setup):
     assert store.list("job") == []
 
 
+async def test_launch_review_rejects_same_path_engine_replacement_before_start(setup):
+    manager, store, client = setup
+    serving_port = port()
+    deployment = await save(
+        client,
+        draft("Alpha", serving_port)
+        | {
+            "queue_timeout": 10,
+            "pool": pool_spec("Alpha pool", serving_port, queue_timeout=10),
+        },
+    )
+    executable = store.root / "fake-engine"
+    executable.write_bytes(b"engine build one")
+    runtime = store.get("runtime", "engine") | {"executable": str(executable)}
+    store.put("runtime", runtime)
+
+    reviewed = manager.validate([deployment["id"]])
+    assert reviewed["plan_token"]
+    before = store.get("deployment", deployment["id"])
+
+    # A same-path replacement must be observed at revalidation, even when the
+    # runtime record and advertised features have not changed.
+    executable.write_bytes(b"engine build two")
+    with pytest.raises(Conflict, match="Launch plan changed"):
+        await manager.activate([deployment["id"]], token=reviewed["plan_token"])
+    assert store.get("deployment", deployment["id"]) == before
+    assert store.list("job") == []
+
+
 async def test_active_rename_keeps_live_alias_and_discard_preserves_runtime(setup):
     manager, store, client = setup
     first = await save(
