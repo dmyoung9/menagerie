@@ -305,7 +305,10 @@ management registry records admission and status, and never redispatches the
 same receipt. A job interrupted before selection reports failure or confirmed
 cancellation after restart; one that committed selection reports success.
 `GET /api/v1/engine-installs/{job_id}` reports the detailed engine job and its
-strong ETag. Engine cancellation requires that tag, both for `DELETE` on the
+strong ETag. The install collection lists recent jobs only. A terminal job's
+detail, selected build link and final ETag remain available through management
+history after that job leaves the recent list. Engine cancellation requires
+that tag, both for `DELETE` on the
 engine job and for cancellation through its operation. The engine job reports
 `cancelling` with 202 while cleanup runs; it reports `committing` with 200
 when selection has already won and cannot be cancelled. A current

@@ -9,6 +9,7 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+use crate::engine_manager::InstallJob;
 use crate::operations::{
     Admission, ApprovedIntent, Authority, CommandKey, Job, Kind, Observation, OperationRepository,
     Receipt, Recorded, State, Submission,
@@ -350,28 +351,45 @@ impl Registry {
         Ok(())
     }
 
-    pub(crate) fn recover_engine_installs(
-        &mut self,
-        states: &std::collections::BTreeMap<String, State>,
-        now: u64,
-    ) -> Result<()> {
+    pub(crate) fn archive_engine_install(&mut self, job: &InstallJob, now: u64) -> Result<()> {
         let tx = self.db.transaction()?;
-        let active = tx
+        archive_engine_install(&tx, job, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn archived_engine_install(&self, id: &str) -> Result<Option<InstallJob>> {
+        let json: Option<String> = self
+            .db
+            .query_row(
+                "SELECT result FROM engine_install_results WHERE job=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(json.as_deref().map(serde_json::from_str).transpose()?)
+    }
+
+    pub(crate) fn recover_engine_installs(&mut self, jobs: &[InstallJob], now: u64) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for job in jobs {
+            archive_engine_install(&tx, job, now)?;
+        }
+        let interrupted = tx
             .prepare(
-                "SELECT operation,job FROM operations WHERE kind='engine_install'
+                "SELECT job,target,accepted_ms FROM operations WHERE kind='engine_install'
              AND state IN ('queued','running','stopping')",
             )?
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok(InstallJob::failed_before_dispatch(
+                    row.get(0)?,
+                    row.get(1)?,
+                    read_number(row, 2)?.ok_or(rusqlite::Error::InvalidQuery)?,
+                ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (operation, job) in active {
-            let state = states.get(&job).copied().unwrap_or(State::Failed);
-            tx.execute(
-                "UPDATE operations SET state=?1 WHERE operation=?2",
-                params![state.label(), operation],
-            )?;
-            event(&tx, &operation, state, now)?;
+        for job in interrupted {
+            archive_engine_install(&tx, &job, now)?;
         }
         tx.commit()?;
         Ok(())
@@ -532,6 +550,31 @@ impl Registry {
     }
 }
 
+fn archive_engine_install(tx: &Transaction<'_>, job: &InstallJob, now: u64) -> Result<()> {
+    if job.state.active() {
+        return Err("cannot archive an active engine installation".into());
+    }
+    // Store the result even if an older daemon already recorded just the state.
+    // Jobs originating outside v1 have no management operation to retain.
+    tx.execute(
+        "INSERT OR IGNORE INTO engine_install_results(job,result)
+         SELECT job,?2 FROM operations WHERE job=?1 AND kind='engine_install'",
+        params![job.id, serde_json::to_string(job)?],
+    )?;
+    let operation: Option<String> = tx
+        .query_row(
+            "UPDATE operations SET state=?2 WHERE job=?1 AND kind='engine_install'
+         AND state IN ('queued','running','stopping') RETURNING operation",
+            params![job.id, job.state.management_state().label()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(operation) = operation {
+        event(tx, &operation, job.state.management_state(), now)?;
+    }
+    Ok(())
+}
+
 fn settings(db: &Connection) -> Result<Settings> {
     let (revision, raw): (i64, String) = db.query_row(
         "SELECT revision,values_json FROM settings ORDER BY revision DESC LIMIT 1",
@@ -606,6 +649,13 @@ fn configure(db: &Connection) -> Result<()> {
     db.pragma_update(None, "synchronous", "FULL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     db.busy_timeout(Duration::from_secs(1))?;
+    // Additive to the v2 registry; existing operations and receipts are unchanged.
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS engine_install_results (
+        job TEXT PRIMARY KEY REFERENCES operations(job) ON DELETE CASCADE,
+        result TEXT NOT NULL
+    ) STRICT;",
+    )?;
     Ok(())
 }
 

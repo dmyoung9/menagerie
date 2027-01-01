@@ -43,7 +43,7 @@ pub enum InstallJobState {
 }
 
 impl InstallJobState {
-    fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         matches!(
             self,
             Self::Queued | Self::Running | Self::Cancelling | Self::Committing
@@ -85,6 +85,38 @@ pub struct InstallJob {
     cancellation_receipt: Option<String>,
 }
 
+impl InstallJob {
+    pub(crate) fn failed_before_dispatch(id: String, recipe_id: String, created_ms: u64) -> Self {
+        Self {
+            id,
+            recipe_id,
+            created_ms,
+            state: InstallJobState::Failed,
+            build_id: None,
+            error: Some("installation did not dispatch".into()),
+            cancellation_receipt: None,
+        }
+    }
+
+    // An accepted cancellation survives cleanup and recent-history eviction.
+    pub(crate) fn cancellation_view(
+        &self,
+        revision: Option<u64>,
+        receipt: Option<&str>,
+    ) -> Result<Self, u64> {
+        if receipt.is_some() && self.cancellation_receipt.as_deref() == receipt {
+            let mut accepted = self.clone();
+            accepted.state = InstallJobState::Cancelling;
+            accepted.error = None;
+            return Ok(accepted);
+        }
+        if revision.is_some_and(|revision| revision != self.state.revision()) {
+            return Err(self.state.revision());
+        }
+        Ok(self.clone())
+    }
+}
+
 pub struct EngineManager {
     store: Arc<EngineStore>,
     client: reqwest::Client,
@@ -97,6 +129,8 @@ pub struct EngineManager {
     observations: Mutex<BTreeMap<ObservationKey, Arc<LocalEngineEvidenceProvider>>>,
     #[cfg(test)]
     fixture_catalog: AtomicBool,
+    #[cfg(test)]
+    before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 type ObservationKey = (String, u64, String, String);
@@ -192,6 +226,8 @@ impl EngineManager {
             observations: Mutex::default(),
             #[cfg(test)]
             fixture_catalog: AtomicBool::new(false),
+            #[cfg(test)]
+            before_selection: Mutex::default(),
         };
         if changed {
             manager.persist_current_jobs()?;
@@ -248,9 +284,9 @@ impl EngineManager {
     pub fn start_install(self: &Arc<Self>, recipe_id: &str) -> io::Result<InstallJob> {
         #[cfg(test)]
         if self.fixture_catalog.load(Ordering::Relaxed) {
-            return self.start_install_with_policy(recipe_id, true, None, None);
+            return self.start_install_with_policy(recipe_id, true, None, None, None);
         }
-        self.start_install_with_policy(recipe_id, false, None, None)
+        self.start_install_with_policy(recipe_id, false, None, None, None)
     }
 
     pub(crate) fn has_recipe(&self, id: &str) -> bool {
@@ -262,13 +298,29 @@ impl EngineManager {
         recipe: &str,
         id: &str,
         registry: crate::service::Store,
+        archived: Option<&str>,
     ) -> io::Result<()> {
         #[cfg(test)]
         let loopback = self.fixture_catalog.load(Ordering::Relaxed);
         #[cfg(not(test))]
         let loopback = false;
-        self.start_install_with_policy(recipe, loopback, Some(id), Some(registry))
+        self.start_install_with_policy(recipe, loopback, Some(id), Some(registry), archived)
             .map(|_| ())
+    }
+
+    pub(crate) fn eviction_candidate(&self) -> io::Result<Option<InstallJob>> {
+        let jobs = self
+            .jobs
+            .lock()
+            .map_err(|_| io::Error::other("engine job lock poisoned"))?;
+        if jobs.len() < 256 {
+            return Ok(None);
+        }
+        Ok(jobs
+            .values()
+            .filter(|job| !job.state.active())
+            .min_by_key(|job| job.created_ms)
+            .cloned())
     }
 
     pub(crate) async fn local_recipes(
@@ -298,6 +350,7 @@ impl EngineManager {
         allow_loopback_http: bool,
         id: Option<&str>,
         registry: Option<crate::service::Store>,
+        archived: Option<&str>,
     ) -> io::Result<InstallJob> {
         let recipe = self.recipe(recipe_id)?;
         let mut jobs = self
@@ -314,7 +367,9 @@ impl EngineManager {
         if jobs.len() >= 256 {
             let oldest = jobs
                 .values()
-                .filter(|job| !job.state.active())
+                .filter(|job| {
+                    !job.state.active() && (registry.is_none() || archived == Some(job.id.as_str()))
+                })
                 .min_by_key(|job| job.created_ms)
                 .map(|job| job.id.clone());
             let Some(oldest) = oldest else {
@@ -386,9 +441,8 @@ impl EngineManager {
             if let Some(registry) = registry
                 && let Ok(Some(job)) = manager.job(&id)
             {
-                let state = job.state.management_state();
                 let _ = registry
-                    .call(move |db| db.observe_engine_install(&id, state, crate::service::now_ms()))
+                    .call(move |db| db.archive_engine_install(&job, crate::service::now_ms()))
                     .await;
             }
         });
@@ -432,17 +486,17 @@ impl EngineManager {
         let Some(job) = jobs.get_mut(id) else {
             return Ok(Ok(None));
         };
-        if receipt.is_some() && job.cancellation_receipt.as_deref() == receipt {
-            let mut accepted = job.clone();
-            accepted.state = InstallJobState::Cancelling;
-            accepted.error = None;
-            return Ok(Ok(Some(accepted)));
-        }
-        if revision.is_some_and(|revision| revision != job.state.revision()) {
-            return Ok(Err(job.state.revision()));
-        }
-        if !job.state.active() || job.state == InstallJobState::Committing {
-            return Ok(Ok(Some(job.clone())));
+        let view = match job.cancellation_view(revision, receipt) {
+            Ok(view) => view,
+            Err(current) => return Ok(Err(current)),
+        };
+        if !job.state.active()
+            || matches!(
+                view.state,
+                InstallJobState::Committing | InstallJobState::Cancelling
+            )
+        {
+            return Ok(Ok(Some(view)));
         }
         let cancellations = self
             .cancellations
@@ -451,9 +505,6 @@ impl EngineManager {
         let Some(cancel) = cancellations.get(id) else {
             return Ok(Ok(Some(job.clone())));
         };
-        if job.state == InstallJobState::Cancelling {
-            return Ok(Ok(Some(job.clone())));
-        }
         let before = job.clone();
         job.state = InstallJobState::Cancelling;
         job.cancellation_receipt = receipt.map(str::to_owned);
@@ -863,6 +914,13 @@ impl EngineManager {
         rollback: bool,
         command: &str,
     ) -> io::Result<InstalledBuild> {
+        #[cfg(test)]
+        {
+            let stall = self.before_selection.lock().unwrap().take();
+            if let Some(stall) = stall {
+                stall();
+            }
+        }
         if rollback {
             self.store
                 .rollback_command(target, Some(command))?
@@ -1585,17 +1643,16 @@ mod tests {
             .unwrap();
         let (scan_entered, entered) = tokio::sync::oneshot::channel();
         let (resume_scan, stalled_scan) = std::sync::mpsc::channel();
-        let scanner = manager.clone();
-        let scanning = tokio::spawn(async move {
-            scanner
-                .inventory_worker(move || {
-                    scan_entered.send(()).unwrap();
-                    stalled_scan.recv_timeout(Duration::from_secs(5)).unwrap();
-                    Ok(())
-                })
-                .await
-                .unwrap();
-        });
+        *manager.before_selection.lock().unwrap() = Some(Box::new(move || {
+            scan_entered.send(()).unwrap();
+            stalled_scan.recv_timeout(Duration::from_secs(5)).unwrap();
+        }));
+        let selection = client
+            .post(url(&format!("engines/{}/activate", installed[1])))
+            .header("X-Menagerie-Token", token.trim())
+            .header("Content-Length", "0")
+            .header("Idempotency-Key", key_for(31));
+        let scanning = tokio::spawn(async move { selection.send().await.unwrap().status() });
         tokio::time::timeout(Duration::from_secs(5), entered)
             .await
             .unwrap()
@@ -1631,18 +1688,21 @@ mod tests {
                 .status(),
             412
         );
-        let response = cancel(12)
-            .header("If-Match", job_etag.clone())
-            .send()
-            .await
-            .unwrap();
+        let response = tokio::time::timeout(
+            Duration::from_secs(2),
+            cancel(12).header("If-Match", job_etag.clone()).send(),
+        )
+        .await
+        .expect("cancellation waited for the held selection scan")
+        .unwrap();
         let status = response.status().as_u16();
         assert_eq!(status, 202);
         let cancelling: Value = response.json().await.unwrap();
         assert_eq!(cancelling["state"], "cancelling");
         capture("delete", &route, status, &cancelling);
+        assert!(!scanning.is_finished());
         resume_scan.send(()).unwrap();
-        scanning.await.unwrap();
+        assert_eq!(scanning.await.unwrap(), 200);
         release.send(()).unwrap();
         download.await.unwrap();
         let final_job = tokio::time::timeout(Duration::from_secs(5), async {
@@ -1672,6 +1732,62 @@ mod tests {
             manager.active("llama.cpp").unwrap().unwrap().build_id,
             installed[1]
         );
+        let old_job = original_acceptance.as_ref().unwrap().1["job_id"]
+            .as_str()
+            .unwrap();
+        let old_detail = format!("engine-installs/{old_job}");
+        let first = client
+            .get(url(&old_detail))
+            .header("X-Menagerie-Token", token.trim())
+            .send()
+            .await
+            .unwrap();
+        let original_tag = first.headers()["etag"].clone();
+        let original_detail: Value = first.json().await.unwrap();
+        assert_eq!(original_detail["engine_build_id"], installed[0]);
+        {
+            // Fill the recent-job cache cheaply, then admit through the real
+            // route to exercise its eviction and archive ordering.
+            let mut jobs = manager.jobs.lock().unwrap();
+            jobs.get_mut(old_job).unwrap().created_ms = 0;
+            for n in 0..253 {
+                let id = format!("engine-install-{:032x}", n);
+                jobs.insert(
+                    id.clone(),
+                    InstallJob::failed_before_dispatch(id, ids[0].clone(), 1),
+                );
+            }
+            assert_eq!(jobs.len(), 256);
+            // Synthetic entries are newer than the original (and distinct
+            // from the three real jobs).
+        }
+        let (status, post_rollover) = call(
+            Method::POST,
+            "engine-installs".into(),
+            Some(json!({"recipe_id":ids[1]})),
+        )
+        .await;
+        assert_eq!(status, 202);
+        assert!(manager.job(old_job).unwrap().is_none());
+        let (status, detail) = call(Method::GET, old_detail.clone(), None).await;
+        assert_eq!((status, detail), (200, original_detail.clone()));
+        let latest = format!(
+            "engine-installs/{}",
+            post_rollover["job_id"].as_str().unwrap()
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let (status, job) = call(Method::GET, latest.clone(), None).await;
+                assert_eq!(status, 200);
+                if job["state"] == "succeeded" {
+                    break;
+                }
+                assert_ne!(job["state"], "failed");
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
         drop(node);
@@ -1734,7 +1850,60 @@ mod tests {
             conflict.json::<Value>().await.unwrap()["error"]["code"],
             "operation_key_conflict"
         );
-        assert_eq!(node.engines.install_jobs().unwrap().len(), 3);
+        assert_eq!(node.engines.install_jobs().unwrap().len(), 256);
+        let old_job = acknowledgment["job_id"].as_str().unwrap();
+        assert!(node.engines.job(old_job).unwrap().is_none());
+        let url = |route: &str| format!("http://{address}/api/v1/{route}?node_id={node_id}");
+        for (route, detailed) in [(old_detail, true), (format!("jobs/{old_job}"), false)] {
+            let response = client
+                .get(url(&route))
+                .header("X-Menagerie-Token", current.trim())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["etag"], original_tag);
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["state"], "succeeded");
+            if detailed {
+                assert_eq!(body, original_detail);
+            } else {
+                assert_eq!(
+                    body["result"]["resources"],
+                    json!([format!(
+                        "/api/v1/engines/{}?node_id={node_id}",
+                        installed[0]
+                    )])
+                );
+            }
+        }
+        let cancel_location = format!(
+            "operations/{}/cancel",
+            acknowledgment["operation_id"].as_str().unwrap()
+        );
+        let response = client
+            .post(url(&cancel_location))
+            .header("X-Menagerie-Token", current.trim())
+            .header("Content-Length", "0")
+            .header("Idempotency-Key", key_for(32))
+            .header("If-Match", original_tag.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.json::<Value>().await.unwrap(), observed);
+        let response = client
+            .delete(url(&format!("engine-installs/{old_job}")))
+            .header("X-Menagerie-Token", current.trim())
+            .header("Content-Length", "0")
+            .header("Idempotency-Key", key_for(33))
+            .header("If-Match", original_tag.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["etag"], original_tag);
+        assert_eq!(response.json::<Value>().await.unwrap(), original_detail);
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
         drop(node);
@@ -1958,7 +2127,7 @@ mod tests {
         let id = recipe_id(&second);
         manager.recipes.lock().unwrap().insert(id.clone(), second);
         let job = manager
-            .start_install_with_policy(&id, true, None, None)
+            .start_install_with_policy(&id, true, None, None, None)
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), ready)
             .await

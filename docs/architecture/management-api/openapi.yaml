@@ -409,6 +409,7 @@ paths:
     get:
       operationId: getEngineInstall
       summary: Read one local-owner installation job
+      description: Terminal details and the final ETag remain available for the management history lifetime, even after the job leaves the recent list.
       tags: [operations]
       x-required-permissions: [activity:read]
       x-local-owner-only: true

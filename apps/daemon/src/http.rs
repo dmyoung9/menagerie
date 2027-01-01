@@ -113,6 +113,7 @@ pub struct Node {
     snapshots: Mutex<HashMap<String, Snapshot>>,
     admission: tokio::sync::Mutex<()>,
     engine_removal: tokio::sync::Mutex<()>,
+    engine_cancellation: tokio::sync::Mutex<()>,
     shutdown: watch::Sender<bool>,
 }
 
@@ -152,6 +153,7 @@ impl Node {
             snapshots: Mutex::default(),
             admission: tokio::sync::Mutex::new(()),
             engine_removal: tokio::sync::Mutex::new(()),
+            engine_cancellation: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -161,15 +163,32 @@ impl Node {
     }
 
     pub(crate) async fn recover_engine_installs(&self) -> crate::service::StorageResult<()> {
-        let states = self
-            .engines
-            .install_jobs()?
-            .into_iter()
-            .map(|job| (job.id, job.state.management_state()))
-            .collect();
+        let jobs = self.engines.install_jobs()?;
         self.store
-            .call(move |db| db.recover_engine_installs(&states, now_ms()))
+            .call(move |db| db.recover_engine_installs(&jobs, now_ms()))
             .await
+    }
+
+    async fn archived_engine_job(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::engine_manager::InstallJob>, Code> {
+        let id = id.to_owned();
+        self.store
+            .call(move |db| db.archived_engine_install(&id))
+            .await
+            .map_err(|_| UNAVAILABLE)
+    }
+
+    async fn engine_job(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::engine_manager::InstallJob>, Code> {
+        let live = self.engines.job(id).map_err(|_| INTERNAL)?;
+        if live.as_ref().is_some_and(|job| job.state.active()) {
+            return Ok(live);
+        }
+        Ok(self.archived_engine_job(id).await?.or(live))
     }
 
     fn correlation(&self) -> String {
@@ -971,7 +990,7 @@ async fn v1_entry(
             }
             if read {
                 scope(&query, node_id, &[])?;
-                let job = node.engines.job(id).map_err(|_| INTERNAL)?.ok_or(MISSING)?;
+                let job = node.engine_job(id).await?.ok_or(MISSING)?;
                 return Ok(engine_install_response(node_id, &job, false));
             }
             if method == Method::DELETE {
@@ -1323,11 +1342,7 @@ async fn v1_entry(
                 .ok_or(MISSING)?;
             if job.receipt.kind == Kind::EngineInstall {
                 let _gate = node.admission.lock().await;
-                if let Some(engine_job) = node
-                    .engines
-                    .job(&job.receipt.job_id)
-                    .map_err(|_| INTERNAL)?
-                {
+                if let Some(engine_job) = node.engine_job(&job.receipt.job_id).await? {
                     job.state = engine_job.state.management_state();
                     if jobs {
                         let mut body = job_document(&job);
@@ -1474,6 +1489,18 @@ async fn admit_engine(node: Arc<Node>, recipe: String, key: CommandKey) -> Resul
             .map_err(|_| UNAVAILABLE)?;
         return settlement(outcome, &node.store.node, &key.correlation);
     }
+    // The manager is a bounded execution cache. A terminal result must live
+    // with its operation before the owner can evict it.
+    let eviction = if let Some(job) = node.engines.eviction_candidate().map_err(|_| INTERNAL)? {
+        let id = job.id.clone();
+        node.store
+            .call(move |db| db.archive_engine_install(&job, now_ms()))
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        Some(id)
+    } else {
+        None
+    };
     let target = recipe.clone();
     let outcome = node
         .store
@@ -1485,20 +1512,27 @@ async fn admit_engine(node: Arc<Node>, recipe: String, key: CommandKey) -> Resul
         let id = receipt.job_id.clone();
         let job_id = id.clone();
         let registry = node.store.clone();
-        let state = if tokio::task::spawn_blocking(move || {
-            engine.dispatch_install(&recipe, &job_id, registry)
+        let failure = crate::engine_manager::InstallJob::failed_before_dispatch(
+            id.clone(),
+            recipe.clone(),
+            receipt.accepted_ms,
+        );
+        if tokio::task::spawn_blocking(move || {
+            engine.dispatch_install(&recipe, &job_id, registry, eviction.as_deref())
         })
         .await
         .is_ok_and(|result| result.is_ok())
         {
-            State::Running
+            let _ = node
+                .store
+                .call(move |db| db.observe_engine_install(&id, State::Running, now_ms()))
+                .await;
         } else {
-            State::Failed
-        };
-        let _ = node
-            .store
-            .call(move |db| db.observe_engine_install(&id, state, now_ms()))
-            .await;
+            let _ = node
+                .store
+                .call(move |db| db.archive_engine_install(&failure, now_ms()))
+                .await;
+        }
     }
     settlement(outcome, &node.store.node, &key.correlation)
 }
@@ -1510,19 +1544,32 @@ async fn cancel_engine(
     key: CommandKey,
     operation_job: Option<Job>,
 ) -> Result<Response, Code> {
-    let _gate = node.engine_removal.lock().await;
+    // Cancellation only contends with another cancellation, never a build
+    // verification or disk cleanup for an unrelated selection command.
+    let _gate = node.engine_cancellation.lock().await;
     let (marker, replay) = match engine_command(&node, &key).await? {
         Ok(pending) => pending,
         Err(response) => return Ok(response),
     };
     let engine = node.engines.clone();
     let command = marker.clone();
+    let target = id.clone();
     let result = tokio::task::spawn_blocking(move || {
-        engine.cancel_install_checked(&id, Some(revision), Some(&command))
+        engine.cancel_install_checked(&target, Some(revision), Some(&command))
     })
     .await
     .map_err(|_| INTERNAL)?
     .map_err(|_| UNAVAILABLE)?;
+    let result = if matches!(result, Ok(None)) {
+        match node.archived_engine_job(&id).await? {
+            Some(job) => job
+                .cancellation_view(Some(revision), Some(&marker))
+                .map(Some),
+            None => result,
+        }
+    } else {
+        result
+    };
     let outcome = match result {
         Ok(Some(job)) => {
             let observed = job.state.management_state();

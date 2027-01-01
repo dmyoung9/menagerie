@@ -94,6 +94,9 @@ The owner-only engine endpoints discover approved release recipes at
 `/api/v1/engine-installs/{job_id}`. Install acceptance returns a durable
 operation `Location`; an identical retry returns the original acceptance
 without starting another job. All engine writes use a management key.
+The engine manager keeps 256 recent jobs. Before eviction, the management
+registry stores the terminal job with its operation, so old job links,
+selected build references and cancellation preconditions remain usable.
 Send the job's current ETag in `If-Match` to cancel it. `DELETE` returns 202
 with `cancelling` if it won
 the race with activation. If the job is already `committing` or terminal, it
