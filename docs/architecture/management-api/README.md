@@ -132,7 +132,9 @@ An authorized caller gets 503 for an unreachable node. Unknown visible objects g
 Do not expose whether a denied object exists.
 
 Each operation declares `x-required-permissions` in OpenAPI; multiple entries
-mean all are required. `x-owner-access: true` additionally permits access to the
+mean all are required. `x-local-owner-only: true` requires current local owner
+authority; a delegated grant cannot invoke or replay these commands.
+`x-owner-access: true` additionally permits access to the
 caller's own receipts and jobs while that caller retains the original mutation's
 permissions and scope. On listOperations this exception requires an exact
 `idempotency_key` filter and cannot list other commands.
@@ -177,7 +179,14 @@ Long-running work returns 202 with a durable operation resource, never just a tr
 task ID. GET does not start work. Inventory creation uses reviewed provisioning.
 Engine and artifact content identities are immutable, so they have no edit operation.
 Deletion removes an unreferenced node-owned artifact copy, not an upstream manifest.
-In-use removal returns 409. Engine removal remains a legacy workflow until specified.
+In-use removal returns 409. The local owner can also remove an installed engine
+copy with `POST /api/v1/engines/{engine_build_id}/remove`. This does not retire a
+legacy route or remove an upstream recipe. Use the installed copy's `ETag` from
+`GET /api/v1/engines/{engine_build_id}` as `If-Match`, even though the method is
+POST. The tag identifies the installation, not its changing probe observations.
+A repair or reinstall changes the tag. Active, rollback and referenced copies
+return 409; stale and missing preconditions cannot remove any copy. An identical
+authorized retry returns the saved result, even after the copy has disappeared.
 
 Editable reads return `ETag: "node-id/resource-id/REV"`.
 Updates, proposal discard, lifecycle review, approved lifecycle action and resource
@@ -245,7 +254,11 @@ A duplicate with different bindings returns 409 `operation_key_conflict`, even a
 different route. No credential or correlation header is part of the payload digest.
 Check current authorization before returning any cached response.
 
-Commit the receipt, key binding and durable job before dispatching a side effect.
+For asynchronous work, commit the receipt, key binding and durable job before
+dispatching a side effect. Engine selection, removal and cancellation bind the
+key before changing node-owned state. They commit a recovery marker with the
+change until the full result is durable. Removal retry can recover the result
+without removing a later installation of the same content.
 Retain the full accepted response for at least 24 hours from acceptance, across restart.
 An identical authorized retry in that window returns the same status, body and Location,
 with `Idempotency-Replayed: true`. GET on Location returns current progress.
@@ -284,6 +297,24 @@ after explicit retry and verification. Do not promise atomic rollback of downloa
 `stopping` is not `stopped`, and loss of contact is not evidence of cancellation.
 Report unknown deployment observations and 503 status-read failure until reconciled.
 After restart reconcile durable jobs and owned process identity before reporting a result.
+
+The local owner submits an approved recipe ID to `POST /api/v1/engine-installs`.
+The original `202` and its operation `Location` are replayable even after a
+restart clears the discovery cache. The engine manager owns execution; the
+management registry records admission and status, and never redispatches the
+same receipt. A job interrupted before selection reports failure or confirmed
+cancellation after restart; one that committed selection reports success.
+`GET /api/v1/engine-installs/{job_id}` reports the detailed engine job and its
+strong ETag. The install collection lists recent jobs only. A terminal job's
+detail, selected build link and final ETag remain available through management
+history after that job leaves the recent list. Engine cancellation requires
+that tag, both for `DELETE` on the
+engine job and for cancellation through its operation. The engine job reports
+`cancelling` with 202 while cleanup runs; it reports `committing` with 200
+when selection has already won and cannot be cancelled. A current
+terminal result is returned unchanged. Engine activation and rollback are
+local selection commands with their own management keys; they verify the
+selected installed bytes and do not start inference.
 
 Stop reviews the complete pool, including drain or interruption effects.
 Report stop success only after the owner reaps its process tree.

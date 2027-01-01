@@ -66,11 +66,12 @@ pub async fn run(
     let node_shutdown = shutdown.clone();
     let node = tokio::task::spawn_blocking(move || -> StorageResult<_> {
         let node = Node::new(store, node_work, directory, options.assets, node_shutdown)
-            .map_err(|_| "could not initialize process credentials")?;
+            .map_err(|_| "could not initialize node state")?;
         node.write_token()?;
         Ok(Arc::new(node))
     })
     .await??;
+    node.recover_engine_installs().await?;
     let reconcile = work.as_ref().map(Work::reconciler);
     let refresh_node = node.clone();
     let mut hardware_refresh = JoinSet::new();

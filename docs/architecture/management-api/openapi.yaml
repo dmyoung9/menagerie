@@ -305,10 +305,215 @@ paths:
       responses:
         '200':
           description: No executable paths or command lines.
+          headers:
+            ETag:
+              description: Strong tag for this installed copy, used by removeEngine.
+              schema:
+                $ref: '#/components/schemas/StrongETag'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Engine'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/engine-recipes:
+    get:
+      operationId: listEngineRecipes
+      summary: Discover the executing node's compatible, pinned recipes
+      description: Local owner only. Results pin approved assets without exposing their URLs.
+      tags: [provisioning]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/TargetNode'
+        - name: source
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/EngineSource'
+      responses:
+        '200':
+          description: Compatible recipes, possibly empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EngineRecipe'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/engine-installs:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+    get:
+      operationId: listEngineInstalls
+      summary: List recent local-owner installation jobs
+      tags: [operations]
+      x-required-permissions: [activity:read]
+      x-local-owner-only: true
+      responses:
+        '200':
+          description: Bounded local job history, including active jobs.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 256
+                    items:
+                      $ref: '#/components/schemas/EngineInstallJob'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: installEngine
+      summary: Start a local-owner job for a discovered recipe
+      description: Supply only a recipe ID from the latest successful discovery for its source. No URLs, paths or command lines are accepted.
+      tags: [operations]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [recipe_id]
+              properties:
+                recipe_id:
+                  $ref: '#/components/schemas/EngineRecipeId'
+      responses:
+        '202':
+          $ref: '#/components/responses/Accepted'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/engine-installs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/EngineInstallJobId'
+    get:
+      operationId: getEngineInstall
+      summary: Read one local-owner installation job
+      description: Terminal details and the final ETag remain available for the management history lifetime, even after the job leaves the recent list.
+      tags: [operations]
+      x-required-permissions: [activity:read]
+      x-local-owner-only: true
+      responses:
+        '200':
+          $ref: '#/components/responses/EngineInstallJob'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: cancelEngineInstall
+      summary: Request cancellation of a local-owner installation job
+      description: Send an empty body with Content-Length of 0. Cancelling means the request won and activation will not occur. Committing or a terminal state means the job will not accept cancellation.
+      tags: [operations]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          $ref: '#/components/responses/EngineInstallJob'
+        '202':
+          $ref: '#/components/responses/EngineCancellationPending'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/engines/{engine_build_id}/activate:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+      - $ref: '#/components/parameters/EngineBuildId'
+    post:
+      operationId: activateEngine
+      summary: Select a verified installed build as local owner
+      description: Send an empty body with Content-Length of 0. Changed bytes cannot be activated.
+      tags: [provisioning]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          $ref: '#/components/responses/EngineSelection'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/engine-rollback/{engine_family}:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+      - name: engine_family
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [llama.cpp, vllm, sglang, custom]
+    post:
+      operationId: rollbackEngine
+      summary: Verify and reselect the previous build as local owner
+      description: Send an empty body with Content-Length of 0. A missing rollback selection returns 404.
+      tags: [provisioning]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          $ref: '#/components/responses/EngineSelection'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/engines/{engine_build_id}/remove:
+    parameters:
+      - $ref: '#/components/parameters/TargetNode'
+      - $ref: '#/components/parameters/EngineBuildId'
+    post:
+      operationId: removeEngine
+      summary: Remove an unreferenced build as local owner
+      description: The current local owner credential is required, including on replay. Send an empty body with Content-Length of 0. Active, rollback and referenced builds cannot be removed, even if damaged.
+      tags: [provisioning]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Build removed from the local registry.
+          headers:
+            Idempotency-Replayed:
+              description: Present with value true when returning a previously recorded result.
+              schema:
+                type: string
+                const: 'true'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [removed]
+                properties:
+                  removed:
+                    const: true
+        '409':
+          $ref: '#/components/responses/Error'
+        '412':
+          $ref: '#/components/responses/Error'
+        '428':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /api/v1/artifacts:
@@ -735,11 +940,17 @@ paths:
       description: |
         Requires the original operation's permissions and ownership, or local
         administrative authority. Cancelling a completed launch does not stop it.
+        For engine installation the local owner must send the current job ETag.
       tags: [operations]
       x-required-permissions: [activity:read]
       x-owner-access: true
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - name: If-Match
+          in: header
+          description: Required for engine installation only. Use the strong tag from the job detail.
+          schema:
+            $ref: '#/components/schemas/StrongETag'
       responses:
         '202':
           $ref: '#/components/responses/Accepted'
@@ -924,6 +1135,12 @@ components:
       scheme: bearer
       description: Authenticated, expiring principal credential over TLS; not an inference grant.
   parameters:
+    EngineBuildId:
+      name: engine_build_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
     NodeId:
       name: node_id
       in: path
@@ -1003,6 +1220,34 @@ components:
           schema:
             $ref: '#/components/schemas/Approval'
   responses:
+    EngineInstallJob:
+      description: Current job state. A succeeded job records its selected build; cancellation and failure report a safe error.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/EngineInstallJob'
+    EngineCancellationPending:
+      description: Cancellation was accepted; cleanup has not completed.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+        Location:
+          $ref: '#/components/headers/Location'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/EngineInstallJob'
+    EngineSelection:
+      description: The selected build and its local installation evidence.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Engine'
     Error:
       description: |
         Stable management error envelope. See README.md for the status/code table.
@@ -1252,6 +1497,70 @@ components:
           type: boolean
         self:
           $ref: '#/components/schemas/ScopedLink'
+    EngineSource:
+      type: string
+      enum: [llama.cpp, prism, vllm]
+    EngineRecipeId:
+      type: string
+      pattern: '^recipe-[0-9a-fA-F]{64}$'
+    EngineInstallJobId:
+      type: string
+      pattern: '^engine-install-[0-9a-fA-F]{32}$'
+    EngineRecipe:
+      type: object
+      additionalProperties: false
+      required: [id, source, engine_family, release, platform, backend, archive_format, requirements, package_sha256, assets]
+      properties:
+        id:
+          $ref: '#/components/schemas/EngineRecipeId'
+        source:
+          $ref: '#/components/schemas/EngineSource'
+        engine_family:
+          type: string
+        release:
+          type: string
+        platform:
+          type: string
+        backend:
+          type: string
+        archive_format:
+          type: string
+        requirements:
+          type: string
+        package_sha256:
+          $ref: '#/components/schemas/Digest'
+        assets:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, size_bytes, sha256]
+            properties:
+              name:
+                type: string
+              size_bytes:
+                type: integer
+                minimum: 1
+              sha256:
+                $ref: '#/components/schemas/Digest'
+    EngineInstallJob:
+      type: object
+      additionalProperties: false
+      required: [job_id, recipe_id, state, engine_build_id, error]
+      properties:
+        job_id:
+          $ref: '#/components/schemas/EngineInstallJobId'
+        recipe_id:
+          $ref: '#/components/schemas/EngineRecipeId'
+        state:
+          type: string
+          enum: [queued, running, cancelling, committing, succeeded, failed, cancelled]
+        engine_build_id:
+          oneOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        error:
+          type: [string, 'null']
     Engine:
       type: object
       additionalProperties: false
@@ -1283,8 +1592,77 @@ components:
           maxItems: 128
           items:
             $ref: '#/components/schemas/Evidence'
+        engine_evidence:
+          description: Node-owned EngineEvidenceV1 wire snapshot. Null when required installed files cannot be read safely.
+          oneOf:
+            - $ref: '#/components/schemas/EngineEvidenceSnapshot'
+            - type: 'null'
         self:
           $ref: '#/components/schemas/ScopedLink'
+    EngineEvidenceSnapshot:
+      type: object
+      additionalProperties: false
+      required: [node_id, enrollment_generation, engine_build_id, manifest, mechanisms, observed_at_ms]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Id'
+        enrollment_generation:
+          type: integer
+          minimum: 1
+        engine_build_id:
+          type: string
+          description: Fingerprint of the observed build, distinct from the installation lookup ID.
+        manifest:
+          type: object
+          required: [engine_family, supplier, release, target_platform, package_sha256, executable_sha256, companion_sha256, advertised_mechanisms]
+          properties:
+            engine_family: {type: string}
+            supplier: {type: string}
+            release: {type: string}
+            target_platform: {type: string}
+            package_sha256:
+              $ref: '#/components/schemas/Digest'
+            executable_sha256:
+              $ref: '#/components/schemas/Digest'
+            companion_sha256:
+              type: array
+              items:
+                $ref: '#/components/schemas/Digest'
+            advertised_mechanisms:
+              type: array
+              items: {type: string}
+        mechanisms:
+          type: array
+          items:
+            type: object
+            required: [mechanism, advertised, verified, verification_scope]
+            properties:
+              mechanism: {type: string}
+              advertised:
+                $ref: '#/components/schemas/EngineFinding'
+              verified:
+                $ref: '#/components/schemas/EngineFinding'
+              verification_scope:
+                type: [object, 'null']
+        observed_at_ms:
+          type: [integer, 'null']
+          minimum: 0
+    EngineFinding:
+      type: object
+      required: [status, source, observed_at_ms, freshness, reason]
+      properties:
+        status:
+          type: string
+          enum: [supported, unsupported, unknown]
+        source: {type: string}
+        observed_at_ms:
+          type: [integer, 'null']
+          minimum: 0
+        freshness:
+          type: string
+          enum: [current, expired, obsolete_session, missing]
+        reason:
+          type: [string, 'null']
     Artifact:
       type: object
       additionalProperties: false
@@ -1541,7 +1919,7 @@ components:
       enum: [queued, running, stopping, succeeded, failed, cancelled, rejected]
     WorkKind:
       type: string
-      enum: [provision, start, apply, stop, delete, revoke, detach]
+      enum: [provision, engine_install, start, apply, stop, delete, revoke, detach]
     Operation:
       type: object
       additionalProperties: false

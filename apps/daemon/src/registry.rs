@@ -11,6 +11,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, param
 use serde::{Deserialize, Serialize};
 
 use crate::deployment::{Change, Configuration, Deployment, Rejection};
+use crate::engine_manager::InstallJob;
 use crate::operations::{
     Admission, ApprovedIntent, Authority, CommandKey, Job, Kind, Observation, OperationRepository,
     Receipt, Recorded, State, Submission,
@@ -89,6 +90,13 @@ pub enum Outcome {
     Denied,
     PlanInvalid,
     PlanExpired,
+    EngineRemovalPending(String),
+    EngineRemoved,
+    EngineInUse,
+    EngineSelection(serde_json::Value),
+    EngineCancellation(crate::engine_manager::InstallJob),
+    EngineChanged,
+    EngineCommitWon,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -110,10 +118,28 @@ pub struct OperationEvent {
 }
 
 pub struct Registry {
+    // Struct fields drop in order. Close SQLite before releasing ownership.
     db: Connection,
-    _owner: File,
+    _owner: OwnerLock,
     node_id: String,
     cursor_key: [u8; 32],
+}
+
+struct OwnerLock(File);
+
+impl OwnerLock {
+    fn acquire(file: File) -> Result<Self> {
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for OwnerLock {
+    fn drop(&mut self) {
+        // Closing just our descriptor can leave the Unix lock alive in a
+        // concurrently forked process until it execs. Release it explicitly.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Registry {
@@ -124,15 +150,16 @@ impl Registry {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
         dir.create(path)?;
-        let mut owner = File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(path.join(OWNER))?;
-        owner.try_lock()?;
+        let mut owner = OwnerLock::acquire(
+            File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(path.join(OWNER))?,
+        )?;
         use std::io::Write as _;
-        owner.write_all(LAYOUT.as_bytes())?;
-        owner.sync_all()?;
+        owner.0.write_all(LAYOUT.as_bytes())?;
+        owner.0.sync_all()?;
         let mut db = Connection::open(path.join(DATABASE))?;
         db.pragma_update(None, "synchronous", "FULL")?;
         let node_id = opaque_id("node")?;
@@ -186,11 +213,10 @@ impl Registry {
                 _ => return Err("invalid Rust registry sidecar".into()),
             }
         }
-        let mut owner = File::options().read(true).write(true).open(marker)?;
-        owner.try_lock()?;
+        let mut owner = OwnerLock::acquire(File::options().read(true).write(true).open(marker)?)?;
         use std::io::Read as _;
         let mut layout = Vec::new();
-        (&mut owner)
+        (&mut owner.0)
             .take((LAYOUT.len() + 1) as u64)
             .read_to_end(&mut layout)?;
         if layout != LAYOUT.as_bytes() {
@@ -383,6 +409,9 @@ impl Registry {
             let Some(mut job) = lookup(tx, &node, "operation", id)? else {
                 return Ok((Outcome::Missing, None));
             };
+            if job.receipt.kind == Kind::EngineInstall {
+                return Ok((Outcome::EngineCommitWon, None));
+            }
             let signal = matches!(job.state, State::Queued | State::Running);
             if signal {
                 job.state = State::Stopping;
@@ -402,6 +431,142 @@ impl Registry {
 
     pub fn ledger(&self, key: &CommandKey) -> Result<Ledger> {
         ledger(&self.db, key)
+    }
+
+    pub(crate) fn admit_engine_install(
+        &mut self,
+        key: &CommandKey,
+        recipe: &str,
+    ) -> Result<(Ledger, Option<Outcome>)> {
+        let node_id = self.node_id.clone();
+        self.mutate(key, |tx| {
+            let receipt = Receipt {
+                node_id,
+                operation_id: opaque_id("op")?,
+                job_id: opaque_id("engine-install")?,
+                kind: Kind::EngineInstall,
+                accepted_ms: key.now_ms,
+            };
+            tx.execute(
+                "INSERT INTO operations(operation,job,kind,state,accepted_ms,target)
+                 VALUES (?1,?2,?3,'queued',?4,?5)",
+                params![
+                    receipt.operation_id,
+                    receipt.job_id,
+                    receipt.kind.label(),
+                    i64::try_from(receipt.accepted_ms)?,
+                    recipe,
+                ],
+            )?;
+            event(tx, &receipt.operation_id, State::Queued, key.now_ms)?;
+            let id = receipt.operation_id.clone();
+            Ok((Outcome::Accepted(receipt), Some(id)))
+        })
+    }
+
+    pub(crate) fn observe_engine_install(
+        &mut self,
+        id: &str,
+        state: State,
+        now: u64,
+    ) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let applied = tx.execute(
+            "UPDATE operations SET state=?1 WHERE job=?2 AND kind='engine_install'
+             AND state IN ('queued','running','stopping') AND state!=?1
+             AND (state!='stopping' OR ?1 NOT IN ('queued','running'))",
+            params![state.label(), id],
+        )?;
+        if applied != 0 {
+            let operation = tx.query_row(
+                "SELECT operation FROM operations WHERE job=?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )?;
+            event(&tx, &operation, state, now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn archive_engine_install(&mut self, job: &InstallJob, now: u64) -> Result<()> {
+        let tx = self.db.transaction()?;
+        archive_engine_install(&tx, job, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn archived_engine_install(&self, id: &str) -> Result<Option<InstallJob>> {
+        let json: Option<String> = self
+            .db
+            .query_row(
+                "SELECT result FROM engine_install_results WHERE job=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(json.as_deref().map(serde_json::from_str).transpose()?)
+    }
+
+    pub(crate) fn recover_engine_installs(&mut self, jobs: &[InstallJob], now: u64) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for job in jobs {
+            archive_engine_install(&tx, job, now)?;
+        }
+        let interrupted = tx
+            .prepare(
+                "SELECT job,target,accepted_ms FROM operations WHERE kind='engine_install'
+             AND state IN ('queued','running','stopping')",
+            )?
+            .query_map([], |row| {
+                Ok(InstallJob::failed_before_dispatch(
+                    row.get(0)?,
+                    row.get(1)?,
+                    read_number(row, 2)?.ok_or(rusqlite::Error::InvalidQuery)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for job in interrupted {
+            archive_engine_install(&tx, &job, now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn begin_engine_removal(
+        &mut self,
+        key: &CommandKey,
+    ) -> Result<(Ledger, Option<Outcome>)> {
+        self.mutate(key, |_| {
+            Ok((Outcome::EngineRemovalPending(opaque_id("removal")?), None))
+        })
+    }
+
+    pub(crate) fn finish_engine_removal(
+        &mut self,
+        key: &CommandKey,
+        id: &str,
+        result: Outcome,
+    ) -> Result<String> {
+        let tx = self.db.transaction()?;
+        let Ledger::Replay(Outcome::EngineRemovalPending(pending), original) = ledger(&tx, key)?
+        else {
+            return Err("engine removal receipt is not pending".into());
+        };
+        if pending != id {
+            return Err("engine removal receipt changed".into());
+        }
+        tx.execute(
+            "UPDATE receipts SET outcome=?1 WHERE principal=?2 AND grant_generation=?3 AND key=?4",
+            params![
+                serde_json::to_string(&(&result, &original))?,
+                key.authority.principal,
+                i64::try_from(key.authority.grant_generation)?,
+                key.key.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(original)
     }
 
     fn mutate(
@@ -582,6 +747,31 @@ fn save_deployment(tx: &Transaction<'_>, snapshot: &Deployment) -> Result<()> {
     Ok(())
 }
 
+fn archive_engine_install(tx: &Transaction<'_>, job: &InstallJob, now: u64) -> Result<()> {
+    if job.state.active() {
+        return Err("cannot archive an active engine installation".into());
+    }
+    // Store the result even if an older daemon already recorded just the state.
+    // Jobs originating outside v1 have no management operation to retain.
+    tx.execute(
+        "INSERT OR IGNORE INTO engine_install_results(job,result)
+         SELECT job,?2 FROM operations WHERE job=?1 AND kind='engine_install'",
+        params![job.id, serde_json::to_string(job)?],
+    )?;
+    let operation: Option<String> = tx
+        .query_row(
+            "UPDATE operations SET state=?2 WHERE job=?1 AND kind='engine_install'
+         AND state IN ('queued','running','stopping') RETURNING operation",
+            params![job.id, job.state.management_state().label()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(operation) = operation {
+        event(tx, &operation, job.state.management_state(), now)?;
+    }
+    Ok(())
+}
+
 fn settings(db: &Connection) -> Result<Settings> {
     let (revision, raw): (i64, String) = db.query_row(
         "SELECT revision,values_json FROM settings ORDER BY revision DESC LIMIT 1",
@@ -656,6 +846,13 @@ fn configure(db: &Connection) -> Result<()> {
     db.pragma_update(None, "synchronous", "FULL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     db.busy_timeout(Duration::from_secs(1))?;
+    // Additive to the v2 registry; existing operations and receipts are unchanged.
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS engine_install_results (
+        job TEXT PRIMARY KEY REFERENCES operations(job) ON DELETE CASCADE,
+        result TEXT NOT NULL
+    ) STRICT;",
+    )?;
     Ok(())
 }
 
@@ -688,7 +885,7 @@ macro_rules! sqlite_labels {
 }
 
 sqlite_labels!(Kind {
-    Provision => "provision", Start => "start", Apply => "apply", Stop => "stop",
+    Provision => "provision", EngineInstall => "engine_install", Start => "start", Apply => "apply", Stop => "stop",
     Delete => "delete", Revoke => "revoke", Detach => "detach",
 });
 sqlite_labels!(State {
@@ -1141,5 +1338,21 @@ mod tests {
         assert_eq!(fs::read(&db_path).unwrap(), db_before);
         assert_eq!(fs::read(path.join(OWNER)).unwrap(), owner_before);
         assert_eq!(fs::read_dir(path).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_registry_releases_lock_even_with_an_inherited_owner_descriptor() {
+        let temp = TestState::new();
+        let store = Registry::create(&temp.node()).unwrap();
+        // A concurrently forked child can retain the open file description
+        // until exec. A duplicate keeps it alive deterministically here.
+        let inherited = store._owner.0.try_clone().unwrap();
+        assert!(Registry::resume(&temp.node()).is_err());
+        drop(store);
+        let reopened = Registry::resume(&temp.node()).unwrap();
+        drop(inherited);
+        assert!(reopened.ready());
+        assert!(Registry::resume(&temp.node()).is_err());
     }
 }
