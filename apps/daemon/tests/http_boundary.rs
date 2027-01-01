@@ -15,7 +15,10 @@ use menagerie_daemon::{
     daemon::{self, Listeners, Options},
     http::{self, Node, ProxyClaims, ProxyTrust, Surface, TrustedProxy},
     operations::{ApprovedIntent, Authority, Job, Kind, Receipt},
-    service::{Approval, OwnerState, ReviewFailure, ReviewPlan, Store, WorkOwner, now_ms},
+    service::{
+        Approval, OwnerState, ReviewFailure, ReviewPlan, ReviewRequest, Store, WorkOwner, now_ms,
+        stamp,
+    },
 };
 use reqwest::{Client, Method, RequestBuilder, Response};
 use serde_json::{Value, json};
@@ -43,9 +46,55 @@ struct Owner {
     block_dispatch: AtomicBool,
     deny: AtomicBool,
     deadline: AtomicU64,
-    engine_build: AtomicU64,
+    evidence: FakeEvidenceProvider,
     reviewed_build: AtomicU64,
+    review_expires_ms: AtomicU64,
+    has_reviewed: AtomicBool,
+}
+
+#[derive(Default)]
+struct FakeEvidenceProvider {
+    build: AtomicU64,
     verified_expired: AtomicBool,
+}
+
+impl FakeEvidenceProvider {
+    fn snapshot(&self) -> Value {
+        let build = self.build.load(Ordering::SeqCst);
+        let expired = self.verified_expired.load(Ordering::SeqCst);
+        let executable_sha256 =
+            format!("sha256:{}", if build == 0 { "11" } else { "22" }.repeat(32));
+        json!({
+            "node_id":"n1",
+            "enrollment_generation":2,
+            "engine_build_id":"b1",
+            "manifest":{
+                "engine_family":"llama.cpp",
+                "supplier":"fixture",
+                "release":"fixture-release",
+                "target_platform":"linux-x86_64",
+                "package_sha256":format!("sha256:{}", "33".repeat(32)),
+                "executable_sha256":executable_sha256,
+                "companion_sha256":[format!("sha256:{}", "44".repeat(32))],
+                "advertised_mechanisms":["context","draft"]
+            },
+            "devices":[{"id":"gpu-a","driver_id":"fixture-driver"}],
+            "mechanisms":[
+                {
+                    "mechanism":"context",
+                    "advertised":{"status":"supported","source":"fixture-help","freshness":"current"},
+                    "verified":{"status":"supported","source":"execution","freshness":"current"},
+                    "verification_scope":{"device":"gpu-a","workload":"fixture"}
+                },
+                {
+                    "mechanism":"draft",
+                    "advertised":{"status":"supported","source":"fixture-help","freshness":"current"},
+                    "verified":{"status":"unknown","source":"execution","freshness":if expired {"expired"} else {"missing"}},
+                    "verification_scope":null
+                }
+            ]
+        })
+    }
 }
 
 impl WorkOwner for Owner {
@@ -58,38 +107,58 @@ impl WorkOwner for Owner {
     fn review(
         &self,
         authority: &Authority,
+        node_id: &str,
         target: &str,
         revision: u64,
-        action: &str,
+        request: &ReviewRequest,
     ) -> Result<ReviewPlan, ReviewFailure> {
-        if !self.permits_start(authority, target) || revision != 1 || action != "start" {
+        if !self.permits_start(authority, target)
+            || !matches!(request.action.as_str(), "start" | "apply" | "stop")
+        {
             return Err(ReviewFailure::Invalid);
         }
-        let build = self.engine_build.load(Ordering::SeqCst);
+        if revision != 1 {
+            return Err(ReviewFailure::Stale(1));
+        }
+        let evidence = self.evidence.snapshot();
+        let build = build_generation(&evidence).ok_or(ReviewFailure::Invalid)?;
+        let expires_at_ms = now_ms() + 120_000;
         self.reviewed_build.store(build, Ordering::SeqCst);
-        let expired = self.verified_expired.load(Ordering::SeqCst);
+        self.review_expires_ms
+            .store(expires_at_ms, Ordering::SeqCst);
+        self.has_reviewed.store(true, Ordering::SeqCst);
         Ok(ReviewPlan {
             approval: Approval {
                 plan_token: token_for_build(build),
                 payload_digest: DIGEST.into(),
                 scope_fingerprint: digest_for_build(build),
             },
-            action: action.into(),
-            revision,
-            expires_at_ms: now_ms() + 120_000,
+            node_id: node_id.into(),
+            action: request.action.clone(),
+            revisions: json!([{"node_id":node_id,"id":target,"revision":revision}]),
+            expires_at: stamp(expires_at_ms),
+            ttl_ms: 120_000,
             effects: json!({
-                "affected":[{"node_id":"fixture-node","id":TARGET}],
+                "affected":[{"node_id":"n1","id":TARGET}],
                 "unload":[],
-                "engine_build":build,
+                "engine_fingerprint":evidence["manifest"]["executable_sha256"],
+                "artifacts":["fixture-artifact:sha256:33"],
+                "membership":["instance-a"],
                 "mechanisms":{
+                    "context":{
+                        "advertised":evidence["mechanisms"][0]["advertised"]["status"],
+                        "verified":evidence["mechanisms"][0]["verified"]["status"],
+                        "freshness":evidence["mechanisms"][0]["verified"]["freshness"]
+                    },
                     "draft":{
-                        "advertised":"supported",
-                        "verified":if expired {"unknown"} else {"missing"},
-                        "freshness":if expired {"expired"} else {"missing"}
+                        "advertised":evidence["mechanisms"][1]["advertised"]["status"],
+                        "verified":evidence["mechanisms"][1]["verified"]["status"],
+                        "freshness":evidence["mechanisms"][1]["verified"]["freshness"]
                     }
                 }
             }),
             warnings: vec![],
+            reviewed_revision: revision,
         })
     }
 
@@ -101,14 +170,20 @@ impl WorkOwner for Owner {
         input: &Approval,
         _operation_id: &str,
         _job_id: &str,
-        _kind: Kind,
+        kind: Kind,
     ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure> {
         if revision != 1 {
             return Err(ReviewFailure::Stale(1));
         }
-        let build = self.engine_build.load(Ordering::SeqCst);
+        let evidence = self.evidence.snapshot();
+        let build = build_generation(&evidence).ok_or(ReviewFailure::Invalid)?;
         if self.reviewed_build.load(Ordering::SeqCst) != build {
             return Err(ReviewFailure::Changed);
+        }
+        if self.has_reviewed.load(Ordering::SeqCst)
+            && self.review_expires_ms.load(Ordering::SeqCst) <= now_ms()
+        {
+            return Err(ReviewFailure::Expired);
         }
         if input.plan_token != token_for_build(build)
             || input.payload_digest != DIGEST
@@ -123,7 +198,11 @@ impl WorkOwner for Owner {
                 node_id: "fixture-node".into(),
                 deployment_id: TARGET.into(),
                 revision,
-                action: "start".into(),
+                action: if kind == Kind::Apply {
+                    "apply".into()
+                } else {
+                    "start".into()
+                },
                 principal: "local-owner".into(),
                 generation: 1,
                 review: json!({"scope":input.scope_fingerprint}),
@@ -164,6 +243,15 @@ impl WorkOwner for Owner {
         Box::pin(async {
             self.stops.fetch_add(1, Ordering::SeqCst);
         })
+    }
+}
+
+fn build_generation(evidence: &Value) -> Option<u64> {
+    let fingerprint = evidence["manifest"]["executable_sha256"].as_str()?;
+    match fingerprint {
+        value if value == format!("sha256:{}", "11".repeat(32)) => Some(0),
+        value if value == format!("sha256:{}", "22".repeat(32)) => Some(1),
+        _ => None,
     }
 }
 
@@ -317,13 +405,33 @@ impl Running {
         .json(approval)
     }
 
-    fn validate_start(&self) -> RequestBuilder {
+    fn validate_apply(&self) -> RequestBuilder {
+        self.validate("apply")
+    }
+
+    fn validate(&self, action: &str) -> RequestBuilder {
         self.api(
             Method::POST,
             &self.scoped(&format!("deployments/{TARGET}/validate")),
         )
         .header("if-match", format!("\"{}/{TARGET}/1\"", self.node))
-        .json(&json!({"action":"start"}))
+        .header("idempotency-key", key())
+        .json(&json!({
+            "action":action,
+            "mode":"apply",
+            "unload_ids":[],
+            "confirm_interrupt":false
+        }))
+    }
+
+    fn apply_with(&self, key: &str, approval: &Value) -> RequestBuilder {
+        self.api(
+            Method::POST,
+            &self.scoped(&format!("deployments/{TARGET}/apply")),
+        )
+        .header("idempotency-key", key)
+        .header("if-match", format!("\"{}/{TARGET}/1\"", self.node))
+        .json(approval)
     }
 
     async fn close(self) {
@@ -900,15 +1008,20 @@ async fn concurrent_acknowledgments_and_restart_do_not_repeat_effect() {
 }
 
 #[tokio::test]
-async fn production_review_binds_build_bytes_but_not_expired_execution_evidence() {
+async fn production_apply_revalidates_build_and_ignores_expired_execution_evidence() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("state");
     let fake = Arc::new(Owner::default());
-    fake.verified_expired.store(true, Ordering::SeqCst);
+    fake.evidence.verified_expired.store(true, Ordering::SeqCst);
     let run = Running::open(&path, false, None, Some(fake.clone()), None).await;
 
-    let (_, reviewed) = result(run.validate_start().send().await.unwrap(), 200).await;
-    assert_eq!(reviewed["action"], "start");
+    let (_, reviewed) = result(run.validate_apply().send().await.unwrap(), 200).await;
+    assert_eq!(reviewed["action"], "apply");
+    assert_eq!(reviewed["node_id"], run.node);
+    assert_eq!(
+        reviewed["revisions"],
+        json!([{"node_id":run.node,"id":TARGET,"revision":1}])
+    );
     assert_eq!(
         reviewed["effects"]["mechanisms"]["draft"]["advertised"],
         "supported"
@@ -932,9 +1045,9 @@ async fn production_review_binds_build_bytes_but_not_expired_execution_evidence(
 
     // The provider changes build bytes while the deployment revision remains 1.
     // Revalidation must reject before admitting work, unloading or starting.
-    fake.engine_build.store(1, Ordering::SeqCst);
+    fake.evidence.build.store(1, Ordering::SeqCst);
     code(
-        run.start_with(&key(), &approval(&reviewed))
+        run.apply_with(&key(), &approval(&reviewed))
             .send()
             .await
             .unwrap(),
@@ -959,10 +1072,10 @@ async fn production_review_binds_build_bytes_but_not_expired_execution_evidence(
             .is_empty()
     );
 
-    let (_, fresh) = result(run.validate_start().send().await.unwrap(), 200).await;
+    let (_, fresh) = result(run.validate_apply().send().await.unwrap(), 200).await;
     assert_ne!(fresh["scope_fingerprint"], reviewed["scope_fingerprint"]);
     let (_, accepted) = result(
-        run.start_with(&key(), &approval(&fresh))
+        run.apply_with(&key(), &approval(&fresh))
             .send()
             .await
             .unwrap(),

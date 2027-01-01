@@ -59,9 +59,16 @@ lifecycle worker.
 
 The production binary does not attach a deployment work owner or advertise
 deployment or consumer execution. The normal daemon composition is exercised with
-a controllable provider in tests on the contract's reviewed start route, not on a
-demo-only API. Live process recovery, dashboard credential integration, native trust,
-and inference streaming are separate work.
+a controllable provider in tests on the normal reviewed routes, not on a
+demo-only API. `POST /api/v1/deployments/{id}/validate` asks an attached work owner
+for a read-only, revision-checked plan. `start` and `apply` submit approval through
+the same durable admission path with distinct operation kinds. The owner retains
+its private binding and revalidates it immediately before admission; the plan
+includes its effect summary and mutable revisions.
+The route is unavailable when no work owner is attached, and the normal binary
+still has no deployment inventory or lifecycle implementation. Live process
+recovery, dashboard credential integration, native trust, and inference streaming
+are separate work.
 
 The disposable node demo preserves the management API's public digest recipes:
 the payload covers node, deployment, revision, review and configuration; the scope

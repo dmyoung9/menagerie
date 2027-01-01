@@ -20,7 +20,6 @@ use axum::{
 };
 use futures_util::stream;
 use hmac::{Hmac, KeyInit, Mac};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
@@ -32,7 +31,7 @@ use crate::{
         Submission,
     },
     registry::{Ledger, Outcome},
-    service::{Approval, ReviewFailure, Store, Work, now_ms, stamp},
+    service::{Approval, ReviewFailure, ReviewRequest, Store, Work, now_ms, stamp},
     settings::{LegacySettings, SafeSettings, Settings},
 };
 
@@ -1049,20 +1048,29 @@ async fn v1_entry(
             if !work.owner.permits_start(&claims.authority(), id) {
                 return Err(SCOPE);
             }
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct ValidateRequest {
-                action: String,
-            }
             let body = boundary::v1_body(request).await?;
-            let input = serde_json::from_value::<ValidateRequest>(body).map_err(|_| BAD_FIELDS)?;
-            if input.action != "start" {
+            let input =
+                serde_json::from_value::<ReviewRequest>(body.clone()).map_err(|_| BAD_FIELDS)?;
+            if !matches!(input.action.as_str(), "start" | "apply" | "stop")
+                || !matches!(input.mode.as_str(), "apply" | "reload" | "idle" | "now")
+                || input.unload_ids.len() > 100
+                || (input.mode == "now" && !input.confirm_interrupt)
+            {
                 return Err(INVALID);
             }
             let revision = expected(&headers, node_id, id)?;
+            let _key = command(
+                corr,
+                claims.authority(),
+                &headers,
+                &method,
+                &route,
+                &query,
+                &body,
+            )?;
             let plan = work
                 .owner
-                .review(&claims.authority(), id, revision, &input.action)
+                .review(&claims.authority(), node_id, id, revision, &input)
                 .map_err(|reason| match reason {
                     ReviewFailure::Stale(_) => {
                         (412, "revision_conflict", "Deployment revision changed")
@@ -1076,8 +1084,17 @@ async fn v1_entry(
                     ),
                 })?;
             if plan.action != input.action
-                || plan.revision != revision
-                || plan.expires_at_ms <= now_ms()
+                || plan.node_id != node_id
+                || plan.reviewed_revision != revision
+                || !plan.revisions.as_array().is_some_and(|revisions| {
+                    revisions.iter().any(|item| {
+                        item["node_id"] == node_id
+                            && item["id"] == *id
+                            && item["revision"] == revision
+                    })
+                })
+                || plan.ttl_ms == 0
+                || plan.ttl_ms > 120_000
             {
                 return Err(INVALID);
             }
@@ -1133,6 +1150,58 @@ async fn v1_entry(
                 input,
                 key,
                 corr.to_string(),
+                Kind::Start,
+            ));
+            return dispatch.await.map_err(|_| INTERNAL)?;
+        }
+        ["deployments", id, "apply"] => {
+            claims.owner()?;
+            if method != Method::POST {
+                return Ok(method_error(corr, "POST"));
+            }
+            if !valid_id(id) {
+                return Err(INVALID);
+            }
+            scope(&query, node_id, &[])?;
+            let work = node.work.clone().ok_or(UNSUPPORTED)?;
+            if !work.owner.permits_start(&claims.authority(), id) {
+                return Err(SCOPE);
+            }
+            let raw = boundary::v1_body(request).await?;
+            let input = serde_json::from_value::<Approval>(raw.clone()).map_err(|_| BAD_FIELDS)?;
+            if !(16..=2048).contains(&input.plan_token.len())
+                || [&input.payload_digest, &input.scope_fingerprint]
+                    .into_iter()
+                    .any(|v| {
+                        !v.strip_prefix("sha256:").is_some_and(|hex| {
+                            hex.len() == 64
+                                && hex
+                                    .bytes()
+                                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                        })
+                    })
+            {
+                return Err(BAD_FIELDS);
+            }
+            let revision = expected(&headers, node_id, id)?;
+            let key = command(
+                corr,
+                claims.authority(),
+                &headers,
+                &method,
+                &route,
+                &query,
+                &raw,
+            )?;
+            let dispatch = tokio::spawn(admit(
+                node.clone(),
+                work,
+                id.to_string(),
+                revision,
+                input,
+                key,
+                corr.to_string(),
+                Kind::Apply,
             ));
             return dispatch.await.map_err(|_| INTERNAL)?;
         }
@@ -1157,6 +1226,7 @@ async fn admit(
     input: Approval,
     key: CommandKey,
     corr: String,
+    kind: Kind,
 ) -> Result<Response, Code> {
     let gate = node.admission.lock().await;
     let lookup = key.clone();
@@ -1178,7 +1248,7 @@ async fn admit(
         &input,
         "fixture-op",
         "fixture-job",
-        Kind::Start,
+        kind,
     ) {
         Ok(tuple) => tuple,
         Err(reason) => {
@@ -1201,7 +1271,7 @@ async fn admit(
     let plan_binding = Sha256::digest(input.plan_token.as_bytes()).into();
     let submission = Submission {
         command: key,
-        kind: Kind::Start,
+        kind,
         target,
         plan_binding,
         deadline_ms: deadline,

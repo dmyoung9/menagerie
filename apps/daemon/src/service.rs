@@ -97,16 +97,36 @@ pub struct Approval {
     pub scope_fingerprint: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectReference {
+    pub node_id: String,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewRequest {
+    pub action: String,
+    pub mode: String,
+    pub unload_ids: Vec<ObjectReference>,
+    pub confirm_interrupt: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewPlan {
     #[serde(flatten)]
     pub approval: Approval,
+    pub node_id: String,
     pub action: String,
-    pub revision: u64,
-    pub expires_at_ms: u64,
+    pub revisions: serde_json::Value,
+    pub expires_at: String,
+    pub ttl_ms: u64,
     pub effects: serde_json::Value,
     pub warnings: Vec<String>,
+    #[serde(skip)]
+    pub reviewed_revision: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -138,9 +158,10 @@ pub trait WorkOwner: Send + Sync {
     fn review(
         &self,
         _authority: &Authority,
+        _node_id: &str,
         _target: &str,
         _revision: u64,
-        _action: &str,
+        _request: &ReviewRequest,
     ) -> Result<ReviewPlan, ReviewFailure> {
         Err(ReviewFailure::Invalid)
     }
