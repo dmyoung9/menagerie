@@ -1149,7 +1149,6 @@ async fn v1_entry(
                 revision,
                 input,
                 key,
-                corr.to_string(),
                 Kind::Start,
             ));
             return dispatch.await.map_err(|_| INTERNAL)?;
@@ -1200,7 +1199,6 @@ async fn v1_entry(
                 revision,
                 input,
                 key,
-                corr.to_string(),
                 Kind::Apply,
             ));
             return dispatch.await.map_err(|_| INTERNAL)?;
@@ -1225,7 +1223,6 @@ async fn admit(
     revision: u64,
     input: Approval,
     key: CommandKey,
-    corr: String,
     kind: Kind,
 ) -> Result<Response, Code> {
     let gate = node.admission.lock().await;
@@ -1239,7 +1236,7 @@ async fn admit(
         .await
         .map_err(|_| UNAVAILABLE)?;
     if !matches!(decision, Ledger::Fresh) {
-        return settlement((decision, None), &node.store.node, &corr);
+        return settlement((decision, None), &node.store.node, &key.correlation);
     }
     let (deadline, approved_intent) = match work.owner.approve(
         &key.authority,
@@ -1259,6 +1256,7 @@ async fn admit(
                 ReviewFailure::Expired => Outcome::PlanExpired,
                 ReviewFailure::Changed => Outcome::PlanInvalid,
             };
+            let corr = key.correlation.clone();
             let saved = node
                 .store
                 .call(move |db| db.bind(&key, result))
