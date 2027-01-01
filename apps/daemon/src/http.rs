@@ -1165,7 +1165,7 @@ async fn admit(
         Admission::Accepted(receipt) => {
             let response = accepted(&receipt, State::Queued);
             let shutdown = node.shutdown.subscribe();
-            tokio::spawn(async move { work.dispatch(receipt, reserved, shutdown).await });
+            tokio::spawn(async move { work.dispatch(receipt, deadline, reserved, shutdown).await });
             Ok(response)
         }
         Admission::Replayed(receipt) => {

@@ -935,7 +935,6 @@ async fn deadline_requests_cleanup_but_only_the_owner_can_confirm_it() {
     let temp = tempfile::tempdir().unwrap();
     let fake = Arc::new(Owner::default());
     fake.outcome.store(RUNNING, Ordering::SeqCst);
-    fake.deadline.store(now_ms() + 1_000, Ordering::SeqCst);
     let run = Running::open(
         &temp.path().join("state"),
         false,
@@ -944,13 +943,44 @@ async fn deadline_requests_cleanup_but_only_the_owner_can_confirm_it() {
         None,
     )
     .await;
+    fake.deadline.store(now_ms() + 1_000, Ordering::SeqCst);
     let (_, receipt) = result(run.start(&key()).send().await.unwrap(), 202).await;
     let job = receipt["job"].as_str().unwrap();
+    until(|| fake.starts.load(Ordering::SeqCst) == 1).await;
     state(&run, job, "stopping").await;
     until(|| fake.stops.load(Ordering::SeqCst) > 0).await;
     fake.outcome.store(CLEANED, Ordering::SeqCst);
     let cancelled = state(&run, job, "cancelled").await;
     assert_eq!(cancelled["result"]["cleanup_confirmed"], true);
+    run.close().await;
+}
+
+#[tokio::test]
+async fn expiry_while_waiting_to_dispatch_does_not_admit_effect() {
+    let temp = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Owner::default());
+    fake.block_dispatch.store(true, Ordering::SeqCst);
+    // The owner has not yet confirmed absence, so cancellation cannot settle.
+    fake.outcome.store(RUNNING, Ordering::SeqCst);
+    let run = Running::open(
+        &temp.path().join("state"),
+        false,
+        None,
+        Some(fake.clone()),
+        None,
+    )
+    .await;
+    fake.deadline.store(now_ms() + 500, Ordering::SeqCst);
+    let (_, receipt) = result(run.start(&key()).send().await.unwrap(), 202).await;
+    let job = receipt["job"].as_str().unwrap();
+    let stopping = state(&run, job, "stopping").await;
+    assert!(stopping["result"].is_null());
+    until(|| fake.stops.load(Ordering::SeqCst) > 0).await;
+    fake.block_dispatch.store(false, Ordering::SeqCst);
+    fake.outcome.store(ABSENT, Ordering::SeqCst);
+    let cancelled = state(&run, job, "cancelled").await;
+    assert_eq!(cancelled["result"]["cleanup_confirmed"], true);
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
     run.close().await;
 }
 

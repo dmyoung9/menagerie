@@ -172,13 +172,23 @@ impl Work {
     pub async fn dispatch(
         &self,
         receipt: Receipt,
+        deadline_ms: Option<u64>,
         _reserved: Dispatch,
         mut shutdown: tokio::sync::watch::Receiver<bool>,
     ) {
+        let wait = deadline_ms
+            .map(|deadline| Duration::from_millis(deadline.saturating_sub(now_ms())))
+            .unwrap_or(Duration::from_secs(5))
+            .min(Duration::from_secs(5));
+        if wait.is_zero() {
+            // Release the reservation so the reconciler can ask the owner to
+            // confirm no effect. An expired approval is not cleanup evidence.
+            return;
+        }
         tokio::select! {
             biased;
             _ = shutdown.wait_for(|stop|*stop) => return,
-            ready = tokio::time::timeout(Duration::from_secs(5),self.owner.dispatch_ready(&receipt)) => {
+            ready = tokio::time::timeout(wait,self.owner.dispatch_ready(&receipt)) => {
                 if ready.is_err() {return}
             }
         }
