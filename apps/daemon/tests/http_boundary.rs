@@ -561,6 +561,7 @@ async fn engine_inventory_is_node_scoped_and_does_not_expose_local_paths() {
     let installs = run.scoped("engine-installs");
     let result = run
         .api(Method::POST, &installs)
+        .header("Idempotency-Key", key())
         .json(&json!({"recipe_id":format!("recipe-{}", "1".repeat(64)), "argv":["not accepted"]}))
         .send()
         .await
@@ -568,6 +569,7 @@ async fn engine_inventory_is_node_scoped_and_does_not_expose_local_paths() {
     assert!(result.status().is_client_error());
     let result = run
         .api(Method::POST, &installs)
+        .header("Idempotency-Key", key())
         .json(&json!({"recipe_id":format!("recipe-{}", "1".repeat(64))}))
         .send()
         .await

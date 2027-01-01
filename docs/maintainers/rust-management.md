@@ -91,7 +91,11 @@ cancellation do not wait for an inventory scan.
 The owner-only engine endpoints discover approved release recipes at
 `GET /api/v1/engine-recipes?source=...`, start durable installation jobs with
 `POST /api/v1/engine-installs`, and expose job state under
-`/api/v1/engine-installs/{job_id}`. `DELETE` returns `cancelling` if it won
+`/api/v1/engine-installs/{job_id}`. Install acceptance returns a durable
+operation `Location`; an identical retry returns the original acceptance
+without starting another job. All engine writes use a management key.
+Send the job's current ETag in `If-Match` to cancel it. `DELETE` returns 202
+with `cancelling` if it won
 the race with activation. If the job is already `committing` or terminal, it
 returns that state without changing it. A successful install is digest-checked,
 safely extracted and probed before activation. Restart recovers the outcome from

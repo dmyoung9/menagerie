@@ -160,6 +160,18 @@ impl Node {
         self.hardware.report()
     }
 
+    pub(crate) async fn recover_engine_installs(&self) -> crate::service::StorageResult<()> {
+        let states = self
+            .engines
+            .install_jobs()?
+            .into_iter()
+            .map(|job| (job.id, job.state.management_state()))
+            .collect();
+        self.store
+            .call(move |db| db.recover_engine_installs(&states, now_ms()))
+            .await
+    }
+
     fn correlation(&self) -> String {
         format!(
             "m-{}-{:x}",
@@ -815,6 +827,18 @@ fn outcome_response(outcome: Outcome, node: &str, corr: &str) -> Result<Response
             "resource_in_use",
             "Active, rollback, or referenced builds cannot be removed",
         )),
+        Outcome::EngineSelection(body) => Ok(json_response(200, body)),
+        Outcome::EngineCancellation(job) => Ok(engine_install_response(node, &job, true)),
+        Outcome::EngineChanged => Err((
+            409,
+            "lifecycle_conflict",
+            "Engine bytes changed; verify or install a new build",
+        )),
+        Outcome::EngineCommitWon => Err((
+            409,
+            "lifecycle_conflict",
+            "Installation is already committing",
+        )),
     }
 }
 
@@ -908,8 +932,8 @@ async fn v1_entry(
             scope(&query, node_id, &[])?;
             if method == Method::POST {
                 let raw = boundary::v1_body(request).await?;
-                let input =
-                    serde_json::from_value::<EngineInstallRequest>(raw).map_err(|_| BAD_FIELDS)?;
+                let input = serde_json::from_value::<EngineInstallRequest>(raw.clone())
+                    .map_err(|_| BAD_FIELDS)?;
                 if !input.recipe_id.starts_with("recipe-")
                     || input.recipe_id.len() != 71
                     || !input.recipe_id[7..]
@@ -918,17 +942,18 @@ async fn v1_entry(
                 {
                     return Err(BAD_FIELDS);
                 }
-                let job = node
-                    .engines
-                    .start_install(&input.recipe_id)
-                    .map_err(|error| {
-                        if error.kind() == std::io::ErrorKind::NotFound {
-                            MISSING
-                        } else {
-                            UNAVAILABLE
-                        }
-                    })?;
-                return Ok(json_response(202, engine_install_job_document(&job)));
+                let key = command(
+                    corr,
+                    claims.authority(),
+                    &headers,
+                    &method,
+                    &route,
+                    &query,
+                    &raw,
+                )?;
+                return tokio::spawn(admit_engine(node.clone(), input.recipe_id, key))
+                    .await
+                    .map_err(|_| INTERNAL)?;
             }
             if !read {
                 return Ok(method_error(corr, "GET, HEAD, POST"));
@@ -947,55 +972,52 @@ async fn v1_entry(
             if read {
                 scope(&query, node_id, &[])?;
                 let job = node.engines.job(id).map_err(|_| INTERNAL)?.ok_or(MISSING)?;
-                return Ok(json_response(200, engine_install_job_document(&job)));
+                return Ok(engine_install_response(node_id, &job, false));
             }
             if method == Method::DELETE {
                 scope(&query, node_id, &[])?;
-                let _ = boundary::v1_body(request).await?;
-                let job = node
-                    .engines
-                    .cancel_install(id)
-                    .map_err(|_| INTERNAL)?
-                    .ok_or(MISSING)?;
-                return Ok(json_response(200, engine_install_job_document(&job)));
+                let body = empty_engine_body(&headers, request).await?;
+                let revision = expected(&headers, node_id, id)?;
+                let key = command(
+                    corr,
+                    claims.authority(),
+                    &headers,
+                    &method,
+                    &route,
+                    &query,
+                    &body,
+                )?;
+                return tokio::spawn(cancel_engine(
+                    node.clone(),
+                    (*id).to_owned(),
+                    revision,
+                    key,
+                    None,
+                ))
+                .await
+                .map_err(|_| INTERNAL)?;
             }
             return Ok(method_error(corr, "GET, HEAD, DELETE"));
         }
         ["engines", build_id, "activate"] if method == Method::POST => {
             claims.owner()?;
             scope(&query, node_id, &[])?;
-            let _ = boundary::v1_body(request).await?;
+            let body = empty_engine_body(&headers, request).await?;
             if !valid_id(build_id) {
                 return Err(INVALID);
             }
-            let manager = node.engines.clone();
-            let build_id = (*build_id).to_owned();
-            let owner = node_id.to_owned();
-            let (build, intact, evidence) = node
-                .engines
-                .inventory_worker(move || {
-                    let build = manager.activate(&build_id)?;
-                    let (intact, evidence) = manager.scan_build(&owner, 1, &build)?;
-                    Ok((build, intact, evidence))
-                })
+            let key = command(
+                corr,
+                claims.authority(),
+                &headers,
+                &method,
+                &route,
+                &query,
+                &body,
+            )?;
+            return tokio::spawn(select_engine(node.clone(), (*build_id).into(), false, key))
                 .await
-                .map_err(|error| {
-                    if error.kind() == std::io::ErrorKind::NotFound {
-                        MISSING
-                    } else if error.kind() == std::io::ErrorKind::WouldBlock {
-                        UNAVAILABLE
-                    } else {
-                        (
-                            409,
-                            "engine_changed",
-                            "Engine bytes changed; verify or install a new build",
-                        )
-                    }
-                })?;
-            return Ok(json_response(
-                200,
-                engine_document(node_id, &build, intact, evidence.as_ref()),
-            ));
+                .map_err(|_| INTERNAL)?;
         }
         ["engines", build_id, "remove"] if method == Method::POST => {
             claims.owner()?;
@@ -1029,31 +1051,22 @@ async fn v1_entry(
         ["engine-rollback", family] if method == Method::POST => {
             claims.owner()?;
             scope(&query, node_id, &[])?;
-            let _ = boundary::v1_body(request).await?;
+            let body = empty_engine_body(&headers, request).await?;
             if !matches!(*family, "llama.cpp" | "vllm" | "sglang" | "custom") {
                 return Err(INVALID);
             }
-            let manager = node.engines.clone();
-            let family = (*family).to_owned();
-            let owner = node_id.to_owned();
-            let (build, intact, evidence) = node
-                .engines
-                .inventory_worker(move || {
-                    let build = manager.rollback(&family)?.ok_or_else(|| {
-                        std::io::Error::new(std::io::ErrorKind::NotFound, "no rollback build")
-                    })?;
-                    let (intact, evidence) = manager.scan_build(&owner, 1, &build)?;
-                    Ok((build, intact, evidence))
-                })
+            let key = command(
+                corr,
+                claims.authority(),
+                &headers,
+                &method,
+                &route,
+                &query,
+                &body,
+            )?;
+            return tokio::spawn(select_engine(node.clone(), (*family).into(), true, key))
                 .await
-                .map_err(|error| match error.kind() {
-                    std::io::ErrorKind::NotFound => MISSING,
-                    _ => engine_scan_error(error),
-                })?;
-            return Ok(json_response(
-                200,
-                engine_document(node_id, &build, intact, evidence.as_ref()),
-            ));
+                .map_err(|_| INTERNAL)?;
         }
         ["engines"] => {
             claims.inventory()?;
@@ -1264,6 +1277,26 @@ async fn v1_entry(
                 &body,
             )?;
             let id = (*id).to_owned();
+            let op_id = id.clone();
+            if let Some(job) = node
+                .store
+                .call(move |db| db.operation(&op_id))
+                .await
+                .map_err(|_| UNAVAILABLE)?
+                .filter(|job| job.receipt.kind == Kind::EngineInstall)
+            {
+                let job_id = job.receipt.job_id.clone();
+                let revision = expected(&headers, node_id, &job_id)?;
+                return tokio::spawn(cancel_engine(
+                    node.clone(),
+                    job_id,
+                    revision,
+                    cmd,
+                    Some(job),
+                ))
+                .await
+                .map_err(|_| INTERNAL)?;
+            }
             let result = node
                 .store
                 .call(move |db| db.cancel(&cmd, &id))
@@ -1282,13 +1315,37 @@ async fn v1_entry(
             scope(&query, node_id, &[])?;
             let jobs = bare[0] == "jobs";
             let id = (*id).to_owned();
-            let job = node
+            let mut job = node
                 .store
                 .call(move |db| if jobs { db.job(&id) } else { db.operation(&id) })
                 .await
                 .map_err(|_| UNAVAILABLE)?
                 .ok_or(MISSING)?;
-            if matches!(job.state, State::Running | State::Stopping) {
+            if job.receipt.kind == Kind::EngineInstall {
+                let _gate = node.admission.lock().await;
+                if let Some(engine_job) = node
+                    .engines
+                    .job(&job.receipt.job_id)
+                    .map_err(|_| INTERNAL)?
+                {
+                    job.state = engine_job.state.management_state();
+                    if jobs {
+                        let mut body = job_document(&job);
+                        if let Some(build) = engine_job.build_id {
+                            body["result"]["resources"] =
+                                json!([scoped(node_id, &format!("engines/{build}"))]);
+                        }
+                        let mut response = json_response(200, body);
+                        response.headers_mut().insert(
+                            header::ETAG,
+                            val(&etag(node_id, &engine_job.id, engine_job.state.revision())),
+                        );
+                        return Ok(response);
+                    }
+                } else if job.state.active() {
+                    job.state = State::Failed;
+                }
+            } else if matches!(job.state, State::Running | State::Stopping) {
                 let owner = &node.work.as_ref().ok_or(UNAVAILABLE)?.owner;
                 if matches!(
                     tokio::time::timeout(Duration::from_millis(200), owner.observe(&job)).await,
@@ -1390,6 +1447,143 @@ async fn v1_entry(
     Err(UNSUPPORTED)
 }
 
+async fn empty_engine_body(headers: &HeaderMap, request: Request) -> Result<Value, Code> {
+    if boundary::one(headers, "content-length")?.is_some_and(|n| n != "0") {
+        return Err(INVALID);
+    }
+    boundary::v1_body(request).await
+}
+
+async fn admit_engine(node: Arc<Node>, recipe: String, key: CommandKey) -> Result<Response, Code> {
+    let _gate = node.admission.lock().await;
+    let lookup = key.clone();
+    let decision = node
+        .store
+        .call(move |db| db.ledger(&lookup))
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if !matches!(decision, Ledger::Fresh) {
+        return settlement((decision, None), &node.store.node, &key.correlation);
+    }
+    let cmd = key.clone();
+    if !node.engines.has_recipe(&recipe) {
+        let outcome = node
+            .store
+            .call(move |db| db.bind(&cmd, Outcome::Missing))
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        return settlement(outcome, &node.store.node, &key.correlation);
+    }
+    let target = recipe.clone();
+    let outcome = node
+        .store
+        .call(move |db| db.admit_engine_install(&cmd, &target))
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if let (Ledger::Fresh, Some(Outcome::Accepted(receipt))) = &outcome {
+        let engine = node.engines.clone();
+        let id = receipt.job_id.clone();
+        let job_id = id.clone();
+        let registry = node.store.clone();
+        let state = if tokio::task::spawn_blocking(move || {
+            engine.dispatch_install(&recipe, &job_id, registry)
+        })
+        .await
+        .is_ok_and(|result| result.is_ok())
+        {
+            State::Running
+        } else {
+            State::Failed
+        };
+        let _ = node
+            .store
+            .call(move |db| db.observe_engine_install(&id, state, now_ms()))
+            .await;
+    }
+    settlement(outcome, &node.store.node, &key.correlation)
+}
+
+async fn cancel_engine(
+    node: Arc<Node>,
+    id: String,
+    revision: u64,
+    key: CommandKey,
+    operation_job: Option<Job>,
+) -> Result<Response, Code> {
+    let _gate = node.engine_removal.lock().await;
+    let (marker, replay) = match engine_command(&node, &key).await? {
+        Ok(pending) => pending,
+        Err(response) => return Ok(response),
+    };
+    let engine = node.engines.clone();
+    let command = marker.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        engine.cancel_install_checked(&id, Some(revision), Some(&command))
+    })
+    .await
+    .map_err(|_| INTERNAL)?
+    .map_err(|_| UNAVAILABLE)?;
+    let outcome = match result {
+        Ok(Some(job)) => {
+            let observed = job.state.management_state();
+            let job_id = job.id.clone();
+            if observed == State::Stopping {
+                let _ = node
+                    .store
+                    .call(move |db| db.observe_engine_install(&job_id, observed, now_ms()))
+                    .await;
+            }
+            match operation_job {
+                Some(_) if job.state == crate::engine_manager::InstallJobState::Committing => {
+                    Outcome::EngineCommitWon
+                }
+                Some(mut operation_job) => {
+                    operation_job.state = observed;
+                    Outcome::Cancellation {
+                        job: operation_job,
+                        signal: false,
+                    }
+                }
+                None => Outcome::EngineCancellation(job),
+            }
+        }
+        Ok(None) => Outcome::Missing,
+        Err(revision) => Outcome::Stale(revision),
+    };
+    finish_engine_command(&node, key, marker, outcome, replay).await
+}
+
+async fn select_engine(
+    node: Arc<Node>,
+    target: String,
+    rollback: bool,
+    key: CommandKey,
+) -> Result<Response, Code> {
+    let _gate = node.engine_removal.lock().await;
+    let (marker, replay) = match engine_command(&node, &key).await? {
+        Ok(pending) => pending,
+        Err(response) => return Ok(response),
+    };
+    let manager = node.engines.clone();
+    let owner = node.store.node.to_string();
+    let command = marker.clone();
+    let outcome = match node
+        .engines
+        .inventory_worker(move || {
+            let build = manager.select_command(&target, rollback, &command)?;
+            let (intact, evidence) = manager.scan_build(&owner, 1, &build)?;
+            Ok(engine_document(&owner, &build, intact, evidence.as_ref()))
+        })
+        .await
+    {
+        Ok(body) => Outcome::EngineSelection(body),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Outcome::Missing,
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Err(UNAVAILABLE),
+        Err(_) => Outcome::EngineChanged,
+    };
+    finish_engine_command(&node, key, marker, outcome, replay).await
+}
+
 async fn remove_engine(
     node: Arc<Node>,
     build_id: String,
@@ -1401,16 +1595,9 @@ async fn remove_engine(
     // Serialize recovery with fresh attempts without blocking the registry
     // worker on engine filesystem operations.
     let _gate = node.engine_removal.lock().await;
-    let command = key.clone();
-    let (id, replay) = match node
-        .store
-        .call(move |db| db.begin_engine_removal(&command))
-        .await
-        .map_err(|_| UNAVAILABLE)?
-    {
-        (Ledger::Fresh, Some(Outcome::EngineRemovalPending(id))) => (id, false),
-        (Ledger::Replay(Outcome::EngineRemovalPending(id), _), _) => (id, true),
-        decision => return settlement(decision, &node.store.node, &key.correlation),
+    let (id, replay) = match engine_command(&node, &key).await? {
+        Ok(pending) => pending,
+        Err(response) => return Ok(response),
     };
     let (manager, marker) = (node.engines.clone(), id.clone());
     let result = match tokio::task::spawn_blocking(move || {
@@ -1425,13 +1612,40 @@ async fn remove_engine(
         Removal::Stale(revision) => Outcome::Stale(revision),
         Removal::InUse => Outcome::EngineInUse,
     };
+    finish_engine_command(&node, key, id, result, replay).await
+}
+
+async fn engine_command(
+    node: &Node,
+    key: &CommandKey,
+) -> Result<Result<(String, bool), Response>, Code> {
+    let command = key.clone();
+    match node
+        .store
+        .call(move |db| db.begin_engine_removal(&command))
+        .await
+        .map_err(|_| UNAVAILABLE)?
+    {
+        (Ledger::Fresh, Some(Outcome::EngineRemovalPending(id))) => Ok(Ok((id, false))),
+        (Ledger::Replay(Outcome::EngineRemovalPending(id), _), _) => Ok(Ok((id, true))),
+        decision => settlement(decision, &node.store.node, &key.correlation).map(Err),
+    }
+}
+
+async fn finish_engine_command(
+    node: &Node,
+    key: CommandKey,
+    id: String,
+    result: Outcome,
+    replay: bool,
+) -> Result<Response, Code> {
     let (command_id, saved) = (id.clone(), result.clone());
     let correlation = node
         .store
         .call(move |db| db.finish_engine_removal(&key, &command_id, saved))
         .await
         .map_err(|_| UNAVAILABLE)?;
-    if matches!(result, Outcome::EngineRemoved) {
+    if matches!(result, Outcome::EngineRemoved | Outcome::EngineSelection(_)) {
         let manager = node.engines.clone();
         // The registry now has the complete result; removing the recovery
         // marker is optional and cannot affect replay.
@@ -1516,6 +1730,33 @@ fn engine_install_job_document(job: &crate::engine_manager::InstallJob) -> Value
         "engine_build_id":job.build_id,
         "error":job.error
     })
+}
+
+fn engine_install_response(
+    node: &str,
+    job: &crate::engine_manager::InstallJob,
+    cancelling: bool,
+) -> Response {
+    use crate::engine_manager::InstallJobState;
+    let pending = cancelling && job.state == InstallJobState::Cancelling;
+    let mut response = json_response(
+        if pending { 202 } else { 200 },
+        engine_install_job_document(job),
+    );
+    response.headers_mut().insert(
+        header::ETAG,
+        val(&etag(node, &job.id, job.state.revision())),
+    );
+    if pending {
+        response.headers_mut().insert(
+            header::LOCATION,
+            val(&scoped(node, &format!("engine-installs/{}", job.id))),
+        );
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    }
+    response
 }
 
 fn local_node(node: &str) -> Response {

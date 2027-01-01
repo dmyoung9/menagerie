@@ -654,11 +654,10 @@ def check_engine_trace(spec, trace, full=False):
         ]
         assert len(matches) == 1, entry
         name, operation = matches[0]
-        if name == "removeEngine":
+        if name not in {"listEngines", "getEngine"}:
             assert operation["x-local-owner-only"] is True
+        if name == "removeEngine":
             assert operation["x-required-permissions"] == ["engines:write"]
-        elif name not in {"listEngines", "getEngine"}:
-            assert operation["security"] == [{"localToken": []}]
         response = deref(spec, operation["responses"][str(entry["status"])])
         body = entry["body"]
         validate(spec, body, response["content"]["application/json"]["schema"], full)

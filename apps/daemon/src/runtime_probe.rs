@@ -83,7 +83,31 @@ pub(crate) async fn run_command_until_cancelled(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = command.spawn()?;
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut backoff = Duration::from_millis(5);
+    let mut child = loop {
+        match command.spawn() {
+            Ok(child) => break child,
+            // A concurrent fork can briefly inherit a just-closed writer on
+            // Linux. ETXTBSY means exec did not occur, so retrying it cannot
+            // run a probe twice. Persistent writers still fail the probe.
+            Err(error)
+                if error.kind() == io::ErrorKind::ExecutableFileBusy
+                    && backoff <= Duration::from_millis(80)
+                    && tokio::time::Instant::now() + backoff < deadline =>
+            {
+                tokio::select! {
+                    biased;
+                    () = wait_cancelled(cancelled.as_deref_mut()) => return Err(io::Error::new(
+                        io::ErrorKind::Interrupted, "installation cancelled",
+                    )),
+                    () = tokio::time::sleep(backoff) => {},
+                }
+                backoff *= 2;
+            }
+            Err(error) => return Err(error),
+        }
+    };
     let stdout = child
         .stdout
         .take()
@@ -94,13 +118,8 @@ pub(crate) async fn run_command_until_cancelled(
         .ok_or_else(|| io::Error::other("runtime probe stderr unavailable"))?;
     let outcome = tokio::select! {
         biased;
-        () = async {
-            match cancelled.as_mut() {
-                Some(flag) => { let _ = flag.wait_for(|value| *value).await; }
-                None => std::future::pending().await,
-            }
-        } => None,
-        outcome = tokio::time::timeout(timeout, async {
+        () = wait_cancelled(cancelled) => None,
+        outcome = tokio::time::timeout_at(deadline, async {
             tokio::try_join!(child.wait(), read_capped(stdout), read_capped(stderr))
         }) => Some(outcome),
     };
@@ -137,6 +156,15 @@ pub(crate) async fn run_command_until_cancelled(
     }
     output.extend_from_slice(&stderr);
     Ok(String::from_utf8_lossy(&output).into_owned())
+}
+
+async fn wait_cancelled(cancelled: Option<&mut tokio::sync::watch::Receiver<bool>>) {
+    match cancelled {
+        Some(flag) => {
+            let _ = flag.wait_for(|value| *value).await;
+        }
+        None => std::future::pending().await,
+    }
 }
 
 async fn read_capped<R>(mut reader: R) -> io::Result<Vec<u8>>
@@ -192,6 +220,24 @@ mod tests {
         assert_eq!(result.version.as_deref(), Some("fixture-1\n"));
         assert!(result.flags.contains("device"));
         assert!(result.flags.contains("models-preset"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn probe_recovers_if_a_writer_releases_the_executable_before_deadline() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = script(&temp.path().join("busy-engine"), "echo fixture");
+        let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let mut command = Command::new(path);
+        assert_eq!(
+            command.spawn().unwrap_err().kind(),
+            io::ErrorKind::ExecutableFileBusy
+        );
+        let (result, ()) = tokio::join!(run_command(command, Duration::from_secs(1)), async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            drop(writer);
+        });
+        assert_eq!(result.unwrap().trim(), "fixture");
     }
 
     #[tokio::test]

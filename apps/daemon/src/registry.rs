@@ -73,6 +73,10 @@ pub enum Outcome {
     EngineRemovalPending(String),
     EngineRemoved,
     EngineInUse,
+    EngineSelection(serde_json::Value),
+    EngineCancellation(crate::engine_manager::InstallJob),
+    EngineChanged,
+    EngineCommitWon,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -266,6 +270,9 @@ impl Registry {
             let Some(mut job) = lookup(tx, &node, "operation", id)? else {
                 return Ok((Outcome::Missing, None));
             };
+            if job.receipt.kind == Kind::EngineInstall {
+                return Ok((Outcome::EngineCommitWon, None));
+            }
             let signal = matches!(job.state, State::Queued | State::Running);
             if signal {
                 job.state = State::Stopping;
@@ -285,6 +292,89 @@ impl Registry {
 
     pub fn ledger(&self, key: &CommandKey) -> Result<Ledger> {
         ledger(&self.db, key)
+    }
+
+    pub(crate) fn admit_engine_install(
+        &mut self,
+        key: &CommandKey,
+        recipe: &str,
+    ) -> Result<(Ledger, Option<Outcome>)> {
+        let node_id = self.node_id.clone();
+        self.mutate(key, |tx| {
+            let receipt = Receipt {
+                node_id,
+                operation_id: opaque_id("op")?,
+                job_id: opaque_id("engine-install")?,
+                kind: Kind::EngineInstall,
+                accepted_ms: key.now_ms,
+            };
+            tx.execute(
+                "INSERT INTO operations(operation,job,kind,state,accepted_ms,target)
+                 VALUES (?1,?2,?3,'queued',?4,?5)",
+                params![
+                    receipt.operation_id,
+                    receipt.job_id,
+                    receipt.kind.label(),
+                    i64::try_from(receipt.accepted_ms)?,
+                    recipe,
+                ],
+            )?;
+            event(tx, &receipt.operation_id, State::Queued, key.now_ms)?;
+            let id = receipt.operation_id.clone();
+            Ok((Outcome::Accepted(receipt), Some(id)))
+        })
+    }
+
+    pub(crate) fn observe_engine_install(
+        &mut self,
+        id: &str,
+        state: State,
+        now: u64,
+    ) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let applied = tx.execute(
+            "UPDATE operations SET state=?1 WHERE job=?2 AND kind='engine_install'
+             AND state IN ('queued','running','stopping') AND state!=?1
+             AND (state!='stopping' OR ?1 NOT IN ('queued','running'))",
+            params![state.label(), id],
+        )?;
+        if applied != 0 {
+            let operation = tx.query_row(
+                "SELECT operation FROM operations WHERE job=?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )?;
+            event(&tx, &operation, state, now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn recover_engine_installs(
+        &mut self,
+        states: &std::collections::BTreeMap<String, State>,
+        now: u64,
+    ) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let active = tx
+            .prepare(
+                "SELECT operation,job FROM operations WHERE kind='engine_install'
+             AND state IN ('queued','running','stopping')",
+            )?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (operation, job) in active {
+            let state = states.get(&job).copied().unwrap_or(State::Failed);
+            tx.execute(
+                "UPDATE operations SET state=?1 WHERE operation=?2",
+                params![state.label(), operation],
+            )?;
+            event(&tx, &operation, state, now)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub(crate) fn begin_engine_removal(
@@ -548,7 +638,7 @@ macro_rules! sqlite_labels {
 }
 
 sqlite_labels!(Kind {
-    Provision => "provision", Start => "start", Apply => "apply", Stop => "stop",
+    Provision => "provision", EngineInstall => "engine_install", Start => "start", Apply => "apply", Stop => "stop",
     Delete => "delete", Revoke => "revoke", Detach => "detach",
 });
 sqlite_labels!(State {

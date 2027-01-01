@@ -225,6 +225,9 @@ impl Work {
                 .operation_id
                 .clone();
             for mut job in rows {
+                if job.receipt.kind == crate::operations::Kind::EngineInstall {
+                    continue;
+                }
                 if self
                     .active
                     .lock()

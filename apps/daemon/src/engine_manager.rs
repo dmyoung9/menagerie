@@ -49,6 +49,28 @@ impl InstallJobState {
             Self::Queued | Self::Running | Self::Cancelling | Self::Committing
         )
     }
+
+    pub(crate) fn revision(&self) -> u64 {
+        match self {
+            Self::Queued => 1,
+            Self::Running => 2,
+            Self::Cancelling => 3,
+            Self::Committing => 4,
+            Self::Succeeded | Self::Failed | Self::Cancelled => 5,
+        }
+    }
+
+    pub(crate) fn management_state(&self) -> crate::operations::State {
+        use crate::operations::State;
+        match self {
+            Self::Queued => State::Queued,
+            Self::Running | Self::Committing => State::Running,
+            Self::Cancelling => State::Stopping,
+            Self::Succeeded => State::Succeeded,
+            Self::Failed => State::Failed,
+            Self::Cancelled => State::Cancelled,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -59,6 +81,8 @@ pub struct InstallJob {
     pub state: InstallJobState,
     pub build_id: Option<String>,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cancellation_receipt: Option<String>,
 }
 
 pub struct EngineManager {
@@ -224,9 +248,27 @@ impl EngineManager {
     pub fn start_install(self: &Arc<Self>, recipe_id: &str) -> io::Result<InstallJob> {
         #[cfg(test)]
         if self.fixture_catalog.load(Ordering::Relaxed) {
-            return self.start_install_with_policy(recipe_id, true);
+            return self.start_install_with_policy(recipe_id, true, None, None);
         }
-        self.start_install_with_policy(recipe_id, false)
+        self.start_install_with_policy(recipe_id, false, None, None)
+    }
+
+    pub(crate) fn has_recipe(&self, id: &str) -> bool {
+        self.recipe(id).is_ok()
+    }
+
+    pub(crate) fn dispatch_install(
+        self: &Arc<Self>,
+        recipe: &str,
+        id: &str,
+        registry: crate::service::Store,
+    ) -> io::Result<()> {
+        #[cfg(test)]
+        let loopback = self.fixture_catalog.load(Ordering::Relaxed);
+        #[cfg(not(test))]
+        let loopback = false;
+        self.start_install_with_policy(recipe, loopback, Some(id), Some(registry))
+            .map(|_| ())
     }
 
     pub(crate) async fn local_recipes(
@@ -254,16 +296,18 @@ impl EngineManager {
         self: &Arc<Self>,
         recipe_id: &str,
         allow_loopback_http: bool,
+        id: Option<&str>,
+        registry: Option<crate::service::Store>,
     ) -> io::Result<InstallJob> {
         let recipe = self.recipe(recipe_id)?;
         let mut jobs = self
             .jobs
             .lock()
             .map_err(|_| io::Error::other("engine job lock poisoned"))?;
-        if let Some(existing) = jobs
-            .values()
-            .find(|job| job.recipe_id == recipe_id && job.state.active())
-        {
+        if let Some(existing) = jobs.values().find(|job| match id {
+            Some(id) => job.id == id,
+            None => job.recipe_id == recipe_id && job.state.active(),
+        }) {
             return Ok(existing.clone());
         }
         let previous = jobs.clone();
@@ -281,7 +325,7 @@ impl EngineManager {
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|_| io::Error::other("random source unavailable"))?;
         let job = InstallJob {
-            id: format!("engine-install-{}", hex(&random)),
+            id: id.map_or_else(|| format!("engine-install-{}", hex(&random)), str::to_owned),
             recipe_id: recipe_id.into(),
             created_ms: time::OffsetDateTime::now_utc()
                 .unix_timestamp_nanos()
@@ -290,6 +334,7 @@ impl EngineManager {
             state: InstallJobState::Queued,
             build_id: None,
             error: None,
+            cancellation_receipt: None,
         };
         jobs.insert(job.id.clone(), job.clone());
         if let Err(error) = self.persist_jobs(&jobs) {
@@ -338,6 +383,14 @@ impl EngineManager {
             if let Ok(mut cancellations) = manager.cancellations.lock() {
                 cancellations.remove(&id);
             }
+            if let Some(registry) = registry
+                && let Ok(Some(job)) = manager.job(&id)
+            {
+                let state = job.state.management_state();
+                let _ = registry
+                    .call(move |db| db.observe_engine_install(&id, state, crate::service::now_ms()))
+                    .await;
+            }
         });
         Ok(job)
     }
@@ -362,35 +415,55 @@ impl EngineManager {
     }
 
     pub fn cancel_install(&self, id: &str) -> io::Result<Option<InstallJob>> {
+        self.cancel_install_checked(id, None, None)
+            .map(|result| result.expect("no precondition"))
+    }
+
+    pub(crate) fn cancel_install_checked(
+        &self,
+        id: &str,
+        revision: Option<u64>,
+        receipt: Option<&str>,
+    ) -> io::Result<Result<Option<InstallJob>, u64>> {
         let mut jobs = self
             .jobs
             .lock()
             .map_err(|_| io::Error::other("engine job lock poisoned"))?;
         let Some(job) = jobs.get_mut(id) else {
-            return Ok(None);
+            return Ok(Ok(None));
         };
+        if receipt.is_some() && job.cancellation_receipt.as_deref() == receipt {
+            let mut accepted = job.clone();
+            accepted.state = InstallJobState::Cancelling;
+            accepted.error = None;
+            return Ok(Ok(Some(accepted)));
+        }
+        if revision.is_some_and(|revision| revision != job.state.revision()) {
+            return Ok(Err(job.state.revision()));
+        }
         if !job.state.active() || job.state == InstallJobState::Committing {
-            return Ok(Some(job.clone()));
+            return Ok(Ok(Some(job.clone())));
         }
         let cancellations = self
             .cancellations
             .lock()
             .map_err(|_| io::Error::other("engine cancellation lock poisoned"))?;
         let Some(cancel) = cancellations.get(id) else {
-            return Ok(Some(job.clone()));
+            return Ok(Ok(Some(job.clone())));
         };
         if job.state == InstallJobState::Cancelling {
-            return Ok(Some(job.clone()));
+            return Ok(Ok(Some(job.clone())));
         }
-        let before = job.state.clone();
+        let before = job.clone();
         job.state = InstallJobState::Cancelling;
+        job.cancellation_receipt = receipt.map(str::to_owned);
         let result = job.clone();
         if let Err(error) = self.persist_jobs(&jobs) {
-            jobs.get_mut(id).expect("job still present").state = before;
+            jobs.insert(id.into(), before);
             return Err(error);
         }
         cancel.send_replace(true);
-        Ok(Some(result))
+        Ok(Ok(Some(result)))
     }
 
     fn begin_commit(
@@ -782,6 +855,21 @@ impl EngineManager {
 
     pub fn rollback(&self, family: &str) -> io::Result<Option<InstalledBuild>> {
         self.store.rollback(family)
+    }
+
+    pub(crate) fn select_command(
+        &self,
+        target: &str,
+        rollback: bool,
+        command: &str,
+    ) -> io::Result<InstalledBuild> {
+        if rollback {
+            self.store
+                .rollback_command(target, Some(command))?
+                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+        } else {
+            self.store.activate_command(target, Some(command))
+        }
     }
 
     pub fn add_reference(&self, build_id: &str, owner: &str) -> io::Result<()> {
@@ -1222,6 +1310,9 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
+        let key_for = |n: u64| format!("m1.{now}.00000000-0000-4000-8000-{n:012x}");
+        let keys = std::sync::atomic::AtomicU64::new(100);
         let call = |method: Method, route: String, body: Option<Value>| {
             let separator = if route.contains('?') { '&' } else { '?' };
             let builder = client
@@ -1229,7 +1320,11 @@ mod tests {
                     method.clone(),
                     format!("http://{address}/api/v1/{route}{separator}node_id={node_id}"),
                 )
-                .header("X-Menagerie-Token", token.trim());
+                .header("X-Menagerie-Token", token.trim())
+                .header(
+                    "Idempotency-Key",
+                    key_for(keys.fetch_add(1, Ordering::Relaxed)),
+                );
             async move {
                 let response = match body {
                     Some(body) => builder.json(&body),
@@ -1260,15 +1355,31 @@ mod tests {
         capture("get", discover, status, &recipes);
 
         let mut installed = Vec::new();
-        for id in ids.iter().take(2) {
-            let (status, job) = call(
-                Method::POST,
-                "engine-installs".into(),
-                Some(json!({"recipe_id":id})),
-            )
-            .await;
+        let mut original_acceptance = None;
+        for (index, id) in ids.iter().take(2).enumerate() {
+            let submission = client
+                .post(format!(
+                    "http://{address}/api/v1/engine-installs?node_id={node_id}"
+                ))
+                .header("X-Menagerie-Token", token.trim())
+                .header("Idempotency-Key", key_for(20 + index as u64))
+                .json(&json!({"recipe_id":id}))
+                .send()
+                .await
+                .unwrap();
+            let status = submission.status().as_u16();
+            let location = submission.headers()["location"]
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let job: Value = submission.json().await.unwrap();
             assert_eq!(status, 202);
             assert_eq!(job["state"], "queued");
+            assert_eq!(job["kind"], "engine_install");
+            assert_eq!(job["self"], location);
+            if index == 0 {
+                original_acceptance = Some((location, job.clone()));
+            }
             capture("post", "engine-installs", status, &job);
             let route = format!("engine-installs/{}", job["job_id"].as_str().unwrap());
             let build = tokio::time::timeout(Duration::from_secs(5), async {
@@ -1306,23 +1417,83 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(build["engine_build_id"], installed[0]);
         capture("get", &detail, status, &build);
-        for (route, key, expected) in [
-            (
-                format!("engines/{}/activate", installed[0]),
-                "engine_build_id",
-                json!(installed[0]),
-            ),
-            (
-                "engine-rollback/llama.cpp".into(),
-                "engine_build_id",
-                json!(installed[1]),
-            ),
-        ] {
-            let (status, result) = call(Method::POST, route.clone(), None).await;
-            assert_eq!(status, 200);
-            assert_eq!(result[key], expected);
-            capture("post", &route, status, &result);
-        }
+        let installed_copy = manager.get(&installed[0]).unwrap().unwrap();
+        let observer = manager
+            .execution_provider(&node_id, 1, &installed_copy)
+            .unwrap();
+        let manifest = observer.snapshot().unwrap().manifest;
+        assert!(
+            observer
+                .record_execution(
+                    "native_fit",
+                    menagerie_core::engine_evidence::ExecutionOutcome::Succeeded,
+                    menagerie_core::engine_evidence::VerificationScope {
+                        executable_sha256: manifest.executable_sha256,
+                        companion_sha256: manifest.companion_sha256,
+                        device_id: Some("fixture-gpu".into()),
+                        driver_id: Some("fixture-driver".into()),
+                        runtime_id: Some("fixture-runtime".into()),
+                        workload: Some("fixture-workload".into()),
+                    },
+                    None,
+                )
+                .unwrap()
+        );
+        let finding = |inventory: Value| {
+            inventory["engine_evidence"]["mechanisms"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["mechanism"] == "native_fit")
+                .unwrap()
+                .clone()
+        };
+        let (status, evidence) = call(Method::GET, detail.clone(), None).await;
+        assert_eq!(status, 200);
+        let observed = finding(evidence);
+        assert_eq!(observed["verified"]["status"], "supported");
+        assert_eq!(
+            observed["verification_scope"]["workload"],
+            "fixture-workload"
+        );
+        let path = manager
+            .store_root()
+            .join(installed_copy.directory())
+            .join(&installed_copy.executable);
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, b"changed engine").unwrap();
+        let (status, changed) = call(Method::GET, detail.clone(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(changed["integrity"], "changed");
+        assert_eq!(finding(changed)["verified"]["status"], "unknown");
+        fs::write(&path, original).unwrap();
+        let activate = format!("engines/{}/activate", installed[0]);
+        let (status, result) = call(Method::POST, activate.clone(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(result["engine_build_id"], installed[0]);
+        capture("post", &activate, status, &result);
+        let rollback = || {
+            client
+                .post(format!(
+                    "http://{address}/api/v1/engine-rollback/llama.cpp?node_id={node_id}"
+                ))
+                .header("X-Menagerie-Token", token.trim())
+                .header("Idempotency-Key", key_for(30))
+                .header("Content-Length", "0")
+        };
+        let original = rollback().send().await.unwrap();
+        assert_eq!(original.status(), 200);
+        let selected: Value = original.json().await.unwrap();
+        assert_eq!(selected["engine_build_id"], installed[1]);
+        capture("post", "engine-rollback/llama.cpp", 200, &selected);
+        let duplicate = rollback().send().await.unwrap();
+        assert_eq!(duplicate.status(), 200);
+        assert_eq!(duplicate.headers()["idempotency-replayed"], "true");
+        assert_eq!(duplicate.json::<Value>().await.unwrap(), selected);
+        assert_eq!(
+            manager.active("llama.cpp").unwrap().unwrap().build_id,
+            selected["engine_build_id"]
+        );
         // A fixture reference is not needed here: rollback history still
         // protects the first build until the owner releases that slot.
         let url = |route: &str| format!("http://{address}/api/v1/{route}?node_id={node_id}");
@@ -1341,7 +1512,6 @@ mod tests {
             &format!("/{}\"", if revision == 1 { 2 } else { 1 }),
         );
         let remove_route = format!("{detail}/remove");
-        let now = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
         let remove = |tag: Option<&str>, n: u8, credential: &str| {
             let request = client
                 .post(url(&remove_route))
@@ -1436,8 +1606,39 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(jobs["items"].as_array().unwrap().len(), 3);
         capture("get", "engine-installs", status, &jobs);
-        let (status, cancelling) = call(Method::DELETE, route.clone(), None).await;
-        assert_eq!(status, 200);
+        let response = client
+            .get(url(&route))
+            .header("X-Menagerie-Token", token.trim())
+            .send()
+            .await
+            .unwrap();
+        let job_etag = response.headers()["etag"].clone();
+        let cancel = |n| {
+            client
+                .delete(url(&route))
+                .header("X-Menagerie-Token", token.trim())
+                .header("Content-Length", "0")
+                .header("Idempotency-Key", key_for(n))
+        };
+        assert_eq!(cancel(10).send().await.unwrap().status(), 428);
+        let stale_job_tag = format!("\"{node_id}/{}/1\"", job["job_id"].as_str().unwrap());
+        assert_eq!(
+            cancel(11)
+                .header("If-Match", stale_job_tag)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            412
+        );
+        let response = cancel(12)
+            .header("If-Match", job_etag.clone())
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        assert_eq!(status, 202);
+        let cancelling: Value = response.json().await.unwrap();
         assert_eq!(cancelling["state"], "cancelling");
         capture("delete", &route, status, &cancelling);
         resume_scan.send(()).unwrap();
@@ -1457,6 +1658,14 @@ mod tests {
         })
         .await
         .unwrap();
+        let replay = cancel(12)
+            .header("If-Match", job_etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), 202);
+        assert_eq!(replay.headers()["idempotency-replayed"], "true");
+        assert_eq!(replay.json::<Value>().await.unwrap(), cancelling);
         assert!(final_job["engine_build_id"].is_null());
         capture("get", &route, 200, &final_job);
         assert_eq!(
@@ -1466,7 +1675,72 @@ mod tests {
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
         drop(node);
-        registry.join().unwrap();
+        drop(manager);
+        tokio::task::spawn_blocking(move || registry.join().unwrap())
+            .await
+            .unwrap();
+        let (store, registry) = crate::service::Store::open(&temp.path().join("db"), true).unwrap();
+        let (stop, _) = tokio::sync::watch::channel(false);
+        let node = Arc::new(
+            crate::http::Node::new(store, None, temp.path().to_owned(), None, stop).unwrap(),
+        );
+        node.recover_engine_installs().await.unwrap();
+        node.write_token().unwrap();
+        let current = fs::read_to_string(temp.path().join("management.token")).unwrap();
+        assert_ne!(current, token);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = crate::http::router(node.clone(), crate::http::Surface::Local(address));
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let submit = |credential: &str, recipe: &str| {
+            client
+                .post(format!(
+                    "http://{address}/api/v1/engine-installs?node_id={node_id}"
+                ))
+                .header("Idempotency-Key", key_for(20))
+                .header("X-Menagerie-Token", credential)
+                .json(&json!({"recipe_id":recipe}))
+        };
+        assert_eq!(
+            submit(token.trim(), &ids[0]).send().await.unwrap().status(),
+            401
+        );
+        let replayed = submit(current.trim(), &ids[0]).send().await.unwrap();
+        let (location, acknowledgment) = original_acceptance.unwrap();
+        assert_eq!(replayed.status(), 202);
+        assert_eq!(replayed.headers()["location"], location.as_str());
+        assert_eq!(replayed.headers()["idempotency-replayed"], "true");
+        assert_eq!(replayed.json::<Value>().await.unwrap(), acknowledgment);
+        let observed: Value = client
+            .get(format!("http://{address}{location}"))
+            .header("X-Menagerie-Token", current.trim())
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(observed["state"], "succeeded");
+        let conflict = submit(current.trim(), &ids[1]).send().await.unwrap();
+        assert_eq!(conflict.status(), 409);
+        assert_eq!(
+            conflict.json::<Value>().await.unwrap()["error"]["code"],
+            "operation_key_conflict"
+        );
+        assert_eq!(node.engines.install_jobs().unwrap().len(), 3);
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+        drop(node);
+        tokio::task::spawn_blocking(move || registry.join().unwrap())
+            .await
+            .unwrap();
     }
 
     fn pending_job(
@@ -1480,6 +1754,7 @@ mod tests {
             state: InstallJobState::Running,
             build_id: None,
             error: None,
+            cancellation_receipt: None,
         };
         let (cancel, receiver) = tokio::sync::watch::channel(false);
         manager
@@ -1682,7 +1957,9 @@ mod tests {
         let second = recipe(format!("http://{address}/asset"), &valid, "b2");
         let id = recipe_id(&second);
         manager.recipes.lock().unwrap().insert(id.clone(), second);
-        let job = manager.start_install_with_policy(&id, true).unwrap();
+        let job = manager
+            .start_install_with_policy(&id, true, None, None)
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(5), ready)
             .await
             .unwrap()
@@ -1731,6 +2008,7 @@ mod tests {
             state: InstallJobState::Running,
             build_id: None,
             error: None,
+            cancellation_receipt: None,
         };
         fs::write(
             root.join(JOBS_FILE),

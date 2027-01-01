@@ -46,6 +46,8 @@ struct State {
     completed_installs: BTreeMap<String, String>,
     #[serde(default)]
     completed_removals: BTreeMap<String, String>,
+    #[serde(default)]
+    completed_selections: BTreeMap<String, InstalledBuild>,
 }
 
 impl InstalledBuild {
@@ -292,17 +294,37 @@ impl EngineStore {
     }
 
     pub fn activate(&self, build_id: &str) -> io::Result<InstalledBuild> {
+        self.activate_command(build_id, None)
+    }
+
+    pub(crate) fn activate_command(
+        &self,
+        build_id: &str,
+        command: Option<&str>,
+    ) -> io::Result<InstalledBuild> {
+        if let Some(build) = self.completed_selection(command)? {
+            return Ok(build);
+        }
         let build = self
             .get(build_id)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "engine build not found"))?;
         self.verify_files(&build)?;
-        self.activate_verified(&build, None)
+        self.activate_verified_with_command(&build, None, command)
     }
 
     pub fn activate_verified(
         &self,
         verified: &InstalledBuild,
         job: Option<&str>,
+    ) -> io::Result<InstalledBuild> {
+        self.activate_verified_with_command(verified, job, None)
+    }
+
+    fn activate_verified_with_command(
+        &self,
+        verified: &InstalledBuild,
+        job: Option<&str>,
+        command: Option<&str>,
     ) -> io::Result<InstalledBuild> {
         let mut state = self
             .state
@@ -316,12 +338,27 @@ impl EngineStore {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "engine build not found"))?;
         let mut next = state.clone();
         select_build(&mut next, &build, job);
+        if let Some(command) = command {
+            next.completed_selections
+                .insert(command.into(), build.clone());
+        }
         self.persist(&next)?;
         *state = next;
         Ok(build)
     }
 
     pub fn rollback(&self, engine_family: &str) -> io::Result<Option<InstalledBuild>> {
+        self.rollback_command(engine_family, None)
+    }
+
+    pub(crate) fn rollback_command(
+        &self,
+        engine_family: &str,
+        command: Option<&str>,
+    ) -> io::Result<Option<InstalledBuild>> {
+        if let Some(build) = self.completed_selection(command)? {
+            return Ok(Some(build));
+        }
         let state = self
             .state
             .lock()
@@ -353,11 +390,26 @@ impl EngineStore {
         }
         state.rollback.get_mut(engine_family).unwrap().pop();
         state.active.insert(engine_family.into(), previous_id);
+        if let Some(command) = command {
+            state
+                .completed_selections
+                .insert(command.into(), build.clone());
+        }
         if let Err(error) = self.persist(&state) {
             *state = snapshot;
             return Err(error);
         }
         Ok(Some(build))
+    }
+
+    fn completed_selection(&self, command: Option<&str>) -> io::Result<Option<InstalledBuild>> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
+        Ok(command
+            .and_then(|id| state.completed_selections.get(id))
+            .cloned())
     }
 
     pub fn add_reference(&self, build_id: &str, reference: &str) -> io::Result<()> {
@@ -488,9 +540,11 @@ impl EngineStore {
             .state
             .lock()
             .map_err(|_| io::Error::other("engine registry lock poisoned"))?;
-        if state.completed_removals.contains_key(id) {
+        if state.completed_removals.contains_key(id) || state.completed_selections.contains_key(id)
+        {
             let mut next = state.clone();
             next.completed_removals.remove(id);
+            next.completed_selections.remove(id);
             self.persist(&next)?;
             *state = next;
         }

@@ -71,6 +71,7 @@ pub async fn run(
         Ok(Arc::new(node))
     })
     .await??;
+    node.recover_engine_installs().await?;
     let reconcile = work.as_ref().map(Work::reconciler);
     let refresh_node = node.clone();
     let mut hardware_refresh = JoinSet::new();

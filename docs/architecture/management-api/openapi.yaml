@@ -322,7 +322,8 @@ paths:
       summary: Discover the executing node's compatible, pinned recipes
       description: Local owner only. Results pin approved assets without exposing their URLs.
       tags: [provisioning]
-      security: [{localToken: []}]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
       parameters:
         - $ref: '#/components/parameters/TargetNode'
         - name: source
@@ -353,7 +354,8 @@ paths:
       operationId: listEngineInstalls
       summary: List recent local-owner installation jobs
       tags: [operations]
-      security: [{localToken: []}]
+      x-required-permissions: [activity:read]
+      x-local-owner-only: true
       responses:
         '200':
           description: Bounded local job history, including active jobs.
@@ -373,10 +375,13 @@ paths:
           $ref: '#/components/responses/Error'
     post:
       operationId: installEngine
-      summary: Start or reuse a local-owner job for a discovered recipe
+      summary: Start a local-owner job for a discovered recipe
       description: Supply only a recipe ID from the latest successful discovery for its source. No URLs, paths or command lines are accepted.
       tags: [operations]
-      security: [{localToken: []}]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -390,7 +395,7 @@ paths:
                   $ref: '#/components/schemas/EngineRecipeId'
       responses:
         '202':
-          $ref: '#/components/responses/EngineInstallJob'
+          $ref: '#/components/responses/Accepted'
         default:
           $ref: '#/components/responses/Error'
   /api/v1/engine-installs/{job_id}:
@@ -405,7 +410,8 @@ paths:
       operationId: getEngineInstall
       summary: Read one local-owner installation job
       tags: [operations]
-      security: [{localToken: []}]
+      x-required-permissions: [activity:read]
+      x-local-owner-only: true
       responses:
         '200':
           $ref: '#/components/responses/EngineInstallJob'
@@ -416,10 +422,16 @@ paths:
       summary: Request cancellation of a local-owner installation job
       description: Send an empty body with Content-Length of 0. Cancelling means the request won and activation will not occur. Committing or a terminal state means the job will not accept cancellation.
       tags: [operations]
-      security: [{localToken: []}]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           $ref: '#/components/responses/EngineInstallJob'
+        '202':
+          $ref: '#/components/responses/EngineCancellationPending'
         default:
           $ref: '#/components/responses/Error'
   /api/v1/engines/{engine_build_id}/activate:
@@ -431,7 +443,10 @@ paths:
       summary: Select a verified installed build as local owner
       description: Send an empty body with Content-Length of 0. Changed bytes cannot be activated.
       tags: [provisioning]
-      security: [{localToken: []}]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           $ref: '#/components/responses/EngineSelection'
@@ -451,7 +466,10 @@ paths:
       summary: Verify and reselect the previous build as local owner
       description: Send an empty body with Content-Length of 0. A missing rollback selection returns 404.
       tags: [provisioning]
-      security: [{localToken: []}]
+      x-required-permissions: [engines:write]
+      x-local-owner-only: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           $ref: '#/components/responses/EngineSelection'
@@ -921,11 +939,17 @@ paths:
       description: |
         Requires the original operation's permissions and ownership, or local
         administrative authority. Cancelling a completed launch does not stop it.
+        For engine installation the local owner must send the current job ETag.
       tags: [operations]
       x-required-permissions: [activity:read]
       x-owner-access: true
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - name: If-Match
+          in: header
+          description: Required for engine installation only. Use the strong tag from the job detail.
+          schema:
+            $ref: '#/components/schemas/StrongETag'
       responses:
         '202':
           $ref: '#/components/responses/Accepted'
@@ -1197,6 +1221,22 @@ components:
   responses:
     EngineInstallJob:
       description: Current job state. A succeeded job records its selected build; cancellation and failure report a safe error.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/EngineInstallJob'
+    EngineCancellationPending:
+      description: Cancellation was accepted; cleanup has not completed.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+        Location:
+          $ref: '#/components/headers/Location'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
       content:
         application/json:
           schema:
@@ -1878,7 +1918,7 @@ components:
       enum: [queued, running, stopping, succeeded, failed, cancelled, rejected]
     WorkKind:
       type: string
-      enum: [provision, start, apply, stop, delete, revoke, detach]
+      enum: [provision, engine_install, start, apply, stop, delete, revoke, detach]
     Operation:
       type: object
       additionalProperties: false
