@@ -90,3 +90,36 @@ settings compatibility, and listener isolation. On Unix the suite also exercises
 the proxy boundary through a disposable, certificate-verified TLS connection
 using Python 3 and `openssl`. The upstream policy checks run on all targets.
 These are not real LAN, deployment, GPU, migration, or installed-client checks.
+
+## Node-local lifecycle components
+
+The Rust daemon library has a bounded allocation owner in `lifecycle.rs`. It
+holds a pool key from the first admitted start until the supervisor confirms
+cleanup. Readiness and request leases are scoped to that allocation, not just
+the pool name. A stale health update cannot mark a replacement ready. Request
+leases live with upstream work, including when the downstream client is gone.
+No allocation lock is held across an engine call or stream.
+
+If a reviewed start expires while waiting for dispatch, the management service
+releases its dispatch slot rather than invoking the effect. The job is not
+reported cancelled until the owner confirms cleanup or absence.
+
+The owner can claim one reviewed idle resident per measured-pressure decision.
+A busy, protected, unreviewed or wrong-device resident is not a candidate for
+device-memory reclaim. Time-based idle unload is independent of measured memory
+pressure; it can be left unset when the adapter manages idle residency. Estimates
+are not inputs to either decision. The caller must supply fresh measurements
+and re-read them before considering another pressure-driven reclaim.
+
+On Linux, `process_group.rs` starts a local executable in a new process group. It
+can observe root exit without reaping it, keeping the group identity pinned
+until the final group signal. Its wait result proves the root was reaped, not
+that all descendants or the readiness endpoint are gone. It cannot recover
+ownership after daemon death or contain descendants that leave the group.
+Do not use a persisted PID or port as proof of ownership.
+
+Run `cargo test --locked -p menagerie-daemon lifecycle --lib` for the policy
+tests and, on Linux, `cargo test --locked -p menagerie-daemon --test lifecycle_process`
+for the native fake-child tests. These are component checks, not acceptance of
+the management or gateway paths. The ordinary daemon must not advertise
+production lifecycle support on the strength of these checks alone.

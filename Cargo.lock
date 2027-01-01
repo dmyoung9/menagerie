@@ -625,6 +625,7 @@ dependencies = [
  "menagerie-protocol",
  "reqwest",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",

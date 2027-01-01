@@ -39,6 +39,7 @@ fn allowed_dependencies(name: &str) -> Result<&'static [&'static str]> {
                 "hyper-util",
                 "reqwest",
                 "rusqlite",
+                "rustix",
                 "serde",
                 "serde_json",
                 "serde_json_canonicalizer",

@@ -24,6 +24,9 @@ time.workspace = true
 tokio.workspace = true
 tower-service.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 reqwest.workspace = true
 serial_test.workspace = true
