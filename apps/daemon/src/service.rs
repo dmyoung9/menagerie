@@ -119,6 +119,16 @@ pub enum OwnerState {
 /// Implementations own reviewed intents and the effect. Calls may do remote I/O;
 /// they are never made on the storage thread. Cancellation is idempotent by job.
 pub trait WorkOwner: Send + Sync {
+    /// Receive the same node runtime owner used for recovery and shutdown.
+    /// A deployment adapter can use it only after target-side review.
+    #[cfg(target_os = "linux")]
+    fn bind_runtimes(
+        &self,
+        _runtimes: Arc<crate::runtime_supervisor::Supervisor>,
+    ) -> StorageResult<()> {
+        Ok(())
+    }
+
     fn permits_start(&self, authority: &Authority, target: &str) -> bool;
     #[allow(clippy::too_many_arguments)]
     fn approve(

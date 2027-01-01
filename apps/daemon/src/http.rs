@@ -100,6 +100,8 @@ pub enum Surface {
 pub struct Node {
     pub(crate) hardware: crate::hardware::ProbeRunner,
     pub(crate) engines: Arc<crate::engine_manager::EngineManager>,
+    #[cfg(target_os = "linux")]
+    pub(crate) runtimes: Arc<crate::runtime_supervisor::Supervisor>,
     store: Store,
     work: Option<Work>,
     state_dir: PathBuf,
@@ -136,9 +138,18 @@ impl Node {
         let engines = Arc::new(crate::engine_manager::EngineManager::open(
             state_dir.join("engines"),
         )?);
+        #[cfg(target_os = "linux")]
+        let runtimes = Arc::new(crate::runtime_supervisor::Supervisor::open(
+            &state_dir,
+            store.node.to_string(),
+            engines.clone(),
+            std::env::current_exe()?,
+        )?);
         Ok(Self {
             hardware: crate::hardware::ProbeRunner::new(),
             engines,
+            #[cfg(target_os = "linux")]
+            runtimes,
             store,
             work,
             state_dir,

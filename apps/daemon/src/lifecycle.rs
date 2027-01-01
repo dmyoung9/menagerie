@@ -5,7 +5,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -15,6 +18,12 @@ pub enum Phase {
     Ready,
     Degraded,
     Draining,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cleaned {
+    Stopped,
     Failed,
 }
 
@@ -91,17 +100,27 @@ pub struct ResidentPolicy {
 #[derive(Clone, Debug)]
 pub struct Allocation {
     pool: String,
-    generation: Arc<()>,
+    generation: Arc<AtomicU8>,
 }
 
 impl Allocation {
     pub fn pool(&self) -> &str {
         &self.pool
     }
+
+    /// Terminal outcome remains available to this allocation's observer even
+    /// after its pool key can be used again.
+    pub fn cleanup(&self) -> Option<Cleaned> {
+        match self.generation.load(Ordering::Acquire) {
+            1 => Some(Cleaned::Stopped),
+            2 => Some(Cleaned::Failed),
+            _ => None,
+        }
+    }
 }
 
 struct Resident {
-    generation: Arc<()>,
+    generation: Arc<AtomicU8>,
     phase: Phase,
     policy: ResidentPolicy,
     active: usize,
@@ -155,7 +174,7 @@ impl Owner {
             return Err(Denied::Capacity);
         }
         measured.check(policy.device_id.as_deref())?;
-        let generation = Arc::new(());
+        let generation = Arc::new(AtomicU8::new(0));
         state.residents.insert(
             pool.clone(),
             Resident {
@@ -294,6 +313,12 @@ impl Owner {
         if resident.active != 0 {
             return Err(Denied::Busy);
         }
+        let result = if resident.phase == Phase::Failed {
+            2
+        } else {
+            1
+        };
+        resident.generation.store(result, Ordering::Release);
         state.residents.remove(&key.pool);
         Ok(())
     }

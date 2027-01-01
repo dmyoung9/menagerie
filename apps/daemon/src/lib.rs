@@ -16,6 +16,8 @@ pub mod process_group;
 mod python_engine;
 pub mod registry;
 pub mod runtime_probe;
+#[cfg(target_os = "linux")]
+pub mod runtime_supervisor;
 pub mod service;
 pub mod settings;
 #[cfg(test)]

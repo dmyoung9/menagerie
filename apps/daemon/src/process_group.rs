@@ -80,9 +80,53 @@ impl ProcessGroup {
         }
     }
 
-    /// Stop the owned group and reap its root. This reports only the root's
-    /// wait result; callers must separately verify endpoint/tree cleanup
-    /// before advertising that the allocation is gone.
+    fn has_live_members(&self) -> io::Result<bool> {
+        let expected = self.group.as_raw_nonzero().get();
+        for entry in std::fs::read_dir("/proc")? {
+            let entry = entry?;
+            if !entry
+                .file_name()
+                .as_encoded_bytes()
+                .iter()
+                .all(u8::is_ascii_digit)
+            {
+                continue;
+            }
+            let stat = match std::fs::read(entry.path().join("stat")) {
+                Ok(stat) => stat,
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    continue;
+                }
+                Err(err) if err.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => continue,
+                Err(err) => return Err(err),
+            };
+            // comm can contain spaces, closing parentheses and non-UTF-8 bytes.
+            let end = stat
+                .iter()
+                .rposition(|byte| *byte == b')')
+                .ok_or_else(|| io::Error::other("invalid process group observation"))?;
+            let mut fields = stat[(end + 1)..]
+                .split(|byte| byte.is_ascii_whitespace())
+                .filter(|field| !field.is_empty());
+            let status = fields.next();
+            let group = fields
+                .nth(1)
+                .and_then(|field| std::str::from_utf8(field).ok())
+                .and_then(|field| field.parse::<i32>().ok());
+            if group == Some(expected) && !matches!(status, Some(b"Z" | b"X" | b"x")) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Stop the owned group and reap its root only after no live member is
+    /// visible. This does not attest to descendants that escaped the group.
     pub fn stop(&mut self, grace: Duration, deadline: Instant) -> io::Result<Option<ExitStatus>> {
         if self.child.is_none() {
             return Ok(None);
@@ -94,11 +138,12 @@ impl ProcessGroup {
         }
         self.signal(Signal::KILL)?;
         loop {
-            let child = self.child.as_mut().expect("exclusive child");
-            if let Some(status) = child.try_wait()? {
+            if self.root_exited()? && !self.has_live_members()? {
+                let result = self.child.as_mut().expect("exclusive child").wait()?;
                 self.child = None;
-                return Ok(Some(status));
+                return Ok(Some(result));
             }
+            self.signal(Signal::KILL)?;
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
