@@ -177,6 +177,20 @@ pub trait WorkOwner: Send + Sync {
         kind: crate::operations::Kind,
     ) -> Result<(Option<u64>, ApprovedIntent), ReviewFailure>;
     fn start<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, ()>;
+    /// Execute under the lifecycle owner's lock. Before any apply effect the
+    /// owner must compare the persisted intent with current evidence, using
+    /// the same lock to cover both the comparison and the effect. An error
+    /// means no effect was attempted; failures after an effect are observed
+    /// through `observe`, not reported as a review rejection.
+    fn execute<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, Result<(), ReviewFailure>> {
+        Box::pin(async move {
+            if job.receipt.kind != crate::operations::Kind::Start {
+                return Err(ReviewFailure::Invalid);
+            }
+            self.start(job).await;
+            Ok(())
+        })
+    }
     fn observe<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, OwnerState>;
     fn stop<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, ()>;
     /// Optional scheduling delay, before the durable transition to dispatch.
@@ -234,10 +248,19 @@ impl Work {
             .await;
         if let Ok(Recorded::Applied(job)) = result {
             // A deadline on the observation of admission is not proof of no effect.
-            tokio::select! {
+            let rejected = tokio::select! {
                 biased;
-                _ = shutdown.wait_for(|stop|*stop) => {},
-                _ = tokio::time::timeout(Duration::from_secs(5), self.owner.start(&job)) => {},
+                _ = shutdown.wait_for(|stop|*stop) => false,
+                result = tokio::time::timeout(Duration::from_secs(5), self.owner.execute(&job)) => {
+                    matches!(result, Ok(Err(_)))
+                }
+            };
+            if rejected {
+                let id = job.receipt.operation_id;
+                let _ = self
+                    .store
+                    .call(move |db| db.record(&id, Observation::Rejected, now_ms()))
+                    .await;
             }
         }
     }

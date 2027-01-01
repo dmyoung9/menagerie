@@ -65,6 +65,12 @@ for a read-only, revision-checked plan. `start` and `apply` submit approval thro
 the same durable admission path with distinct operation kinds. The owner retains
 its private binding and revalidates it immediately before admission; the plan
 includes its effect summary and mutable revisions.
+An apply is not dispatched as a start. The lifecycle owner's `execute` hook
+must revalidate the persisted intent under its lifecycle lock before any apply
+effect. A review rejection records a rejected operation; after an effect is
+attempted, the owner must report its outcome through lifecycle observation.
+The default hook refuses apply. The HTTP fixture exercises this boundary using
+the shared `EngineEvidenceV1` provider type.
 The route is unavailable when no work owner is attached, and the normal binary
 still has no deployment inventory or lifecycle implementation. Live process
 recovery, dashboard credential integration, native trust, and inference streaming

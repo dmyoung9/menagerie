@@ -11,6 +11,10 @@ use std::{
 };
 
 use futures_util::future::BoxFuture;
+use menagerie_core::engine_evidence::{
+    EngineBuildManifest, EngineEvidenceProvider, EngineEvidenceV1, EvidenceFreshness, Finding,
+    FindingStatus, MechanismEvidence, Sha256Digest,
+};
 use menagerie_daemon::{
     daemon::{self, Listeners, Options},
     http::{self, Node, ProxyClaims, ProxyTrust, Surface, TrustedProxy},
@@ -58,41 +62,47 @@ struct FakeEvidenceProvider {
     verified_expired: AtomicBool,
 }
 
-impl FakeEvidenceProvider {
-    fn snapshot(&self) -> Value {
+impl EngineEvidenceProvider for FakeEvidenceProvider {
+    type Error = std::convert::Infallible;
+
+    fn snapshot(&self) -> Result<EngineEvidenceV1, Self::Error> {
         let build = self.build.load(Ordering::SeqCst);
         let expired = self.verified_expired.load(Ordering::SeqCst);
-        let executable_sha256 =
-            format!("sha256:{}", if build == 0 { "11" } else { "22" }.repeat(32));
-        json!({
-            "node_id":"n1",
-            "enrollment_generation":2,
-            "engine_build_id":"b1",
-            "manifest":{
-                "engine_family":"llama.cpp",
-                "supplier":"fixture",
-                "release":"fixture-release",
-                "target_platform":"linux-x86_64",
-                "package_sha256":format!("sha256:{}", "33".repeat(32)),
-                "executable_sha256":executable_sha256,
-                "companion_sha256":[format!("sha256:{}", "44".repeat(32))],
-                "advertised_mechanisms":["context","draft"]
-            },
-            "devices":[{"id":"gpu-a","driver_id":"fixture-driver"}],
-            "mechanisms":[
-                {
-                    "mechanism":"context",
-                    "advertised":{"status":"supported","source":"fixture-help","freshness":"current"},
-                    "verified":{"status":"supported","source":"execution","freshness":"current"},
-                    "verification_scope":{"device":"gpu-a","workload":"fixture"}
+        let now = std::time::SystemTime::now();
+        let manifest = EngineBuildManifest {
+            engine_family: "llama.cpp".into(),
+            supplier: "fixture".into(),
+            release: "fixture-release".into(),
+            target_platform: "linux-x86_64".into(),
+            package_sha256: Sha256Digest([0x33; 32]),
+            executable_sha256: Sha256Digest([if build == 0 { 0x11 } else { 0x22 }; 32]),
+            companion_sha256: vec![Sha256Digest([0x44; 32])],
+            advertised_mechanisms: vec!["draft".into()],
+        };
+        let mut verified = Finding::unknown("execution", "no current result");
+        if expired {
+            verified.freshness = EvidenceFreshness::Expired;
+        }
+        Ok(EngineEvidenceV1 {
+            node_id: "n1".into(),
+            enrollment_generation: 2,
+            engine_build_id: manifest.build_id(),
+            manifest,
+            mechanisms: vec![(
+                "draft".into(),
+                MechanismEvidence {
+                    advertised: Finding {
+                        status: FindingStatus::Supported,
+                        source: "fixture-help".into(),
+                        observed_at: Some(now),
+                        freshness: EvidenceFreshness::Current,
+                        reason: None,
+                    },
+                    verified,
+                    verification_scope: None,
                 },
-                {
-                    "mechanism":"draft",
-                    "advertised":{"status":"supported","source":"fixture-help","freshness":"current"},
-                    "verified":{"status":"unknown","source":"execution","freshness":if expired {"expired"} else {"missing"}},
-                    "verification_scope":null
-                }
-            ]
+            )],
+            observed_at: now,
         })
     }
 }
@@ -120,7 +130,10 @@ impl WorkOwner for Owner {
         if revision != 1 {
             return Err(ReviewFailure::Stale(1));
         }
-        let evidence = self.evidence.snapshot();
+        let evidence = self.evidence.snapshot().unwrap();
+        if !evidence.is_advertised("draft") {
+            return Err(ReviewFailure::Invalid);
+        }
         let build = build_generation(&evidence).ok_or(ReviewFailure::Invalid)?;
         let expires_at_ms = now_ms() + 120_000;
         self.reviewed_build.store(build, Ordering::SeqCst);
@@ -141,19 +154,15 @@ impl WorkOwner for Owner {
             effects: json!({
                 "affected":[{"node_id":"n1","id":TARGET}],
                 "unload":[],
-                "engine_fingerprint":evidence["manifest"]["executable_sha256"],
+                "engine_fingerprint":evidence.manifest.executable_sha256.to_hex(),
                 "artifacts":["fixture-artifact:sha256:33"],
                 "membership":["instance-a"],
                 "mechanisms":{
-                    "context":{
-                        "advertised":evidence["mechanisms"][0]["advertised"]["status"],
-                        "verified":evidence["mechanisms"][0]["verified"]["status"],
-                        "freshness":evidence["mechanisms"][0]["verified"]["freshness"]
-                    },
                     "draft":{
-                        "advertised":evidence["mechanisms"][1]["advertised"]["status"],
-                        "verified":evidence["mechanisms"][1]["verified"]["status"],
-                        "freshness":evidence["mechanisms"][1]["verified"]["freshness"]
+                        "advertised":"supported",
+                        "verified":"unknown",
+                        "freshness":if evidence.mechanisms[0].1.verified.freshness
+                            == EvidenceFreshness::Expired {"expired"} else {"missing"}
                     }
                 }
             }),
@@ -175,7 +184,7 @@ impl WorkOwner for Owner {
         if revision != 1 {
             return Err(ReviewFailure::Stale(1));
         }
-        let evidence = self.evidence.snapshot();
+        let evidence = self.evidence.snapshot().unwrap();
         let build = build_generation(&evidence).ok_or(ReviewFailure::Invalid)?;
         if self.reviewed_build.load(Ordering::SeqCst) != build {
             return Err(ReviewFailure::Changed);
@@ -205,7 +214,10 @@ impl WorkOwner for Owner {
                 },
                 principal: "local-owner".into(),
                 generation: 1,
-                review: json!({"scope":input.scope_fingerprint}),
+                review: json!({
+                    "scope":input.scope_fingerprint,
+                    "engine_build":evidence.engine_build_id,
+                }),
             },
         ))
     }
@@ -221,6 +233,22 @@ impl WorkOwner for Owner {
     fn start<'a>(&'a self, _: &'a Job) -> BoxFuture<'a, ()> {
         Box::pin(async {
             self.starts.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+
+    fn execute<'a>(&'a self, job: &'a Job) -> BoxFuture<'a, Result<(), ReviewFailure>> {
+        Box::pin(async move {
+            if job.receipt.kind == Kind::Apply {
+                let approved = job.approved_intent.as_ref().ok_or(ReviewFailure::Invalid)?;
+                let current = self.evidence.snapshot().unwrap();
+                if approved.review["engine_build"] != current.engine_build_id
+                    || !current.is_advertised("draft")
+                {
+                    return Err(ReviewFailure::Changed);
+                }
+            }
+            self.start(job).await;
+            Ok(())
         })
     }
 
@@ -246,11 +274,10 @@ impl WorkOwner for Owner {
     }
 }
 
-fn build_generation(evidence: &Value) -> Option<u64> {
-    let fingerprint = evidence["manifest"]["executable_sha256"].as_str()?;
-    match fingerprint {
-        value if value == format!("sha256:{}", "11".repeat(32)) => Some(0),
-        value if value == format!("sha256:{}", "22".repeat(32)) => Some(1),
+fn build_generation(evidence: &EngineEvidenceV1) -> Option<u64> {
+    match evidence.manifest.executable_sha256 {
+        value if value == Sha256Digest([0x11; 32]) => Some(0),
+        value if value == Sha256Digest([0x22; 32]) => Some(1),
         _ => None,
     }
 }
@@ -1116,6 +1143,22 @@ async fn production_apply_revalidates_build_and_ignores_expired_execution_eviden
 
     let (_, fresh) = result(run.validate_apply().send().await.unwrap(), 200).await;
     assert_ne!(fresh["scope_fingerprint"], reviewed["scope_fingerprint"]);
+    fake.block_dispatch.store(true, Ordering::SeqCst);
+    let (_, queued) = result(
+        run.apply_with(&key(), &approval(&fresh))
+            .send()
+            .await
+            .unwrap(),
+        202,
+    )
+    .await;
+    fake.evidence.build.store(0, Ordering::SeqCst);
+    fake.block_dispatch.store(false, Ordering::SeqCst);
+    state(&run, queued["self"].as_str().unwrap(), "rejected").await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+
+    let (_, fresh) = result(run.validate_apply().send().await.unwrap(), 200).await;
     let (_, accepted) = result(
         run.apply_with(&key(), &approval(&fresh))
             .send()
