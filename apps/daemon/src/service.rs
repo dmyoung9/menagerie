@@ -89,12 +89,24 @@ pub fn stamp(ms: u64) -> String {
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
     pub plan_token: String,
     pub payload_digest: String,
     pub scope_fingerprint: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewPlan {
+    #[serde(flatten)]
+    pub approval: Approval,
+    pub action: String,
+    pub revision: u64,
+    pub expires_at_ms: u64,
+    pub effects: serde_json::Value,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -120,6 +132,18 @@ pub enum OwnerState {
 /// they are never made on the storage thread. Cancellation is idempotent by job.
 pub trait WorkOwner: Send + Sync {
     fn permits_start(&self, authority: &Authority, target: &str) -> bool;
+    /// Build a read-only plan from the current node-owned deployment and engine
+    /// evidence. Implementations must retain the private binding for `approve`
+    /// to revalidate immediately before the durable operation is admitted.
+    fn review(
+        &self,
+        _authority: &Authority,
+        _target: &str,
+        _revision: u64,
+        _action: &str,
+    ) -> Result<ReviewPlan, ReviewFailure> {
+        Err(ReviewFailure::Invalid)
+    }
     #[allow(clippy::too_many_arguments)]
     fn approve(
         &self,

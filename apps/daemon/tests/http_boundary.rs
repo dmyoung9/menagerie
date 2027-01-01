@@ -15,7 +15,7 @@ use menagerie_daemon::{
     daemon::{self, Listeners, Options},
     http::{self, Node, ProxyClaims, ProxyTrust, Surface, TrustedProxy},
     operations::{ApprovedIntent, Authority, Job, Kind, Receipt},
-    service::{Approval, OwnerState, ReviewFailure, Store, WorkOwner, now_ms},
+    service::{Approval, OwnerState, ReviewFailure, ReviewPlan, Store, WorkOwner, now_ms},
 };
 use reqwest::{Client, Method, RequestBuilder, Response};
 use serde_json::{Value, json};
@@ -43,6 +43,9 @@ struct Owner {
     block_dispatch: AtomicBool,
     deny: AtomicBool,
     deadline: AtomicU64,
+    engine_build: AtomicU64,
+    reviewed_build: AtomicU64,
+    verified_expired: AtomicBool,
 }
 
 impl WorkOwner for Owner {
@@ -50,6 +53,44 @@ impl WorkOwner for Owner {
         authority.principal == "local-owner"
             && target == TARGET
             && !self.deny.load(Ordering::SeqCst)
+    }
+
+    fn review(
+        &self,
+        authority: &Authority,
+        target: &str,
+        revision: u64,
+        action: &str,
+    ) -> Result<ReviewPlan, ReviewFailure> {
+        if !self.permits_start(authority, target) || revision != 1 || action != "start" {
+            return Err(ReviewFailure::Invalid);
+        }
+        let build = self.engine_build.load(Ordering::SeqCst);
+        self.reviewed_build.store(build, Ordering::SeqCst);
+        let expired = self.verified_expired.load(Ordering::SeqCst);
+        Ok(ReviewPlan {
+            approval: Approval {
+                plan_token: token_for_build(build),
+                payload_digest: DIGEST.into(),
+                scope_fingerprint: digest_for_build(build),
+            },
+            action: action.into(),
+            revision,
+            expires_at_ms: now_ms() + 120_000,
+            effects: json!({
+                "affected":[{"node_id":"fixture-node","id":TARGET}],
+                "unload":[],
+                "engine_build":build,
+                "mechanisms":{
+                    "draft":{
+                        "advertised":"supported",
+                        "verified":if expired {"unknown"} else {"missing"},
+                        "freshness":if expired {"expired"} else {"missing"}
+                    }
+                }
+            }),
+            warnings: vec![],
+        })
     }
 
     fn approve(
@@ -65,9 +106,13 @@ impl WorkOwner for Owner {
         if revision != 1 {
             return Err(ReviewFailure::Stale(1));
         }
-        if input.plan_token != PLAN
+        let build = self.engine_build.load(Ordering::SeqCst);
+        if self.reviewed_build.load(Ordering::SeqCst) != build {
+            return Err(ReviewFailure::Changed);
+        }
+        if input.plan_token != token_for_build(build)
             || input.payload_digest != DIGEST
-            || input.scope_fingerprint != DIGEST
+            || input.scope_fingerprint != digest_for_build(build)
         {
             return Err(ReviewFailure::Invalid);
         }
@@ -119,6 +164,22 @@ impl WorkOwner for Owner {
         Box::pin(async {
             self.stops.fetch_add(1, Ordering::SeqCst);
         })
+    }
+}
+
+fn token_for_build(build: u64) -> String {
+    if build == 0 {
+        PLAN.into()
+    } else {
+        format!("fixture-review-token-{build}")
+    }
+}
+
+fn digest_for_build(build: u64) -> String {
+    if build == 0 {
+        DIGEST.into()
+    } else {
+        format!("sha256:{}", "b".repeat(64))
     }
 }
 
@@ -240,13 +301,29 @@ impl Running {
     }
 
     fn start(&self, key: &str) -> RequestBuilder {
+        self.start_with(
+            key,
+            &json!({"plan_token":PLAN,"payload_digest":DIGEST,"scope_fingerprint":DIGEST}),
+        )
+    }
+
+    fn start_with(&self, key: &str, approval: &Value) -> RequestBuilder {
         self.api(
             Method::POST,
             &self.scoped(&format!("deployments/{TARGET}/start")),
         )
         .header("idempotency-key", key)
         .header("if-match", format!("\"{}/{TARGET}/1\"", self.node))
-        .json(&json!({"plan_token":PLAN,"payload_digest":DIGEST,"scope_fingerprint":DIGEST}))
+        .json(approval)
+    }
+
+    fn validate_start(&self) -> RequestBuilder {
+        self.api(
+            Method::POST,
+            &self.scoped(&format!("deployments/{TARGET}/validate")),
+        )
+        .header("if-match", format!("\"{}/{TARGET}/1\"", self.node))
+        .json(&json!({"action":"start"}))
     }
 
     async fn close(self) {
@@ -820,6 +897,82 @@ async fn concurrent_acknowledgments_and_restart_do_not_repeat_effect() {
     state(&second, location, "succeeded").await;
     assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
     second.close().await;
+}
+
+#[tokio::test]
+async fn production_review_binds_build_bytes_but_not_expired_execution_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state");
+    let fake = Arc::new(Owner::default());
+    fake.verified_expired.store(true, Ordering::SeqCst);
+    let run = Running::open(&path, false, None, Some(fake.clone()), None).await;
+
+    let (_, reviewed) = result(run.validate_start().send().await.unwrap(), 200).await;
+    assert_eq!(reviewed["action"], "start");
+    assert_eq!(
+        reviewed["effects"]["mechanisms"]["draft"]["advertised"],
+        "supported"
+    );
+    assert_eq!(
+        reviewed["effects"]["mechanisms"]["draft"]["verified"],
+        "unknown"
+    );
+    assert_eq!(
+        reviewed["effects"]["mechanisms"]["draft"]["freshness"],
+        "expired"
+    );
+    assert_eq!(reviewed["warnings"], json!([]));
+    let approval = |plan: &Value| {
+        json!({
+            "plan_token":plan["plan_token"],
+            "payload_digest":plan["payload_digest"],
+            "scope_fingerprint":plan["scope_fingerprint"]
+        })
+    };
+
+    // The provider changes build bytes while the deployment revision remains 1.
+    // Revalidation must reject before admitting work, unloading or starting.
+    fake.engine_build.store(1, Ordering::SeqCst);
+    code(
+        run.start_with(&key(), &approval(&reviewed))
+            .send()
+            .await
+            .unwrap(),
+        409,
+        "plan_invalid",
+    )
+    .await;
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+    assert!(
+        result(
+            run.api(Method::GET, &run.scoped("operations"))
+                .send()
+                .await
+                .unwrap(),
+            200
+        )
+        .await
+        .1["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let (_, fresh) = result(run.validate_start().send().await.unwrap(), 200).await;
+    assert_ne!(fresh["scope_fingerprint"], reviewed["scope_fingerprint"]);
+    let (_, accepted) = result(
+        run.start_with(&key(), &approval(&fresh))
+            .send()
+            .await
+            .unwrap(),
+        202,
+    )
+    .await;
+    until(|| fake.starts.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(accepted["state"], "queued");
+    assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+    run.close().await;
 }
 
 #[tokio::test]

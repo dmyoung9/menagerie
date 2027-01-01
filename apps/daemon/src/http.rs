@@ -20,6 +20,7 @@ use axum::{
 };
 use futures_util::stream;
 use hmac::{Hmac, KeyInit, Mac};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
@@ -1034,6 +1035,56 @@ async fn v1_entry(
                 return Err(INVALID);
             }
             return events(node.clone(), query, &headers, corr).await;
+        }
+        ["deployments", id, "validate"] => {
+            claims.owner()?;
+            if method != Method::POST {
+                return Ok(method_error(corr, "POST"));
+            }
+            if !valid_id(id) {
+                return Err(INVALID);
+            }
+            scope(&query, node_id, &[])?;
+            let work = node.work.as_ref().ok_or(UNSUPPORTED)?;
+            if !work.owner.permits_start(&claims.authority(), id) {
+                return Err(SCOPE);
+            }
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct ValidateRequest {
+                action: String,
+            }
+            let body = boundary::v1_body(request).await?;
+            let input = serde_json::from_value::<ValidateRequest>(body).map_err(|_| BAD_FIELDS)?;
+            if input.action != "start" {
+                return Err(INVALID);
+            }
+            let revision = expected(&headers, node_id, id)?;
+            let plan = work
+                .owner
+                .review(&claims.authority(), id, revision, &input.action)
+                .map_err(|reason| match reason {
+                    ReviewFailure::Stale(_) => {
+                        (412, "revision_conflict", "Deployment revision changed")
+                    }
+                    ReviewFailure::Denied => SCOPE,
+                    ReviewFailure::Expired => (409, "plan_expired", "Review evidence expired"),
+                    ReviewFailure::Invalid | ReviewFailure::Changed => (
+                        409,
+                        "plan_invalid",
+                        "Review could not be issued for the current deployment",
+                    ),
+                })?;
+            if plan.action != input.action
+                || plan.revision != revision
+                || plan.expires_at_ms <= now_ms()
+            {
+                return Err(INVALID);
+            }
+            return Ok(json_response(
+                200,
+                serde_json::to_value(plan).map_err(|_| INTERNAL)?,
+            ));
         }
         ["deployments", id, "start"] => {
             claims.owner()?;
